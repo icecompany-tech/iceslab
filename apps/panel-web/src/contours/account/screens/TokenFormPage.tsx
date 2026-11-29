@@ -141,7 +141,7 @@ function TokenEditor({original}:{original?:ApiToken}) {
       </div>
       {conflict && <Banner tone="warn" action={<Button onClick={() => void refresh()}>{ru ? 'Загрузить сохранённую версию' : 'Load saved version'}</Button>}>{ru ? 'Токен изменил другой оператор. Ваш черновик сохранён на экране.' : 'Another operator changed this token. Your draft is still on screen.'}</Banner>}
       {failure && <Banner tone="danger">{failure}</Banner>}
-      <div className={styles.formColumns}>
+      <div className={styles.tokenColumns}>
         <div className={styles.left}>
           <section className={styles.panel}>
             <Field label={words.tokenName} hint={words.tokenNameHint}>{(a11y) => <Input {...a11y} autoFocus maxLength={64} placeholder={words.tokenNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>

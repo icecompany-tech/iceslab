@@ -21,6 +21,41 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('TokenFormPage', () => {
+  it('изменяет чтение и запись раздельно и применяет групповой выбор только к видимым запросам', async () => {
+    const list = 'GET /api/nodes'
+    const detail = 'GET /api/nodes/:id'
+    const edit = 'PUT /api/nodes/:id'
+    const remove = 'DELETE /api/nodes/:id'
+    const catalog = [list, detail, edit, remove].map(id => ({ id, scope: id.startsWith('GET') ? 'nodes:read' : 'nodes:write' }))
+    const api = stubServer({
+      'GET /api/api-tokens/operations': { body: { editable: true, monitoring: [], operations: catalog } },
+      'POST /api/api-tokens': { body: issued },
+    })
+    page()
+    await screen.findByText('Какие запросы можно')
+    fireEvent.change(screen.getByLabelText(/Имя/), { target: { value: 'nodes' } })
+    const check = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
+    await userEvent.click(check('Ноды · Чтение'))
+    await userEvent.click(screen.getByRole('button', { name: 'Ноды nodes' }))
+    expect(check(list).checked).toBe(true)
+    expect(check(edit).checked).toBe(false)
+    await userEvent.click(check(detail))
+    expect(check('Ноды · Чтение').indeterminate).toBe(true)
+    await userEvent.click(check('Ноды · Чтение'))
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'изменить ноду' } })
+    await userEvent.click(check('Ноды · Запись'))
+    fireEvent.change(search, { target: { value: '' } })
+    expect(check(edit).checked).toBe(true)
+    expect(check(remove).checked).toBe(false)
+    expect(check('Ноды · Запись').indeterminate).toBe(true)
+    await userEvent.click(issue())
+    await waitFor(() => expect(api.writes()[0]?.body).toEqual({
+      name: 'nodes', scopes: ['users:read', 'users:write', 'sub:read', 'squads:read', 'nodes:read', 'nodes:write'],
+      operations: [list, detail, edit],
+    }))
+  })
+
   it('сужает ранее выданный токен до одного метода и не меняет его имя или права раздела', async () => {
     const existing = {id:'demo', name:'qa', scopes:['squads:read'], operations:null, revision:5, createdAt:'2026-01-01T00:00:00Z', lastUsedAt:null}
     const catalog = ['GET /api/squads','GET /api/squads/:id']

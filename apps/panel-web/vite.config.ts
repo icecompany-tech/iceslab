@@ -20,7 +20,7 @@ function screenGroup(name: string, contours: string[], wordsOnly = false) {
     test(id: string) {
       // The shell reads each manifest before any screen is opened.
       if (id.endsWith('/manifest.ts')) return false
-      if (wordsOnly && !/\/(?:dict|\w+Dict)\.ts$/.test(id)) return false
+      if (wordsOnly && !/\/(?:dict|\w+Dict|operationLabels)\.ts$/.test(id)) return false
       return contours.some((contour) => id.includes(`/contours/${contour}/`))
     },
   }
