@@ -4,7 +4,7 @@ const title = { ru: 'Учётка', en: 'Account' }
 
 export const manifest: ContourManifest = {
   routes: [
-    { path: '/account', title, load: () => import('@/contours/account/screens/AccountPage') },
-    { path: '/account/tokens/new', title, load: () => import('@/contours/account/screens/TokenFormPage') },
+    { path: '/account', wide: true, title, load: () => import('@/contours/account/screens/AccountPage') },
+    { path: '/account/tokens/new', wide: true, title, load: () => import('@/contours/account/screens/TokenFormPage') },
   ],
 }

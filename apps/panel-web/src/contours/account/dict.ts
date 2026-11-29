@@ -90,6 +90,7 @@ const ru = {
   resourcesTitle: 'Права по разделам',
   resourcesHint: 'Сервер выдаёт права на раздел целиком: чтение или запись.',
   read: 'Чтение',
+  section: 'Раздел',
   write: 'Запись',
   subRead: 'Ссылки подписки юзера',
   resource: {
@@ -218,6 +219,7 @@ const en: typeof ru = {
   resourcesTitle: 'Scopes by section',
   resourcesHint: 'The server grants a whole section: read or write.',
   read: 'Read',
+  section: 'Section',
   write: 'Write',
   subRead: 'User subscription links',
   resource: {

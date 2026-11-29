@@ -69,18 +69,26 @@ export default function TokenFormPage() {
             <section className={styles.panel}>
               <h2 className={styles.panelTitle}>{words.resourcesTitle}</h2>
               <p className={styles.note}>{words.resourcesHint}</p>
-              <div className={styles.resourceRow}>
-                <span>{words.subRead}</span>
-                {tick(SUB_READ, `${words.subRead}: ${words.read}`)}
-                <span />
-              </div>
-              {RESOURCES.map((r) => (
-                <div key={r} className={styles.resourceRow}>
-                  <span>{words.resource[r] ?? r}</span>
-                  {tick(`${r}:read`, `${words.resource[r] ?? r}: ${words.read}`)}
-                  {tick(`${r}:write`, `${words.resource[r] ?? r}: ${words.write}`)}
-                </div>
-              ))}
+              <table className={styles.resources} aria-label={words.resourcesTitle}>
+                <thead><tr><th scope="col">{words.section}</th><th scope="col">{words.read}</th><th scope="col">{words.write}</th></tr></thead>
+                <tbody>
+                  {RESOURCES.map((r) => {
+                    const name = words.resource[r] ?? r
+                    return (
+                      <tr key={r}>
+                        <th scope="row">{name}</th>
+                        <td>{tick(`${r}:read`, `${name}: ${words.read}`)}</td>
+                        <td>{tick(`${r}:write`, `${name}: ${words.write}`)}</td>
+                      </tr>
+                    )
+                  })}
+                  <tr>
+                    <th scope="row">{words.subRead}</th>
+                    <td>{tick(SUB_READ, `${words.subRead}: ${words.read}`)}</td>
+                    <td>—</td>
+                  </tr>
+                </tbody>
+              </table>
             </section>
           )}
         </div>
