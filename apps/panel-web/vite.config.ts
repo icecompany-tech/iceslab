@@ -52,17 +52,19 @@ export default defineConfig(({ mode }) => ({
           // independently loadable by the shell, login and profile editor.
           includeDependenciesRecursively: false,
           groups: [
+            // Share the basic form controls without pulling the searchable country picker into login.
+            { name: 'form-controls', test: /\/ui\/(?:Field|Button|Banner|Command|Icon)\/|\/ui\/Select\/Select\./ },
             { name: 'query', test: /\/node_modules\/@tanstack\// },
             screenGroup('panel-words', [...network, ...traffic, ...admin, 'users', 'profiles', 'squads', 'insights', 'overview', 'audit'], true),
             { name: 'overlays', test: /\/(?:ui\/(?:Dialog|Confirm|Popover|Menu)\/|useDialogPortal\.ts$)/ },
-            { name: 'registry-ui', test: /\/ui\/(?:Check|Flag|Meter|StatCard|Chip|RegistryIcon|Segmented|Switch|Step|HopMeter|CascadeFlow)\// },
+            { name: 'registry-ui', test: /\/ui\/(?:Check|Flag|Meter|StatCard|Chip|RegistryIcon|Segmented|Switch|Step|HopMeter|CascadeFlow|CoreChip|RadioRow)\// },
             // Calendar and squad picker share the lazy accessibility controls.
-            { name: 'aria-controls', test: /\/node_modules\/(?:@internationalized|@react-aria|@react-stately|react-aria-components|react-aria|react-stately)\// },
+            { name: 'aria-controls', test: /\/node_modules\/(?:@internationalized|@react-aria|@react-stately|react-aria-components|react-aria|react-stately)\/|\/ui\/(?:DateTimeField\/DateTimeField|SquadSelect\/SquadSelect)\.tsx$/ },
             {
               ...panelScreens,
               test(id: string) {
                 return panelScreens.test(id) ||
-                  /\/(?:lib\/old|ui\/CodeArea|contours\/(?:audit|overview)\/screens)\//.test(id)
+                  /\/(?:lib\/old|ui\/CodeArea|contours\/(?:audit|overview)\/(?:screens|components|hooks|lib))\//.test(id)
               },
             },
           ],
