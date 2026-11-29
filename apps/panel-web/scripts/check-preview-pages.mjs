@@ -172,7 +172,7 @@ async function queues({ main, page, click, snap }) {
 }
 
 const routes = [
-  ['/subscription/page', 'Подписка', 'Страница', designer, '26QP-0', '', 'Не удалось загрузить настройки страницы'],
+  ['/subscription/page', 'Подписка', 'Настройка страницы', designer, '26QP-0', '', 'Не удалось загрузить настройки страницы'],
   ['/rule-sets', 'Трафик', 'Наборы правил', ruleSets, '2CGV-0', '', 'Не удалось загрузить наборы'],
   ['/dns', 'Трафик', 'DNS', dns, '2DAZ-0', '2D58-0', 'Не удалось загрузить DNS нод', 'Нод пока нет'],
   ['/torrents', 'Трафик', 'Торренты', torrents, '2FGR-0', '2F9E-0', 'Не удалось загрузить попытки', 'Попыток не было'],
@@ -223,7 +223,7 @@ try {
         const main = page.getByRole('main')
         if (path === '/subscription/page') {
           const header = page.getByRole('banner')
-          await header.getByText('v0.4.0', { exact: true }).waitFor()
+          await header.getByText(/^v\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/).waitFor()
           for (const label of ['Telegram', 'Discord', 'GitHub', 'Документация', 'Поддержать']) {
             await header.getByRole('link', { name: label, exact: true }).waitFor()
           }

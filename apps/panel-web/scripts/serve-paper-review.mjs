@@ -12,7 +12,7 @@ import { createReviewNode, newNodesReview, nodesReviewReply } from './fixtures/n
 import { readPanel } from './fixtures/panel-review.mjs'
 
 const mediaTypes = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
-const routes = /^\/(?:login|users|squads|profiles|hosts|nodes|cascades|routes|outbounds|geo|devices|requests|audit|settings|account|subscription\/(?:delivery|templates|params))(?:\/[\w-]+)*$/
+const routes = /^\/(?:login|users|squads|profiles|hosts|nodes|cascades|routes|outbounds|geo|devices|requests|audit|settings|account|dns|queues|subscription\/(?:delivery|templates|params))(?:\/[\w-]+)*$/
 const previewRoutes = new Set(["/subscription/page","/rule-sets","/dns","/torrents","/sessions","/http-stats","/admin/queues"])
 const template = readFileSync(new URL('../nginx.conf.template', import.meta.url), 'utf8')
 const policy = template.match(/set \$csp_spa "([^"]+)"/)?.[1]
