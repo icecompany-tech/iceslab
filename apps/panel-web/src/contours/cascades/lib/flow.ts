@@ -107,7 +107,8 @@ function links(input: FlowInput, words: Words): FlowLink[] {
     const next = input.pools[i + 1]
     const isLast = next === undefined
     const receivers = isLast ? input.directions.flatMap((d) => (directionVia(d) === 'pool' ? d.nodeIds.filter(Boolean) : d.outboundId ? [d.outboundId] : [])) : next.nodeIds.filter(Boolean)
-    const pending = receivers.length === 0 || !pool.nodeIds.some(Boolean)
+    const hasSenders = pool.nodeIds.some(Boolean)
+    const pending = receivers.length === 0 || !hasSenders
     if (!isLast) {
       const leg = legWords(pool.linkProtocol, i, pool.linkParams?.underlay, words)
       out.push({ key: `l${pool.key}`, over: leg.over, under: words.legPort(LEG_PORT_BASE + i), ...(leg.danger ? { tone: 'danger' as const } : pending ? { tone: 'pending' as const } : {}) })
@@ -120,7 +121,7 @@ function links(input: FlowInput, words: Words): FlowLink[] {
     const leg = legWords(first?.linkProtocol ?? pool.linkProtocol, i, first?.linkParams?.underlay ?? pool.linkParams?.underlay, words)
     const over = onPools.length === 0 ? words.flowChain : cells.size > 1 || underlays.size > 1 ? words.flowLegsDiffer : leg.over
     const port = first?.linkPort ?? LEG_PORT_BASE + i
-    out.push({ key: `l${pool.key}`, over, under: onPools.length === 0 ? '' : words.legPort(port), ...(leg.danger ? { tone: 'danger' as const } : pending ? { tone: 'pending' as const } : {}) })
+    out.push({ key: `l${pool.key}`, over, under: onPools.length === 0 || (!hasSenders && receivers.length === 0) ? '' : words.legPort(port), ...(leg.danger ? { tone: 'danger' as const } : pending ? { tone: 'pending' as const } : {}) })
   })
   return out
 }

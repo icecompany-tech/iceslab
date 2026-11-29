@@ -20,9 +20,11 @@
   --color-surface-raised: #121820;
   --color-border: #1C2430;
   --color-text-muted: #8893A0;
+  --color-text-dim: #6B7582;
   --color-text-secondary: #B4BDC8;
   --color-text-hint: #A3ADB8;
   --color-border-strong: #2A3442;
+  --color-diagram-line: #3A4656;
   --color-hover: #FFFFFF0D;
   --color-selected: #FFFFFF0A;
   --color-segment-on: #FFFFFF14;
@@ -142,6 +144,7 @@
   --size-cascade-flow-dense-hop-max: 176px;
   --size-cascade-flow-dense-link: 116px;
   --size-cascade-flow-dense-exit: 430px;
+  --size-cascade-flow-empty-link: 476px;
   --size-node-table: 1050px;
   --size-node-col: 72px;
   --size-node-cascade: 128px;
@@ -197,7 +200,7 @@
   --color-row-danger: linear-gradient(90deg, #FF5D4F14 0%, #FF5D4F00 40%);
   --size-chart-periods: 221px;
   --size-chart-key: 3px;
-  --color-chart-tick: #3A4656;
+  --color-chart-tick: var(--color-diagram-line);
   --color-chart-night: #5C6876;
   --chart-previous-tip: repeating-linear-gradient(90deg, var(--color-amber) 0 3px, transparent 3px 5px);
   --chart-previous-key: repeating-linear-gradient(90deg, var(--color-amber) 0 4px, transparent 4px 6px);

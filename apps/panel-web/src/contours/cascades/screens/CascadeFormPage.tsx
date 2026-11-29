@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { DeleteWindow, EntryAskWindow } from '@/contours/cascades/components/CascadeWindows'
+import { EmptyCascadeFlow } from '@/contours/cascades/components/EmptyCascadeFlow'
 import { EntryStep } from '@/contours/cascades/components/EntryStep'
 import { ExitStep } from '@/contours/cascades/components/ExitStep'
 import { LinkStep } from '@/contours/cascades/components/LinkStep'
@@ -10,7 +11,7 @@ import styles from '@/contours/cascades/components/cascades.module.css'
 import { DICT } from '@/contours/cascades/dict'
 import { useCascadeForm, type CascadeForm, type StepId } from '@/contours/cascades/hooks/useCascadeForm'
 import { useCascadeStatus, useCascadesList, useFleet } from '@/contours/cascades/hooks/useCascades'
-import { MAX_LINKS, MAX_POSITIONS, directionEmpty, chainEntryList } from '@/contours/cascades/lib/cascadeForm'
+import { MAX_LINKS, MAX_POSITIONS, directionEmpty, directionVia, chainEntryList } from '@/contours/cascades/lib/cascadeForm'
 import type { Blocker } from '@/contours/cascades/lib/draft'
 import { buildFlow } from '@/contours/cascades/lib/flow'
 import { refusalCount } from '@/contours/cascades/lib/refusal'
@@ -134,6 +135,10 @@ function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascade
   const push = cascadeStatusView(status.data)
   const flow = buildFlow({ pools: draft.pools, directions: draft.directions, enabled: draft.enabled, autoProfile: draft.autoProfile, nodeById: form.nodeById, outboundById: form.outbounds.data ? new Map(form.outbounds.data.outbounds.map((o) => [o.id, o])) : null, ...(status.data ? { hops: status.data.hops } : {}) }, words)
   const hops = draft.pools.filter(pool => pool.nodeIds.some(Boolean)).length + Number(draft.directions.some(d => !directionEmpty(d)))
+  const [exit] = draft.directions
+  const emptyPath = cascade === null && hops === 0 && draft.pools.length === 1 &&
+    draft.pools[0]?.entryProtocol === 'xray' && draft.directions.length === 1 &&
+    exit && !exit.countryCode && directionVia(exit) === 'pool' && flow.links[0]?.tone === 'pending'
   const saveWord = cascade === null ? words.create : draft.enabled ? words.saveLive : words.saveOff
   return (
     <div className={`${styles.page} ${styles.formPage}`}>
@@ -160,9 +165,13 @@ function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascade
       <RefusalTop form={form} />
       {push.kind === 'broken' && <Banner tone="danger" title={words.brokenBanner}>{push.broken}</Banner>}
       {cascade !== null && !draft.enabled && <Banner tone="info">{words.offNote}</Banner>}
-      <section className={styles.scheme}>
-        <header><h2>{words.scheme}</h2><HopMeter count={hops} max={MAX_POSITIONS} label={words.hopMeter(hops, MAX_POSITIONS)} /><small>{words.chainHint}</small></header>
-        <CascadeFlow label={words.flowLabel(draft.name)} columns={flow.columns} links={flow.links} {...(flow.legend ? { legend: flow.legend } : {})} />
+      <section className={styles.scheme} data-empty={emptyPath ? true : undefined}>
+        <header><h2>{words.scheme}</h2><HopMeter size={emptyPath ? 'md' : 'sm'} count={hops} max={MAX_POSITIONS} label={words.hopMeter(hops, MAX_POSITIONS)} /><small>{words.chainHint}</small></header>
+        {emptyPath && flow.links[0] ? (
+          <EmptyCascadeFlow label={words.flowLabel(draft.name)} protocol={flow.links[0].over} />
+        ) : (
+          <CascadeFlow label={words.flowLabel(draft.name)} columns={flow.columns} links={flow.links} {...(flow.legend ? { legend: flow.legend } : {})} />
+        )}
       </section>
       <div className={styles.columns}>
         <div className={styles.left}>

@@ -8,6 +8,12 @@
   white-space: nowrap;
 }
 
+.meter[data-size=md] {
+  --hop-dot-size: var(--size-dot);
+  --hop-dot-border: var(--border-check);
+  --hop-dot-edge: var(--color-diagram-line);
+}
+
 .points {
   display: inline-flex;
   align-items: center;
@@ -18,9 +24,9 @@
 .point,
 .on {
   box-sizing: border-box;
-  width: var(--size-dot-xs);
-  height: var(--size-dot-xs);
-  border: var(--border-hairline) solid var(--color-border-strong);
+  width: var(--hop-dot-size, var(--size-dot-xs));
+  height: var(--hop-dot-size, var(--size-dot-xs));
+  border: var(--hop-dot-border, var(--border-hairline)) solid var(--hop-dot-edge, var(--color-border-strong));
   border-radius: var(--radius-full);
   background: var(--color-surface);
 }

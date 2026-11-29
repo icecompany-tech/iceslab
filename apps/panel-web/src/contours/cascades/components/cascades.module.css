@@ -386,6 +386,12 @@
 .scheme > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3-5); padding-bottom: var(--spacing-4); }
 .scheme > header > span { min-width: 0; flex-wrap: wrap; white-space: normal; }
 .scheme > header small { margin-left: auto; }
+.scheme[data-empty] {
+  padding-bottom: var(--leading-base);
+}
+.scheme[data-empty] > header { padding-bottom: var(--spacing-3-5); }
+.scheme[data-empty] > header small,
+.scheme[data-empty] > header > span { color: var(--color-text-hint); }
 .chainSteps > header { padding: var(--spacing-5) var(--spacing-6) var(--spacing-4); }
 .chainSteps > section { border: 0; border-top: var(--border-hairline) solid var(--color-border); border-radius: 0; }
 .chainSteps > section > button { min-height: var(--spacing-12); padding-inline: var(--spacing-6); }

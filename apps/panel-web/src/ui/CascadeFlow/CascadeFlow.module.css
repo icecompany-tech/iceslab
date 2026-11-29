@@ -231,6 +231,22 @@
 .over { align-self: end; padding-bottom: var(--spacing-1-5); }
 .under { align-self: start; padding-top: var(--spacing-1-5); }
 
+/* Paper 1F86-0: the unselected entry and exit sit apart on the draft's guide. */
+.line:has(> .track > .hop:nth-of-type(3):last-child):not(:has(.dot:not(.empty))) {
+  padding-block: var(--spacing-half) 0;
+}
+
+.track:has(> .hop:nth-of-type(3):last-child):not(:has(.dot:not(.empty))) {
+  > .hop:first-of-type { flex-basis: var(--size-cascade-flow-transit-link); }
+  > .link { flex-basis: clamp(var(--size-cascade-hops), 47cqi, var(--size-cascade-flow-empty-link)); }
+  > .hop[data-exit=true] { flex-basis: var(--size-host-details); }
+
+  .hopTitle { margin-bottom: var(--spacing-1); }
+  .node { padding-block: var(--spacing-half); }
+}
+
+.under:empty { display: none; }
+
 .link[data-tone=danger] { color: var(--color-danger); }
 
 .accessibleLegend { position: absolute; width: var(--border-hairline); height: var(--border-hairline); overflow: hidden; clip-path: inset(50%); }

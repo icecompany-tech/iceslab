@@ -112,6 +112,21 @@ describe('CascadeFormPage', () => {
     expect(body.directions).toEqual([{ id: 'd1', countryCode: 'SE', nodeIds: ['n2'] }, { countryCode: 'FI', nodeIds: [] }])
   })
 
+  it('shows the two empty endpoints until a node is selected and restores them when it is cleared', async () => {
+    server()
+    page('/cascades/new')
+    const figure = () => screen.getByRole('figure', { name: /Схема каскада/ })
+    await screen.findByRole('figure', { name: /Схема каскада/ })
+    expect(within(figure()).getAllByText('не выбран')).toHaveLength(2)
+    expect(within(figure()).getByText('vless')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Вход/ }))
+    const node = screen.getByRole('checkbox', { name: 'fi-01' })
+    await userEvent.click(node)
+    expect(within(figure()).getByText('fi-01')).toBeTruthy()
+    await userEvent.click(node)
+    expect(within(figure()).getAllByText('не выбран')).toHaveLength(2)
+  })
+
   it('the hop button closes at five with words', async () => {
     server({ 'GET /api/cascades': { body: { cascades: [cascade({ positions: [0, 1, 2, 3].map((position) => ({ position, nodeIds: [`x${position}`], entryProtocol: position === 0 ? 'xray' : null, linkProtocol: 'vless', linkParams: null })) })], fields: [] } } })
     page()
