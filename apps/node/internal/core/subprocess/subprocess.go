@@ -518,6 +518,16 @@ func (s *Subprocess) Stop(_ context.Context) error {
 	}
 }
 
+// PID identifies the currently spawned child for a process-scoped operator confirmation.
+func (s *Subprocess) PID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cmd == nil || s.cmd.Process == nil {
+		return 0
+	}
+	return s.cmd.Process.Pid
+}
+
 // Running reports whether the process has been started and has not exited.
 // Safe to call concurrently with Stop / crash, the watcher goroutine is
 // the single source of truth for "exited."

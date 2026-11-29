@@ -165,6 +165,8 @@ func policyOutboundTag(a dto.NodePolicyAction) (string, error) {
 // admin settings (slice 23 will move these into the inbounds table) and kept
 // constant across user mutations.
 type InboundConfig struct {
+	// Private agent socket on the local host, filled only by the running adapter.
+	torrentWebhook string
 	// ID is the panel's binding id, the key the adapter holds it under; empty
 	// for the install-time inbound. A user scoped to inbounds (A-022) is
 	// rendered on the ones whose ID they name.
@@ -901,6 +903,10 @@ func renderMultiConfigInto(
 		map[string]any{"protocol": "blackhole", "tag": "blocked"},
 	}
 
+	torrentRule := map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "blocked"}
+	if len(inboundCfgs) > 0 && inboundCfgs[0].torrentWebhook != "" {
+		torrentRule["webhook"] = map[string]any{"url": inboundCfgs[0].torrentWebhook}
+	}
 	rules := []any{
 		// Loopback management: api inbound traffic only ever talks
 		// to the api outbound (the StatsService).
@@ -922,11 +928,7 @@ func renderMultiConfigInto(
 		//     subscriber's torrenting can get the whole node nuked.
 		//   - SMTP (port 25): outbound mail abuse / spam, providers
 		//     blacklist the IP within hours.
-		map[string]any{
-			"type":        "field",
-			"protocol":    []string{"bittorrent"},
-			"outboundTag": "blocked",
-		},
+		torrentRule,
 		map[string]any{
 			"type":        "field",
 			"port":        "25",

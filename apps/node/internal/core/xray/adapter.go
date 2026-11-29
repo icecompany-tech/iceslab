@@ -108,7 +108,11 @@ type Adapter struct {
 	// regenerateAndRestart under restartMu; the field is read under a.mu.
 	selfSteal *selfStealServer
 
-	proc *subprocess.Subprocess
+	proc            *subprocess.Subprocess
+	sessionTicket   sessionTicket
+	torrentRecorder *torrentRecorder
+	torrentProcess  *subprocess.Subprocess
+	torrentInbounds map[string]InboundConfig
 
 	// Restart tally (under mu). Lives on the ADAPTER, not on Subprocess, on
 	// purpose: every config push builds a fresh Subprocess, so per-process
@@ -570,9 +574,14 @@ func (a *Adapter) Stop(ctx context.Context) error {
 	proc := a.proc
 	a.proc = nil
 	ss := a.selfSteal
+	recorder := a.torrentRecorder
+	a.torrentRecorder = nil
 	a.selfSteal = nil
 	a.mu.Unlock()
 
+	if recorder != nil {
+		recorder.close()
+	}
 	if ss != nil {
 		if err := ss.stop(ctx); err != nil {
 			a.logger.Warn("xray self-steal stop failed", "err", err)
@@ -857,6 +866,11 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	// the same way regenerateAndRestart does it: rendering the single
 	// install-time inbound here would overwrite a multi-inbound config on disk
 	// with one that serves a fraction of it. Written at the end, see there.
+	a.mu.Lock()
+	if a.torrentRecorder != nil {
+		inbounds[0].torrentWebhook = a.torrentRecorder.url
+	}
+	a.mu.Unlock()
 	blob, err := renderMultiConfig(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns)
 	if err != nil {
 		return false
@@ -1684,6 +1698,9 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	if len(pushed) == 0 && inbound.RealityPrivateKey != "" {
 		pushed = []InboundConfig{inbound}
 	}
+	if len(pushed) > 0 && binPath != "" {
+		pushed[0].torrentWebhook = a.ensureTorrentSocket()
+	}
 	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, &report)
 	if err != nil {
 		report = nil
@@ -1706,6 +1723,9 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
 		return err
 	} else if live {
+		a.mu.Lock()
+		a.markTorrentSourceLocked(pushed)
+		a.mu.Unlock()
 		return nil
 	}
 
@@ -1777,6 +1797,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	}
 	a.mu.Lock()
 	a.proc = proc
+	a.markTorrentSourceLocked(pushed)
 	a.started = true
 	a.geoRunning = geo
 	a.mu.Unlock()
