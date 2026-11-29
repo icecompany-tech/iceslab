@@ -19,7 +19,7 @@ const policy = template.match(/set \$csp_spa "([^"]+)"/)?.[1]
 if (!policy) throw Error('Panel CSP is missing from nginx.conf.template')
 
 // All requests terminate in this local process. Changes to demo users live in the requesting browser's session.
-export function createReviewServer(dist, publicPages, hostsEnabled = false, profilesEnabled = false, overviewEnabled = false, nodesEnabled = false) {
+export function createReviewServer(dist, publicPages, hostsEnabled = false, profilesEnabled = false, overviewEnabled = false, nodesEnabled = false, cascadesEnabled = false) {
   const index = readFileSync(join(dist, 'index.html'), 'utf8')
   const sessions = new Map()
   return createServer(async (req, res) => {
@@ -54,7 +54,7 @@ export function createReviewServer(dist, publicPages, hostsEnabled = false, prof
       session.nodeScene = newNodesReview(true)
       session.nodeScene.install = url.searchParams.get('install')
     }
-    if (nodesEnabled && session && path === '/cascades' && url.searchParams.get('demo') === 'registry') {
+    if (session && ((nodesEnabled && path === '/cascades' && url.searchParams.get('demo') === 'registry') || (cascadesEnabled && /^\/cascades(?:\/|$)/.test(path)))) {
       if (!session.nodeScene?.squads) session.nodeScene = newCascadeReview()
     }
     const cascadeWrite = session?.nodeScene?.squads && /^\/api\/cascades(?:\/[\w-]+)?$/.test(path) && ['POST','PUT','DELETE'].includes(req.method)
@@ -187,7 +187,8 @@ export function createReviewServer(dist, publicPages, hostsEnabled = false, prof
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const server = createReviewServer(resolve(process.argv[2] ?? 'dist'), process.argv[4], process.argv.includes('--hosts'), process.argv.includes('--profiles'), process.argv.includes('--overview'), process.argv.includes('--nodes'))
+  const publicPages = process.argv[4]?.startsWith('--') ? undefined : process.argv[4]
+  const server = createReviewServer(resolve(process.argv[2] ?? 'dist'), publicPages, process.argv.includes('--hosts'), process.argv.includes('--profiles'), process.argv.includes('--overview'), process.argv.includes('--nodes'), process.argv.includes('--cascades'))
   const port = Number(process.argv[3] ?? 4175)
   server.listen(port, '127.0.0.1', () => console.log('Blackhole / synthetic review: http://127.0.0.1:' + server.address().port + '/users'))
 }

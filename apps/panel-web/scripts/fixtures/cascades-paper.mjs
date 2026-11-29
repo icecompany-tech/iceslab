@@ -5,9 +5,10 @@ import { readPanel } from './panel-review.mjs'
 const base = path => readPanel(new URL(path, 'http://localhost'))
 const fields = ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId']
 const pos = (node, position = 0, protocol = 'xray') => ({ position, nodeIds: [node], entryProtocol: position === 0 ? protocol : null, linkProtocol: 'xray', linkParams: null })
-const dir = (id, tag, countryCode, nodeIds) => ({ id, tag, countryCode, nodeIds, outboundId: null, linkProtocol: null, linkParams: null, linkPort: 24000 + tag })
+const dir = (id, tag, countryCode, nodeIds) => ({ id, tag, countryCode, nodeIds, outboundId: null, linkProtocol: null, linkParams: null, linkPort: 24000 })
 const make = (name, positions, directions, enabled = true) => ({
-  ...base('/api/cascades').cascades[0], id: name, name, positions, directions, enabled, hops: [],
+  ...base('/api/cascades').cascades[0], id: name, name, positions, enabled, hops: [],
+  directions: directions.map(d => ({...d, linkPort: d.outboundId ? null : 24000 + positions.length - 1})),
   autoProfile: directions.length > 1, nextDirectionTag: directions.length + 1,
 })
 
@@ -58,7 +59,8 @@ export function writeCascadeReview(scene,method,path,body) {
     c.positions=body.positions
     c.directions=body.directions.map(d=>{
       const old = c.directions.find(x=>x.id===d.id)
-      return {...(old??dir(randomUUID(),c.nextDirectionTag++,d.countryCode,[])),...d}
+      const target = {...(old??dir(randomUUID(),c.nextDirectionTag++,d.countryCode,[])),...d}
+      return {...target, linkPort: target.outboundId ? null : 24000 + c.positions.length - 1}
     })
   }
   c.updatedAt=stamp
