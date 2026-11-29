@@ -24,6 +24,7 @@ export const AUDIT_DETAIL_SCHEMAS = {
   'admin.2fa.enable': z.null(),
   'admin.2fa.disable': z.null(),
   'apiToken.create': scopes,
+  'apiToken.update': z.strictObject({ changed: z.array(z.enum(['name', 'scopes', 'operations'])).max(3) }),
   'apiToken.revoke': scopes,
   'settings.update': z.strictObject({ changed: z.array(z.string().max(64)).max(64) }),
   'users.bulk': z.strictObject({

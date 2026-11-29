@@ -2,15 +2,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { request, requestVoid } from '@/lib/net/client'
 import { isApiError } from '@/lib/net/errors'
-import { obj, str, type Parser } from '@/lib/net/parse'
+import { maybe, obj, str, type Parser } from '@/lib/net/parse'
 
 export interface Admin {
   id: string
   username: string
   role: string
+  lastSuccessfulLoginAt?: string | null
 }
 
-export const parseAdmin: Parser<Admin> = obj({ id: str, username: str, role: str })
+export const parseAdmin: Parser<Admin> = obj({ id: str, username: str, role: str, lastSuccessfulLoginAt: maybe(str) })
 
 export const SESSION_KEY = ['auth', 'me'] as const
 

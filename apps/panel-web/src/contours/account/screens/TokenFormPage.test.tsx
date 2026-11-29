@@ -21,6 +21,39 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('TokenFormPage', () => {
+  it('сужает ранее выданный токен до одного метода и не меняет его имя или права раздела', async () => {
+    const existing = {id:'demo', name:'qa', scopes:['squads:read'], operations:null, revision:5, createdAt:'2026-01-01T00:00:00Z', lastUsedAt:null}
+    const catalog = ['GET /api/squads','GET /api/squads/:id']
+    const api = stubServer({
+      'GET /api/api-tokens/demo':{body:existing},
+      'GET /api/api-tokens/operations':{body:{editable:true,monitoring:[],operations:catalog.map(id=>({id,scope:'squads:read'}))}},
+      'PUT /api/api-tokens/demo':{body:{...existing,operations:[catalog[0]],revision:6}},
+    })
+    renderApp(<Routes><Route path="/account/tokens/:id" element={<TokenFormPage />} /><Route path="/account" element={<div>saved</div>} /></Routes>,{route:'/account/tokens/demo'})
+    await screen.findByText('Какие запросы можно')
+    fireEvent.change(screen.getByRole('searchbox'),{target:{value:':id'}})
+    await userEvent.click(screen.getByRole('checkbox',{name:catalog[1]}))
+    await userEvent.click(screen.getByRole('button',{name:'Сохранить'}))
+    await screen.findByText('saved')
+    expect(api.writes()).toEqual([{method:'PUT',path:'/api/api-tokens/demo',body:{expectedRevision:5,operations:[catalog[0]]}}])
+  })
+  it('при конфликте версии хранит имя в черновике и блокирует повтор до явного перечитывания', async () => {
+    const existing = {id:'demo',name:'qa',scopes:[],operations:null,revision:3,createdAt:'2026-01-01T00:00:00Z',lastUsedAt:null}
+    const api = stubServer({
+      'GET /api/api-tokens/demo':{body:existing},
+      'GET /api/api-tokens/operations':{body:{editable:true,monitoring:[],operations:[]}},
+      'PUT /api/api-tokens/demo':{status:409,body:{error:'TOKEN_REVISION_CONFLICT',currentRevision:4}},
+    })
+    renderApp(<Routes><Route path="/account/tokens/:id" element={<TokenFormPage />} /></Routes>,{route:'/account/tokens/demo'})
+    const name = await screen.findByLabelText(/Имя/)
+    fireEvent.change(name,{target:{value:'renamed'}})
+    const save = screen.getByRole('button',{name:'Сохранить'}) as HTMLButtonElement
+    await userEvent.click(save)
+    await screen.findByText(/Токен изменил другой оператор/)
+    expect(save.disabled).toBe(true)
+    expect((name as HTMLInputElement).value).toBe('renamed')
+    expect(api.writes()[0]?.body).toEqual({expectedRevision:3,name:'renamed'})
+  })
   it('загрузка: nothing to wait for, the form opens closed until it has a name', () => {
     stubServer({})
     page()

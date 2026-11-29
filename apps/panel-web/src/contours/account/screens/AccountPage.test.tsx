@@ -40,6 +40,16 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('AccountPage', () => {
+  it('shows the recorded sign-in and links to the audit log', async () => {
+    const at = '2026-11-29T10:00:00Z'
+    server({ 'GET /api/auth/me': { body: { id: 'a1', username: 'operator', role: 'admin', lastSuccessfulLoginAt: at } } })
+    page()
+    await screen.findByText('operator')
+    expect(screen.getByText('Последний успешный вход')).toBeTruthy()
+    expect(screen.getByText(/29\.11\.2026/).getAttribute('datetime')).toBe(at)
+    expect(screen.getByRole('link', { name: 'Открыть журнал' }).getAttribute('href')).toBe('/audit')
+  })
+
   it('загрузка', () => {
     server()
     page()
@@ -143,7 +153,7 @@ describe('AccountPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Отозвать все' }))
     const ask = await screen.findByRole('dialog')
     await userEvent.click(within(ask).getByRole('button', { name: 'Отозвать все' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await screen.findByRole('button', { name: 'Оставить' })
     expect(memory.get(OFFER_KEY)).toBe('true')
   })
 
@@ -162,11 +172,10 @@ describe('AccountPage', () => {
     const s = server({ 'GET /api/auth/2fa/status': { body: { enabled: true } }, 'POST /api/auth/2fa/disable': { status: 204, body: {} } })
     page()
     const off = (await screen.findByRole('button', { name: 'Выключить 2FA' })) as HTMLButtonElement
-    expect(off.disabled).toBe(true)
-    fireEvent.change(screen.getAllByLabelText('6-значный код').at(-1) as HTMLElement, { target: { value: '123456' } })
-    await waitFor(() => expect(off.disabled).toBe(false))
     await userEvent.click(off)
     const ask = await screen.findByRole('dialog')
+    expect((within(ask).getByRole('button', {name:'Выключить 2FA'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(within(ask).getByLabelText('6-значный код'), { target: { value: '123456' } })
     expect(ask.textContent).toMatch(/Секрет сотрётся/)
     await userEvent.click(within(ask).getByRole('button', { name: 'Выключить 2FA' }))
     await waitFor(() => expect(s.writes()).toEqual([{ method: 'POST', path: '/api/auth/2fa/disable', body: { code: '123456' } }]))
@@ -175,6 +184,6 @@ describe('AccountPage', () => {
   it('with 2FA on the password asks for its code', async () => {
     server({ 'GET /api/auth/2fa/status': { body: { enabled: true } } })
     page()
-    await waitFor(() => expect(screen.getAllByLabelText('6-значный код')).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByLabelText('6-значный код')).toHaveLength(1))
   })
 })

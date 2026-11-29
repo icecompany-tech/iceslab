@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { isMonitoringRead, selectableOperations } from './operations.js';
 import { redactRepliesOf } from './token-secrets.js';
 
 /**
@@ -85,6 +86,7 @@ export const UNSCOPED_RESOURCES = ['api-tokens', 'auth', 'internal', 'audit', 's
 export const KNOWN_SCOPES: ReadonlySet<string> = new Set<string>([
   '*',
   'sub:read',
+  'monitor:read',
   ...SCOPEABLE_RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`]),
 ]);
 
@@ -99,7 +101,7 @@ export function isKnownScope(scope: string): boolean {
  * request authenticated via an `icp_*` token. No-op for:
  *   - non-token requests: admin-JWT sessions and public routes leave
  *     `request.apiToken` unset and keep full access.
- *   - full / legacy tokens: empty scopes, or scopes containing `*`.
+ *   - full / legacy tokens: empty scopes or `*`, with no operation selection.
  * A token carrying explicit scopes may only reach routes whose required scope
  * it holds; anything else is 403 (default-deny).
  */
@@ -110,10 +112,21 @@ export async function enforceScopes(
   const token = request.apiToken;
   if (!token) return; // admin JWT or public route, not scope-restricted
   const scopes = token.scopes;
-  if (scopes.length === 0 || scopes.includes('*')) return; // full / legacy token
+  const operations = token.operations;
+  if (operations != null) {
+    const operation = request.method + ' ' + request.routeOptions.url;
+    if (!selectableOperations.has(operation) || !operations.includes(operation)) {
+      return reply.code(403).send({ error: 'FORBIDDEN', message: 'Operation is outside this API token’s selection' });
+    }
+  }
+  if (scopes.length === 0 || scopes.includes('*')) {
+    if (operations != null) redactRepliesOf(request, reply);
+    return;
+  }
 
   const required = requiredScopeFor(request.method, request.routeOptions?.url);
-  if (!required || !scopes.includes(required)) {
+  const monitoring = scopes.includes('monitor:read') && isMonitoringRead(request.method, request.routeOptions?.url);
+  if (!monitoring && (!required || !scopes.includes(required))) {
     return reply.code(403).send({
       error: 'FORBIDDEN',
       message: required

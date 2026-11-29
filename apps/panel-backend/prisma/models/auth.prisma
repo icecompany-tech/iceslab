@@ -28,6 +28,8 @@ model ApiToken {
   name             String     @db.VarChar(64)
   tokenHash        String     @unique @map("token_hash") @db.VarChar(255)
   scopes           Json       @default("[]")
+  operations       Json?
+  revision         Int        @default(1)
   lastUsedAt       DateTime?  @map("last_used_at") @db.Timestamptz(6)
   createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   // Issuing admin, populated for tokens minted from /api/api-tokens since

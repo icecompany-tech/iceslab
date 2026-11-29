@@ -128,6 +128,22 @@ describe('GET /api/auth/status', () => {
 describe('GET /api/auth/me', () => {
   it('returns the authenticated admin', async () => {
     const token = await registerAndLogin(app);
+    const login = await prisma.adminAuditEvent.findFirstOrThrow({ where: { action: 'auth.login', outcome: 'ok' } });
+    const other = await prisma.adminUser.create({
+      data: { username: 'other-operator', passwordHash: 'unused', role: 'admin' },
+    });
+    const event = {
+      at: new Date(login.at.getTime() + 1000),
+      action: 'auth.login',
+      actorKind: 'admin',
+      actorLabel: 'operator',
+      targetKind: 'admin',
+      targetLabel: 'operator',
+    };
+    await prisma.adminAuditEvent.createMany({ data: [
+      { ...event, actorId: other.id, targetId: other.id, outcome: 'ok' },
+      { ...event, actorId: login.actorId, targetId: login.targetId, outcome: 'refused' },
+    ] });
 
     const res = await app.inject({
       method: 'GET',
@@ -137,6 +153,20 @@ describe('GET /api/auth/me', () => {
 
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body).username).toBe('admin');
+    expect(res.json().lastSuccessfulLoginAt).toBe(login.at.toISOString());
+  });
+
+  it('reports no sign-in when the log no longer retains that event', async () => {
+    const token = await registerAndLogin(app);
+    await prisma.adminAuditEvent.deleteMany({ where: { action: 'auth.login', outcome: 'ok' } });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().lastSuccessfulLoginAt).toBeNull();
   });
 
   it('returns 401 without a token', async () => {

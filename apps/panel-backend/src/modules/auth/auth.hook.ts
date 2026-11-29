@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { findAdminById } from '../admin/admin.service.js';
 import { prisma } from '../../prisma.js';
+import { readOperations } from './operations.js';
 import { sessionState, type SessionState } from './revoked-tokens.js';
 
 interface JwtSignPayload {
@@ -31,6 +32,7 @@ declare module 'fastify' {
       id: string;
       name: string;
       scopes: string[];
+      operations?: string[] | null;
     };
   }
 }
@@ -77,6 +79,7 @@ async function tryApiToken(
       tokenId: string;
       tokenName: string;
       scopes: string[];
+      operations?: string[] | null;
     }
   | null
 > {
@@ -113,6 +116,7 @@ async function tryApiToken(
     role: 'admin',
     tokenId: row.id,
     tokenName: row.name,
+    operations: readOperations(row.operations),
     scopes,
   };
 }
@@ -135,6 +139,7 @@ export async function requireAuth(
       id: apiAuth.tokenId,
       name: apiAuth.tokenName,
       scopes: apiAuth.scopes,
+      operations: apiAuth.operations ?? null,
     };
     return;
   }

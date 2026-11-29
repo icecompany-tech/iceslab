@@ -11,7 +11,7 @@ import { failureText } from '@/lib/net/messages'
 import { bool } from '@/lib/net/parse'
 import type { ApiToken } from '@/lib/old/settings'
 import { readStored, writeStored } from '@/lib/storage'
-import { Banner } from '@/ui/Banner/Banner'
+import { Dialog } from '@/ui/Dialog/Dialog'
 import { Button } from '@/ui/Button/Button'
 import { Confirm } from '@/ui/Dialog/Confirm'
 import { Icon } from '@/ui/Icon/Icon'
@@ -74,11 +74,12 @@ export function TokensCard() {
           {words.tokenCreate}
         </Link>
       </div>
-      {offer && list.length > 0 && (
-        <Banner
-          tone="warn"
+      {offer && !asking && list.length > 0 && (
+        <Dialog
+          closeLabel={words.offerKeep}
+          onClose={closeOffer}
           title={words.offerTitle}
-          action={
+          footer={
             <span className={styles.actions}>
               <Button size="sm" variant="danger" onClick={() => setAsking('all')}>
                 {words.offerAll}
@@ -90,7 +91,7 @@ export function TokensCard() {
           }
         >
           {words.offerBody}
-        </Banner>
+        </Dialog>
       )}
       {tokens.isPending && <QueryLoading label={words.loading} />}
       {/* A list that did not arrive is not «no tokens». */}
@@ -116,9 +117,10 @@ export function TokensCard() {
             <tbody>
               {list.map((t) => (
                 <tr key={t.id}>
-                  <td>{t.name}</td>
-                  <td className={isFullToken(t.scopes) ? styles.amber : undefined} title={isFullToken(t.scopes) ? undefined : t.scopes.join(', ')}>
-                    {isFullToken(t.scopes) ? words.scopeFull : words.scopeCount(t.scopes.length)}
+                  <td>{t.revision === undefined ? t.name : <Link className={styles.link} to={'/account/tokens/'+encodeURIComponent(t.id)}>{t.name}</Link>}</td>
+                  <td className={t.operations == null && isFullToken(t.scopes) ? styles.amber : undefined}
+                    title={t.operations?.join(', ') ?? (isFullToken(t.scopes) ? undefined : t.scopes.join(', '))}>
+                    {t.operations != null ? (locale === 'ru' ? 'Операций: ' : 'Operations: ') + t.operations.length : isFullToken(t.scopes) ? words.scopeFull : words.scopeCount(t.scopes.length)}
                   </td>
                   <td>{date(t.createdAt)}</td>
                   <td>{date(t.lastUsedAt)}</td>

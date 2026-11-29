@@ -7,7 +7,7 @@ import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { Button } from '@/ui/Button/Button'
 import { Command } from '@/ui/Command/Command'
-import { Confirm } from '@/ui/Dialog/Confirm'
+import { Dialog } from '@/ui/Dialog/Dialog'
 import { Field, Input } from '@/ui/Field/Field'
 import { QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
 import { useToast } from '@/ui/Toast/useToast'
@@ -48,6 +48,7 @@ export function TwoFactorCard() {
     enable.mutate(code, {
       onSuccess: () => {
         setPending(null)
+        setup.reset()
         editCode('')
         toast.show(words.enabledNotice)
       },
@@ -60,10 +61,7 @@ export function TwoFactorCard() {
         editCode('')
         toast.show(words.disabledNotice)
       },
-      onError: (err) => {
-        setAsking(false)
-        onRefused(err)
-      },
+      onError: onRefused,
     })
   const codeField = <Field label={words.codeLabel} error={wrong ? words.codeWrong : undefined}>{(a11y) => <Input {...a11y} inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(e) => editCode(e.target.value)} />}</Field>
   return (
@@ -82,9 +80,8 @@ export function TwoFactorCard() {
       )}
       {status.data?.enabled === true && (
         <>
-          {codeField}
           <div>
-            <Button variant="danger" disabled={!codeOk} onClick={() => setAsking(true)}>
+            <Button variant="danger" onClick={() => { editCode(''); setAsking(true) }}>
               {words.twofaDisable}
             </Button>
           </div>
@@ -100,24 +97,30 @@ export function TwoFactorCard() {
       {status.data?.enabled === false && pending && (
         <>
           <p className={styles.note}>{words.scanHint}</p>
+          {pending.qr && <img width={124} height={124} alt={words.qrLabel} src={'data:image/svg+xml;base64,' + pending.qr} />}
           <span className={styles.note}>{words.secretLabel}</span>
           <Command text={pending.secret} copyLabel={words.copy} copiedLabel={words.copied} />
           <span className={styles.note}>{words.uriLabel}</span>
           <Command text={pending.uri} copyLabel={words.copy} copiedLabel={words.copied} />
           {codeField}
           <div className={styles.actions}>
-            <Button onClick={() => setPending(null)}>{words.cancel}</Button>
+            <Button onClick={() => { setPending(null); setup.reset(); editCode('') }}>{words.cancel}</Button>
             <Button variant="primary" loading={enable.isPending} disabled={!codeOk} onClick={confirmEnable}>
               {words.twofaConfirm}
             </Button>
           </div>
         </>
       )}
-      {failure && <p className={styles.danger}>{failure}</p>}
+      {failure && !asking && <p className={styles.danger}>{failure}</p>}
       {asking && (
-        <Confirm title={words.disableTitle} labels={{ confirm: words.twofaDisable, cancel: words.cancel }} tone="danger" state={{ busy: disable.isPending, error: null }} onConfirm={confirmDisable} onClose={() => setAsking(false)}>
+        <Dialog title={words.disableTitle} closeLabel={words.cancel} onClose={() => { if (!disable.isPending) setAsking(false) }} footer={<>
+          <Button disabled={disable.isPending} onClick={() => setAsking(false)}>{words.cancel}</Button>
+          <Button variant="danger" loading={disable.isPending} disabled={!codeOk} onClick={confirmDisable}>{words.twofaDisable}</Button>
+        </>}>
           <p>{words.disableBody}</p>
-        </Confirm>
+          {codeField}
+          {failure && <p role="alert">{failure}</p>}
+        </Dialog>
       )}
     </section>
   )

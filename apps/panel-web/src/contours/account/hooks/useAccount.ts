@@ -5,6 +5,7 @@ import { createApiToken, deleteApiToken, listApiTokens } from '@/lib/old/setting
 export interface TotpSetup {
   secret: string
   uri: string
+  qr?: string
 }
 
 const STATUS_KEY = ['2fa-status']

@@ -171,8 +171,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
   app.get(
     '/api/dashboard/overview',
     { onRequest: [requireAuth], schema: { response: { 200: overviewResponseSchema } } },
-    async (_request, reply) => {
+    async (request, reply) => {
       const overview = await dashboardService.getOverview();
+      const scopes = request.apiToken?.scopes;
+      if (scopes?.includes('monitor:read') && !scopes.includes('dashboard:read') && !scopes.includes('*')) {
+        const { users, traffic, system, inventory, byProtocol } = overview;
+        return reply.header('Cache-Control', 'no-store').send({ users, traffic, system, inventory, byProtocol });
+      }
       return reply.send(overview);
     },
   );

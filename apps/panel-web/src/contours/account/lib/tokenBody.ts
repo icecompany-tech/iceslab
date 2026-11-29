@@ -3,12 +3,12 @@
  * explicit `*` (scope.hook.ts). Request-level scopes wait for S3 (Bk-154), and the tree test
  * holds this list against the server's.
  */
-export const RESOURCES = ['users', 'nodes', 'profiles', 'bindings', 'hosts', 'squads', 'srr', 'regions', 'cascades', 'hwid-devices', 'settings', 'recipes', 'dashboard', 'system', 'route-policies', 'node-policies', 'named-outbounds', 'geo-sets', 'routing-presets', 'subscription-templates'] as const
+export const RESOURCES = ['users', 'nodes', 'profiles', 'bindings', 'hosts', 'squads', 'srr', 'regions', 'cascades', 'hwid-devices', 'settings', 'recipes', 'dashboard', 'system', 'route-policies', 'node-policies', 'named-outbounds', 'geo-sets', 'rule-sets', 'routing-presets', 'subscription-templates', 'queues'] as const
 
 export const SUB_READ = 'sub:read'
 export const FULL = '*'
 
-export type TokenSet = 'bot' | 'full' | 'manual'
+export type TokenSet = 'bot' | 'monitor' | 'full' | 'manual'
 
 export const BOT_SCOPES: readonly string[] = ['users:read', 'users:write', SUB_READ, 'squads:read']
 
@@ -20,6 +20,8 @@ export interface TokenDraft {
 
 export function scopesOf(draft: Pick<TokenDraft, 'set' | 'picked'>): readonly string[] {
   switch (draft.set) {
+    case 'monitor':
+      return ['monitor:read']
     case 'full':
       return [FULL]
     case 'bot':

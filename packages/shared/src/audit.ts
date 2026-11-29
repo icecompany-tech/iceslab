@@ -36,6 +36,7 @@ export const ADMIN_AUDIT_ACTIONS = [
   'admin.2fa.enable',
   'admin.2fa.disable',
   'apiToken.create',
+  'apiToken.update',
   'apiToken.revoke',
   'settings.update',
   'users.bulk',
@@ -84,6 +85,7 @@ export interface AdminAuditDetails {
   'admin.2fa.disable': null;
   /** ['*'] for a full token. */
   'apiToken.create': { scopes: string[] };
+  'apiToken.update': { changed: Array<'name' | 'scopes' | 'operations'> };
   'apiToken.revoke': { scopes: string[] };
   /** The setting names whose value changed, never the values. */
   'settings.update': { changed: string[] };

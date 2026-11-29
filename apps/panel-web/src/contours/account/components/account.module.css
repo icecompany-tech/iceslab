@@ -178,6 +178,14 @@
   .columns, .formColumns { grid-template-columns: minmax(0, 1fr); }
 }
 
+.operationGroup { padding:var(--spacing-2); border-block-start:var(--border-hairline) solid var(--color-border); }
+.operationGroup summary { cursor:pointer; }
+.operationGroup summary small { color:var(--color-text-muted); }
+.operationGroup label { display:flex; justify-content:space-between; align-items:center; gap:var(--spacing-3); padding:var(--spacing-2); }
+.operationGroup code { overflow-wrap:anywhere; }
+.summary { display:grid; grid-template-columns:minmax(0,1fr) auto; margin:0; gap:var(--spacing-3); }
+.summary dt { color:var(--color-text-muted); }
+.summary dd { margin:0; text-align:end; overflow-wrap:anywhere; }
 .plainList {
   display: flex;
   flex-direction: column;
