@@ -59,6 +59,23 @@ describe('ParamsPage', () => {
     await waitFor(() => expect(save.disabled).toBe(true))
   })
 
+  it.each([false, undefined])('toggles and saves TLS fragmentation from %s', async (subscriptionTlsFragment) => {
+    const s = server({ 'GET /api/settings': { body: settings({ subscriptionTlsFragment }) } })
+    renderApp(<ParamsPage />)
+    const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: 'Фрагментация TLS' })
+    const save = await saveButton()
+    expect(toggle.checked).toBe(false)
+    await userEvent.click(screen.getByText('Фрагментация TLS', { exact: true }))
+    expect(toggle.checked).toBe(true)
+    await userEvent.keyboard('[Space]')
+    expect(toggle.checked).toBe(false)
+    expect(save.disabled).toBe(true)
+    expect(s.writes()).toEqual([])
+    await userEvent.click(screen.getByText('Фрагментация TLS', { exact: true }))
+    await userEvent.click(save)
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/settings', body: { subscriptionTlsFragment: true } }]))
+  })
+
   it('F-11: a javascript link is refused at the field before any request', async () => {
     const s = server()
     renderApp(<ParamsPage />)

@@ -1,4 +1,5 @@
 .row {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -19,6 +20,10 @@
 
 .input {
   position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0;
+  margin: 0;
+  transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
 }
