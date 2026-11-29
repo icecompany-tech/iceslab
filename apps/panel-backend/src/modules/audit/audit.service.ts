@@ -154,6 +154,11 @@ export async function listAudit(q: AuditListQuery): Promise<AdminAuditListRespon
     if (q.targetKind) and.push({ targetKind: q.targetKind });
     if (q.targetId) and.push({ targetId: q.targetId });
   }
+  if (q.outcome) and.push({outcome: q.outcome});
+  if (q.search) {
+    const contains = q.search.replace(/[\\%_]/g, char => '\\\\' + char);
+    and.push({OR:[{actorLabel:{contains,mode:'insensitive'}},{targetLabel:{contains,mode:'insensitive'}}]});
+  }
   if (q.actorId) and.push({ actorId: q.actorId });
   if (q.from) and.push({ at: { gte: new Date(q.from) } });
   if (q.to) and.push({ at: { lt: new Date(q.to) } });

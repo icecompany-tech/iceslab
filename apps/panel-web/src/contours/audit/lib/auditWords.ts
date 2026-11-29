@@ -4,7 +4,9 @@ import type { DICT } from '@/contours/audit/dict'
 type Words = typeof DICT.ru
 
 /** The groups the filter offers, in contract order: the first segment of an action, sent as the prefix 'cascade.'. */
-export const ACTION_GROUPS: readonly string[] = [...new Set(ADMIN_AUDIT_ACTIONS.map((a) => a.split('.')[0] ?? a))]
+export function actionGroups(): readonly string[] {
+  return [...new Set(ADMIN_AUDIT_ACTIONS.map(action => action.split('.')[0] ?? action))]
+}
 
 const GROUP_PREFIX = 'group:'
 const MS_IN_DAY = 86_400_000
@@ -106,6 +108,7 @@ export function detailLines(e: AdminAuditEventDto, words: Words, date: (iso: str
         if (scopes.length > 0) out.push(words.scopes(scopes.includes('*') ? words.scopesAll : scopes.join(', ')))
         break
       }
+      case 'apiToken.update':
       case 'settings.update': {
         const changed = strs(d.changed)
         if (changed.length > 0) out.push(words.settingsChanged(changed.join(', ')))
@@ -127,6 +130,9 @@ export function detailLines(e: AdminAuditEventDto, words: Words, date: (iso: str
         if (after) out.push(words.erasedAfter(after))
         break
       }
+      case 'node.sessions.restart':
+        if (typeof d.engine === 'string') out.push(d.engine)
+        break
       case 'node.connLog.clear': {
         const parts = Array.isArray(d.outcome)
           ? d.outcome.flatMap((o: unknown) => {

@@ -1,7 +1,7 @@
 import { ADMIN_AUDIT_ACTIONS, ADMIN_AUDIT_TARGET_KINDS, type AdminAuditEventDto } from '@iceslab/shared'
 import { describe, expect, it } from 'vitest'
 import { DICT } from '@/contours/audit/dict'
-import { ACTION_GROUPS, actionFilterParam, actorWords, detailLines, isLoginSummary, outcomeWords, periodFrom, targetWords } from '@/contours/audit/lib/auditWords'
+import { actionGroups, actionFilterParam, actorWords, detailLines, isLoginSummary, outcomeWords, periodFrom, targetWords } from '@/contours/audit/lib/auditWords'
 
 const words = DICT.ru
 const event = (over: Partial<AdminAuditEventDto> = {}): AdminAuditEventDto => ({ id: '1', at: '2026-11-06T00:00:00Z', actor: { kind: 'admin', id: 'a', label: 'admin' }, action: 'user.delete', target: { kind: 'user', id: 'u', label: 'kate' }, outcome: 'ok', refusal: null, detail: null, sourceNetwork: null, ...over }) as AdminAuditEventDto
@@ -10,7 +10,7 @@ describe('contract coverage', () => {
   it('every action, group and target kind has a word in both languages', () => {
     for (const dict of [DICT.ru, DICT.en]) {
       expect(ADMIN_AUDIT_ACTIONS.filter((a) => typeof dict.action[a] !== 'string')).toEqual([])
-      expect(ACTION_GROUPS.filter((g) => typeof dict.group[g] !== 'string')).toEqual([])
+      expect(actionGroups().filter((g) => typeof dict.group[g] !== 'string')).toEqual([])
       expect(ADMIN_AUDIT_TARGET_KINDS.filter((k) => typeof dict.target[k] !== 'string')).toEqual([])
     }
   })

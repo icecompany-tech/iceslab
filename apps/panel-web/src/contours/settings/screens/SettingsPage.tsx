@@ -3,13 +3,13 @@ import { RegionsCard } from '@/contours/settings/components/RegionsCard'
 import { SourcesCard } from '@/contours/settings/components/SourcesCard'
 import styles from '@/contours/settings/components/settings.module.css'
 import { DICT } from '@/contours/settings/dict'
-import { useSaveSettings, useSettings, useVersion } from '@/contours/settings/hooks/useSettingsData'
+import { useSaveSettings, useSettings, useRegions, useSources, useVersion } from '@/contours/settings/hooks/useSettingsData'
 import { brandBody } from '@/contours/settings/lib/regionBody'
 import { useDict, useLocale, type Locale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { Button } from '@/ui/Button/Button'
 import { Field, Input } from '@/ui/Field/Field'
-import { QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
+import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { useToast } from '@/ui/Toast/useToast'
 
@@ -134,6 +134,12 @@ function AboutCard() {
 
 export default function SettingsPage() {
   const words = useDict(DICT)
+  const {locale} = useLocale()
+  const settings = useSettings()
+  const regions = useRegions()
+  const sources = useSources()
+  const reads = [settings, regions, sources]
+  if (reads.every(q => q.isError && !q.data)) return <QueryFailed fullPage title={words.settingsFailed} body={failureText(settings.error, locale)} retryLabel={words.retry} onRetry={() => { for (const q of reads) void q.refetch() }} />
   return (
     <div className={styles.page}>
       <h1 className={styles.pageTitle}>{words.title}</h1>

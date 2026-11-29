@@ -1,24 +1,25 @@
 .page {
   display: flex;
+  min-height: var(--size-main-height);
   flex-direction: column;
-  gap: var(--spacing-4);
+  gap: var(--spacing-5);
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-3);
+  gap: var(--spacing-2);
 }
 
-.pageTitle {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--leading-xl);
+.toolbar .search {
+  width: min(100%, var(--size-host-search));
+  height: var(--size-row);
+  margin-inline-start: auto;
 }
 
+.toolbar .actionSelect { width: min(100%, var(--size-host-search)); }
+.toolbar .outcomeSelect { width: min(100%, var(--size-filter-field-min)); }
 .note,
 .danger {
   margin: 0;
@@ -31,13 +32,6 @@
   color: var(--color-danger);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
 .filters {
   display: flex;
   flex-direction: column;
@@ -48,20 +42,42 @@
 
 .empty {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-12) var(--spacing-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  justify-content: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-6);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
   text-align: center;
+}
+
+.emptyIcon {
+  display: grid;
+  width: var(--spacing-12);
+  height: var(--spacing-12);
+  place-items: center;
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border-radius: var(--radius-lg);
+  border: var(--border-hairline) solid var(--color-accent-edge);
 }
 
 .emptyTitle {
   margin: 0;
-  color: var(--color-text);
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-card);
+}
+
+.empty p {
+  max-width: var(--size-state-description);
+  margin: 0;
+  color: var(--color-text-hint);
+  font-size: var(--text-base);
+  line-height: var(--leading-lg);
 }
 
 .tableBox {

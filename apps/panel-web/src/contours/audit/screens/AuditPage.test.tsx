@@ -91,12 +91,16 @@ describe('AuditPage', () => {
     expect(s.sent.at(-1)?.path).toMatch(/from=2026-10-30/)
   })
 
-  it('search and result filters are not offered until the server can do them', async () => {
-    server()
+  it('sends the actor or target search and outcome, and resets an empty result to all time', async () => {
+    const api = server({ 'GET /api/audit': { body: { events: [], nextCursor: null } } })
     renderApp(<AuditPage />)
-    await screen.findByText('каскад a4-test')
-    expect(screen.queryByLabelText(/Поиск/)).toBeNull()
-    expect(screen.queryByLabelText(/итог/i)).toBeNull()
+    fireEvent.change(await screen.findByLabelText('Над чем, кто'), { target: { value: 'demo' } })
+    fireEvent.change(screen.getByLabelText('Чем кончилось'), { target: { value: 'failed' } })
+    await waitFor(() => expect(api.sent.at(-1)?.path).toMatch(/outcome=failed/))
+    expect(api.sent.at(-1)?.path).toMatch(/search=demo/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Сбросить условия' }))
+    await screen.findByText('Записей нет')
+    expect(api.sent.at(-1)?.path).not.toMatch(/search=|outcome=|from=/)
   })
 
   it('more pages: by the server cursor, a failed page keeps the list', async () => {

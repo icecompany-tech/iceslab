@@ -23,11 +23,14 @@ export function SourcesCard() {
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
+  const [urlError, setUrlError] = useState(false)
   const [deleting, setDeleting] = useState<RecipeSource | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const list = sources.data?.sources ?? []
   const add = () => {
     setFailure(null)
+    if (!URL.canParse(url.trim()) || new URL(url.trim()).protocol !== 'https:') { setUrlError(true); return }
+    setUrlError(false)
     addSource.mutate(
       { name: name.trim(), url: url.trim() },
       {
@@ -77,12 +80,12 @@ export function SourcesCard() {
       ))}
       <div className={styles.addRow}>
         <Field label={words.sourceName}>{(a11y) => <Input {...a11y} placeholder={words.sourceNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-        <Field label={words.sourceUrl}>{(a11y) => <Input {...a11y} placeholder="https://.../index.json" value={url} onChange={(e) => setUrl(e.target.value)} />}</Field>
+        <Field label={words.sourceUrl} error={urlError ? words.sourceUrlHint : undefined}>{(a11y) => <Input {...a11y} placeholder="https://.../index.json" value={url} onChange={(e) => { setUrlError(false); setUrl(e.target.value) }} />}</Field>
         <Button loading={addSource.isPending} disabled={name.trim() === '' || url.trim() === ''} onClick={add}>
           {words.add}
         </Button>
       </div>
-      <p className={styles.note}>{words.sourceUrlHint}</p>
+      {!urlError && <p className={styles.note}>{words.sourceUrlHint}</p>}
       {failure && <p className={styles.danger}>{failure}</p>}
       {deleting && (
         <Confirm title={words.sourceDeleteTitle(deleting.name)} labels={{ confirm: words.deleteAction, cancel: words.cancel }} tone="danger" state={{ busy: remove.isPending, error: deleteError }} onConfirm={confirmDelete} onClose={() => setDeleting(null)}>

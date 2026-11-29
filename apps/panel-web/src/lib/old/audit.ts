@@ -9,6 +9,8 @@ import { api } from '@/lib/old/api';
 export interface AuditQuery {
   /** A full action ('user.delete') or a group, a prefix ending in a dot ('cascade.'). */
   action?: string;
+  outcome?: 'ok'|'refused'|'failed';
+  search?: string;
   targetKind?: AdminAuditTargetKind;
   /** ISO datetime, inclusive. */
   from?: string;
