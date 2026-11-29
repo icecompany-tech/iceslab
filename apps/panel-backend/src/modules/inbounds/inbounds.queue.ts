@@ -939,6 +939,7 @@ export function startInboundSyncWorker(): Worker<ApplyNodeInboundsJobData> {
       // One node at a time per worker, applyInbounds restarts the protocol
       // server, parallel restarts on the same node would race. Different
       // nodes can still go in parallel because they're distinct job IDs.
+      metrics: { maxDataPoints: 1440 },
       concurrency: 5,
     },
   );

@@ -61,6 +61,7 @@ export const SCOPEABLE_RESOURCES = [
   'settings',
   'recipes',
   'dashboard',
+  'queues',
   'system',
   'route-policies',
   'node-policies',

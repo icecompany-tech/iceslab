@@ -71,7 +71,7 @@ export const GROUP_NAV: readonly NavGroup[] = [
     title: t('Система', 'System'),
     items: [
       { id: 'audit', icon: 'journal', title: t('Журнал', 'Audit log'), path: '/audit' },
-      { id: 'queues', icon: 'queues', title: t('Очереди', 'Queues'), path: '/admin/queues', external: '/admin/queues' },
+      { id: 'queues', icon: 'queues', title: t('Очереди', 'Queues'), path: import.meta.env.MODE === 'paper-review' ? '/admin/queues' : '/queues', external: '/admin/queues' },
       { id: 'settings', icon: 'settings', title: t('Настройки', 'Settings'), path: '/settings' },
     ],
   },

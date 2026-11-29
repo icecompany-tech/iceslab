@@ -179,6 +179,7 @@ export function startCronTasksWorker(): Worker {
     },
     {
       connection: redis,
+      metrics: { maxDataPoints: 1440 },
       concurrency: 1, // cron-задачи строго последовательно
     },
   );

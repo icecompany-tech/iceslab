@@ -30,6 +30,7 @@ import { regionsRoutes } from './modules/regions/regions.routes.js';
 import { testConnectRoutes } from './modules/test-connect/test-connect.routes.js';
 import { apiTokensRoutes } from './modules/api-tokens/api-tokens.routes.js';
 import { settingsRoutes } from './modules/settings/settings.routes.js';
+import { queuesRoutes } from './modules/queues/queues.routes.js';
 import { bullBoardRoutes } from './modules/admin/bull-board.routes.js';
 import { systemRoutes } from './modules/system/system.routes.js';
 import { recipesRoutes } from './modules/recipes/recipes.routes.js';
@@ -329,6 +330,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(apiTokensRoutes);
   await app.register(settingsRoutes);
   await app.register(bullBoardRoutes);
+  await app.register(queuesRoutes);
   await app.register(systemRoutes);
   await app.register(recipesRoutes);
   await app.register(geoSetsRoutes);

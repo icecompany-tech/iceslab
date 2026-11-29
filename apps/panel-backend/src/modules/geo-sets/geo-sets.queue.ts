@@ -92,7 +92,7 @@ export function startGeoSetsWorker(): Worker<GeoSetsJobData> {
       }
     },
     // One at a time: each job holds a whole file in memory.
-    { connection: redis, concurrency: 1 },
+    { connection: redis, metrics: { maxDataPoints: 1440 }, concurrency: 1 },
   ).on('failed', (job, err) => {
     getLogger().info(`[worker:geo-sets] ${job?.name} ${JSON.stringify(job?.data)} FAILED: ${err.message}`);
   });
