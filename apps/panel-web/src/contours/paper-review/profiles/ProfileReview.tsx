@@ -12,6 +12,7 @@ import { Diff } from '@/ui/CodeArea/Diff'
 import { changes, type ProfileError } from '@/ui/CodeArea/text'
 import { initialHistory, older, original, profileName, validate, type Revision } from './config'
 import styles from '@/ui/CodeArea/ProfileReview.module.css'
+import layout from '@/contours/paper-review/review.module.css'
 
 const storageKey = 'iceslab.paper-review.profile.ru-reality.v1'
 const description = 'Вход из России, под Cloudflare'
@@ -86,15 +87,15 @@ export default function ProfileReview() {
   })
   const diffFrom = revision?.text ?? (draftDiff ? saved : null)
   function showConsole() { setTab('console'); select(null); setDraftDiff(false) }
-  return <div className={styles.page}>
-    <div className={styles.header}>
+  return <div className={`${styles.page} ${layout.profileLayout}`}>
+    <div className={`${styles.header} ${layout.profileHeader}`}>
       <Link className={styles.back} to="/profiles" aria-label="К профилям"><Icon name="chevronLeft" /></Link>
       <h1>{profileName}</h1><small>1 204 юзера</small><span className={styles.space} />
       {dirty && !revision && <em>● не сохранено</em>}
       <Button size="md" disabled={!dirty || !!revision} onClick={()=>{ edit(saved); select(null); setDraftDiff(false) }}>Отмена</Button>
       <Button size="md" variant="primary" icon={<Icon name="check" />} disabled={!dirty || !!error || !!revision} onClick={save}>Сохранить</Button>
     </div>
-    <div className={styles.columns}><div className={styles.stack}>
+    <div className={`${styles.columns} ${layout.profileColumns}`}><div className={styles.stack}>
       <section className={styles.basic}><h2>Основное</h2><div className={styles.fields}>
         <label>Имя<input readOnly value={profileName} /></label><label>Описание<input readOnly value={description} /></label>
       </div></section>

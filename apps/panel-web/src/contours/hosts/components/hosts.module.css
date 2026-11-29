@@ -204,10 +204,6 @@
   cursor: pointer;
 }
 
-main:has(+ aside button[aria-expanded=true]) .page:not(.registry) {
-  margin-inline-end: calc(var(--size-panel) - var(--size-rail));
-}
-
 .columns {
   display: flex;
   flex-wrap: wrap;

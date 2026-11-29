@@ -169,7 +169,7 @@ function Form({ template, imported }: { template: SubscriptionTemplate | null; i
         </Banner>
       )}
       <section className={styles.panel}>
-        <div className={styles.twoFields}>
+        <div className={`${styles.twoFields} ${styles.templateFields}`}>
           <Field label={words.type} hint={facts.canPickType ? words.typeHintNew : words.typeHintFixed}>{(a11y) => <Select {...a11y} disabled={!facts.canPickType} value={type} onChange={(e) => setType(e.target.value as TemplateType)} options={TEMPLATE_TYPES.map((t) => ({ value: t, label: t }))} />}</Field>
           <Field label={words.name} error={nameTaken ? words.templateNameTaken : undefined} hint={facts.canRename ? words.nameHint : words.nameDefaultLocked}>
             {(a11y) => (

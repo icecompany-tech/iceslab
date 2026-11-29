@@ -290,7 +290,6 @@
   :root {
     --params-form-track: 3fr;
     --params-preview-track: 2fr;
-    --params-rail-offset: calc(var(--size-panel) - var(--size-rail));
     --params-field-max: 80ch;
   }
 }

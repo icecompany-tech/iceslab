@@ -22,6 +22,21 @@
   background: var(--topbar-edge);
 }
 
+@container (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    height: auto;
+    min-height: var(--size-topbar);
+    padding: var(--spacing-2) var(--spacing-4);
+  }
+
+  .topbar :is(.left, .right, .links) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
 .left,
 .right,
 .brand,

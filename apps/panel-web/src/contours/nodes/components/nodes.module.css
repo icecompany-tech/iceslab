@@ -630,9 +630,6 @@
 .subhead, .createSummary dt { font-size: var(--text-sm); color: var(--color-text-muted); }
 .createColumns { display: flex; flex-wrap: wrap; gap: var(--spacing-5); align-items: start; }
 .page:has(> .createHead), .createMain { gap: var(--spacing-5); }
-main:has(+ aside button[aria-expanded=true]) :is(.page:has(> .createHead), .install) {
-  margin-inline-end: calc(var(--size-panel) - var(--size-rail));
-}
 .createMain { display: grid; min-width: 0; }
 .createMain > .panel, .createSettings, .createSummary { background: var(--color-surface); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-lg); }
 .createMain > .panel, .editBasics, .createSummary { padding: var(--spacing-6); }

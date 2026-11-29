@@ -359,14 +359,6 @@
   container-type: inline-size;
 }
 
-main > div:has(> .formPage) {
-  max-width: none;
-}
-
-main:has(+ aside button[aria-expanded=true]) .page:where(.formPage, .registry) {
-  margin-inline-end: calc(var(--size-panel) - var(--size-rail));
-}
-
 .formPage .pageTitle { font-size: var(--text-profile-heading); line-height: var(--size-row); }
 .formPage .columns { display: flex; flex-wrap: wrap; gap: var(--spacing-5); }
 .formPage .left { flex: 1 1 min(100%,var(--size-state-description)); }

@@ -65,9 +65,9 @@ function Group({ group }: { group: NavGroup }) {
   const { locale } = useLocale()
   const { pathname } = useLocation()
   const here = group.items.some((i) => pathname.startsWith(i.path))
-  const [open, setOpen] = useState(here)
+  const [open, setOpen] = useState<boolean | null>(null)
   if (!group.items.some(hrefOf)) return null
-  const shown = open || here
+  const shown = open ?? here
   return (
     <div className={styles.group}>
       <button type="button" className={`${styles.groupHead} ${shown ? styles.groupOpen : ''}`} aria-expanded={shown} onClick={() => setOpen(!shown)}>

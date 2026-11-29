@@ -228,10 +228,6 @@
 .registry .link { color: var(--color-text); font-weight: var(--font-weight-semibold); }
 .registry .link small { display: block; color: var(--color-text-muted); font-weight: var(--font-weight-regular); }
 
-main:has(+ aside button[aria-expanded="true"]) :is(.creation, .profileForm) {
-  margin-inline-end: calc(var(--size-panel) - var(--size-rail));
-}
-
 .columns {
   display: flex;
   flex-wrap: wrap;

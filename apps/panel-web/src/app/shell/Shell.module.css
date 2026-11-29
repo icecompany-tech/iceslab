@@ -1,14 +1,17 @@
 /* Paper AS2-0: the frame is the viewport, clipped; the menu and center scroll independently inside the frame. */
 .shell {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
   background: var(--page-glow) no-repeat, var(--color-bg);
 }
 
 .body {
+  --panel-width: min(var(--size-panel), 48vw);
+
   position: relative;
   display: flex;
   flex: 1 1 0;
@@ -23,14 +26,19 @@
   padding-inline: var(--spacing-8);
 }
 
-/* Two widths, both at the left (DECISIONS 10.11): a form keeps 1088, a register stretches up to the 1920 window. */
+.main:has(+ .rail button[aria-expanded=true]) {
+  padding-inline-end: calc(var(--spacing-8) + var(--panel-width) - var(--size-rail));
+}
+
+/* Route content adapts to the space left by the navigation and the panel. */
 .center {
+  container-type: inline-size;
   max-width: var(--size-center);
   margin-inline: 0;
 }
 
 .wide {
-  max-width: var(--size-register);
+  max-width: none;
 }
 
 /* The button stands 13 from the window edge, closed and open alike: it does not jump (owner 10.11). */
@@ -81,9 +89,46 @@
   align-items: flex-end;
   gap: var(--spacing-7);
   box-sizing: border-box;
-  width: var(--size-panel);
+  width: var(--panel-width);
   padding: var(--spacing-8) var(--spacing-px-13);
   border-left: var(--border-hairline) solid var(--color-border);
   background: var(--panel-glow) border-box no-repeat, var(--color-surface);
   box-shadow: var(--shadow-panel);
+}
+
+.menuButton { display: none; }
+
+@container (max-width: 720px) {
+  .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--size-rail);
+    grid-template-rows: var(--size-row) minmax(0, 1fr);
+  }
+
+  .menuButton {
+    display: block;
+    grid-column: 1 / -1;
+    padding-inline: var(--spacing-4);
+    border: 0;
+    border-bottom: var(--border-hairline) solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: inherit;
+    text-align: start;
+  }
+
+  .body > nav {
+    position: absolute;
+    z-index: 11;
+    inset-block: var(--size-row) 0;
+    inset-inline-start: 0;
+    box-shadow: var(--shadow-panel);
+  }
+
+  .menuButton[aria-expanded=false] + nav { display: none; }
+  .main { padding-inline: var(--spacing-4); }
+  .main:has(+ .rail button[aria-expanded=true]) {
+    padding-inline-end: calc(var(--spacing-4) + var(--panel-width) - var(--size-rail));
+  }
+  .panel { inset-block-start: var(--size-row); }
 }

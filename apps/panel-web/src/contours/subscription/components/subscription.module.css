@@ -1,4 +1,5 @@
 .page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
@@ -37,24 +38,27 @@
   align-items: start;
 }
 
-.paramsColumns {
+.paramsColumns,
+.deliveryColumns {
   grid-template-columns: minmax(0, var(--params-form-track, 696fr)) minmax(0, var(--params-preview-track, 372fr));
   gap: var(--spacing-5);
 }
 
-main:has(+ aside button[aria-expanded="true"]) .params {
-  margin-inline-end: var(--params-rail-offset, 0);
+@container (max-width: 700px) {
+  .paramsColumns,
+  .deliveryColumns,
+  .page .twoFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.paramsColumns .left :is(input, textarea, select) {
+.paramsColumns .left :is(input, textarea, select),
+.deliveryColumns .left input {
   max-width: var(--params-field-max, 100%);
 }
 
-.deliveryColumns {
-  width: 100%;
+.templateFields {
   max-width: var(--size-center);
-  grid-template-columns: minmax(0, 696fr) minmax(0, 372fr);
-  gap: var(--spacing-5);
 }
 
 .left,

@@ -151,7 +151,7 @@ function Form({ settings }: { settings: AdminSettings }) {
   }
   const setDead = (key: DeadTextState, value: string) => patch({ dead: { ...draft.dead, [key]: { ...draft.dead[key], [lang]: value } } })
   return (
-    <div className={`${styles.page} ${styles.params}`}>
+    <div className={styles.page}>
       <div className={styles.toolbar}>
         <h1 className={styles.pageTitle}>{words.paramsTitle}</h1>
         <div className={styles.actions}>

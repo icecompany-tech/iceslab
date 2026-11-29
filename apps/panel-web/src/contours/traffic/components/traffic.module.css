@@ -167,6 +167,12 @@
   border-radius: var(--radius-md);
 }
 
+@container (max-width: 650px) {
+  .panes { grid-template-columns: minmax(0, 1fr); }
+  .rules { overflow-x: auto; }
+  .rules > :is(.ruleHead, .rule, .ruleShadowed, .ruleLocked) { min-width: var(--size-state-description); }
+}
+
 .ruleHead,
 .rule,
 .ruleShadowed,

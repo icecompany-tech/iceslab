@@ -209,3 +209,23 @@
   background: color-mix(in srgb, var(--color-danger) 8%, transparent);
   border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
 }
+
+@container (max-width: 600px) {
+  .columns,
+  .split,
+  .page,
+  .stack,
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profileLayout .profileColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profileLayout .profileHeader {
+    flex-wrap: wrap;
+    height: auto;
+  }
+  .search {
+    max-width: 100%;
+  }
+}
