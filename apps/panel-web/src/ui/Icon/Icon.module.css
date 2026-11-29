@@ -8,11 +8,6 @@
   stroke-linejoin: round;
 }
 
-.solid {
-  fill: currentcolor;
-  stroke: none;
-}
-
 .sm {
   width: var(--size-icon-sm);
   height: var(--size-icon-sm);

@@ -51,12 +51,12 @@ describe('ui/SquadSelect', () => {
   it('says nothing is chosen when nothing is', () => {
     render(<Harness initial={[]} />)
     expect(screen.getByText('Сквады не выбраны')).toBeTruthy()
-    expect(screen.queryByRole('grid')).toBeNull()
+    expect(screen.queryByRole('list')).toBeNull()
   })
 
   it('shows three tags and counts the rest', () => {
     render(<Harness initial={['a', 'b', 'c', 'd', 'e']} />)
-    expect(within(screen.getByRole('grid')).getAllByRole('row')).toHaveLength(3)
+    expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(3)
     expect(screen.getByText('+2')).toBeTruthy()
   })
 
@@ -133,8 +133,24 @@ describe('ui/SquadSelect', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  it('opens with an arrow, exposes the active option, and restores focus on Escape', async () => {
+    const user = userEvent.setup()
+    render(<Harness initial={['a']} />)
+    const trigger = screen.getByRole('button', { name: /Сквады/ })
+    trigger.focus()
+    await user.keyboard('{ArrowDown}')
+    const search = await screen.findByRole('searchbox')
+    await user.type(search, 'PRE')
+    await user.keyboard('{ArrowDown}')
+    const activeId = search.getAttribute('aria-activedescendant')!
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')[0]?.id).toBe(activeId)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
   it('keeps an id the list does not know out of the tags', () => {
     render(<Harness initial={['a', 'gone']} />)
-    expect(within(screen.getByRole('grid')).getAllByRole('row')).toHaveLength(1)
+    expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(1)
   })
 })

@@ -204,7 +204,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
   function readDraft() {
     try {
       if (hysteria) {
-        const next = draft === null ? values : readHysteria(draft, values)
+        const next = draft === null ? values : readHysteria(draft, values, locale)
         setEditorError(null)
         return { values: next, raw: null }
       }

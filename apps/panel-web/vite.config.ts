@@ -32,6 +32,16 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     // React Aria ships its strings for every language it knows; the panel speaks two.
     { ...optimizeLocales.vite({ locales: ['ru-RU', 'en-US'] }), enforce: 'pre' },
+    {
+      name: 'panel-calendar-locales',
+      apply: 'build',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        // Specialize React Aria's factory for the same locales as its translated strings.
+        if (id === '@internationalized/date' && importer && /[/\\](?:react-aria-components|react-aria|react-stately|@react-aria|@react-stately)[/\\]/.test(importer))
+          return resolve(here, 'src/ui/DateTimeField/panelCalendar.ts')
+      },
+    },
     react(),
   ],
   // Scope CSS modules with the same Lightning CSS engine Vite uses for minification.
@@ -45,8 +55,14 @@ export default defineConfig(({ mode }) => ({
   // Read by scripts/budget.mjs: which files a screen loads. The image leaves it out.
   build: {
     manifest: true,
+    ...(mode === 'production' && {
+      minify: 'terser' as const,
+      terserOptions: { module: true, compress: { passes: 2 }, maxWorkers: 2 },
+    }),
     rolldownOptions: {
       output: {
+        // Compact each production chunk before Terser optimizes the delivered program.
+        ...(mode === 'production' && { minify: true }),
         codeSplitting: mode === 'production' ? {
           // Compress related lazy screens together. Keep their shared dependencies
           // independently loadable by the shell, login and profile editor.

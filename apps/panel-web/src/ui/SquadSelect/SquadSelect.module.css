@@ -90,6 +90,9 @@
 
 .tagList {
   display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   align-items: center;
   gap: var(--spacing-1);
   min-width: 0;
@@ -127,7 +130,7 @@
   cursor: pointer;
 }
 
-.tagRemove[data-hovered] {
+.tagRemove:hover {
   color: var(--color-text);
 }
 
@@ -152,6 +155,8 @@
   border-radius: var(--radius-md);
   background: var(--color-surface-raised);
 }
+
+.dialog { display: flex; min-height: 0; flex-direction: column; outline: 0; }
 
 .search {
   display: flex;
@@ -224,7 +229,7 @@
   cursor: default;
 }
 
-.row[data-hovered],
+.row:hover,
 .row[data-focused] {
   background: var(--color-hover);
 }
@@ -242,7 +247,7 @@
   color: transparent;
 }
 
-.row[data-hovered] .check,
+.row:hover .check,
 .row[data-focused] .check {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
@@ -304,7 +309,7 @@
   cursor: pointer;
 }
 
-.clear[data-focus-visible] {
+.clear:focus-visible {
   outline: var(--border-check) solid var(--color-accent);
   outline-offset: var(--spacing-half);
 }

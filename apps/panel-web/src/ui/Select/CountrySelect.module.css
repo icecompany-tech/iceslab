@@ -38,6 +38,8 @@
   box-shadow: var(--shadow-popover);
 }
 
+.dialog { display: flex; min-height: 0; flex-direction: column; outline: 0; }
+
 .search {
   flex: none;
   padding: var(--spacing-2);
@@ -74,7 +76,7 @@
   cursor: pointer;
 }
 
-.option[data-hovered], .option[data-focused], .option[data-selected] {
+.option:hover, .option[data-focused], .option[data-selected] {
   background: var(--color-hover);
 }
 

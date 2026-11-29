@@ -1,22 +1,6 @@
-import { useState, type Key } from 'react'
-import {
-  Autocomplete,
-  Button,
-  Header,
-  Input,
-  Label,
-  ListBox,
-  ListBoxItem,
-  ListBoxSection,
-  Popover,
-  SearchField,
-  Select,
-  SelectValue,
-  Tag,
-  TagGroup,
-  TagList,
-  useFilter,
-} from 'react-aria-components'
+import { useId, useRef, useState } from 'react'
+import { Dialog, DialogTrigger, Popover } from 'react-aria-components'
+import { SearchList, SearchTrigger } from '@/ui/Select/SearchList'
 import { useDialogPortal } from '@/ui/Dialog/useDialogPortal'
 import { Icon } from '@/ui/Icon/Icon'
 import styles from '@/ui/SquadSelect/SquadSelect.module.css'
@@ -37,7 +21,6 @@ export interface SquadSelectTexts {
   allGroup: string
   clearAll: string
   clearSearch: string
-  /** React Aria adds the tag's own name after it: "Убрать basic". */
   remove: string
   selectedGroup: (count: number) => string
   selectedFooter: (count: number, total: number) => string
@@ -64,140 +47,71 @@ function Marked({ text, query }: { text: string; query: string }) {
   )
 }
 
-function Row({ option, query }: { option: SquadOption; query: string }) {
-  return (
-    <ListBoxItem id={option.id} textValue={option.name} className={styles.row}>
-      <span className={styles.check} aria-hidden="true">
-        <Icon name="check" size="sm" />
-      </span>
-      <span className={styles.name}>
-        <Marked text={option.name} query={query} />
-      </span>
-      {option.hint && <span className={styles.hint}>{option.hint}</span>}
-    </ListBoxItem>
-  )
-}
-
 export function SquadSelect({ label, options, value, onChange, texts }: SquadSelectProps) {
   const { attach, container } = useDialogPortal()
-  const [query, setQuery] = useState('')
-  // Rows change group when the list opens, not under the cursor: a row that jumps
-  // to "selected" while being clicked would leave the keyboard focus somewhere else.
+  const labelId = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const tags = useRef<HTMLUListElement>(null)
   const [pinned, setPinned] = useState<readonly string[]>(value)
-  const { contains } = useFilter({ sensitivity: 'base' })
-
-  const byId = new Map(options.map((o) => [o.id, o]))
-  const chosen = value.flatMap((id) => byId.get(id) ?? [])
-  const searching = query !== ''
-  const found = searching ? options.filter((o) => contains(o.name, query)).length : 0
-  const pinnedSet = new Set(pinned)
-  const top = options.filter((o) => pinnedSet.has(o.id))
-  const rest = options.filter((o) => !pinnedSet.has(o.id))
-
-  const remove = (keys: Set<Key>) => onChange(value.filter((id) => !keys.has(id)))
-
-  return (
-    <div ref={attach} className={styles.root}>
-      <Select
-        className={styles.select}
-        selectionMode="multiple"
-        value={[...value]}
-        onChange={(next) => onChange(next.map(String))}
-        onOpenChange={(open) => {
-          if (!open) return
-          setPinned(value)
-          setQuery('')
-        }}
-      >
-        <Label className={styles.label}>{label}</Label>
-        <Button className={styles.trigger}>
-          {/* The text, not the row: by default it would read the hint out with the name. */}
-          <SelectValue className={styles.hidden}>{({ selectedText }) => selectedText}</SelectValue>
-          <span className={styles.chevron}>
-            <Icon name="chevronDown" size="md" />
-          </span>
-        </Button>
-
+  const byId = new Map(options.map(o => [o.id, o]))
+  const chosen = value.flatMap(id => byId.get(id) ?? [])
+  const top = options.filter(o => pinned.includes(o.id))
+  const ordered = [...top, ...options.filter(o => !pinned.includes(o.id))].map(o => ({ ...o, text: o.name }))
+  function toggle(id: string) {
+    onChange(value.includes(id) ? value.filter(key => key !== id) : [...value, id])
+  }
+  function remove(id: string, at: number) {
+    const buttons = tags.current?.querySelectorAll('button')
+    const next = buttons?.[at + 1] ?? buttons?.[at - 1] ?? trigger.current
+    next?.focus({ preventScroll: true })
+    onChange(value.filter(key => key !== id))
+  }
+  return <div ref={attach} className={styles.root}>
+    <div className={styles.select}>
+      <span id={labelId} className={styles.label}>{label}</span>
+      <DialogTrigger onOpenChange={open => { if (open) setPinned(value) }}>
+        <SearchTrigger ref={trigger} className={styles.trigger} aria-label={[label, ...chosen.map(o => o.name)].join(', ')}>
+          <span className={styles.chevron}><Icon name="chevronDown" size="md" /></span>
+        </SearchTrigger>
         <Popover UNSTABLE_portalContainer={container} className={styles.popover} placement="bottom start" offset={6}>
-          <Autocomplete inputValue={query} onInputChange={setQuery} filter={contains}>
-            <SearchField aria-label={texts.search} className={styles.search} autoFocus>
-              <span className={styles.searchIcon}>
-                <Icon name="search" />
-              </span>
-              <Input className={styles.searchInput} placeholder={texts.search} />
-              {searching && (
-                <Button aria-label={texts.clearSearch} className={styles.searchClear}>
-                  <Icon name="close" size="sm" />
-                </Button>
-              )}
-            </SearchField>
-            <ListBox
-              className={styles.list}
-              aria-label={label}
-              renderEmptyState={() => <div className={styles.empty}>{texts.empty}</div>}
-            >
-              {searching ? (
-                options.map((o) => <Row key={o.id} option={o} query={query} />)
-              ) : (
-                <>
-                  {top.length > 0 && (
-                    <ListBoxSection>
-                      <Header className={styles.group}>{texts.selectedGroup(top.length)}</Header>
-                      {top.map((o) => (
-                        <Row key={o.id} option={o} query="" />
-                      ))}
-                    </ListBoxSection>
-                  )}
-                  <ListBoxSection>
-                    <Header className={styles.group}>{texts.allGroup}</Header>
-                    {rest.map((o) => (
-                      <Row key={o.id} option={o} query="" />
-                    ))}
-                  </ListBoxSection>
-                </>
-              )}
-            </ListBox>
-          </Autocomplete>
-          <div className={styles.footer}>
-            <span>
-              {searching
-                ? texts.foundFooter(found, options.length)
-                : texts.selectedFooter(value.length, options.length)}
-            </span>
-            {!searching && value.length > 0 && (
-              <Button className={styles.clear} onPress={() => onChange([])}>
-                {texts.clearAll}
-              </Button>
-            )}
-          </div>
+          <Dialog className={styles.dialog} aria-label={label}>
+            <SearchList options={ordered} texts={{ label, search: texts.search, empty: texts.empty, clear: texts.clearSearch }}
+              selection={{ ids: value, multiple: true, onSelect: toggle }}
+              classes={{ search: styles.search, input: styles.searchInput, list: styles.list, option: styles.row, empty: styles.empty, group: styles.group, clear: styles.searchClear }}
+              render={{
+                beforeInput: <span className={styles.searchIcon}><Icon name="search" /></span>,
+                groupLabel: item => pinned.includes(item.id) ? texts.selectedGroup(top.length) : texts.allGroup,
+                option: (o, query) => <>
+                  <span className={styles.check} aria-hidden="true"><Icon name="check" size="sm" /></span>
+                  <span className={styles.name}><Marked text={o.name} query={query} /></span>
+                  {o.hint && <span className={styles.hint}>{o.hint}</span>}
+                </>,
+                footer: (term, found) => <div className={styles.footer}>
+                  <span aria-live="polite">{term ? texts.foundFooter(found, options.length) : texts.selectedFooter(value.length, options.length)}</span>
+                  {!term && value.length > 0 && <button type="button" className={styles.clear} onClick={() => onChange([])}>{texts.clearAll}</button>}
+                </div>,
+              }} />
+          </Dialog>
         </Popover>
-      </Select>
-
-      {/* Outside <Select> and over its button. Inside, Select's collection builder takes
-          every Tag for one of its own items and throws "Duplicate key" on an id that is
-          also a ListBoxItem (react-aria-components 1.22.1). A button in a button is not
-          valid HTML either, so the tags could not be inside the trigger anyway. */}
-      <div className={styles.over}>
-        {chosen.length === 0 ? (
-          <span className={styles.placeholder}>{texts.placeholder}</span>
-        ) : (
-          <TagGroup aria-label={label} className={styles.tags} onRemove={remove}>
-            <TagList className={styles.tagList}>
-              {chosen.slice(0, VISIBLE_TAGS).map((o) => (
-                <Tag key={o.id} id={o.id} textValue={o.name} className={styles.tag}>
-                  {o.name}
-                  <Button slot="remove" aria-label={texts.remove} className={styles.tagRemove}>
-                    <Icon name="close" size="sm" />
-                  </Button>
-                </Tag>
-              ))}
-            </TagList>
-            {chosen.length > VISIBLE_TAGS && (
-              <span className={styles.more}>+{chosen.length - VISIBLE_TAGS}</span>
-            )}
-          </TagGroup>
-        )}
-      </div>
+      </DialogTrigger>
     </div>
-  )
+    <div className={styles.over}>
+      {chosen.length === 0 ? <span className={styles.placeholder}>{texts.placeholder}</span> : <div className={styles.tags}>
+        <ul aria-labelledby={labelId} className={styles.tagList} ref={tags}>
+          {chosen.slice(0, VISIBLE_TAGS).map((o, at) => <li key={o.id} className={styles.tag}>
+            {o.name}<button type="button" className={styles.tagRemove} aria-label={texts.remove + ' ' + o.name}
+              onClick={() => remove(o.id, at)} onKeyDown={event => {
+                const buttons = tags.current?.querySelectorAll('button')
+                if (event.key === 'ArrowLeft') buttons?.[at - 1]?.focus()
+                else if (event.key === 'ArrowRight') buttons?.[at + 1]?.focus()
+                else if (event.key === 'Delete' || event.key === 'Backspace') remove(o.id, at)
+                else return
+                event.preventDefault()
+              }}><Icon name="close" size="sm" /></button>
+          </li>)}
+        </ul>
+        {chosen.length > VISIBLE_TAGS && <span className={styles.more}>+{chosen.length - VISIBLE_TAGS}</span>}
+      </div>}
+    </div>
+  </div>
 }

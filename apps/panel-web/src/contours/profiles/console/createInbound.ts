@@ -110,7 +110,7 @@ export function consoleError(error: unknown, text: string): ProfileError {
   const offset = /position (\d+)/.exec(message)
   const lines = text.slice(0, offset ? Number(offset[1]) : text.length).split('\n')
   return { line: pos ? Number(pos[1]) : lines.length, column: pos ? Number(pos[2]) : (lines.at(-1)?.length ?? 0) + 1,
-    reason: error instanceof SyntaxError ? 'Ошибка синтаксиса JSON' : message }
+    reason: error instanceof SyntaxError ? 'Ошибка синтаксиса JSON' : message.replace(/ \(line \d+ column \d+\)$/, '') }
 }
 
 /** Identify edits that the installed API cannot represent, independently of JSON key order. */

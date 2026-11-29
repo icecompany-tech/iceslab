@@ -1,4 +1,7 @@
-import { Autocomplete, Button, Input, ListBox, ListBoxItem, Popover, Select, SelectValue, TextField, useFilter } from 'react-aria-components'
+import { useId } from 'react'
+import { Dialog, DialogTrigger, Popover } from 'react-aria-components'
+import { SearchList, SearchTrigger } from '@/ui/Select/SearchList'
+import { useDialogPortal } from '@/ui/Dialog/useDialogPortal'
 import { useLocale } from '@/lib/i18n'
 import { countryFlag, localizedCountries } from '@/lib/old/countries'
 import { Field } from '@/ui/Field/Field'
@@ -28,40 +31,28 @@ interface CountrySelectProps {
 
 export function CountrySelect({ value, label, labelHidden, placeholder, search, empty, onChange }: CountrySelectProps) {
   const { locale } = useLocale()
-  const { contains } = useFilter({ sensitivity: 'base' })
+  const selectedLabelId = useId()
+  const { attach, container } = useDialogPortal()
   const countries = localizedCountries(locale)
-  const selected = countries.find((country) => country.value === value)
-  const options = [
+  const selected = countries.find(country => country.value === value)
+  const choices = [
     { value: UNSET, label: placeholder },
     ...(value && !selected ? [{ value, label: value }] : []),
     ...countries,
-  ]
-
-  return <Field label={label} labelHidden={labelHidden}>{(a11y) => (
-    <Select aria-label={label}
-      value={value || UNSET}
-      onChange={(key) => onChange(key === UNSET ? '' : String(key))}>
-      <Button {...a11y} className={styles.trigger}>
+  ].map(({ value: id, label: name }) => ({ id, name, text: id === UNSET ? name : name + ' ' + id }))
+  return <Field label={label} labelHidden={labelHidden}>{a11y => <div ref={attach}>
+    <DialogTrigger>
+      <SearchTrigger {...a11y} aria-describedby={selectedLabelId} className={styles.trigger} aria-label={label}>
         <CountryFlag code={value || UNSET} />
-        <SelectValue className={styles.name}>{selected?.label ?? (value || placeholder)}</SelectValue>
+        <span id={selectedLabelId} className={styles.name}>{selected?.label ?? (value || placeholder)}</span>
         <Icon name="chevronDown" size="md" />
-      </Button>
-      <Popover className={styles.popover} placement="bottom start" offset={5}>
-        <Autocomplete filter={(name, term) => contains(name, term.trim())}>
-          <TextField aria-label={search} className={styles.search} autoFocus>
-            <Input role="searchbox" className={styles.input} placeholder={search} />
-          </TextField>
-          <ListBox className={styles.list} aria-label={label} renderEmptyState={() => <div className={styles.empty}>{empty}</div>}>
-            {options.map(({ value: code, label }) => (
-              <ListBoxItem key={code} id={code} textValue={code === UNSET ? label : `${label} ${code}`} className={styles.option}>
-                <CountryFlag code={code} />
-                <span className={styles.name}>{label}</span>
-                {code !== UNSET && <small>{code}</small>}
-              </ListBoxItem>
-            ))}
-          </ListBox>
-        </Autocomplete>
+      </SearchTrigger>
+      <Popover UNSTABLE_portalContainer={container} className={styles.popover} placement="bottom start" offset={5}>
+        <Dialog aria-label={label} className={styles.dialog}>{({ close }) => <SearchList options={choices} texts={{ label, search, empty }}
+          selection={{ ids: [value || UNSET], onSelect: id => { onChange(id === UNSET ? '' : id); close() } }}
+          classes={{ search: styles.search, input: styles.input, list: styles.list, empty: styles.empty, option: styles.option }}
+          render={{ option: item => <><CountryFlag code={item.id} /><span className={styles.name}>{item.name}</span>{item.id !== UNSET && <small>{item.id}</small>}</> }} />}</Dialog>
       </Popover>
-    </Select>
-  )}</Field>
+    </DialogTrigger>
+  </div>}</Field>
 }

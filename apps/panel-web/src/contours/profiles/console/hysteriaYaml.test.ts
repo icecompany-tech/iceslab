@@ -14,6 +14,28 @@ describe('Hysteria YAML', () => {
       expect(readHysteria(printHysteria(config), config)).toEqual(config)
     }
   })
+  it('keeps directives, quoted keys and flow mappings readable', () => {
+    const text = '%YAML 1.1\n---\nignoreClientBandwidth: yes\n"masquerade": {type: proxy, proxy: {url: "https://one.example/a#b"}}'
+    expect(readHysteria(text, initial).hyMasqueradeUrl).toBe('https://one.example/a#b')
+  })
+
+  it('points to a bad nested value without echoing the YAML source', () => {
+    expect(() => readHysteria('bandwidth:\r\n  "up": bad', initial))
+      .toThrow(/^Введите скорость от 1 до 10000 mbps \(line 2 column 9\)$/)
+    expect(() => readHysteria('obfs: [private-draft', initial)).toThrow(/^Ошибка YAML \(line \d+ column \d+\)$/)
+  })
+
+  it('rejects aliases, an unsupported directive and multiple documents', () => {
+    expect(() => readHysteria('a: &example true\nignoreClientBandwidth: *example', initial)).toThrow(/Ссылки YAML/)
+    expect(() => readHysteria('%YAML 1.3\n---\nignoreClientBandwidth: true', initial)).toThrow(/версия YAML/)
+    expect(() => readHysteria('---\n{}\n---\n{}', initial)).toThrow(/один документ/)
+  })
+
+  it('reports an unknown field in English without repeating draft input', () => {
+    expect(() => readHysteria('private-draft-key: private-draft-value', initial, 'en'))
+      .toThrow(/^This field is not supported by the profile \(line 1 column 20\)$/)
+  })
+
   it.each(['port: 100', 'bandwidth: [', 'bandwidth: {down: 0 mbps}', 'obfs: null','ignoreClientBandwidth: true\nignoreClientBandwidth: true','masquerade: {type: proxy, proxy: {url: file:///data}}'])('rejects an invalid document', text => {
     expect(() => readHysteria(text, initial)).toThrow()
   })
