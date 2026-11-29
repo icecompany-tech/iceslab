@@ -38,6 +38,7 @@ export function templateBodyLanguage(type: TemplateType): 'yaml' | 'json' {
 }
 
 export interface SubscriptionTemplate {
+  isBuiltIn?: boolean;
   id: string;
   type: TemplateType;
   name: string;
@@ -48,6 +49,8 @@ export interface SubscriptionTemplate {
    */
   isDefault: boolean;
   updatedAt: string;
+  currentRevision?: number;
+  lastCheck?: { ok: boolean | null } | null;
 }
 
 /**
@@ -84,6 +87,11 @@ export async function listTemplates(): Promise<{ templates: SubscriptionTemplate
   return data;
 }
 
+export async function readTemplatePreview(id: string) {
+  const { data } = await api.get<{currentRevision: number; rendered: string}>(`/api/subscription-templates/${id}/preview`);
+  return data;
+}
+
 export async function createTemplate(input: {
   type: TemplateType;
   name: string;
@@ -95,7 +103,7 @@ export async function createTemplate(input: {
 
 export async function updateTemplate(
   id: string,
-  input: { name?: string; body?: string },
+  input: { name?: string; body?: string; expectedCurrentRevision?: number },
 ): Promise<SubscriptionTemplate> {
   const { data } = await api.put<SubscriptionTemplate>(`/api/subscription-templates/${id}`, input);
   return data;
@@ -105,9 +113,10 @@ export async function deleteTemplate(id: string): Promise<void> {
   await api.delete(`/api/subscription-templates/${id}`);
 }
 
-export async function restoreDefaultTemplate(id: string): Promise<SubscriptionTemplate> {
+export async function restoreDefaultTemplate(id: string, expectedCurrentRevision?: number): Promise<SubscriptionTemplate> {
   const { data } = await api.post<SubscriptionTemplate>(
     `/api/subscription-templates/${id}/restore-default`,
+    expectedCurrentRevision === undefined ? undefined : { expectedCurrentRevision },
   );
   return data;
 }
@@ -126,6 +135,53 @@ export async function importTemplate(input: {
 }): Promise<TemplateImportResult> {
   const { data } = await api.post<TemplateImportResult>('/api/subscription-templates/import', input);
   return data;
+}
+
+export interface TemplateRevision {
+  revision: number
+  createdAt: string
+  kind: 'baseline' | 'created' | 'updated' | 'restored' | 'default_restored' | 'builtin_updated'
+  actor: { type: string; name: string } | null
+  restoredFrom: number | null
+  isBuiltIn: boolean
+}
+
+export interface TemplateRevisionList {
+  currentRevision: number
+  revisions: TemplateRevision[]
+  nextBefore: number | null
+}
+
+interface RevisionBody {
+  name: string
+  body: string
+  isBuiltIn: boolean
+}
+
+export interface TemplateRevisionDiff {
+  currentRevision: number
+  targetRevision: number
+  before: RevisionBody
+  after: RevisionBody
+}
+
+const revisionsPath = (id: string) => `/api/subscription-templates/${id}/revisions`
+
+export async function listTemplateRevisions(id: string, before?: number) {
+  const { data } = await api.get<TemplateRevisionList>(revisionsPath(id) + (before === undefined ? '' : `?before=${before}`))
+  return data
+}
+
+export async function readTemplateRevisionDiff(id: string, revision: number) {
+  const { data } = await api.get<TemplateRevisionDiff>(`${revisionsPath(id)}/${revision}/diff`)
+  return data
+}
+
+export async function restoreTemplateRevision(id: string, revision: number, expectedCurrentRevision: number) {
+  const { data } = await api.post<{ template: SubscriptionTemplate; currentRevision: number }>(
+    `${revisionsPath(id)}/${revision}/restore`, { expectedCurrentRevision },
+  )
+  return data
 }
 
 /**

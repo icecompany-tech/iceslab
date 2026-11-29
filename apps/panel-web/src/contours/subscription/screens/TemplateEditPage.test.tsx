@@ -43,7 +43,7 @@ describe('TemplateEditPage', () => {
   it('сбой: a failed list does not open an empty editor', async () => {
     server({ 'GET /api/subscription-templates': { status: 500, body: {} } })
     page()
-    await screen.findByText('Шаблоны не загрузились', {}, { timeout: 15_000 })
+    await screen.findByText('Не удалось загрузить шаблоны', {}, { timeout: 15_000 })
     expect(screen.queryByLabelText('Тело')).toBeNull()
   })
 
@@ -58,11 +58,38 @@ describe('TemplateEditPage', () => {
     page()
     const save = await button('Сохранить')
     expect(save.disabled).toBe(true)
+    expect(screen.queryByText('тело пустое')).toBeNull()
     fireEvent.change(screen.getByLabelText('Тело'), { target: { value: 'a: 2' } })
     await waitFor(() => expect(save.disabled).toBe(false))
     await userEvent.click(save)
     await waitFor(() => expect(s.writes().map((w) => w.path)).toEqual(['/api/subscription-templates/dry-run', '/api/subscription-templates/t1']))
     expect(s.writes()[1]?.body).toEqual({ body: 'a: 2' })
+  })
+
+  it('uses the fresh version for a second save without a reload', async () => {
+    let current = { ...template(), currentRevision: 4 }
+    const s = server({
+      'GET /api/subscription-templates': () => ({ body: { templates: [current] } }),
+      'PUT /api/subscription-templates/t1': () => {
+        current = current.currentRevision === 4
+          ? { ...template({ body: 'a: 2' }), currentRevision: 5 }
+          : { ...template({ body: 'a: 2', name: 'renamed' }), currentRevision: 6 }
+        return { body: current }
+      },
+    })
+    page()
+    fireEvent.change(await screen.findByLabelText('Тело'), { target: { value: 'a: 2' } })
+    const save = await button('Сохранить')
+    await userEvent.click(save)
+    await waitFor(() => expect(save.disabled).toBe(true))
+    await waitFor(() => expect(s.writes().filter(write => write.method === 'PUT')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Имя').disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'renamed' } })
+    await userEvent.click(save)
+    await waitFor(() => expect(s.writes().filter(write => write.method === 'PUT').map(write => write.body)).toEqual([
+      { body: 'a: 2', expectedCurrentRevision: 4 },
+      { name: 'renamed', expectedCurrentRevision: 5 },
+    ]))
   })
 
   it('не проверено: a run that did not answer saves and says so, a core that did not run is not green', async () => {
@@ -90,12 +117,37 @@ describe('TemplateEditPage', () => {
     expect(s.writes().filter((w) => w.method === 'PUT')).toEqual([])
   })
 
+  it('asks for an unknown imported type and rechecks identical text after a type change', async () => {
+    const s = server()
+    page('/subscription/templates/new', { imported: { body: 'sample body', type: null, name: 'file', needsType: true } })
+    const run = await button('Сухой прогон')
+    const save = await button('Создать')
+    expect(screen.queryByRole('radio', {checked:true})).toBeNull()
+    expect(run.disabled).toBe(true)
+    expect(save.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('radio', { name:'mihomo' }))
+    await userEvent.click(run)
+    await screen.findByText('проверено ядром')
+    expect(save.disabled).toBe(false)
+    await userEvent.click(screen.getByRole('radio', { name:'singbox' }))
+    expect(screen.queryByText('проверено ядром')).toBeNull()
+    expect(save.disabled).toBe(true)
+    await userEvent.click(run)
+    await screen.findByText('проверено ядром')
+    expect(s.writes().map(w => w.body)).toEqual([
+      { type: 'mihomo', body: 'sample body' },
+      { type: 'singbox', body: 'sample body' },
+    ])
+  })
+
   it('a server refusal points at the line and keeps the body', async () => {
     server({ 'PUT /api/subscription-templates/t1': { status: 400, body: { error: 'TEMPLATE_INVALID', message: 'unexpected', line: 3, column: 5 } } })
     page()
     fireEvent.change(await screen.findByLabelText('Тело'), { target: { value: 'a: 2' } })
     await userEvent.click(await button('Сохранить'))
     await screen.findByText(/Строка 3, столбец 5: unexpected/)
+    expect(screen.queryByText('проверено ядром')).toBeNull()
+    expect(screen.queryByRole('heading', {name:'Что выйдет у клиента'})).toBeNull()
     expect((screen.getByLabelText('Тело') as HTMLTextAreaElement).value).toBe('a: 2')
   })
 
@@ -105,6 +157,11 @@ describe('TemplateEditPage', () => {
     fireEvent.change(await screen.findByLabelText(/Имя/), { target: { value: 'other' } })
     await userEvent.click(await button('Сохранить'))
     await screen.findByText('Шаблон с таким именем у этого типа уже есть.')
+    expect((await button('Сохранить')).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Тело'), { target: { value:'a: 3' } })
+    expect((await button('Сохранить')).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value:'unique' } })
+    expect((await button('Сохранить')).disabled).toBe(false)
   })
 
   it('Default: no delete, a locked name, restore through a window that names the price', async () => {
@@ -117,7 +174,7 @@ describe('TemplateEditPage', () => {
     const ask = await screen.findByRole('dialog')
     expect(ask.textContent).toMatch(/правки в нём пропадут/)
     expect(s.writes()).toEqual([])
-    await userEvent.click(within(ask).getByRole('button', { name: 'Восстановить Default' }))
+    await userEvent.click(within(ask).getByRole('button', { name: 'Восстановить' }))
     await waitFor(() => expect((screen.getByLabelText('Тело') as HTMLTextAreaElement).value).toBe('fresh: 1'))
   })
 
@@ -136,7 +193,7 @@ describe('TemplateEditPage', () => {
   it('an imported draft needs a dry run before the save opens', async () => {
     const s = server({ 'POST /api/subscription-templates': { body: template({ id: 'new1' }) } })
     page('/subscription/templates/new', { imported: { body: 'x: 1', type: 'mihomo', name: 'file', needsType: false } })
-    const save = await button('Сохранить')
+    const save = await button('Создать')
     expect(save.disabled).toBe(true)
     expect(screen.getByText(/нужен сухой прогон/)).toBeTruthy()
     await userEvent.click(await button('Сухой прогон'))

@@ -53,21 +53,25 @@ function useTemplatesRefresh() {
 }
 
 export const useImportTemplate = () => useMutation({ mutationFn: (body: string) => importTemplate({ body }) })
-export const useDryRun = () => useMutation({ mutationFn: (input: { type: TemplateType; body: string }) => dryRunTemplate(input) })
+export function useDryRun() {
+  const refresh = useTemplatesRefresh()
+  return useMutation({ mutationFn: dryRunTemplate, onSuccess: refresh })
+}
 
 export const runDryRun = dryRunTemplate
 
 export function useSaveTemplate(id: string | null, type: TemplateType) {
   const refresh = useTemplatesRefresh()
   return useMutation({
-    mutationFn: (input: { name?: string; body?: string; fullName: string; fullBody: string }) => (id ? updateTemplate(id, { ...(input.name === undefined ? {} : { name: input.name }), ...(input.body === undefined ? {} : { body: input.body }) }) : createTemplate({ type, name: input.fullName, body: input.fullBody })),
+    mutationFn: ({ fullName, fullBody, ...patch }: { name?: string; body?: string; expectedCurrentRevision?: number; fullName: string; fullBody: string }) =>
+      id ? updateTemplate(id, patch) : createTemplate({ type, name: fullName, body: fullBody }),
     onSuccess: refresh,
   })
 }
 
 export function useRestoreTemplate(id: string) {
   const refresh = useTemplatesRefresh()
-  return useMutation({ mutationFn: () => restoreDefaultTemplate(id), onSuccess: refresh })
+  return useMutation({ mutationFn: (revision?: number) => restoreDefaultTemplate(id, revision), onSuccess: refresh })
 }
 
 export function useDeleteTemplate(id: string) {

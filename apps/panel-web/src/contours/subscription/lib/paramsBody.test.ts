@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanDead, draftOfSettings, intervalValid, paramsBody, sampleBytes, supportUrlValid } from '@/contours/subscription/lib/paramsBody'
+import { cleanDead, draftOfSettings, intervalValid, paramsBody, publicHostValid, sampleBytes, supportUrlValid } from '@/contours/subscription/lib/paramsBody'
 import type { AdminSettings } from '@/lib/old/settings'
 
 const settings = (over: Partial<AdminSettings> = {}) => ({ brandName: 'Iceslab', subscriptionUpdateIntervalHours: 24, subscriptionRoutingPreset: 'proxy-all', subscriptionDefaultFormat: 'plain', subscriptionLinkShape: 'per-exit', subscriptionSupportUrl: 'https://t.me/x', ...over }) as AdminSettings
@@ -35,6 +35,16 @@ describe('field checks', () => {
   it('F-11: https, http and tg pass, javascript and data do not', () => {
     for (const ok of ['', 'https://t.me/x', 'http://a.example', 'tg://resolve?domain=x']) expect(supportUrlValid(ok)).toBe(true)
     for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'ftp://a', 'https://', 't.me/x']) expect(supportUrlValid(bad)).toBe(false)
+  })
+
+  it('checks the final encoded size of a support link', () => {
+    expect(supportUrlValid('https://example.test/' + 'а'.repeat(45))).toBe(false)
+    expect(supportUrlValid('https://example.test/' + 'а'.repeat(15))).toBe(true)
+  })
+
+  it('accepts the same host and port range as settings updates', () => {
+    for (const value of ['', 'sub.example.test', 'HTTPS://sub.example.test:1', 'sub.example.test:65535']) expect(publicHostValid(value)).toBe(true)
+    for (const value of ['sub.example.test:0', 'sub.example.test:65536', 'sub.example.test/sub', 'sub.example.test/']) expect(publicHostValid(value)).toBe(false)
   })
 
   it('the interval is whole hours inside the server range', () => {

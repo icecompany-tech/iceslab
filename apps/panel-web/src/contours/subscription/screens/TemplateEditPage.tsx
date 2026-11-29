@@ -1,91 +1,121 @@
-import { templateTypeForFormat } from '@iceslab/shared'
-import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import styles from '@/contours/subscription/components/subscription.module.css'
 import { DICT } from '@/contours/subscription/dict'
+import { useTemplateRevisions } from '@/contours/subscription/hooks/useTemplateRevisions'
 import { runDryRun, useDeleteTemplate, useDryRun, useRestoreTemplate, useRules, useSaveTemplate, useTemplates } from '@/contours/subscription/hooks/useSubscription'
-import { dryRunFacts, dryRunForBody, nodesInNoGroup, saveAfterRun, singleFlight, templateActions, templateEditGate, templateEditorFacts, templateSavePatch, type ImportFacts } from '@/contours/subscription/lib/templateFacts'
+import { dryRunFacts, dryRunForBody, nodesInNoGroup, rulesUsingTemplate, saveAfterRun, singleFlight, templateActions, templateEditGate, templateEditorFacts, templateSavePatch, type ImportFacts } from '@/contours/subscription/lib/templateFacts'
+import { fmtDateTime } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
+import { isApiError } from '@/lib/net/errors'
 import { failureText } from '@/lib/net/messages'
-import { isNotImplemented, TEMPLATE_TYPES, templateBodyLanguage, templateFormat, templateRefusal, type SubscriptionTemplate, type TemplateDryRun, type TemplateType } from '@/lib/old/subscriptionTemplates'
+import { isNotImplemented, listTemplates, readTemplatePreview, templateBodyLanguage, templateFormat, templateRefusal, type SubscriptionTemplate, type TemplateDryRun, type TemplateType } from '@/lib/old/subscriptionTemplates'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
-import { CodeArea } from '@/ui/CodeArea/CodeArea'
+import { Editor } from '@/ui/CodeArea/Editor'
+import { Icon } from '@/ui/Icon/Icon'
+import view from '@/contours/subscription/components/templates.module.css'
+import { TEMPLATE_WORDS, templateOrder, templateStarter } from '@/contours/subscription/templateWords'
 import { Confirm } from '@/ui/Dialog/Confirm'
-import { Field, Input } from '@/ui/Field/Field'
 import { QueryFailed, QueryLoading } from '@/ui/QueryState/QueryState'
-import { Select } from '@/ui/Select/Select'
 import { useToast } from '@/ui/Toast/useToast'
 
-type Ask = 'restore' | 'delete' | null
-const RENDERED_ROWS = 12
+type Ask = 'restore' | 'delete' | 'reload' | null
 
 function Form({ template, imported }: { template: SubscriptionTemplate | null; imported: ImportFacts | null }) {
   const words = useDict(DICT)
   const { locale } = useLocale()
+  const t = useDict(TEMPLATE_WORDS)
+  const codePanel = useRef<HTMLElement>(null)
+  const [showDefaultHistory, setShowDefaultHistory] = useState(false)
+  const historyPanel = useRef<HTMLDivElement>(null)
   const toast = useToast()
   const navigate = useNavigate()
   const isNew = template === null
-  const [type, setType] = useState<TemplateType>(template?.type ?? imported?.type ?? 'mihomo')
+  const [type, setType] = useState<TemplateType | null>(template?.type ?? (imported ? imported.type : 'xray-json-array'))
   const [name, setName] = useState(template?.name ?? imported?.name ?? '')
-  const [body, setBody] = useState(template?.body ?? imported?.body ?? '')
+  const [body, setBody] = useState(template?.body ?? imported?.body ?? templateStarter('xray-json-array'))
   const [stored, setStored] = useState<SubscriptionTemplate | null>(template)
   const [invalid, setInvalid] = useState<{ line: number | null; column: number | null; message: string } | null>(null)
   const [nameTaken, setNameTaken] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const [run, setRun] = useState<TemplateDryRun | null>(null)
-  const [ranForBody, setRanForBody] = useState<string | null>(null)
+  const [conflict, setConflict] = useState(false)
+  const [run, setRun] = useState<{ type: TemplateType; body: string; result: TemplateDryRun } | null>(imported?.checked && imported.type ? { type: imported.type, body: imported.body, result: imported.checked } : null)
+  const [saving, setSaving] = useState(false)
   const [once] = useState(() => singleFlight())
   const [ask, setAsk] = useState<Ask>(null)
   const [askError, setAskError] = useState<string | null>(null)
   const dryRun = useDryRun()
-  const save = useSaveTemplate(stored?.id ?? null, type)
+  const save = useSaveTemplate(stored?.id ?? null, type ?? 'mihomo')
   const restore = useRestoreTemplate(stored?.id ?? '')
   const remove = useDeleteTemplate(stored?.id ?? '')
   const rules = useRules()
 
-  const dirty = isNew ? name.trim() !== '' || body.trim() !== '' : stored !== null && (name !== stored.name || body !== stored.body)
+  const dirty = isNew ? name.trim() !== '' || (type !== null && body !== templateStarter(type)) : stored !== null && (name.trim() !== stored.name || body !== stored.body)
   const facts = templateEditorFacts({ isNew, isDefault: stored?.isDefault ?? false, name, body, dirty })
-  const dry = dryRunFacts(dryRunForBody(run, ranForBody, body))
+  const currentRun = run?.type === type ? dryRunForBody(run.result, run.body, body) : null
+  const dry = dryRunFacts(currentRun)
+  const sample = useQuery({
+    queryKey: ['template-sample', stored?.id, stored?.currentRevision],
+    queryFn: () => readTemplatePreview(stored!.id),
+    enabled: Boolean(stored?.currentRevision && body === stored.body && !currentRun),
+    retry: false,
+  })
+  const rendered = dry ? dry.rendered : stored && body === stored.body && sample.data?.currentRevision === stored.currentRevision ? sample.data?.rendered : undefined
+  const formBusy = saving || dryRun.isPending || restore.isPending || remove.isPending
   const actions = templateActions({ isDefault: stored?.isDefault ?? false })
-  const usedBy = rules.data && stored ? String(rules.data.rules.filter((r) => templateTypeForFormat(r.format) === stored.type && r.templateName === stored.name).length) : '?'
+  const usedBy = stored ? rulesUsingTemplate(stored, rules.isError ? undefined : rules.data?.rules) : null
 
   const clear = () => {
     setInvalid(null)
-    setNameTaken(false)
     setFailure(null)
   }
-  const runNow = () => {
+  const applySaved = (fresh: SubscriptionTemplate) => {
+    setName(fresh.name)
+    setBody(fresh.body)
+    setStored(fresh)
+    setNameTaken(false)
+    setConflict(false)
+    setRun(null)
     clear()
+  }
+  const history = useTemplateRevisions(stored?.id, dirty, formBusy || ask !== null, applySaved)
+  const busy = formBusy || history.restoring || Boolean(history.preview)
+  const canSave = facts.canSave && !busy && !nameTaken && !invalid && !conflict && type !== null && dry?.canSave !== false && (imported === null || dry !== null)
+  const stale = (error: unknown) => {
+    if (!isApiError(error) || error.code !== 'TEMPLATE_REVISION_CONFLICT') return false
+    setConflict(true)
+    history.refresh()
+    return true
+  }
+  const runNow = () => {
+    if (busy || !type) return
+    clear()
+    setRun(null)
     dryRun.mutate(
       { type, body },
       {
-        onSuccess: (result) => {
-          setRun(result)
-          setRanForBody(body)
-        },
+        onSuccess: (result) => setRun({ type, body, result }),
         onError: (err) => setFailure(isNotImplemented(err) ? words.dryRunAbsent : `${words.dryRunFailed}: ${failureText(err, locale)}`),
       },
     )
   }
   const attemptSave = () => {
-    if (dry && !dry.canSave) return
+    if (!canSave || !type) return
     clear()
-    const bodyNow = body
     // One run and one save per press, a double click included.
     void once(async () => {
+      setSaving(true)
       try {
         const outcome = await saveAfterRun({
-          shown: dryRunForBody(run, ranForBody, bodyNow),
-          runDry: () => runDryRun({ type, body: bodyNow }),
-          onRun: (fresh) => {
-            setRun(fresh)
-            setRanForBody(bodyNow)
-          },
+          shown: currentRun,
+          runDry: () => runDryRun({ type, body }),
+          onRun: (result) => setRun({ type, body, result }),
           notImplemented: isNotImplemented,
           save: () => {
-            const patch = templateSavePatch(stored, name, bodyNow) ?? {}
-            return save.mutateAsync({ ...patch, fullName: name.trim(), fullBody: bodyNow })
+            const patch = templateSavePatch(stored, name, body) ?? {}
+            return save.mutateAsync({ ...patch, fullName: name.trim(), fullBody: body, ...(stored?.currentRevision === undefined ? {} : { expectedCurrentRevision: stored.currentRevision }) })
           },
         })
         // Refused by the run: nothing went, the verdict and its reason are on screen.
@@ -93,31 +123,54 @@ function Form({ template, imported }: { template: SubscriptionTemplate | null; i
         const note = outcome.note === 'not-here' ? words.savedNoRunHere : outcome.note === 'no-answer' ? words.savedRunNoAnswer : words.saved
         toast.show(note, outcome.note ? 'partial' : 'done')
         if (isNew) void navigate(`/subscription/templates/${outcome.result.id}`, { replace: true })
-        else setStored(outcome.result)
+        else {
+          setName(outcome.result.name)
+          setBody(outcome.result.body)
+          setStored(outcome.result)
+          history.refresh()
+        }
       } catch (err) {
+        if (stale(err)) return
         const refusal = templateRefusal(err)
         // A contract refusal stays at its place: the line by the body, a taken name by the name.
         if (refusal?.code === 'TEMPLATE_INVALID') setInvalid({ line: refusal.line ?? null, column: refusal.column ?? null, message: refusal.message ?? words.invalidNoMessage })
         else if (refusal?.code === 'TEMPLATE_NAME_TAKEN') setNameTaken(true)
         else if (refusal?.code === 'TEMPLATE_DEFAULT_PROTECTED') setFailure(words.defaultKeepsName)
         else setFailure(failureText(err, locale))
+      } finally {
+        setSaving(false)
       }
     })
   }
   const confirmRestore = () => {
     setAskError(null)
-    restore.mutate(undefined, {
+    restore.mutate(stored?.currentRevision, {
       onSuccess: (fresh) => {
-        setBody(fresh.body)
-        setStored(fresh)
-        setRun(null)
-        setRanForBody(null)
-        clear()
+        applySaved(fresh)
         setAsk(null)
+        history.refresh()
         toast.show(words.restored)
       },
-      onError: (err) => setAskError(templateRefusal(err)?.code === 'TEMPLATE_NOT_DEFAULT' ? words.notDefault : failureText(err, locale)),
+      onError: (err) => {
+        if (stale(err)) setAsk(null)
+        else setAskError(templateRefusal(err)?.code === 'TEMPLATE_NOT_DEFAULT' ? words.notDefault : failureText(err, locale))
+      },
     })
+  }
+  const confirmReload = async () => {
+    setAskError(null)
+    setSaving(true)
+    try {
+      const latest = (await listTemplates()).templates.find(t => t.id === stored?.id)
+      if (!latest) { setAskError(words.templateGone); return }
+      applySaved(latest)
+      history.refresh()
+      setAsk(null)
+    } catch (error) {
+      setAskError(failureText(error, locale))
+    } finally {
+      setSaving(false)
+    }
   }
   const confirmDelete = () => {
     setAskError(null)
@@ -131,97 +184,121 @@ function Form({ template, imported }: { template: SubscriptionTemplate | null; i
   }
   const lineWords = invalid ? (invalid.line && invalid.column ? words.invalidAtLineColumn(invalid.line, invalid.column) : invalid.line ? words.invalidAtLine(invalid.line) : words.invalid) : ''
   const verdictWords = dry?.verdict === 'checked' ? words.checkOk : dry?.verdict === 'unchecked' ? words.checkSkipped : words.checkFailed
+  const storedCheck = template && stored?.body === template.body && body === template.body ? template.lastCheck : null
   return (
-    <div className={styles.page}>
-      <div className={styles.toolbar}>
-        <div className={styles.actions}>
-          <Link className={styles.link} to="/subscription/templates">
-            {words.templatesTitle}
-          </Link>
-          <h1 className={styles.pageTitle}>{isNew ? words.templateNew : stored?.name}</h1>
-          <span className={styles.note}>
-            {words.serves(templateFormat(type))} · {templateBodyLanguage(type).toUpperCase()}
-          </span>
+    <div className={view.page} onKeyDown={event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        attemptSave()
+      }
+    }}>
+      <header className={view.editHead}>
+        <div className={view.actions}>
+          <Link className={view.back} to="/subscription/templates" aria-label={words.templateBack}><Icon name="chevronLeft" /></Link>
+          <h1>{isNew ? words.templateNew : stored?.name}</h1>
+          {stored && <span className={view.muted}>{t.asType} {stored.type}</span>}
         </div>
-        <div className={styles.actions}>
-          {facts.blocker === 'name' && <span className={styles.note}>{words.blockerName}</span>}
-          {facts.blocker === 'body' && <span className={styles.note}>{words.blockerBody}</span>}
-          {facts.blocker === null && dry?.verdict === 'refused' && <span className={styles.danger}>{words.blockerRefused}</span>}
-          {!isNew && actions.canRestore && <Button onClick={() => setAsk('restore')}>{words.restoreAction}</Button>}
-          {!isNew && actions.canDelete && (
-            <Button variant="danger" onClick={() => setAsk('delete')}>
-              {words.deleteAction}
-            </Button>
-          )}
-          <Button loading={dryRun.isPending} disabled={body.trim() === ''} onClick={runNow}>
-            {words.dryRun}
-          </Button>
-          <Button variant="primary" loading={save.isPending} disabled={!facts.canSave || dryRun.isPending || dry?.canSave === false || (imported !== null && dry === null)} onClick={attemptSave}>
-            {words.save}
-          </Button>
+        <div className={view.actions}>
+          {nameTaken && <small className={view.error}>{t.taken}</small>}
+          {(facts.blocker === 'name' || facts.blocker === 'body') && <small className={view.muted}>{facts.blocker === 'name' ? words.blockerName : words.blockerBody}</small>}
+          {dry?.verdict === 'refused' && <small className={view.error}>{words.blockerRefused}</small>}
+          {stored && actions.canRestore && <Button size="md" disabled={busy || conflict} onClick={() => setAsk('restore')}>{words.restoreAction}</Button>}
+          <Button size="md" disabled={formBusy} onClick={() => void navigate('/subscription/templates')}>{words.cancel}</Button>
+          <Button size="md" variant="primary" loading={saving} disabled={!canSave} onClick={attemptSave}>{isNew ? words.templateCreate : words.save}</Button>
         </div>
-      </div>
-      {!isNew && actions.protectedReason === 'default' && <p className={styles.note}>{words.defaultProtected}</p>}
+      </header>
       {failure && <Banner tone="danger">{failure}</Banner>}
-      {imported && (
-        <Banner tone="info">
-          {words.migrateHint} {dry === null ? words.importNeedsDryRun : words.importReady} {imported.needsType ? words.importNeedsType : ''}
-        </Banner>
-      )}
-      <section className={styles.panel}>
-        <div className={`${styles.twoFields} ${styles.templateFields}`}>
-          <Field label={words.type} hint={facts.canPickType ? words.typeHintNew : words.typeHintFixed}>{(a11y) => <Select {...a11y} disabled={!facts.canPickType} value={type} onChange={(e) => setType(e.target.value as TemplateType)} options={TEMPLATE_TYPES.map((t) => ({ value: t, label: t }))} />}</Field>
-          <Field label={words.name} error={nameTaken ? words.templateNameTaken : undefined} hint={facts.canRename ? words.nameHint : words.nameDefaultLocked}>
-            {(a11y) => (
-              <Input
-                {...a11y}
-                disabled={!facts.canRename}
-                value={name}
-                onChange={(e) => {
+      {conflict && <Banner tone="warn" action={<Button disabled={formBusy || history.restoring} onClick={() => { setAskError(null); setAsk('reload') }}>{words.templateReload}</Button>}>{words.templateChanged}</Banner>}
+      {imported && <Banner tone="info">{words.migrateHint} {dry === null ? words.importNeedsDryRun : dry.canSave ? words.importReady : ''} {type === null && words.importNeedsType}</Banner>}
+      <div className={view.columns}>
+        <div className={view.stack}>
+          <section className={view.card}>
+            <label className={view.nameField}>{stored?.isDefault ? words.nameDefaultLocked : t.nameLabel}
+              <input aria-label={words.name} aria-invalid={nameTaken} aria-describedby={nameTaken ? 'template-name-note' : undefined}
+                placeholder={t.example} disabled={busy || !facts.canRename} maxLength={64} value={name}
+                onChange={event => { setNameTaken(false); setName(event.target.value) }} />
+              {nameTaken && <small className={view.error} id="template-name-note" role="alert">{words.templateNameTaken}</small>}
+            </label>
+          </section>
+          {isNew && <section className={view.card}><div className={view.types}>
+            <h2 id="template-types">{words.type}</h2><p>{t.typeInfo}</p>
+            <div className={view.typeList} role="radiogroup" aria-labelledby="template-types">
+              {templateOrder.map((choice,index) => <label className={view.radio} key={choice}>
+                <input type="radio" name="template-type" disabled={busy} aria-label={choice} checked={choice === type} onChange={() => {
+                  clear()
                   setNameTaken(false)
-                  setName(e.target.value)
-                }}
-              />
-            )}
-          </Field>
+                  if (!imported && type && body === templateStarter(type)) setBody(templateStarter(choice))
+                  setType(choice)
+                }} /><code>{choice}</code><span>{t.types[index]}</span>
+              </label>)}
+            </div>
+          </div></section>}
+          {history.preview || <section className={view.card} ref={codePanel}>
+            <header className={view.codeHead}><strong>{isNew ? t.starter : t.body}</strong>
+              <div className={view.actions}><span className={view.fileName}>template.{type ? templateBodyLanguage(type) : 'txt'}</span>
+                {!isNew && <button className={view.iconButton} title={t.history} aria-label={t.history} onClick={() => { setShowDefaultHistory(true); requestAnimationFrame(() => historyPanel.current?.focus()) }}><Icon name="rotateLeft" /></button>}
+                {!isNew && <button className={view.iconButton} title={t.copy} aria-label={t.copy} onClick={async () => {
+                  try { await navigator.clipboard.writeText(body); toast.show(t.copied) } catch { toast.show(t.copyFail,'partial') }
+                }}><Icon name="copy" /></button>}
+                {!isNew && document.fullscreenEnabled && <button className={view.iconButton} title={t.fullscreen} aria-label={t.fullscreen} onClick={() => {
+                  const change = document.fullscreenElement ? document.exitFullscreen() : codePanel.current?.requestFullscreen()
+                  void change?.catch(error => setFailure(failureText(error,locale)))
+                }}><Icon name="fullscreen" /></button>}
+              </div>
+            </header>
+            <div className={view.codeScroll} data-default={stored?.isDefault}><Editor template fileName={words.body} text={body} saved={body} readOnly={busy}
+              error={invalid?.line ? {line:invalid.line,column:invalid.column ?? 1,reason:invalid.message} : null} edit={next => { clear(); setBody(next) }} /></div>
+
+            <footer className={view.codeFoot}>
+              <span className={view.verdict} data-tone={invalid ? 'bad' : dry ? dry.verdict === 'checked' ? 'ok' : dry.verdict === 'refused' ? 'bad' : 'warn' : storedCheck?.ok === true ? 'ok' : storedCheck?.ok === false ? 'bad' : undefined}>
+                <span role={invalid ? 'alert' : undefined}>{invalid ? `${words.invalid} ${lineWords} ${invalid.message}` : dry ? verdictWords : storedCheck ? storedCheck.ok === true ? words.checkOk : storedCheck.ok === false ? t.failed : words.checkSkipped : t.onSave}</span>
+                {!invalid && dry?.verdict !== 'refused' && dry?.check.message && <span>{dry.check.message}</span>}
+              </span>
+              {!isNew && <small><kbd>Ctrl+S</kbd> {t.shortcut}</small>}
+              <button className={view.textAction} disabled={busy || !type || !body.trim()} onClick={runNow}>{words.dryRun}</button>
+            </footer>
+          </section>}
+          {!invalid && dry?.verdict === 'refused' && <section className={view.refusal} role="alert">
+            <h2>{words.warnings}</h2>
+            {dry.warnings.map(warning => <p className={view.reason} key={warning.message}>{warning.message}</p>)}
+            {dry.check.message && <p className={view.reason}>{dry.check.message}</p>}
+            <p className={view.muted}>{dry.warnings.length ? words.warningsBlock : t.refusalHint}</p>
+            {nodesInNoGroup(dry.warnings) && <p>{words.migrateHint}</p>}
+          </section>}
+          {!invalid && dry?.verdict !== 'refused' && (!isNew || dry) && <section className={view.output}>
+            <header><h2>{words.rendered}</h2><p>{words.renderedHint}</p></header>
+            {rendered !== undefined ? <pre className={view.previewCode} tabIndex={0} aria-label={words.rendered}>{rendered}</pre> :
+              <p className={view.previewHint}>{t.saveFirst}</p>}
+          </section>}
         </div>
-        <CodeArea label={words.body} value={body} onChange={setBody} errorLine={invalid?.line ?? null} />
-        {invalid && (
-          <p className={styles.danger}>
-            {lineWords} {invalid.message}
-          </p>
-        )}
-        <p className={styles.note}>{words.bodyHint}</p>
-      </section>
-      {dry && (
-        <section className={styles.panel}>
-          <div className={styles.verdict}>
-            <b className={dry.verdict === 'checked' ? styles.ok : dry.verdict === 'unchecked' ? styles.note : styles.danger}>{verdictWords}</b>
-            {dry.check.message && <span className={styles.mono}>{dry.check.message}</span>}
-          </div>
-          {dry.warnings.length > 0 && (
-            <Banner tone="warn" title={words.warnings}>
-              {dry.warnings.map((w) => (
-                <p key={w.message}>{w.message}</p>
-              ))}
-              <p>{words.warningsBlock}</p>
-              {nodesInNoGroup(dry.warnings) && <p>{words.migrateHint}</p>}
-            </Banner>
-          )}
-          <CodeArea label={words.rendered} value={dry.rendered} readOnly minRows={RENDERED_ROWS} />
-          <p className={styles.note}>{words.renderedHint}</p>
-        </section>
-      )}
+        <aside className={view.stack}>
+          {stored ? <section className={view.card}>
+            <h2 className={view.cardTitle}>{words.templateSummary}</h2>
+            <dl>{[[words.type,stored.type],[t.format,templateFormat(stored.type)],[t.used,usedBy ?? words.rulesUnknown],[t.edited,fmtDateTime(stored.updatedAt,locale)]].map(([label,value]) =>
+              <div className={view.summaryRow} key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          </section> : <section className={view.card}><div className={view.info}>
+            <h2>{words.templateAbout}</h2><p>{words.bodyHint}</p><p>{t.verifyInfo}</p><p>{words.migrateHint}</p>
+          </div></section>}
+          {stored && (!stored.isDefault || showDefaultHistory) && <div tabIndex={-1} ref={historyPanel}>{history.rail}</div>}
+          {stored && actions.canDelete && <button className={view.secondaryDelete} disabled={busy} onClick={() => setAsk('delete')}><Icon name="trash" />{words.deleteAction}</button>}
+        </aside>
+      </div>
       {ask === 'restore' && (
-        <Confirm title={words.restoreTitle} labels={{ confirm: words.restoreAction, cancel: words.cancel }} tone="warn" state={{ busy: restore.isPending, error: askError }} onConfirm={confirmRestore} onClose={() => setAsk(null)}>
-          <p>{words.restoreBody}</p>
+        <Confirm title={words.restoreTitle} labels={{ confirm: words.restoreConfirm, cancel: words.cancel }} tone="danger" state={{ busy: restore.isPending, error: askError }} onConfirm={confirmRestore} onClose={() => setAsk(null)}>
+          <p className={`${view.confirmCopy} ${view.restoreCopy}`}>{stored?.currentRevision === undefined ? words.restoreBody : words.restoreBodyWithHistory}</p>
         </Confirm>
       )}
       {ask === 'delete' && (
         <Confirm title={words.deleteTemplateTitle(name)} labels={{ confirm: words.deleteAction, cancel: words.cancel }} tone="danger" state={{ busy: remove.isPending, error: askError }} onConfirm={confirmDelete} onClose={() => setAsk(null)}>
-          <p>{words.deleteTemplateBody(usedBy)}</p>
+          <p className={view.confirmCopy}>{words.deleteTemplateBody(usedBy === null ? '?' : String(usedBy))}</p>
         </Confirm>
       )}
+      {ask === 'reload' && (
+        <Confirm title={words.templateReload} tone="warn" labels={{ confirm: words.templateReload, cancel: words.cancel }} state={{ busy: saving, error: askError }} onConfirm={() => void confirmReload()} onClose={() => { if (!saving) setAsk(null) }}>
+          <p>{words.templateReloadDetail}</p>
+        </Confirm>
+      )}
+      {history.dialog}
     </div>
   )
 }

@@ -41,9 +41,7 @@ export const GROUP_NAV: readonly NavGroup[] = [
       { id: 'subscription-params', icon: 'settings', title: t('Параметры', 'Parameters'), path: '/subscription/params' },
       { id: 'delivery', icon: 'routes', title: t('Выдача', 'Delivery'), path: '/subscription/delivery' },
       { id: 'templates', icon: 'journal', title: t('Шаблоны', 'Templates'), path: '/subscription/templates' },
-      ...(import.meta.env.MODE === 'paper-review' ? [
-        { id: 'page-design', icon: 'journal' as const, title: t('Страница', 'Page designer'), path: '/subscription/page' },
-      ] : []),
+      { id: 'page-design', icon: 'journal', title: t('Настройка страницы', 'Page designer'), path: '/subscription/page' },
     ],
   },
   {

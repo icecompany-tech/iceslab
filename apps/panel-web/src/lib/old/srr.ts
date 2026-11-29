@@ -90,6 +90,11 @@ export async function updateSrrRule(id: string, input: UpdateSrrInput): Promise<
   return data;
 }
 
+export async function reorderSrrRules(expectedIds: string[], ids: string[]): Promise<{ ids: string[] }> {
+  const { data } = await api.put<{ ids: string[] }>('/api/srr/reorder', { expectedIds, ids });
+  return data;
+}
+
 export async function deleteSrrRule(id: string): Promise<void> {
   await api.delete(`/api/srr/${id}`);
 }

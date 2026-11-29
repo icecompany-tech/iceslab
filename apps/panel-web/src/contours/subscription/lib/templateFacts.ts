@@ -1,4 +1,5 @@
-import { DRY_RUN_WARNING_CODES, type DryRunWarningCode } from '@iceslab/shared';
+import { DRY_RUN_WARNING_CODES, templateTypeForFormat, type DryRunWarningCode } from '@iceslab/shared';
+import type { SrrRule } from '@/lib/old/srr';
 import {
   TEMPLATE_TYPES,
   type SubscriptionTemplate,
@@ -23,6 +24,13 @@ export interface TemplatesScreenFacts {
   groups: { type: TemplateType; templates: SubscriptionTemplate[] }[];
   /** Сколько шаблонов всего: заголовок говорит число, а не «несколько». */
   total: number;
+}
+
+export function rulesUsingTemplate(template: SubscriptionTemplate, rules: readonly SrrRule[] | undefined): number | null {
+  if (!rules) return null;
+  const related = rules.filter(rule => templateTypeForFormat(rule.format) === template.type);
+  if (related.some(rule => rule.templateName === undefined)) return null;
+  return related.filter(rule => rule.templateName === template.name || (template.isDefault && rule.templateName === null)).length;
 }
 
 export function templatesScreenFacts(input: {
@@ -187,6 +195,7 @@ export function templateSavePatch(
  * идёт через `iceslab-migrate templates`, об этом подсказка на экране.
  */
 export interface ImportFacts {
+  checked?: TemplateDryRun;
   body: string;
   /** Тип, который определил сервер. `null` = не смог, спрашиваем оператора. */
   type: TemplateType | null;

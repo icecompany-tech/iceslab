@@ -1,7 +1,9 @@
-import type { DefaultSubscriptionFormat, RoutingPresetId } from '@iceslab/shared';
+import type { ClientId, DefaultSubscriptionFormat, PlatformId, RoutingPresetId } from '@iceslab/shared';
 import { api } from '@/lib/old/api';
 
 export interface ApiToken {
+  revision?: number;
+  operations?: string[] | null;
   id: string;
   name: string;
   scopes: string[];
@@ -24,6 +26,7 @@ export async function listApiTokens(): Promise<{ tokens: ApiToken[] }> {
 export async function createApiToken(input: {
   name: string;
   scopes?: string[];
+  operations?: string[] | null;
 }): Promise<CreatedApiToken> {
   const { data } = await api.post<CreatedApiToken>('/api/api-tokens', input);
   return data;
@@ -40,6 +43,9 @@ export interface PublicSettings {
 /** Full settings dump (admin-only). Includes subscription metadata
  *  (slice S1, Profile-Title / Update-Interval / Support-URL / Announce). */
 export interface AdminSettings extends PublicSettings {
+  subscriptionPageLocale?: 'ru' | 'en' | null;
+  subscriptionPageApps?: ClientId[] | null;
+  subscriptionPageAppOptions?: { id: ClientId; name: string; platforms: PlatformId[] }[];
   subscriptionProfileTitle?: string | null;
   subscriptionUpdateIntervalHours?: number;
   subscriptionSupportUrl?: string | null;
@@ -141,6 +147,8 @@ export async function getSubscriptionPreviewUrl(
 }
 
 export interface UpdateSettingsInput {
+  subscriptionPageLocale?: 'ru' | 'en' | null;
+  subscriptionPageApps?: ClientId[] | null;
   brandName?: string;
   subscriptionProfileTitle?: string | null;
   subscriptionUpdateIntervalHours?: number;

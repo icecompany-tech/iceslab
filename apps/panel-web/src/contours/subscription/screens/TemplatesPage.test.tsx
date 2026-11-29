@@ -42,7 +42,7 @@ describe('TemplatesPage', () => {
   it('сбой: a failed list is not "no such section"', async () => {
     server({ 'GET /api/subscription-templates': { status: 500, body: {} } })
     page()
-    await screen.findByText('Шаблоны не загрузились', {}, { timeout: 15_000 })
+    await screen.findByText('Не удалось загрузить шаблоны', {}, { timeout: 15_000 })
     expect(screen.queryByText('На этом сервере шаблонов нет')).toBeNull()
   })
 
@@ -55,29 +55,37 @@ describe('TemplatesPage', () => {
   it('не проверено: rules that did not load read as unknown, never as zero', async () => {
     server({ 'GET /api/srr': { status: 500, body: {} } })
     page()
-    await screen.findAllByText('правил: неизвестно', {}, { timeout: 8000 })
-    expect(screen.queryByText('правил: 0')).toBeNull()
+    const cells = await screen.findAllByTitle('правил: неизвестно', {}, { timeout: 8000 })
+    expect(cells.every(cell => cell.textContent === '—')).toBe(true)
   })
 
   it('a 404 says the server has no such section, the buttons close', async () => {
     server({ 'GET /api/subscription-templates': { status: 404, body: {} } })
     page()
     await screen.findByText('На этом сервере шаблонов нет')
-    expect((screen.getByRole('button', { name: 'Импорт файла' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Импорт файла' })).toBeNull()
   })
 
-  it('groups by type, Default first, counts the rules each one serves', async () => {
+  it('shows custom templates first and counts rules per row', async () => {
     server()
     page()
-    const rows = await screen.findAllByRole('link', { name: /правил:/ })
-    expect(rows[0]?.textContent).toMatch(/Default/)
-    expect(rows[0]?.textContent).toMatch(/правил: 1/)
-    expect(rows[1]?.textContent).toMatch(/mine/)
-    expect(rows[1]?.textContent).toMatch(/правил: 1/)
+    const own = (await screen.findByRole('link', {name:'mine'})).closest('tr')!
+    const builtin = screen.getByRole('link', {name:'Default'}).closest('tr')!
+    expect(own.nextElementSibling).toBe(builtin)
+    for (const row of [own, builtin]) expect(within(row).getByTitle('правил: 1').textContent).toBe('1')
+  })
+
+  it('keeps the full long name, rule count and destination in the same link', async () => {
+    const name = 'W'.repeat(64)
+    server({ 'GET /api/subscription-templates': { body: { templates: [template({ id: 'long', name, isDefault: false })] } } })
+    page()
+    const link = await screen.findByRole('link', { name: name })
+    expect(within(link.closest('tr')!).getByTitle('правил: 0')).toBeTruthy()
+    expect(link.getAttribute('href')).toBe('/subscription/templates/long')
   })
 
   it('import goes through a window to a draft and saves nothing', async () => {
-    const s = server({ 'POST /api/subscription-templates/import': { body: { template: { type: 'mihomo', name: '', body: 'x: 1' } } } })
+    const s = server({ 'POST /api/subscription-templates/dry-run': {body:{ok:true,rendered:'x: 1',check:{ok:null},warnings:[]}}, 'POST /api/subscription-templates/import': { body: { template: { type: 'mihomo', name: '', body: 'x: 1' } } } })
     page()
     await userEvent.click(await screen.findByRole('button', { name: 'Импорт файла' }))
     const dialog = await screen.findByRole('dialog')
@@ -85,9 +93,10 @@ describe('TemplatesPage', () => {
     const file = new File(['x: 1'], 'my.yaml', { type: 'text/yaml' })
     Object.defineProperty(file, 'text', { value: () => Promise.resolve('x: 1') })
     fireEvent.change(within(dialog).getByLabelText('Файл шаблона'), { target: { files: [file] } })
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Разобрать' }))
+    await within(dialog).findByDisplayValue('my')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сухой прогон' }))
     await waitFor(() => expect(screen.getByText(/draft/).textContent).toMatch(/"name":"my"/))
-    expect(s.writes()).toEqual([{ method: 'POST', path: '/api/subscription-templates/import', body: { body: 'x: 1' } }])
+    expect(s.writes()).toEqual([{ method: 'POST', path: '/api/subscription-templates/import', body: { body: 'x: 1' } }, { method:'POST', path:'/api/subscription-templates/dry-run', body:{type:'mihomo',body:'x: 1'} }])
   })
 
   it('an import answer without a template is said', async () => {
@@ -98,7 +107,6 @@ describe('TemplatesPage', () => {
     const file = new File(['x'], 'a.yaml')
     Object.defineProperty(file, 'text', { value: () => Promise.resolve('x') })
     fireEvent.change(within(dialog).getByLabelText('Файл шаблона'), { target: { files: [file] } })
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Разобрать' }))
     await within(dialog).findByText(/Сервер не вернул шаблон/)
   })
 })

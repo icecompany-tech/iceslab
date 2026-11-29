@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ParamsPage from '@/contours/subscription/screens/ParamsPage'
@@ -118,10 +118,10 @@ describe('ParamsPage', () => {
   it('a refused save stays on screen, the form keeps the edit', async () => {
     server({ 'PUT /api/settings': { status: 400, body: { error: 'INVALID', message: 'bad host' } } })
     renderApp(<ParamsPage />)
-    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'x y' } })
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
     await userEvent.click(await saveButton())
     await screen.findByText(/bad host/)
-    expect((screen.getByLabelText(/Публичный домен/) as HTMLInputElement).value).toBe('x y')
+    expect((screen.getByLabelText(/Публичный домен/) as HTMLInputElement).value).toBe('new.example.test')
   })
 
   it('dead texts edit one language and keep the other', async () => {
@@ -131,4 +131,51 @@ describe('ParamsPage', () => {
     await userEvent.click(await saveButton())
     await waitFor(() => expect(s.writes()[0]?.body).toEqual({ subscriptionDeadTexts: { expired: { ru: 'всё', en: 'over' } } }))
   })
+  it('keeps the draft through a failed background settings read and retry', async () => {
+    let offline = false
+    server({ 'GET /api/settings': () => offline ? { status: 503 } : { body: settings() } })
+    const { client } = renderApp(<ParamsPage />)
+    const title = await screen.findByLabelText<HTMLInputElement>(/Название профиля/)
+    fireEvent.change(title, { target: { value: 'Draft' } })
+    offline = true
+    await act(() => client.invalidateQueries({ queryKey: ['settings', 'all'] }))
+    await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.getByLabelText<HTMLInputElement>(/Название профиля/).value).toBe('Draft')
+    offline = false
+    await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull())
+    expect(screen.getByLabelText<HTMLInputElement>(/Название профиля/).value).toBe('Draft')
+  })
+
+  it('requests the inactive-page preview in the language being edited', async () => {
+    const s = server()
+    renderApp(<ParamsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'истекла' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'EN' }))
+    await waitFor(() => expect(s.sent.some(r => {
+      const url = new URL(r.path, 'http://panel.test')
+      return url.pathname.endsWith('/preview-url') && url.searchParams.get('lang') === 'en' && url.searchParams.get('state') === 'expired'
+    })).toBe(true))
+    expect(s.writes()).toHaveLength(0)
+  })
+
+  it('discards the old address verdict only after a successful address change', async () => {
+    let rejected = true
+    server({
+      'POST /api/settings/subscription/probe': { body: { ok: true, status: 404, ms: 11, url: 'https://old.example.test/sub/probe', tlsExpiresAt: null } },
+      'PUT /api/settings': () => rejected ? { status: 503 } : { body: { ok: true, updated: ['subscriptionPublicHost'] } },
+    })
+    renderApp(<ParamsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Проверить адрес' }))
+    await screen.findByText(/https:\/\/old.example.test/)
+    fireEvent.change(screen.getByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
+    await userEvent.click(await saveButton())
+    await screen.findByRole('alert')
+    expect(screen.getByText(/https:\/\/old.example.test/)).toBeTruthy()
+    rejected = false
+    await userEvent.click(await saveButton())
+    await screen.findByText('Адрес не проверен.')
+    expect(screen.queryByText(/https:\/\/old.example.test/)).toBeNull()
+  })
+
 })

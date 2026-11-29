@@ -52,11 +52,18 @@ export function supportUrlValid(url: string): boolean {
   if (value === '') return true
   if (!/^(https?:\/\/|tg:\/\/)/i.test(value)) return false
   try {
-    new URL(value)
-    return true
+    const encoded = new URL(value).href
+    return encoded.length <= 255 && /^[\x21-\x7e]+$/.test(encoded)
   } catch {
     return false
   }
+}
+
+export function publicHostValid(text: string): boolean {
+  const host = text.trim()
+  if (!host) return true
+  const match = /^(?:https?:\/\/)?[a-z0-9.-]+(?::(\d{1,5}))?$/i.exec(host)
+  return host.length <= 253 && match !== null && (!match[1] || (Number(match[1]) >= 1 && Number(match[1]) <= 65535))
 }
 
 export function intervalValid(text: string): boolean {
