@@ -86,8 +86,8 @@
 
 .panes {
   display: grid;
-  grid-template-columns: var(--size-devices) minmax(0, 1fr);
-  gap: var(--spacing-3);
+  grid-template-columns: calc(var(--size-devices) + 2 * var(--spacing-7)) minmax(0, 1fr);
+  gap: var(--spacing-4);
   align-items: start;
 }
 
@@ -99,6 +99,16 @@
   border: var(--border-hairline) solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
+}
+
+.routesRegistry { gap: var(--spacing-5); }
+
+.listIntro {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-2-5);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .listRow,
@@ -437,6 +447,71 @@
 .rowDim td {
   color: var(--color-text-muted);
 }
+
+.registryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-inline-start: auto;
+}
+
+.registryTable {
+  min-width: var(--size-state-description);
+}
+
+.registryTable caption {
+  padding: var(--spacing-3) var(--spacing-4);
+  color: var(--color-text-muted);
+  text-align: start;
+  font-size: var(--text-xs);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+}
+
+.registryTable caption strong { color: var(--color-text); }
+
+.registryTable :is(th, td) { padding-inline: var(--spacing-4); }
+.registryTable td { padding-block: var(--spacing-1-5); }
+.registryTable tbody tr:last-child td { border-bottom: 0; }
+
+.iconAction {
+  display: grid;
+  width: var(--size-row);
+  height: var(--size-row);
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.iconAction:hover { color: var(--color-danger); }
+.iconAction:disabled { opacity: var(--opacity-closed); cursor: default; }
+
+.nodeRules > :is(.ruleHead, .rule, .ruleShadowed, .ruleLocked) {
+  grid-template-columns: minmax(0, 1.5fr) minmax(var(--size-col-traffic), 1fr) minmax(0, 1fr) calc(3 * var(--size-tag));
+}
+
+.ruleTools { display: flex; }
+.ruleTools .iconAction { width: var(--size-tag); }
+.ruleTools .iconAction:not(:last-child):hover { color: var(--color-accent); }
+
+.geoRegistry :is(th, td):nth-child(2) {
+  white-space: nowrap;
+}
+
+.geoRegistry :is(th, td):nth-child(5),
+.geoRegistry :is(th, td):nth-child(6),
+.geoRegistry :is(th, td):nth-child(7) {
+  white-space: nowrap;
+}
+
+.geoRegistry :is(th, td):nth-child(1) {
+  min-width: var(--size-col-cert);
+}
+
+.geoRegistry details > summary { cursor: pointer; }
+.geoRegistry details[open] { min-width: var(--size-col-traffic); }
 
 .fileInput {
   color: var(--color-text-secondary);

@@ -48,6 +48,7 @@ export function PresetEditor({ preset, isDefault, dns, onDone }: PresetEditorPro
   const [asking, setAsking] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const write = locked ? null : presetWrite(preset, name, strip(rules), strip(initial))
+  const leave = useDraftLeave(!locked && (name !== preset.name || rules !== initial), save.isPending)
   const shadows = useMemo(() => findShadows(rules), [rules])
   const nameMissing = isNew && name.trim() === ''
   const hasRefused = rules.some((rule) => refusedTokens(rule.match).length > 0)
@@ -99,6 +100,7 @@ export function PresetEditor({ preset, isDefault, dns, onDone }: PresetEditorPro
   }
   return (
     <section className={styles.detail}>
+      {leave}
       <div className={styles.detailHead}>
         {locked ? (
           <h2 className={styles.panelTitle}>{name}</h2>
@@ -227,3 +229,4 @@ export function PresetEditor({ preset, isDefault, dns, onDone }: PresetEditorPro
     </section>
   )
 }
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'

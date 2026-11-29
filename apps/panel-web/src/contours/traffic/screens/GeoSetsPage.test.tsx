@@ -74,7 +74,8 @@ describe('GeoSetsPage', () => {
     expect(screen.getByText('отстают 1 из 3')).toBeTruthy()
     expect(screen.getByText('в 2 правилах')).toBeTruthy()
     // The age is a real number off the clock: `forgot to read the clock` printed NaN on a live frame.
-    expect(screen.getAllByText('забран 2 ч назад · 253 тега').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('забран 2 ч назад').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('253 тега').length).toBeGreaterThan(0)
   })
 
   it('delete is locked with the reason in the menu: built-in', async () => {

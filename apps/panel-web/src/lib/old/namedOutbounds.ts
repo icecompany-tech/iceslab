@@ -24,7 +24,10 @@ export function directionOutbounds(list: readonly NamedOutbound[] | undefined): 
 /** Сервер и порт выхода одной строкой; у freedom и blackhole пусто. */
 export function outboundAddress(o: Pick<NamedOutbound, 'config'>): string {
   const { server, port } = o.config;
-  return typeof server === 'string' && server ? `${server}:${typeof port === 'number' ? port : ''}` : '';
+  if (typeof server !== 'string' || !server) return '';
+  if (typeof port !== 'number') return server;
+  const host = server.includes(':') && !server.startsWith('[') ? `[${server}]` : server;
+  return `${host}:${port}`;
 }
 
 /** uTLS-отпечатки, которые берёт движок цепи (sing-box 1.13). */

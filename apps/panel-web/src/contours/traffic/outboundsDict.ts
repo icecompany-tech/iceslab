@@ -1,6 +1,9 @@
 const ru = {
   loading: 'Загружаем',
   retry: 'Повторить',
+  filterAll: 'Все', filterUsed: 'Используются', filterUnused: 'Не используются',
+  search: 'Имя, сервер, каскад', noHits: 'По фильтру нет выходов.',
+  colCountry: 'Страна', noCountry: 'не указана',
   cancel: 'Отмена',
   close: 'Закрыть',
   delete: 'Удалить',
@@ -82,6 +85,9 @@ const ru = {
 const en: typeof ru = {
   loading: 'Loading',
   retry: 'Retry',
+  filterAll: 'All', filterUsed: 'In use', filterUnused: 'Unused',
+  search: 'Name, server, cascade', noHits: 'No outbounds match.',
+  colCountry: 'Country', noCountry: 'not set',
   cancel: 'Cancel',
   close: 'Close',
   delete: 'Delete',

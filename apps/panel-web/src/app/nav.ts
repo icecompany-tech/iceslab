@@ -51,11 +51,9 @@ export const GROUP_NAV: readonly NavGroup[] = [
       { id: 'routes', icon: 'routes', title: t('Маршруты', 'Routes'), path: '/routes' },
       { id: 'outbounds', icon: 'outbounds', title: t('Выходы', 'Outbounds'), path: '/outbounds' },
       { id: 'geo', icon: 'geo', title: t('Гео-наборы', 'Geo sets'), path: '/geo' },
-      ...(import.meta.env.MODE === 'paper-review' ? [
-        { id: 'rule-sets', icon: 'routes' as const, title: t('Наборы правил', 'Rule sets'), path: '/rule-sets' },
-        { id: 'dns', icon: 'server' as const, title: t('DNS', 'DNS'), path: '/dns' },
-        { id: 'torrents', icon: 'traffic' as const, title: t('Торренты', 'Torrents'), path: '/torrents' },
-      ] : []),
+      { id: 'rule-sets', icon: 'routes' as const, title: t('Наборы правил', 'Rule sets'), path: '/rule-sets' },
+      { id: 'dns', icon: 'server', title: t('DNS', 'DNS'), path: '/dns' },
+      { id: 'torrents', icon: 'traffic', title: t('Торренты', 'Torrents'), path: '/torrents' },
     ],
   },
   {

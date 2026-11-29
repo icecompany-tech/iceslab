@@ -1,0 +1,165 @@
+.page, .stack {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-5);
+}
+
+.toolbar, .actions, .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+
+.toolbar h2, .card h2 {
+  margin: 0;
+  font-size: var(--text-title);
+}
+
+.split, .summary {
+  display: grid;
+  align-items: start;
+  gap: var(--spacing-5);
+}
+
+.split {
+  grid-template-columns: minmax(0, calc(var(--size-devices) + 2 * var(--spacing-7))) minmax(0, 1fr);
+  gap: var(--spacing-4);
+}
+.summary { grid-template-columns: minmax(0, 1fr) minmax(0, var(--size-columns)); }
+
+.card {
+  display: grid;
+  gap: var(--spacing-3);
+  min-width: 0;
+  padding: var(--spacing-5);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.card p, .state p { margin: 0; }
+
+.state {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--spacing-3);
+  min-height: var(--size-main-height);
+  padding: var(--spacing-6);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.state p { max-width: var(--size-state-description); }
+
+.state h2 { margin: 0; font-size: var(--text-title); }
+
+.muted { color: var(--color-text-muted); font-size: var(--text-sm); }
+
+.error { margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+
+.link { color: var(--color-accent); }
+
+.listItem {
+  display: grid;
+  gap: var(--spacing-1);
+  width: 100%;
+  padding: var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font-family: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.listItem:hover, .listItem[aria-current="true"] {
+  background: var(--color-accent-soft);
+}
+
+.tableBox {
+  min-width: 0;
+  overflow: auto;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table :is(td, th, caption) {
+  padding: var(--spacing-3) var(--spacing-4);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.table :is(td, th) { border-bottom: var(--border-hairline) solid var(--color-border); }
+
+.table th, .table caption { color: var(--color-text-muted); }
+
+.table tr:last-child td { border-bottom: 0; }
+
+.area {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+  resize: vertical;
+}
+
+.area[aria-invalid='true'] { border-color: var(--color-danger-edge); }
+
+.window { display: grid; gap: var(--spacing-3); }
+
+.fieldPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-3);
+}
+
+.rulesDetail {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.rulesDetail > :is(div, section) {
+  padding: var(--spacing-4);
+}
+
+.rulesDetail > :not(:first-child) { border-top: var(--border-hairline) solid var(--color-border); }
+.rulesDetail > section { display: grid; gap: var(--spacing-2); min-width: 0; }
+.rulesDetail > section h2 { margin: 0; font-size: var(--text-sm); }
+.rulesDetail > section p { margin: 0; }
+.rulesDetail .area { min-height: calc(var(--size-dialog) * 0.375); }
+
+.check { display: flex; align-items: center; gap: var(--spacing-2); }
+
+@container (max-width: 700px) {
+  .split, .summary, .fieldPair { grid-template-columns: minmax(0, 1fr); }
+  .table { min-width: var(--size-dialog); }
+}

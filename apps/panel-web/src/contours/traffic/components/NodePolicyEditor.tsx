@@ -65,6 +65,7 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
   const count = nodeCountWords(nodeCountOf(policy), say)
   const body = nodePolicyBody(policy, name, rules)
   const untouched = isUntouched(body)
+  const leave = useDraftLeave(name !== policy.name || rules !== policy.rules, save.isPending)
   const refusedIn = (rule: PolicyRule) => refusedTokens(matchTokens(rule.match))
   const hasRefused = rules.some((rule) => refusedIn(rule).length > 0)
   const setRule = (i: number, next: PolicyRule) => {
@@ -121,6 +122,7 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
   }
   return (
     <section className={styles.detail}>
+      {leave}
       <div className={styles.detailHead}>
         <div className={styles.nameField}>
           <Input aria-label={words.policyName} placeholder={words.policyName} value={name} onChange={(e) => setName(e.target.value)} />
@@ -144,7 +146,7 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
           {refusal.policies && refusal.policies.length > 0 && <p>{refusal.policies.join(' · ')}</p>}
         </Banner>
       )}
-      <div className={styles.rules}>
+      <div className={`${styles.rules} ${styles.nodeRules}`}>
         <div className={styles.ruleHead}>
           <span>{words.colIf}</span>
           <span>{words.colSend}</span>
@@ -177,16 +179,16 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
                 {!note && extras.length > 0 && <span className={styles.note}>{extras.join(' · ')}</span>}
                 {refused.length > 0 && <span className={styles.danger}>{words.tokenRefused(refused.join(', '))}</span>}
               </div>
-              <div className={styles.actions}>
-                <Button size="sm" disabled={i === 0} onClick={() => move(i, i - 1)}>
-                  {words.moveUp}
-                </Button>
-                <Button size="sm" disabled={i === rules.length - 1} onClick={() => move(i, i + 1)}>
-                  {words.moveDown}
-                </Button>
-                <Button size="sm" onClick={() => setRules((prev) => prev.filter((_, j) => j !== i))}>
-                  {words.remove}
-                </Button>
+              <div className={styles.ruleTools}>
+                <button type="button" className={styles.iconAction} aria-label={words.moveUp} title={words.moveUp} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                  <Icon name="arrowUp" size="sm" />
+                </button>
+                <button type="button" className={styles.iconAction} aria-label={words.moveDown} title={words.moveDown} disabled={i === rules.length - 1} onClick={() => move(i, i + 1)}>
+                  <Icon name="arrowDown" size="sm" />
+                </button>
+                <button type="button" className={styles.iconAction} aria-label={words.remove} title={words.remove} onClick={() => setRules((prev) => prev.filter((_, j) => j !== i))}>
+                  <Icon name="trash" size="sm" />
+                </button>
               </div>
             </div>
           )
@@ -221,3 +223,4 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
     </section>
   )
 }
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'

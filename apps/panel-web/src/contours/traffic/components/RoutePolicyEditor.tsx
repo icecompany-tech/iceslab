@@ -52,6 +52,7 @@ export function RoutePolicyEditor({ policy, squads, onDone, onOpenNodePolicies }
   const shadows = useMemo(() => findShadows(rules), [rules])
   const body = routePolicyBody(policy, name, rules)
   const untouched = isUntouched(body)
+  const leave = useDraftLeave(name !== policy.name || rules !== initial, save.isPending)
   const empty = isEmptyPolicy(rules)
   const hasRefused = rules.some((rule) => refusedTokens(rule.match).length > 0)
   const granted = squads.filter((s) => s.policyIds.includes(policy.id))
@@ -101,6 +102,7 @@ export function RoutePolicyEditor({ policy, squads, onDone, onOpenNodePolicies }
   const blocked = inUse ?? (entryCascades.length > 0 ? entryCascades : null)
   return (
     <section className={styles.detail}>
+      {leave}
       <div className={styles.detailHead}>
         <div className={styles.nameField}>
           <Input
@@ -218,3 +220,4 @@ export function RoutePolicyEditor({ policy, squads, onDone, onOpenNodePolicies }
     </section>
   )
 }
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'

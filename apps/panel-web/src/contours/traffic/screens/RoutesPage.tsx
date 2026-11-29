@@ -13,6 +13,7 @@ import { blankPolicy, importedPolicy } from '@/contours/traffic/lib/routeRules'
 import { defaultPresetOf, presetsFromList } from '@/contours/traffic/lib/routesView'
 import { DICT, sayer } from '@/contours/traffic/routesDict'
 import { useDict, useLocale } from '@/lib/i18n'
+import { guardedLeave } from '@/lib/leaveGuard'
 import { failureText } from '@/lib/net/messages'
 import { blankNodePolicy, type NodePolicy } from '@/lib/old/nodePolicies'
 import type { RoutePolicy, RoutingPreset } from '@/lib/old/routePolicies'
@@ -61,6 +62,7 @@ function NodesPane({ draft, seq, onDraftDone }: { draft: NodePolicy | null; seq:
   return (
     <div className={styles.panes}>
       <div className={styles.list}>
+        <p className={styles.listIntro}>{words.whenNodes}</p>
         {draft && <ListRow on title={draft.name || words.newPolicy} sub={words.notSaved} onClick={() => undefined} />}
         {list.map((p) => (
           <ListRow
@@ -69,8 +71,7 @@ function NodesPane({ draft, seq, onDraftDone }: { draft: NodePolicy | null; seq:
             title={p.name}
             sub={`${words.ruleCount(p.rules.length)} · ${nodeCountWords(nodeCountOf(p), say).chip}`}
             onClick={() => {
-              onDraftDone()
-              setSelected(p.id)
+              if (draft || policy?.id !== p.id) guardedLeave(() => { onDraftDone(); setSelected(p.id) })
             }}
           />
         ))}
@@ -106,14 +107,14 @@ function SquadsPane({ draft, seq, onDraftDone, onOpenNodes }: { draft: RoutePoli
   return (
     <div className={styles.panes}>
       <div className={styles.list}>
+        <p className={styles.listIntro}>{words.whenSquads}</p>
         {draft && <ListRow on title={draft.name || words.newPolicy} sub={words.notSaved} onClick={() => undefined} />}
         <ListRow
           on={!draft && selected === null}
           title={words.plainName}
           sub={words.plainSub}
           onClick={() => {
-            onDraftDone()
-            setSelected(null)
+            if (draft || selected !== null) guardedLeave(() => { onDraftDone(); setSelected(null) })
           }}
         />
         {list.map((p) => {
@@ -125,8 +126,7 @@ function SquadsPane({ draft, seq, onDraftDone, onOpenNodes }: { draft: RoutePoli
               title={p.name}
               sub={`${words.ruleCount(p.directDomains.length + p.blockDomains.length)} · ${granted > 0 ? words.squadCount(granted) : words.grantedToNobody}`}
               onClick={() => {
-                onDraftDone()
-                setSelected(p.id)
+                if (draft || selected !== p.id) guardedLeave(() => { onDraftDone(); setSelected(p.id) })
               }}
             />
           )
@@ -169,6 +169,7 @@ function DevicesPane({ presets, defaultPreset, draft, seq, onDraftDone }: { pres
   return (
     <div className={styles.panes}>
       <div className={styles.list}>
+        <p className={styles.listIntro}>{words.whenDevices}</p>
         {draft && <ListRow on title={draft.name || words.newPreset} sub={words.notSaved} onClick={() => undefined} />}
         {presets.map((p) => {
           const n = usedBy(p.id)
@@ -179,8 +180,7 @@ function DevicesPane({ presets, defaultPreset, draft, seq, onDraftDone }: { pres
               title={p.name}
               sub={[words.ruleCount(p.rules.length), p.id === defaultPreset ? words.isDefault : '', n > 0 ? words.squadCount(n) : ''].filter(Boolean).join(' · ')}
               onClick={() => {
-                onDraftDone()
-                setSelected(p.id)
+                if (draft || selected !== p.id) guardedLeave(() => { onDraftDone(); setSelected(p.id) })
               }}
             />
           )
@@ -190,8 +190,7 @@ function DevicesPane({ presets, defaultPreset, draft, seq, onDraftDone }: { pres
           title={words.ownTitle}
           sub={words.ownHint}
           onClick={() => {
-            onDraftDone()
-            setSelected(OWN_RULES)
+            if (!ownOpen) guardedLeave(() => { onDraftDone(); setSelected(OWN_RULES) })
           }}
         />
       </div>
@@ -280,13 +279,22 @@ export default function RoutesPage() {
   }
   const devicesFailed = presetsQuery.isError ? presetsQuery : settings.isError ? settings : null
   const count = (n: number | undefined) => n
+  const switchTab = (next: Tab) => {
+    if (tab === next) return
+    guardedLeave(() => {
+      if (tab === 'nodes') setNodeDraft(null)
+      if (tab === 'squads') setSquadDraft(null)
+      if (tab === 'devices') setDeviceDraft(null)
+      setTab(next)
+    })
+  }
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${styles.routesRegistry}`}>
       <div className={styles.toolbar}>
         <div className={styles.chips} role="group" aria-label={words.tabLabel}>
-          <Chip label={words.tabNodes} count={count(nodePolicies.data?.policies.length)} active={tab === 'nodes'} onClick={() => setTab('nodes')} />
-          <Chip label={words.tabSquads} count={count(routePolicies.data?.policies.length)} active={tab === 'squads'} onClick={() => setTab('squads')} />
-          <Chip label={words.tabDevices} count={presetsQuery.data ? presets.length : undefined} active={tab === 'devices'} onClick={() => setTab('devices')} />
+          <Chip label={words.tabNodes} count={count(nodePolicies.data?.policies.length)} active={tab === 'nodes'} onClick={() => switchTab('nodes')} />
+          <Chip label={words.tabSquads} count={count(routePolicies.data?.policies.length)} active={tab === 'squads'} onClick={() => switchTab('squads')} />
+          <Chip label={words.tabDevices} count={presetsQuery.data ? presets.length : undefined} active={tab === 'devices'} onClick={() => switchTab('devices')} />
         </div>
         <div className={styles.actions}>
           {/* A node policy has rules the file format cannot carry, so the pair steps aside rather than exporting what would not import back. */}
@@ -304,7 +312,7 @@ export default function RoutesPage() {
                   if (picked) void importPane(picked)
                 }}
               />
-              <Button size="sm" onClick={() => file.current?.click()}>
+              <Button size="sm" onClick={() => guardedLeave(() => file.current?.click())}>
                 {words.import}
               </Button>
               <Button size="sm" onClick={exportPane}>
@@ -312,17 +320,13 @@ export default function RoutesPage() {
               </Button>
             </>
           )}
-          <Button variant="primary" icon={<Icon name="plus" size="md" />} onClick={createNew}>
+          <Button variant="primary" icon={<Icon name="plus" size="md" />} onClick={() => guardedLeave(createNew)}>
             {tab === 'devices' ? words.newPreset : words.newPolicy}
           </Button>
         </div>
       </div>
-      <div>
-        <p className={styles.noteRow}>{tab === 'nodes' ? words.whenNodes : tab === 'squads' ? words.whenSquads : words.whenDevices}</p>
-        <p className={styles.note}>{tab === 'nodes' ? words.hintNodes : tab === 'squads' ? words.hintSquads : words.hintDevices}</p>
-      </div>
       {tab === 'nodes' && <NodesPane draft={nodeDraft} seq={seq} onDraftDone={() => setNodeDraft(null)} />}
-      {tab === 'squads' && <SquadsPane draft={squadDraft} seq={seq} onDraftDone={() => setSquadDraft(null)} onOpenNodes={() => setTab('nodes')} />}
+      {tab === 'squads' && <SquadsPane draft={squadDraft} seq={seq} onDraftDone={() => setSquadDraft(null)} onOpenNodes={() => switchTab('nodes')} />}
       {tab === 'devices' && devicesFailed && <QueryFailed title={words.failed} body={failureText(devicesFailed.error, locale)} retryLabel={words.retry} onRetry={() => void devicesFailed.refetch()} />}
       {tab === 'devices' && !devicesFailed && (defaultPreset === null || presets.length === 0) && <QueryLoading label={words.loading} />}
       {tab === 'devices' && !devicesFailed && defaultPreset !== null && presets.length > 0 && <DevicesPane presets={presets} defaultPreset={defaultPreset} draft={deviceDraft} seq={seq} onDraftDone={() => setDeviceDraft(null)} />}

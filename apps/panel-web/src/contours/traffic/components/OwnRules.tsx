@@ -36,6 +36,7 @@ function Form({ settings }: { settings: AdminSettings }) {
   const hasProblem = [draft.direct, draft.proxy, draft.block].some((text) => listProblems(text).length > 0) || rules.error !== null
   const body = ownBody(stored, draft)
   const untouched = Object.keys(body).length === 0
+  const leave = useDraftLeave(Object.keys(stored).some(key => draft[key as keyof OwnDraft] !== stored[key as keyof OwnDraft]), save.isPending)
   const patch = (next: Partial<OwnDraft>) => {
     setFailure(null)
     setDraft((d) => ({ ...d, ...next }))
@@ -52,6 +53,7 @@ function Form({ settings }: { settings: AdminSettings }) {
   }
   return (
     <section className={styles.panel}>
+      {leave}
       <div className={styles.panelHead}>
         <div>
           <h2 className={styles.panelTitle}>{words.ownTitle}</h2>
@@ -89,3 +91,4 @@ export function OwnRules() {
   }
   return settings.data ? <Form settings={settings.data} /> : null
 }
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'

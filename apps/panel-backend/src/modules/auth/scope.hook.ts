@@ -67,6 +67,7 @@ export const SCOPEABLE_RESOURCES = [
   'node-policies',
   'named-outbounds',
   'geo-sets',
+  'rule-sets',
   'routing-presets',
   'subscription-templates',
 ] as const;
