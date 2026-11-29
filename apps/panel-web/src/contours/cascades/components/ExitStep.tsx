@@ -5,8 +5,7 @@ import { DICT } from '@/contours/cascades/dict'
 import type { CascadeForm } from '@/contours/cascades/hooks/useCascadeForm'
 import { directionLines, directionVia, entryChainNotes, outboundChainGaps, type DirectionDraft, type DirectionVia } from '@/contours/cascades/lib/cascadeForm'
 import { nextFreeKey, nextFreeTag } from '@/contours/cascades/lib/draft'
-import { useDict, useLocale } from '@/lib/i18n'
-import { localizedCountries } from '@/lib/old/countries'
+import { useDict } from '@/lib/i18n'
 import { outboundAddress } from '@/lib/old/namedOutbounds'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
@@ -14,16 +13,11 @@ import { Icon } from '@/ui/Icon/Icon'
 import { Field } from '@/ui/Field/Field'
 import { QueryFailedLine } from '@/ui/QueryState/QueryState'
 import { Segmented } from '@/ui/Segmented/Segmented'
+import { CountrySelect } from '@/ui/Select/CountrySelect'
 import { Select } from '@/ui/Select/Select'
-
-function countryOptions(current: string, words: typeof DICT.ru, locale: string) {
-  const list = localizedCountries(locale)
-  return [{ value: '', label: words.countryPlaceholder }, ...(current && !list.some((c) => c.value === current) ? [{ value: current, label: current }] : []), ...list]
-}
 
 function DirectionRow({ form, direction, index }: { form: CascadeForm; direction: DirectionDraft; index: number }) {
   const words = useDict(DICT)
-  const { locale } = useLocale()
   const creating = form.cascade === null
   const { directions, nextTag } = form.draft
   const via = directionVia(direction)
@@ -55,7 +49,7 @@ function DirectionRow({ form, direction, index }: { form: CascadeForm; direction
   return (
     <div className={styles.hopRow} data-creating={creating}>
       <div className={styles.directionHead}>
-        <Field label={words.direction} labelHidden={creating}>{(a11y) => <Select {...a11y} value={direction.countryCode} onChange={(e) => form.setDirection(index, { countryCode: e.target.value })} options={countryOptions(direction.countryCode, words, locale)} />}</Field>
+        <CountrySelect value={direction.countryCode} label={words.direction} labelHidden={creating} placeholder={words.countryPlaceholder} search={words.countrySearch} empty={words.countryEmpty} onChange={(countryCode) => form.setDirection(index, { countryCode })} />
         {form.outboundKnown && (
           <Segmented<DirectionVia> label={words.via} value={via} onChange={pickVia} options={[{ value: 'pool', label: words.viaPool }, { value: 'outbound', label: words.viaOutbound }]} />
         )}

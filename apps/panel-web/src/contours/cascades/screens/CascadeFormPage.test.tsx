@@ -49,6 +49,13 @@ const page = (route = '/cascades/c1') =>
   )
 
 const saveLive = () => screen.findByRole('button', { name: 'Сохранить и разослать' }) as Promise<HTMLButtonElement>
+const countryButtons = () => screen.getAllByRole('button', { name: /Страна/ })
+
+async function pickCountry(index: number, code: string) {
+  await userEvent.click(countryButtons()[index]!)
+  await userEvent.type(screen.getByRole('searchbox'), code)
+  await userEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: new RegExp(`\\b${code}$`) }))
+}
 
 afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
@@ -103,8 +110,7 @@ describe('CascadeFormPage', () => {
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Выход/ }))
     await userEvent.click(screen.getByRole('button', { name: '+ Направление' }))
-    const country = screen.getAllByLabelText(/Страна/)[1] as HTMLSelectElement
-    fireEvent.change(country, { target: { value: 'FI' } })
+    await pickCountry(1, 'FI')
     await userEvent.click(await saveLive())
     await waitFor(() => expect(s.writes()).toHaveLength(1))
     const body = s.writes()[0]?.body as { directions: unknown[]; positions: unknown[] }
@@ -160,12 +166,12 @@ describe('CascadeFormPage', () => {
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Выход/ }))
     await userEvent.click(screen.getByRole('button', { name: '+ Направление' }))
-    fireEvent.change(screen.getAllByLabelText(/Страна/)[1] as HTMLSelectElement, { target: { value: 'FI' } })
+    await pickCountry(1, 'FI')
     await userEvent.click(await saveLive())
     await screen.findByText(/Сохранению нужно тегов: 2, осталось: 1/)
     expect((screen.getByRole('button', { name: '+ Направление' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('link', { name: 'Новый каскад' }).getAttribute('href')).toBe('/cascades/new')
-    expect((screen.getAllByLabelText(/Страна/)[1] as HTMLSelectElement).value).toBe('FI')
+    expect(countryButtons()[1]?.textContent).toContain('Финляндия')
   })
 
   it('a node in another enabled cascade names it with the way there', async () => {
@@ -187,7 +193,7 @@ describe('CascadeFormPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Вход/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'de-01' }))
     await userEvent.click(screen.getByRole('button', { name: /Выход/ }))
-    fireEvent.change(screen.getByLabelText(/Страна/), { target: { value: 'SE' } })
+    await pickCountry(0, 'SE')
     fireEvent.change(screen.getByLabelText('Нода'), { target: { value: 'n2' } })
     await waitFor(() => expect(save.disabled).toBe(false))
     await userEvent.click(save)
