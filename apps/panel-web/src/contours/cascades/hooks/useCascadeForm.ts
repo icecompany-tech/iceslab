@@ -1,3 +1,4 @@
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCreateCascade, useEntryFacts, useOutbounds, useRoutePolicies, useUpdateCascade } from '@/contours/cascades/hooks/useCascades'
@@ -50,7 +51,7 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [ask, setAsk] = useState<EntryAsk | null>(null)
-  const [open, setOpen] = useState<StepId | null>(null)
+  const steps = useOpenSteps<StepId>()
   const consented = useRef<Set<string>>(new Set())
 
   const clear = () => {
@@ -109,7 +110,7 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
     }
     setRefusal(read)
     const step = STEP_OF[read.kind]
-    if (step) setOpen(step)
+    if (step) steps.reveal(step)
   }
 
   const sendUpdate = (confirmed: boolean) => {
@@ -175,8 +176,8 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
     ask,
     dismissAsk: () => setAsk(null),
     agree,
-    open,
-    toggleStep: (step: StepId) => setOpen((now) => (now === step ? null : step)),
+    isStepOpen: steps.isOpen,
+    toggleStep: steps.toggle,
     blocker,
     untouched,
     saving,

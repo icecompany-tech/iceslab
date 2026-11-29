@@ -1,3 +1,4 @@
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
@@ -50,12 +51,11 @@ function NodeForm({ node }: { node: Node }) {
   const [initial, setInitial] = useState<NodeDraft>(() => draftOfNode(node))
   const [draft, setDraft] = useState<NodeDraft>(initial)
   const [tab, setTab] = useState<Tab>('settings')
-  const [open, setOpen] = useState<StepId | null>(null)
+  const steps = useOpenSteps<StepId>()
   const [refusal, setRefusal] = useState<string | null>(null)
   const [versionsRefused, setVersionsRefused] = useState<string[] | null>(null)
   const [asking, setAsking] = useState(false)
   const patch = (next: Partial<NodeDraft>) => setDraft((d) => ({ ...d, ...next }))
-  const toggle = (step: StepId) => setOpen(open === step ? null : step)
   const body = nodeUpdateBody(initial, draft, node)
   const errors = draftErrors(draft)
   const changed = Object.keys(body).length > 0
@@ -84,7 +84,7 @@ function NodeForm({ node }: { node: Node }) {
         const lines = coreVersionRefusal(err)
         if (lines) {
           setVersionsRefused(lines)
-          setOpen('cores')
+          steps.reveal('cores')
         } else setRefusal(failureText(err, locale))
       },
     })
@@ -135,14 +135,14 @@ function NodeForm({ node }: { node: Node }) {
           </section>
           <section className={styles.createSettings}>
           <header><h2 className={styles.panelTitle}>{words.nodeSettings}</h2><p className={styles.note}>{words.editSteps}</p></header>
-          <Step title={words.coresTitle} open={open === 'cores'} onToggle={() => toggle('cores')} value={(node.engines ?? node.intendedEngines ?? []).join(', ') || '-'}>
+          <Step title={words.coresTitle} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={(node.engines ?? node.intendedEngines ?? []).join(', ') || '-'}>
             <CoresStep node={node} versions={draft.coreVersions}>{selected => node.coreVersions !== undefined && selected !== 'tproxy-server' &&
               <CoreVersions selected={selected} value={draft.coreVersions} onChange={(coreVersions) => patch({ coreVersions })} refusal={versionsRefused} />}
             </CoresStep>
           </Step>
-          <EgressStep node={node} open={open === 'egress'} onToggle={() => toggle('egress')} memberName={member?.cascade.name ?? null} cascadesKnown={cascades.data !== undefined} />
-          <PolicyStep node={node} value={draft.policyId} onChange={(policyId) => patch({ policyId })} open={open === 'policy'} onToggle={() => toggle('policy')} />
-          <Step optional title={words.limits} open={open === 'limits'} onToggle={() => toggle('limits')} value={draft.domain || '-'}>
+          <EgressStep node={node} open={steps.isOpen('egress')} onToggle={() => steps.toggle('egress')} memberName={member?.cascade.name ?? null} cascadesKnown={cascades.data !== undefined} />
+          <PolicyStep node={node} value={draft.policyId} onChange={(policyId) => patch({ policyId })} open={steps.isOpen('policy')} onToggle={() => steps.toggle('policy')} />
+          <Step optional title={words.limits} open={steps.isOpen('limits')} onToggle={() => steps.toggle('limits')} value={draft.domain || '-'}>
             <div className={styles.limitFields}>
               <Field label={words.domain} error={errors.domain ? words.domainBad : undefined} hint={words.domainHint}>{(a11y) => <Input {...a11y} value={draft.domain} onChange={(e) => patch({ domain: e.target.value })} />}</Field>
               <Field label={words.region} hint={words.regionHint}>{(a11y) => <Select {...a11y} value={draft.regionId} onChange={(e) => patch({ regionId: e.target.value })} options={[{ value: '', label: words.regionNone }, ...(regions.data?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))]} />}</Field>
@@ -150,7 +150,7 @@ function NodeForm({ node }: { node: Node }) {
               <Field label={words.maxUsers} error={errors.maxUsers ? words.maxUsersBad : undefined} hint={words.maxUsersHint}>{(a11y) => <Input {...a11y} inputMode="numeric" value={draft.maxUsers} onChange={(e) => patch({ maxUsers: e.target.value })} />}</Field>
             </div>
           </Step>
-          <Step optional title={words.service} open={open === 'service'} onToggle={() => toggle('service')}>
+          <Step optional title={words.service} open={steps.isOpen('service')} onToggle={() => steps.toggle('service')}>
             <ServiceStep node={node} />
           </Step>
           </section>

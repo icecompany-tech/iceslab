@@ -13,6 +13,7 @@ import { changes, type ProfileError } from '@/ui/CodeArea/text'
 import { initialHistory, older, original, profileName, validate, type Revision } from './config'
 import styles from '@/ui/CodeArea/ProfileReview.module.css'
 import layout from '@/contours/paper-review/review.module.css'
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 
 const storageKey = 'iceslab.paper-review.profile.ru-reality.v1'
 const description = 'Вход из России, под Cloudflare'
@@ -51,7 +52,7 @@ export default function ProfileReview() {
   const saved = history[0]?.text ?? older
   const [text, setText] = useState(() => history[0]?.text ?? original)
   const [tab, setTab] = useState<'form'|'console'>('form')
-  const [step, setStep] = useState('')
+  const stepsOpen = useOpenSteps<string>()
   const [showHistory, setShowHistory] = useState(false)
   const [revision, select] = useState<Revision | null>(null)
   const [draftDiff, setDraftDiff] = useState(false)
@@ -104,9 +105,9 @@ export default function ProfileReview() {
         <Segmented<'form' | 'console'> label="Настройки протокола" value={tab} options={[{ value:'form', label:'Форма' },{ value:'console', label:'Консоль' }]} onChange={setTab} />
       </div>
       {tab==='form' ? <>
-        {steps.map(([name,value],i)=><div key={name}><button className={styles.step} aria-expanded={step===name} onClick={()=>setStep(step===name ? '' : name)}>
+        {steps.map(([name,value],i)=><div key={name}><button className={styles.step} aria-expanded={stepsOpen.isOpen(name)} onClick={()=>stepsOpen.toggle(name)}>
           <span className={styles.badge}>{i<5 ? i+1 : '·'}</span>{name}<span className={styles.space}/><b>{value}</b><Icon name="chevronDown" /></button>
-          {step===name && <div className={styles.stepDetail}>{value} <button onClick={showConsole}>Открыть в консоли</button></div>}</div>)}
+          {stepsOpen.isOpen(name) && <div className={styles.stepDetail}>{value} <button onClick={showConsole}>Открыть в консоли</button></div>}</div>)}
         <div className={styles.from}>Задано в консоли <code>sniffing.routeOnly</code><button onClick={showConsole}>Открыть</button></div>
       </> : <>
         <div className={styles.tools}><span>Конфиг для</span><b>VLESS ﹀</b><span>на ядре</span><b>xray 26.3.27 ﹀</b><span className={styles.space}/><code>config.json</code>

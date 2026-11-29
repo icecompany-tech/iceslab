@@ -90,7 +90,7 @@ function RefusalTop({ form }: { form: CascadeForm }) {
 function Steps({ form }: { form: CascadeForm }) {
   const words = useDict(DICT)
   const { draft, refusal } = form
-  const step = (id: StepId) => ({ open: form.open === id, onToggle: () => form.toggleStep(id) })
+  const step = (id: StepId) => ({ open: form.isStepOpen(id), onToggle: () => form.toggleStep(id) })
   const refusedAt = (kinds: readonly string[]) => (refusal && kinds.includes(refusal.kind) ? <span className={styles.danger}>{words.refusalTop(refusalCount(refusal))}</span> : null)
   const entryNames = form.entryIds.map(form.nodeName).join(', ')
   const countries = draft.directions.map((d) => d.countryCode).filter(Boolean).join(', ') || words.notPicked

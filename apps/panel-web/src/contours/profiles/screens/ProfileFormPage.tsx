@@ -1,3 +1,4 @@
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import styles from '@/contours/profiles/components/profiles.module.css'
@@ -232,10 +233,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
       setDraft(null)
     }
   }
-  const [openSteps, setOpenSteps] = useState<string[]>(isEdit ? [] : ['protocol'])
-  function toggleStep(id: string) {
-    setOpenSteps(previous => previous.includes(id) ? previous.filter(step => step !== id) : isEdit ? [id] : [...previous, id])
-  }
+  const expansion = useOpenSteps<string>(isEdit ? [] : ['protocol'])
   const stepArea = useRef<HTMLDivElement>(null)
   const [nameVisited, setNameVisited] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -366,8 +364,8 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
     const next = activeSteps[activeSteps.indexOf(id) + 1]
     if (isEdit || !next) return null
     return <div className={styles.stepFooter}><Button onClick={() => {
-      setOpenSteps([next])
-      requestAnimationFrame(() => stepArea.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus())
+      expansion.reveal(next)
+      requestAnimationFrame(() => stepArea.current?.querySelector<HTMLButtonElement>('button[data-step="' + next + '"]')?.focus())
     }}>{words.next}</Button></div>
   }
 
@@ -384,7 +382,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
       const first = refused[0]
       if (first) {
         setDestError(destWords(first, words))
-        setOpenSteps(['masquerade'])
+        expansion.reveal('masquerade')
         toast.show(words.savedDestRefused, 'partial')
         if (!isEdit) onDone(saved)
         return
@@ -445,7 +443,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
     setConsoleState({ base: raw, raw })
     setExampleOpen(inConsole && text === null)
     setDraft(text)
-    setOpenSteps(['protocol'])
+    expansion.reveal('protocol')
     setEditorError(null)
     setRefusal(null)
     setDestError(null)
@@ -582,7 +580,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
             {revisions.preview.body}
             <div className={styles.actions}>{revisions.preview.footer}</div>
           </section> : <>
-          <Step title={words.stepProtocol} open={openSteps.includes('protocol')} onToggle={() => toggleStep('protocol')} value={tile?.label ?? values.protocol}>
+          <Step stepId="protocol" title={words.stepProtocol} open={expansion.isOpen('protocol')} onToggle={() => expansion.toggle('protocol')} value={tile?.label ?? values.protocol}>
             {!isEdit ? (
               <div className={styles.tiles} role="radiogroup" aria-label={words.stepProtocol}>
                 {TILES.map((one) => (
@@ -601,7 +599,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
             {advance('protocol')}
           </Step>
           {hasEngineChoice && (
-            <Step title={words.stepEngine} open={openSteps.includes('engine')} onToggle={() => toggleStep('engine')} value={profileEngineLabel(values.protocol, values.engine)}>
+            <Step stepId="engine" title={words.stepEngine} open={expansion.isOpen('engine')} onToggle={() => expansion.toggle('engine')} value={profileEngineLabel(values.protocol, values.engine)}>
               <RadioRow name="engine" title={profileEngineLabel(values.protocol, 'native')} checked={values.engine === 'native'} onSelect={() => setEngine('native')} />
               <RadioRow name="engine" title={profileEngineLabel(values.protocol, 'singbox')} description={values.protocol === 'xray' ? words.singboxOnlyReality : undefined} checked={values.engine === 'singbox'} closedReason={values.xraySubprotocol === 'vmess' && values.protocol === 'xray' ? words.onlyVlessTrojan : undefined} onSelect={() => setEngine('singbox')} />
               {values.protocol === 'hysteria' && <RadioRow name="engine" title="xray" checked={false} closedReason={words.hy2XrayUnavailable} onSelect={() => undefined} />}
@@ -615,7 +613,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
                 <span>{step.faded}</span>
               </section>
             ) : (
-              <Step key={step.id} title={step.title} optional={step.optional} value={step.invalid ? <span className={styles.danger}><Icon name="warn" size="sm" /></span> : step.value} open={openSteps.includes(step.id)} onToggle={() => toggleStep(step.id)}>
+              <Step key={step.id} stepId={step.id} title={step.title} optional={step.optional} value={step.invalid ? <span className={styles.danger}><Icon name="warn" size="sm" /></span> : step.value} open={expansion.isOpen(step.id)} onToggle={() => expansion.toggle(step.id)}>
                 {step.body}
                 {advance(step.id)}
               </Step>

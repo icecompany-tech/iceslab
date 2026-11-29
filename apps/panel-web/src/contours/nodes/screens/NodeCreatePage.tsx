@@ -1,3 +1,4 @@
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { type EngineName, type NodeCoreVersions } from '@iceslab/shared'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -67,7 +68,7 @@ export default function NodeCreatePage() {
   const [multiplier, setMultiplier] = useState('1')
   const [maxUsers, setMaxUsers] = useState('')
   const [harden, setHarden] = useState<Hardening>({ ufw: false, f2b: false, fallback: false, ssh: '' })
-  const [open, setOpen] = useState<StepId | null>(null)
+  const steps = useOpenSteps<StepId>()
   const [created, setCreated] = useState<NodeWithPayload | null>(null)
   const [refused, setRefused] = useState<{ name?: string; address?: string; ssh?: string; form?: string }>({})
   const [versions, setVersions] = useState<NodeCoreVersions>({})
@@ -98,7 +99,6 @@ export default function NodeCreatePage() {
     maxUsers: parseMaxUsers(maxUsers).ok ? undefined : words.maxUsersBad,
   }
   const ready = name.trim() !== '' && host.trim() !== '' && Object.values(bad).every((v) => v === undefined)
-  const toggle = (step: StepId) => setOpen(open === step ? null : step)
 
   const submit = () => {
     const pair = engineListForLabel(engines, 'xray')
@@ -125,11 +125,11 @@ export default function NodeCreatePage() {
         const lines = coreVersionRefusal(err)
         if (lines) {
           setVersionsRefused(lines)
-          setOpen('cores')
+          steps.reveal('cores')
         } else if (isApiError(err) && err.status === 400 && isRecord(err.body) &&
           Array.isArray(err.body.issues) && err.body.issues.some(issue =>
             isRecord(issue) && Array.isArray(issue.path) && issue.path[0] === 'hardening' && issue.path[1] === 'sshAllowlist')) {
-          setOpen('harden')
+          steps.reveal('harden')
           setRefused({ ssh: words.sshRefused })
         } else if (isApiError(err) && err.status === 409 && /address/i.test(err.serverMessage ?? '')) setRefused({ address: words.addressTakenServer })
         else if (isApiError(err) && err.status === 409) setRefused({ name: words.nameTaken })
@@ -162,7 +162,7 @@ export default function NodeCreatePage() {
       </section>
       <section className={styles.createSettings}>
       <header><h2 className={styles.panelTitle}>{words.nodeSettings}</h2><p className={styles.note}>{words.stepOrder}</p></header>
-      <Step optional title={words.coresStep} open={open === 'cores'} onToggle={() => toggle('cores')} value={engines.length > 0 ? engines.map(engineLabel).join(', ') : words.coresNone}>
+      <Step optional title={words.coresStep} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={engines.length > 0 ? engines.map(engineLabel).join(', ') : words.coresNone}>
         <p className={styles.note}>{words.coresHint}</p>
         <CorePicker installed={engines} versions={versions} toggle={engine => setEngines(toggleEngine(engines, engine))}>
           {engine => engine === 'tproxy-server' ? <p className={styles.note}>{words.webUnavailable}</p> : <>
@@ -171,7 +171,7 @@ export default function NodeCreatePage() {
           </>}
         </CorePicker>
       </Step>
-      <Step optional title={words.domainStep} open={open === 'limits'} onToggle={() => toggle('limits')} value={domain || '-'}>
+      <Step optional title={words.domainStep} open={steps.isOpen('limits')} onToggle={() => steps.toggle('limits')} value={domain || '-'}>
         <div className={styles.limitFields}>
           <Field label={words.domain} error={bad.domain} hint={words.domainHint}>{(a11y) => <Input {...a11y} value={domain} onChange={(e) => setDomain(e.target.value)} />}</Field>
           <Field label={words.region} hint={words.regionHint}>{(a11y) => <Select {...a11y} value={region} onChange={(e) => setRegion(e.target.value)} options={[{ value: '', label: words.regionNone }, ...(regions.data?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))]} />}</Field>
@@ -179,7 +179,7 @@ export default function NodeCreatePage() {
           <Field label={words.maxUsers} error={bad.maxUsers} hint={words.maxUsersHint}>{(a11y) => <Input {...a11y} inputMode="numeric" value={maxUsers} onChange={(e) => setMaxUsers(e.target.value)} />}</Field>
         </div>
       </Step>
-      <Step optional title={words.hardenStep} open={open === 'harden'} onToggle={() => toggle('harden')} value={hardening ? Object.keys(hardening).length : words.hardenNone}>
+      <Step optional title={words.hardenStep} open={steps.isOpen('harden')} onToggle={() => steps.toggle('harden')} value={hardening ? Object.keys(hardening).length : words.hardenNone}>
         <div className={styles.hardenFields}><p className={styles.note}>{words.hardenHint}</p>
         {([['ufw', words.hardenUfw], ['f2b', words.hardenF2b], ['fallback', words.hardenFallback]] as const).map(([key, label]) => (
           <label key={key} className={styles.engineRow}>

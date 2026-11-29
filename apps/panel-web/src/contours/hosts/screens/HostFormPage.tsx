@@ -1,3 +1,4 @@
+import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import styles from '@/contours/hosts/components/hosts.module.css'
@@ -71,7 +72,7 @@ function HostForm({ host }: { host: Host | null }) {
   const [portText, setPortText] = useState<string | null>(null)
   const [clientPortText, setClientPortText] = useState<string | null>(null)
   const [portMove, setPortMove] = useState<HostPortMove>('host')
-  const [open, setOpen] = useState<string | null>(isNew ? 'profile' : null)
+  const steps = useOpenSteps<string>(isNew ? ['profile'] : [])
   const [nodeFind, setNodeFind] = useState('')
   const [onlyFree, setOnlyFree] = useState(false)
   const [squadFind, setSquadFind] = useState('')
@@ -141,13 +142,13 @@ function HostForm({ host }: { host: Host | null }) {
     const taken = portRefusalOf(err)
     if (taken) {
       setPortOwners(taken.conflicts)
-      setOpen('node')
+      steps.reveal('node')
       return
     }
     const expected = sniMismatch(err)
     if (expected) {
       setSniExpected(expected)
-      setOpen('client')
+      steps.reveal('client')
       return
     }
     const core = profileNotOnNode(err)
@@ -276,7 +277,7 @@ function HostForm({ host }: { host: Host | null }) {
           </section>
           <div className={styles.steps}>
             <header><h2 className={styles.panelTitle}>{words.settingsTitle}</h2><p className={styles.note}>{words.stepHint}</p></header>
-          <Step optional={!isNew} title={words.stepProfile} open={open === 'profile'} onToggle={() => setOpen(open === 'profile' ? null : 'profile')} value={profile ? profile.name + ', ' + hostProtocol(profile) : '-'}>
+          <Step optional={!isNew} title={words.stepProfile} open={steps.isOpen('profile')} onToggle={() => steps.toggle('profile')} value={profile ? profile.name + ', ' + hostProtocol(profile) : '-'}>
             {isNew ? (
               profiles.data?.profiles.length === 0 ? (
                 <>
@@ -294,7 +295,7 @@ function HostForm({ host }: { host: Host | null }) {
               </p>
             )}
           </Step>
-          <Step optional={!isNew} title={words.stepNode} open={open === 'node'} onToggle={() => setOpen(open === 'node' ? null : 'node')} value={`${node?.name ?? '-'}${port === '' ? '' : `:${port}`}`}>
+          <Step optional={!isNew} title={words.stepNode} open={steps.isOpen('node')} onToggle={() => steps.toggle('node')} value={`${node?.name ?? '-'}${port === '' ? '' : `:${port}`}`}>
             <div className={styles.twoFields}>
               <Field label={words.port} error={portInvalid ? words.portInvalid : portBusy ? words.portBusy(owners.map(ownerWord).join(', ')) : undefined} hint={!portBusy && check.data?.ok ? words.portCheckFree : undefined}>
                 {(a11y) => (
@@ -335,12 +336,12 @@ function HostForm({ host }: { host: Host | null }) {
               <p className={styles.note}>{words.nodeLocked}</p>
             )}
           </Step>
-          <Step optional title={words.stepAddress} open={open === 'address'} onToggle={() => setOpen(open === 'address' ? null : 'address')} value={draft.address || words.addressFromNode}>
+          <Step optional title={words.stepAddress} open={steps.isOpen('address')} onToggle={() => steps.toggle('address')} value={draft.address || words.addressFromNode}>
             <Field label={words.addressLabel} hint={words.addressHint} error={problems.address ? words.addressProblem[problems.address] : undefined}>{(a11y) => <Input {...a11y} value={draft.address} onChange={(e) => patch({ address: e.target.value })} />}</Field>
             <Field label={words.clientPort} hint={words.clientPortHint} error={clientPortInvalid ? words.portInvalid : undefined}>{(a11y) => <Input {...a11y} inputMode="numeric" value={clientPortText ?? clientPort} onChange={(e) => setClientPortText(e.target.value)} />}</Field>
             {address && inheritedAddress && address !== inheritedAddress && recordType(address) === 'CNAME' && <p className={styles.note}>{words.dnsRecord(address, recordType(inheritedAddress), inheritedAddress.replace(/^\[|\]$/g, ''))}</p>}
           </Step>
-          <Step optional title={words.stepClient} open={open === 'client'} onToggle={() => setOpen(open === 'client' ? null : 'client')} value={nothing ? words.nothingValue : undefined}>
+          <Step optional title={words.stepClient} open={steps.isOpen('client')} onToggle={() => steps.toggle('client')} value={nothing ? words.nothingValue : undefined}>
             {effectiveProfileId === null && <p className={styles.note}>{words.pickProfileFirst}</p>}
             {fields.isError && (
               <QueryFailedLine retryLabel={words.retry} onRetry={() => void fields.refetch()}>
@@ -371,7 +372,7 @@ function HostForm({ host }: { host: Host | null }) {
             {can('securityLayer') && <Segmented<HostDraft['securityLayer']> label={words.security} value={draft.securityLayer} onChange={(securityLayer) => patch({ securityLayer })} options={[{ value: 'default', label: words.layerDefault }, { value: 'tls', label: words.layerTls }, { value: 'none', label: words.layerNone }]} />}
             {can('allowInsecure') && <Switch label={words.allowInsecure} checked={draft.allowInsecure} onChange={(allowInsecure) => patch({ allowInsecure })} />}
           </Step>
-          <Step optional title={words.stepFormats} open={open === 'formats'} onToggle={() => setOpen(open === 'formats' ? null : 'formats')} value={formats.data ? words.formatsCount(carriedOn.length, formats.data.formats.length, carried.length - carriedOn.length) : undefined}>
+          <Step optional title={words.stepFormats} open={steps.isOpen('formats')} onToggle={() => steps.toggle('formats')} value={formats.data ? words.formatsCount(carriedOn.length, formats.data.formats.length, carried.length - carriedOn.length) : undefined}>
             {effectiveProfileId === null && <p className={styles.note}>{words.pickProfileFirst}</p>}
             {(formats.isError || formats.data === null) && <p className={styles.note}>{words.formatsFailed}</p>}
             <div className={styles.twoFields}>
@@ -388,7 +389,7 @@ function HostForm({ host }: { host: Host | null }) {
               </p>
             )}
           </Step>
-          <Step optional title={words.stepSquads} open={open === 'squads'} onToggle={() => setOpen(open === 'squads' ? null : 'squads')} value={grantIds.length > 0 ? words.squadsSome(grantIds.length) : words.squadsNone}>
+          <Step optional title={words.stepSquads} open={steps.isOpen('squads')} onToggle={() => steps.toggle('squads')} value={grantIds.length > 0 ? words.squadsSome(grantIds.length) : words.squadsNone}>
             <input className={styles.search} aria-label={words.squadFind} placeholder={words.squadFind} value={squadFind} onChange={(e) => setSquadFind(e.target.value)} />
             <div className={styles.list}>
               {squadRows.map((s) => {
