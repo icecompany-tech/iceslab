@@ -1,5 +1,6 @@
 .bars {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--spacing-1-5);
   margin: 0;
@@ -7,7 +8,9 @@
 
 .plot {
   width: 100%;
-  height: var(--size-empty);
+  flex: 1 1 0;
+  min-height: 0;
+  height: 0;
 }
 
 .bar {

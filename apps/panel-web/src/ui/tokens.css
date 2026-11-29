@@ -232,6 +232,7 @@
   --size-col-traffic-value: 46px;
   --size-col-cert: 100px;
   --size-chart: 268px;
+  --size-request-chart-card: 237px;
   --size-chart-tip: 214px;
   --size-review-http-plot: 96px;
   --text-profile-heading: 24px;
@@ -242,6 +243,7 @@
   --size-profile-revision: 58px;
   --size-profile-log: 65px;
   --size-profile-section-head: 82px;
+  --size-metric-card: 82px;
   --color-profile-string: #A5D8BD;
   --size-flag-height: 13px;
   --text-flag: 8px;

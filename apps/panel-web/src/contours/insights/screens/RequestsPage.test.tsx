@@ -12,26 +12,26 @@ vi.setConfig({ testTimeout: 20_000 })
 
 describe('RequestsPage', () => {
   it('загрузка', () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<RequestsPage />)
     expect(screen.getByRole('status').textContent).toMatch(/Считаем/)
   })
 
   it('сбой: says so and retries', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { status: 500, body: {} } })
+    stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { status: 500, body: {} } })
     renderApp(<RequestsPage />)
     await screen.findByText('Данные не загрузились', {}, { timeout: 8000 })
   })
 
   it('пусто: nobody fetched, the per-day figure is a dash, not zero', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer({ total: 0, uniqueUsers: 0, byClient: [], byHourUtc: [] }) } })
+    stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { body: answer({ total: 0, uniqueUsers: 0, byClient: [], byHourUtc: [] }) } })
     renderApp(<RequestsPage />)
     await screen.findByText('За этот период запросов подписки не было')
-    expect(screen.getByText('-')).toBeTruthy()
+    expect(screen.getByText('—')).toBeTruthy()
   })
 
   it('не проверено: clients the panel could not read are counted as unknown, out loud', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<RequestsPage />)
     await screen.findByText('Неизвестных клиентов')
     expect(screen.getAllByText('10').length).toBeGreaterThan(0)
@@ -39,7 +39,7 @@ describe('RequestsPage', () => {
   })
 
   it('the period asks the server again', async () => {
-    const s = stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    const s = stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<RequestsPage />)
     await screen.findByText('Happ')
     await userEvent.click(screen.getByRole('radio', { name: '30 дн' }))
@@ -47,7 +47,7 @@ describe('RequestsPage', () => {
   })
 
   it('the hours are drawn with their label', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/dashboard/subscription-requests': {status:404,body:{}}, 'GET /api/hosts': {body:{hosts:[]}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<RequestsPage />)
     expect(await screen.findByRole('img', { name: 'По часам, UTC' })).toBeTruthy()
   })

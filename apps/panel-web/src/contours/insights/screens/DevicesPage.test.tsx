@@ -11,25 +11,25 @@ vi.setConfig({ testTimeout: 20_000 })
 
 describe('DevicesPage', () => {
   it('загрузка', () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/hwid-devices': {status:404,body:{}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<DevicesPage />)
     expect(screen.getByRole('status').textContent).toMatch(/Считаем/)
   })
 
   it('сбой: says so and retries', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { status: 500, body: {} } })
+    stubServer({ 'GET /api/hwid-devices': {status:404,body:{}}, 'GET /api/dashboard/insights': { status: 500, body: {} } })
     renderApp(<DevicesPage />)
     await screen.findByText('Данные не загрузились', {}, { timeout: 8000 })
   })
 
   it('пусто: says who is counted at all', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer({ totalDevices: 0, usersWithDevices: 0, avgDevicesPerUser: 0, distribution: [], atOrOverLimit: 0 }) } })
+    stubServer({ 'GET /api/hwid-devices': {status:404,body:{}}, 'GET /api/dashboard/insights': { body: answer({ totalDevices: 0, usersWithDevices: 0, avgDevicesPerUser: 0, distribution: [], atOrOverLimit: 0 }) } })
     renderApp(<DevicesPage />)
     await screen.findByText('Устройства пока не учтены')
   })
 
   it('не проверено: the at-limit number names what it does not count', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/hwid-devices': {status:404,body:{}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<DevicesPage />)
     await screen.findByText(/Лимит сквада сюда не входит/)
     expect(screen.getByText(/1 юзер упёрся/)).toBeTruthy()
@@ -37,7 +37,7 @@ describe('DevicesPage', () => {
   })
 
   it('the buckets read in words', async () => {
-    stubServer({ 'GET /api/dashboard/insights': { body: answer() } })
+    stubServer({ 'GET /api/hwid-devices': {status:404,body:{}}, 'GET /api/dashboard/insights': { body: answer() } })
     renderApp(<DevicesPage />)
     await screen.findByText('1 устройство')
     expect(screen.getByText('2 устройства')).toBeTruthy()

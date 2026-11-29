@@ -59,10 +59,10 @@ export const GROUP_NAV: readonly NavGroup[] = [
   {
     id: 'observe',
     title: t('Наблюдение', 'Observation'),
-    items: import.meta.env.MODE === 'paper-review' ? [
+    items: [
       { id: 'sessions', icon: 'wifi' as const, title: t('Сессии', 'Sessions'), path: '/sessions' }, devicesItem, requestsItem,
       { id: 'http-stats', icon: 'pulse' as const, title: t('Статистика HTTP', 'HTTP statistics'), path: '/http-stats' },
-    ] : [requestsItem, devicesItem],
+    ],
   },
   {
     id: 'system',
