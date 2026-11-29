@@ -23,6 +23,7 @@ import type { TemplateType } from '@iceslab/shared';
  * `iceslab` sits on that object (templates.defaults.ts).
  */
 
+export const TEMPLATE_BODY_MAX = 256 * 1024;
 export const SERVICE_KEY = 'iceslab';
 
 export class TemplateInvalidError extends Error {

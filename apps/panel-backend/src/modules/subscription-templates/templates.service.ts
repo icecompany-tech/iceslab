@@ -9,8 +9,13 @@ import {
   defaultTypeOf,
   isReservedName,
 } from './templates.defaults.js';
-import { checkTemplateBody } from './templates.parse.js';
+import { checkTemplateBody, TEMPLATE_BODY_MAX, TemplateInvalidError } from './templates.parse.js';
+import { templateChecks, type TemplateCheck } from './templates.checks.js';
 import { readFrame, type Frame } from '../subscription/subscription.frames.js';
+import {
+  appendTemplateRevision, builtinDocument, expectCurrentRevision, loadTemplateState, lockTemplate, rowDocument,
+  revisionNumber, templateRevisionAt, type TemplateRevisionActor, type TemplateRevisionHead, type TemplateState,
+} from './templates.revisions.js';
 
 /**
  * A-236 step 2: subscription templates, the API contract 4.5a
@@ -63,6 +68,8 @@ export class TemplateNotDefaultError extends Error {
   }
 }
 
+type EditableTemplate = PublicTemplate & { currentRevision: number };
+
 type Row = { id: string; type: string; name: string; body: string; updatedAt: Date };
 
 function toDto(r: Row): PublicTemplate {
@@ -100,39 +107,67 @@ function codeDefault(type: TemplateType): PublicTemplate {
  */
 const CACHE_TTL_MS = 60_000;
 let cache: { at: number; rows: Row[] } | null = null;
+let cacheVersion = 0;
 
 export function invalidateTemplateCache(): void {
+  cacheVersion++;
   cache = null;
 }
 
 async function rows(): Promise<Row[]> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.rows;
+  const version = cacheVersion;
   const all = await prisma.subscriptionTemplate.findMany({
     select: { id: true, type: true, name: true, body: true, updatedAt: true },
     orderBy: [{ type: 'asc' }, { name: 'asc' }],
   });
-  cache = { at: Date.now(), rows: all };
+  if (version === cacheVersion) cache = { at: Date.now(), rows: all };
   return all;
 }
 
 // ---------------------------------------------------------------- reading
 
-/** Every type's Default first (the edited row or the code), then the type's
- *  own templates by name, types in TEMPLATE_TYPES order. */
-export async function listTemplates(): Promise<PublicTemplate[]> {
-  const all = await rows();
-  return TEMPLATE_TYPES.flatMap((type) => {
-    const mine = all.filter((r) => r.type === type);
-    const edited = mine.find((r) => r.name === DEFAULT_TEMPLATE_NAME);
-    return [
-      edited ? toDto(edited) : codeDefault(type),
-      ...mine.filter((r) => r.name !== DEFAULT_TEMPLATE_NAME).map(toDto),
-    ];
-  });
+/** Read the editor's body and revision in the same database snapshot. The
+ * public delivery cache is independent of this list. */
+export async function listTemplates(): Promise<(EditableTemplate & { isBuiltIn: boolean; lastCheck: TemplateCheck | null })[]> {
+  return prisma.$transaction(async (tx) => {
+    const all = await tx.subscriptionTemplate.findMany({
+      select: { id: true, type: true, name: true, body: true, updatedAt: true },
+      orderBy: [{ type: 'asc' }, { name: 'asc' }],
+    });
+    const latest = await tx.$queryRaw<TemplateRevisionHead[]>`
+      SELECT DISTINCT ON (template_id) template_id AS "templateId",
+             revision, name, body, is_built_in AS "isBuiltIn"
+      FROM subscription_template_revisions
+      ORDER BY template_id, revision DESC
+    `;
+    const heads = new Map(latest.map((row) => [row.templateId, row]));
+    const lastCheck = await templateChecks(tx);
+    const withRevision = (template: PublicTemplate, isBuiltIn: boolean) => ({
+      ...template,
+      isBuiltIn,
+      currentRevision: revisionNumber(heads.get(template.id), { ...template, isBuiltIn }),
+      lastCheck: lastCheck(template.type, template.body),
+    });
+    return TEMPLATE_TYPES.flatMap((type) => {
+      const mine = all.filter((row) => row.type === type);
+      const edited = mine.find((row) => row.name === DEFAULT_TEMPLATE_NAME);
+      return [
+        edited ? withRevision(toDto(edited), false) : withRevision(codeDefault(type), true),
+        ...mine.filter((row) => row.name !== DEFAULT_TEMPLATE_NAME).map((row) => withRevision(toDto(row), false)),
+      ];
+    });
+  }, { isolationLevel: 'RepeatableRead' });
 }
 
 /** The template of `type` named `name` (Default: the edited one or the code),
  *  or null. What the subscription asks for `?template=`. */
+export async function readSampleSource(id: string) {
+  const state = await prisma.$transaction(tx => loadTemplateState(tx, id), { isolationLevel: 'RepeatableRead' });
+  if (!state) throw new TemplateNotFoundError(id);
+  return { type: state.type, body: state.current.body, revision: state.current.revision };
+}
+
 export async function findTemplate(type: TemplateType, name: string): Promise<PublicTemplate | null> {
   const all = await rows();
   const row = all.find((r) => r.type === type && r.name === name);
@@ -163,85 +198,137 @@ function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 }
 
-export async function createTemplate(input: { type: TemplateType; name: string; body: string }): Promise<PublicTemplate> {
+type TemplateEdit = { name?: string; body?: string; expectedCurrentRevision?: number };
+
+async function lockState(tx: Prisma.TransactionClient, id: string): Promise<TemplateState> {
+  await lockTemplate(tx, id);
+  const state = await loadTemplateState(tx, id);
+  if (!state) throw new TemplateNotFoundError(id);
+  return state;
+}
+
+async function writeActive(
+  tx: Prisma.TransactionClient,
+  id: string,
+  state: TemplateState,
+  document: { name: string; body: string; isBuiltIn: boolean },
+): Promise<PublicTemplate> {
+  if (document.isBuiltIn) {
+    await tx.subscriptionTemplate.deleteMany({ where: { id } });
+    return codeDefault(state.type);
+  }
+  const { name, body } = document;
+  try {
+    const row = state.row
+      ? await tx.subscriptionTemplate.update({ where: { id }, data: { name, body } })
+      : await tx.subscriptionTemplate.create({ data: { id, type: state.type, name, body } });
+    return toDto(row);
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new TemplateNameTakenError(state.type, name);
+    throw err;
+  }
+}
+
+export async function createTemplate(
+  input: { type: TemplateType; name: string; body: string },
+  actor?: TemplateRevisionActor,
+): Promise<EditableTemplate> {
   const name = input.name.trim();
   if (isReservedName(name)) throw new TemplateNameTakenError(input.type, name);
   checkTemplateBody(input.type, input.body);
   try {
-    const row = await prisma.subscriptionTemplate.create({ data: { type: input.type, name, body: input.body } });
-    return toDto(row);
+    const result = await prisma.$transaction(async (tx) => {
+      const row = await tx.subscriptionTemplate.create({ data: { type: input.type, name, body: input.body } });
+      const currentRevision = await appendTemplateRevision(tx, row.id, null, rowDocument(row), 'created', actor);
+      return { ...toDto(row), currentRevision };
+    });
+    invalidateTemplateCache();
+    return result;
   } catch (err) {
     if (isUniqueViolation(err)) throw new TemplateNameTakenError(input.type, name);
     throw err;
-  } finally {
-    invalidateTemplateCache();
   }
 }
 
-/**
- * An edit. A Default (by its fixed id) is written as a row on its first edit
- * and keeps its name; any other template may be renamed, but not to Default.
- * An absent key is not an edit.
- */
-export async function updateTemplate(id: string, input: { name?: string; body?: string }): Promise<PublicTemplate> {
-  const defaultType = defaultTypeOf(id);
-  try {
-    if (defaultType) {
-      if (input.name !== undefined && input.name.trim() !== DEFAULT_TEMPLATE_NAME) {
-        throw new TemplateDefaultProtectedError('keeps its name');
-      }
-      if (input.body === undefined) return (await findTemplate(defaultType, DEFAULT_TEMPLATE_NAME))!;
-      checkTemplateBody(defaultType, input.body);
-      const row = await prisma.subscriptionTemplate.upsert({
-        where: { id },
-        create: { id, type: defaultType, name: DEFAULT_TEMPLATE_NAME, body: input.body },
-        update: { body: input.body },
-      });
-      return toDto(row);
-    }
-
-    const existing = await prisma.subscriptionTemplate.findUnique({ where: { id } });
-    if (!existing) throw new TemplateNotFoundError(id);
-    const type = existing.type as TemplateType;
+/** Keep both partial edits and the virtual Default supported for existing callers. */
+export async function updateTemplate(id: string, input: TemplateEdit, actor?: TemplateRevisionActor): Promise<EditableTemplate> {
+  const result = await prisma.$transaction(async (tx) => {
+    const state = await lockState(tx, id);
+    expectCurrentRevision(state.current, input.expectedCurrentRevision);
     const name = input.name?.trim();
-    if (name !== undefined && isReservedName(name)) throw new TemplateNameTakenError(type, name);
-    if (input.body !== undefined) checkTemplateBody(type, input.body);
-    try {
-      const row = await prisma.subscriptionTemplate.update({
-        where: { id },
-        data: { ...(name !== undefined ? { name } : {}), ...(input.body !== undefined ? { body: input.body } : {}) },
-      });
-      return toDto(row);
-    } catch (err) {
-      if (isUniqueViolation(err) && name !== undefined) throw new TemplateNameTakenError(type, name);
-      throw err;
+    if (state.defaultType) {
+      if (name !== undefined && name !== DEFAULT_TEMPLATE_NAME) throw new TemplateDefaultProtectedError('keeps its name');
+      if (input.body === undefined) {
+        const template = state.row ? toDto(state.row) : codeDefault(state.type);
+        return { ...template, currentRevision: state.current.revision };
+      }
+    } else {
+      if (name !== undefined && isReservedName(name)) throw new TemplateNameTakenError(state.type, name);
+      if (name === undefined && input.body === undefined) {
+        return { ...toDto(state.row!), currentRevision: state.current.revision };
+      }
     }
-  } finally {
-    invalidateTemplateCache();
-  }
+    if (input.body !== undefined) checkTemplateBody(state.type, input.body);
+    const document = {
+      name: name ?? state.current.name, body: input.body ?? state.current.body, isBuiltIn: false,
+    };
+    const template = await writeActive(tx, id, state, document);
+    const currentRevision = await appendTemplateRevision(tx, id, state, document, 'updated', actor);
+    return { ...template, currentRevision };
+  });
+  invalidateTemplateCache();
+  return result;
 }
 
 export async function deleteTemplate(id: string): Promise<void> {
   if (defaultTypeOf(id)) throw new TemplateDefaultProtectedError('is not deleted');
-  try {
-    await prisma.subscriptionTemplate.delete({ where: { id } });
-  } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') throw new TemplateNotFoundError(id);
-    throw err;
-  } finally {
-    invalidateTemplateCache();
-  }
+  await prisma.$transaction(async (tx) => {
+    await lockState(tx, id);
+    await tx.subscriptionTemplate.delete({ where: { id } });
+    await tx.subscriptionTemplateRevision.deleteMany({ where: { templateId: id } });
+  });
+  invalidateTemplateCache();
 }
 
-/** Puts a Default back to the built-in body: its edited row goes. */
-export async function restoreDefault(id: string): Promise<PublicTemplate> {
-  const type = defaultTypeOf(id);
-  if (!type) {
-    const exists = await prisma.subscriptionTemplate.findUnique({ where: { id }, select: { id: true } });
-    if (!exists) throw new TemplateNotFoundError(id);
-    throw new TemplateNotDefaultError();
-  }
-  await prisma.subscriptionTemplate.deleteMany({ where: { id } });
+/** A Default reset deliberately uses the code's native rendering path. */
+export async function restoreDefault(id: string, expectedCurrentRevision?: number, actor?: TemplateRevisionActor): Promise<EditableTemplate> {
+  const result = await prisma.$transaction(async (tx) => {
+    const state = await lockState(tx, id);
+    if (!state.defaultType) throw new TemplateNotDefaultError();
+    expectCurrentRevision(state.current, expectedCurrentRevision);
+    if (!state.row) return { ...codeDefault(state.type), currentRevision: state.current.revision };
+    const document = builtinDocument(state.type);
+    const template = await writeActive(tx, id, state, document);
+    const currentRevision = await appendTemplateRevision(tx, id, state, document, 'default_restored', actor);
+    return { ...template, currentRevision };
+  });
   invalidateTemplateCache();
-  return codeDefault(type);
+  return result;
+}
+
+export async function restoreTemplateRevision(id: string, revision: number, expectedCurrentRevision: number, actor?: TemplateRevisionActor) {
+  const result = await prisma.$transaction(async (tx) => {
+    const state = await lockState(tx, id);
+    expectCurrentRevision(state.current, expectedCurrentRevision);
+    const target = await templateRevisionAt(tx, state.current, revision);
+    if (target.body.length > TEMPLATE_BODY_MAX) throw new TemplateInvalidError('the stored template is larger than 256 KiB');
+    if (state.defaultType && target.name !== DEFAULT_TEMPLATE_NAME) throw new TemplateDefaultProtectedError('keeps its name');
+    if (!state.defaultType && isReservedName(target.name)) throw new TemplateNameTakenError(state.type, target.name);
+    try {
+      checkTemplateBody(state.type, target.body);
+    } catch (err) {
+      if (!(err instanceof TemplateInvalidError)) throw err;
+      throw new TemplateInvalidError('the stored template does not pass current validation', err.line, err.column);
+    }
+    const document = {
+      name: target.name, body: target.body,
+      // An older code Default is an explicit frame once the build's body changes.
+      isBuiltIn: Boolean(state.defaultType && target.isBuiltIn && target.body === DEFAULT_TEMPLATE_BODIES[state.type]),
+    };
+    const template = await writeActive(tx, id, state, document);
+    const currentRevision = await appendTemplateRevision(tx, id, state, document, 'restored', actor, target.revision);
+    return { template, currentRevision };
+  });
+  invalidateTemplateCache();
+  return result;
 }

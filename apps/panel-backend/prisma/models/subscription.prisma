@@ -74,7 +74,39 @@ model SubscriptionTemplate {
   @@map("subscription_templates")
 }
 
+
+/** History also belongs to virtual Defaults, whose active row can be absent. */
+model SubscriptionTemplateRevision {
+  templateId   String   @map("template_id") @db.Uuid
+  revision     Int
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  kind         String   @db.VarChar(16)
+  actorType    String?  @map("actor_type") @db.VarChar(16)
+  actorName    String?  @map("actor_name") @db.VarChar(128)
+  restoredFrom Int?     @map("restored_from")
+  name         String   @db.VarChar(64)
+  body         String
+  isBuiltIn    Boolean  @map("is_built_in")
+
+  @@id([templateId, revision])
+  @@map("subscription_template_revisions")
+}
+
+
+/** Latest dry-run verdict for an exact template input; never stores a document. */
+model SubscriptionTemplateCheck {
+  type      String   @db.VarChar(32)
+  bodyHash  String   @map("body_hash") @db.VarChar(64)
+  ok        Boolean?
+  checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz(6)
+
+  @@id([type, bodyHash])
+  @@index([type, checkedAt(sort: Desc)])
+  @@map("subscription_template_checks")
+}
+
 model SubscriptionRequestHistory {
+  format String? @db.VarChar(32)
   id          BigInt   @id @default(autoincrement())
   userId      String   @map("user_id") @db.Uuid
   requestIp   String?  @map("request_ip") @db.VarChar(45)

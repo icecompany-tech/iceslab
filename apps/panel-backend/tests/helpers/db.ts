@@ -42,6 +42,8 @@ export const TABLES = [
   'subscription_response_rules',
   // A-236. Unique on (type, name): a template left behind would refuse the
   // next test's create of the same name.
+  'subscription_template_checks',
+  'subscription_template_revisions',
   'subscription_templates',
   'node_user_usage_history',
   'node_usage_history',

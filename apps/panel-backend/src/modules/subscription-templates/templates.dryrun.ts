@@ -80,8 +80,11 @@ function binary(env: string | undefined, paths: string[]): string {
   return env ?? paths.find((p) => existsSync(p)) ?? '';
 }
 
-async function coreCheck(bin: string, args: (f: string) => string[], configs: string[], name: string): Promise<CheckAnswer> {
-  if (!bin) return { ok: null, message: `not checked: no ${name} binary on the panel` };
+type CoreAnswer = { check: CheckAnswer; failedToCheck?: true };
+
+async function coreCheck(bin: string, args: (f: string) => string[], configs: string[], name: string): Promise<CoreAnswer> {
+  if (!bin) return { check: { ok: null, message: `not checked: no ${name} binary on the panel` } };
+  if (configs.length === 0) return { check: { ok: null, message: 'not checked: no configurations were rendered' } };
   const dir = await mkdtemp(join(tmpdir(), 'iceslab-dry-'));
   try {
     for (const [i, c] of configs.entries()) {
@@ -90,25 +93,37 @@ async function coreCheck(bin: string, args: (f: string) => string[], configs: st
       try {
         await run(bin, args(file), { timeout: 15_000 });
       } catch (err) {
-        const e = err as { stdout?: string; stderr?: string; message?: string };
+        const e = err as { code?: number | string; signal?: string; killed?: boolean; stdout?: string; stderr?: string; message?: string };
+        if (typeof e.code !== 'number' || e.signal || e.killed) {
+          // A process failure has no verdict. Keep the existing overall
+          // refusal so an interrupted check does not change save behaviour.
+          return { check: { ok: null, message: `not checked: ${name} did not complete the check` }, failedToCheck: true };
+        }
         const said = `${e.stderr ?? ''}${e.stdout ?? ''}`.trim() || String(e.message);
-        return { ok: false, message: configs.length > 1 ? `element ${i + 1}: ${said}` : said };
+        return { check: { ok: false, message: configs.length > 1 ? `element ${i + 1}: ${said}` : said } };
       }
     }
-    return { ok: true };
+    return { check: { ok: true } };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-export async function dryRun(type: TemplateType, body: string): Promise<DryRun> {
+export function renderTemplateSample(type: TemplateType, body: string): string {
   checkTemplateBody(type, body);
-  const frame = readFrame(type, body);
+  const options = { frame: readFrame(type, body) };
+  if (type === 'singbox') return buildSingboxJson(DRY_RUN_NODES, options);
+  if (type === 'xray-json') return buildXrayJson(DRY_RUN_NODES, options);
+  if (type === 'xray-json-array') return buildXrayJsonArray(DRY_RUN_NODES, options);
+  return buildClashYaml(DRY_RUN_NODES, options);
+}
+
+export async function dryRun(type: TemplateType, body: string): Promise<DryRun> {
+  const rendered = renderTemplateSample(type, body);
   const names = DRY_RUN_NODES.map((n) => n.nodeName);
   const warnings: DryRunWarning[] = [];
 
   if (type === 'mihomo' || type === 'stash' || type === 'clash') {
-    const rendered = buildClashYaml(DRY_RUN_NODES, { frame });
     const doc = (parseYaml(rendered) ?? {}) as { proxies?: { name?: string }[]; 'proxy-groups'?: { proxies?: string[] }[] };
     if (!(doc.proxies ?? []).some((p) => names.some((n) => String(p?.name ?? '').startsWith(n)))) {
       warnings.push({ code: 'NO_NODE_IN_PROXIES', message: 'no node reached `proxies`: every client would get an empty list' });
@@ -121,21 +136,19 @@ export async function dryRun(type: TemplateType, body: string): Promise<DryRun> 
   }
 
   if (type === 'singbox') {
-    const rendered = buildSingboxJson(DRY_RUN_NODES, { frame });
     const cfg = JSON.parse(rendered) as { outbounds?: { type?: string; outbounds?: string[] }[] };
     const groups = (cfg.outbounds ?? []).filter((o) => o.type === 'selector' || o.type === 'urltest');
     if (!groups.some((g) => (g.outbounds ?? []).some((m) => names.some((n) => m.startsWith(n))))) {
       warnings.push({ code: 'NO_SELECTOR_HOLDS_NODE', message: 'no selector or urltest group holds a node: the client cannot pick a server' });
     }
     const bin = binary(process.env.SINGBOX_BIN, ['/usr/local/bin/sing-box', '/usr/bin/sing-box']);
-    const check = await coreCheck(bin, (f) => ['check', '-c', f], [rendered], 'sing-box');
-    return { ok: overall(check, warnings), rendered, check, warnings };
+    const { check, failedToCheck } = await coreCheck(bin, (f) => ['check', '-c', f], [rendered], 'sing-box');
+    return { ok: failedToCheck ? false : overall(check, warnings), rendered, check, warnings };
   }
 
-  const rendered = type === 'xray-json' ? buildXrayJson(DRY_RUN_NODES, { frame }) : buildXrayJsonArray(DRY_RUN_NODES, { frame });
   const parsed = JSON.parse(rendered) as unknown;
   const configs = (Array.isArray(parsed) ? parsed : [parsed]).map((c) => JSON.stringify(c));
   const bin = binary(process.env.XRAY_BIN, ['/usr/local/bin/xray', '/usr/bin/xray']);
-  const check = await coreCheck(bin, (f) => ['-test', '-c', f], configs, 'xray');
-  return { ok: overall(check, warnings), rendered, check, warnings };
+  const { check, failedToCheck } = await coreCheck(bin, (f) => ['-test', '-c', f], configs, 'xray');
+  return { ok: failedToCheck ? false : overall(check, warnings), rendered, check, warnings };
 }
