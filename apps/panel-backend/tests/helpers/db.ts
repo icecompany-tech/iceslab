@@ -49,6 +49,7 @@ export const TABLES = [
   'node_usage_history',
   'node_minute_traffic',
   'node_stats_poll_cursors',
+  'torrent_samples',
   'dashboard_client_traffic_days',
   'group_members',
   'group_profiles',

@@ -71,7 +71,7 @@ export const SCOPEABLE_RESOURCES = [
 ] as const;
 
 /** First segments a token can never reach, so no scope is offered for them. */
-export const UNSCOPED_RESOURCES = ['api-tokens', 'auth', 'internal', 'audit'] as const;
+export const UNSCOPED_RESOURCES = ['api-tokens', 'auth', 'internal', 'audit', 'sessions', 'torrents'] as const;
 
 /**
  * The set of scopes a token may carry: `*` (full), the special `sub:read`

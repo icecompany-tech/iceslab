@@ -1,5 +1,6 @@
 model Node {
   // See User.sourceId. Partial unique index lives in the raw migration.
+  torrentSamples         TorrentSample[]
   sourceId              String?   @map("source_id") @db.VarChar(128)
   id                    String    @id @default(uuid()) @db.Uuid
   // `name` and `address` are unique only among ACTIVE rows, see the

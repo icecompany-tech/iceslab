@@ -48,6 +48,7 @@ export const AUDIT_DETAIL_SCHEMAS = {
       )
       .max(8),
   }),
+  'node.sessions.restart': z.null(),
   'node.cert.rotate': z.strictObject({ notAfter: z.iso.datetime() }),
   'cascade.create': counts,
   'cascade.update': counts,

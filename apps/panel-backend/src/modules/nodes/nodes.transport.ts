@@ -376,6 +376,18 @@ export class NodeTransport {
   /** A-265: whether the host's logs hold a previous agent's connection lines.
    *  The agent reads the journal through, hence the long timeout. 404 from
    *  an agent older than the route. */
+  getLiveSessions() {
+    return this.request<unknown>('GET', '/sessions', undefined, {timeoutMs:15_000});
+  }
+
+  restartSessionCore(body: {ticket: string; scope: string; engine: string; email: string; address: string}) {
+    return this.request<{restarted: boolean}>('POST', '/sessions/restart', body, {timeoutMs: 20_000});
+  }
+
+  torrentObservations(recording: boolean) {
+    return this.request<unknown>('POST', '/torrent-observations', {recording});
+  }
+
   async getConnLog(): Promise<ConnLogTraceResponse> {
     return this.request<ConnLogTraceResponse>('GET', '/connLog', undefined, { timeoutMs: 60_000 });
   }

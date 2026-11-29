@@ -53,6 +53,7 @@ const auth = { onRequest: [requireAuth] };
 
 
 export async function nodesRoutes(app: FastifyInstance): Promise<void> {
+  await app.register((await import('../observations/observations.routes.js')).observationRoutes);
   // Public bootstrap-redeem route: the token IS the credential (single-use,
   // 15-min TTL). Per-route auth opt-in pattern matches auth.routes.ts and
   // avoids the addHook scope ambiguity that previously made this 401.
