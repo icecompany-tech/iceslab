@@ -14,13 +14,13 @@ import { enqueueNodePush } from './inbounds.queue.js';
  * same node coalesce into one push instead of triggering N restarts.
  */
 export function registerInboundEventHandlers(): void {
-  const enqueue = (nodeId: string, reason: string): void => {
+  const enqueue = (nodeId: string, reason: string, revisionRecorded = false): void => {
     console.log(`[event] ${reason}: enqueue applyInbounds for node ${nodeId}`);
     // A-162: the node's revision grows here, and the jobId coalesces a push
     // already queued. An edit during a running push of the same node is not
     // lost: the job acknowledges the revision it read at its start, and the
     // worker queues it again when it ends (enqueueNodePush, requeueIfMoved).
-    void enqueueNodePush(nodeId).catch((err) =>
+    void enqueueNodePush(nodeId, revisionRecorded).catch((err) =>
       console.error(`[event] ${reason}: enqueue for node ${nodeId} failed`, err),
     );
   };
@@ -49,8 +49,8 @@ export function registerInboundEventHandlers(): void {
   // node.updated → a config-affecting node field changed (the self-steal
   // REALITY domain). Re-push so the live node config tracks Node.domain
   // instead of drifting until an unrelated edit/restart fires.
-  eventBus.on('node.updated', ({ nodeId, nodeName }) => {
-    enqueue(nodeId, `node.updated ${nodeName}`);
+  eventBus.on('node.updated', ({ nodeId, nodeName, revisionRecorded }) => {
+    enqueue(nodeId, `node.updated ${nodeName}`, revisionRecorded);
   });
 
   // Э3: the node-level policy is rendered into the node's config, so an edited

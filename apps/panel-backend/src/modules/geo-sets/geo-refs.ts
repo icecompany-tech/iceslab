@@ -1,4 +1,5 @@
 import type { GeoSetUse } from '@iceslab/shared';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
 import { parseGeoRef, type GeoRef, type GeoRefField } from './geo-names.js';
 import { splitPolicyEntries } from '../cascades/policy-entries.js';
@@ -37,9 +38,9 @@ function refs(entries: readonly string[] | undefined, field: GeoRefField): GeoRe
  * Disabled policy rules count: switching one back on must not find its list
  * missing.
  */
-export async function collectGeoUses(): Promise<GeoUseSite[]> {
+export async function collectGeoUses(db: Prisma.TransactionClient = prisma): Promise<GeoUseSite[]> {
   const [policies, routePolicies, dnsNodes, entryNodeIds] = await Promise.all([
-    prisma.nodePolicy.findMany({
+    db.nodePolicy.findMany({
       select: {
         id: true,
         name: true,
@@ -47,11 +48,11 @@ export async function collectGeoUses(): Promise<GeoUseSite[]> {
         nodes: { where: { deletedAt: null }, select: { id: true } },
       },
     }),
-    prisma.routePolicy.findMany({ select: { id: true, name: true, directDomains: true, blockDomains: true } }),
+    db.routePolicy.findMany({ select: { id: true, name: true, directDomains: true, blockDomains: true } }),
     // Filtered here, not in the query: "no resolver" is stored both as SQL
     // NULL and as JSON null (nodes.service.ts, the dns write).
-    prisma.node.findMany({ where: { deletedAt: null }, select: { id: true, name: true, dns: true } }),
-    cascadeEntryNodeIds(),
+    db.node.findMany({ where: { deletedAt: null }, select: { id: true, name: true, dns: true } }),
+    cascadeEntryNodeIds(db),
   ]);
 
   const out: GeoUseSite[] = [];
@@ -86,13 +87,13 @@ export async function collectGeoUses(): Promise<GeoUseSite[]> {
 
 /** Entry nodes of enabled cascades: position 0 of the topology tables, and
  *  hop 0 of a cascade from before them. Deleted nodes left out. */
-async function cascadeEntryNodeIds(): Promise<string[]> {
+async function cascadeEntryNodeIds(db: Prisma.TransactionClient): Promise<string[]> {
   const [positions, hops] = await Promise.all([
-    prisma.cascadePositionNode.findMany({
+    db.cascadePositionNode.findMany({
       where: { position: { position: 0, cascade: { enabled: true } }, node: { deletedAt: null } },
       select: { nodeId: true },
     }),
-    prisma.cascadeHop.findMany({
+    db.cascadeHop.findMany({
       where: { position: 0, cascade: { enabled: true }, node: { deletedAt: null } },
       select: { nodeId: true },
     }),

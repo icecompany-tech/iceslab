@@ -30,6 +30,7 @@ import { matchRuleForUserAgent } from '../srr/srr.service.js';
 import type { ResolvedPreset } from '../routing-presets/routing-presets.resolve.js';
 import { frameFor, templateTypeForFormat } from '../subscription-templates/templates.service.js';
 import { frameIncludesHidden, type Frame } from './subscription.frames.js';
+import { DeviceListLimitError, expandDeviceLists } from '../rule-sets/rule-sets.device.js';
 import type { DeviceRouteRule } from '../routing-presets/routing-presets.builtins.js';
 import {
   formatBytes,
@@ -898,7 +899,13 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           result.squadPreset ??
           { kind: 'builtin', id: settings.routingPreset };
         routingPreset = preset.kind === 'builtin' ? preset.id : 'proxy-all';
-        ownPresetRules = preset.kind === 'custom' ? preset.rules : undefined;
+        if (preset.kind === 'custom') {
+          try { ownPresetRules = await expandDeviceLists(preset.rules); }
+          catch (err) {
+            if (err instanceof DeviceListLimitError) return reply.code(422).send({ error: 'DEVICE_RULE_LIST_UNAVAILABLE', message: err.message });
+            throw err;
+          }
+        }
         // R3-b custom rules apply only to xray-routing formats (xray/xkeen).
         customRoutingRules = settings.customRoutingRules ?? undefined;
         // R3 custom domain lists apply to xray/xkeen + clash.

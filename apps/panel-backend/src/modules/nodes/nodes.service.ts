@@ -5,6 +5,7 @@ import { eventBus } from '../../lib/infra/event-bus.js';
 import { prisma } from '../../prisma.js';
 import { anyChanged } from '../../lib/util/same-value.js';
 import { NODE_LINK_FIELDS } from '../hosts/hosts.freshness.js';
+import { isDeepStrictEqual } from 'node:util';
 import * as repo from './nodes.repository.js';
 import { getPanelPublicIp } from './panel-ip.js';
 import { issueBootstrapToken } from './bootstrap.service.js';
@@ -529,11 +530,6 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
     data.hardening =
       (input.hardening as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
   }
-  // Э3 F: the node's resolver. Prisma.JsonNull for the same reason as hardening
-  // above: clearing a jsonb column needs JsonNull, not raw null.
-  if (input.dns !== undefined) {
-    data.dns = (input.dns as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
-  }
   // Э3: attaching or detaching the node-level policy. Checked BEFORE the write,
   // so a policy this node cannot carry out (a WARP rule with no WARP here, a
   // cascade direction this node does not dial) is refused on the screen where
@@ -570,7 +566,13 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
   //             Compared by rendered form, the value carries arrays.
   const dnsChanged =
     input.dns !== undefined &&
-    JSON.stringify(input.dns ?? null) !== JSON.stringify(existing.dns ?? null);
+    !isDeepStrictEqual(input.dns ?? null, existing.dns ?? null);
+  if (dnsChanged) {
+    // The registry and editor must see a pending revision as soon as new DNS is stored.
+    data.dns = (input.dns as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
+    data.desiredRevision = { increment: 1 };
+    data.configChangedAt = new Date();
+  }
 
   // Attaching, swapping or detaching a policy changes what this node does with
   // traffic, so it has to reach the node. Detaching counts: the config must be
@@ -591,7 +593,7 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
   }
 
   if (domainChanged || addressChanged || dnsChanged) {
-    eventBus.emit('node.updated', { nodeId: id, nodeName: updated.name });
+    eventBus.emit('node.updated', { nodeId: id, nodeName: updated.name, ...(dnsChanged ? { revisionRecorded: true } : {}) });
   }
   if (policyChanged) {
     eventBus.emit('policy.changed', {

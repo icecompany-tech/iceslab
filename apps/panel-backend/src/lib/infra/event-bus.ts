@@ -21,7 +21,7 @@ export interface DomainEventMap {
   // self-steal REALITY domain) was edited; re-push the inbound set so the live
   // node config matches. Without this a Node.domain edit only self-heals on an
   // unrelated binding/profile edit or an agent restart. Caught in review 2026-06-17.
-  'node.updated':         { nodeId: string; nodeName: string };
+  'node.updated':         { nodeId: string; nodeName: string; revisionRecorded?: boolean };
   // node.changed → ANY node field was written. Deliberately separate from
   // node.updated: that one re-pushes the inbound set, which restarts the
   // protocol server and drops live connections, so it must stay reserved for

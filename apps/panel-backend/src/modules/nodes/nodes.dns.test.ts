@@ -120,6 +120,28 @@ describe('a node names its resolver', () => {
     await makeNode({ servers: [] }, 400);
   });
 
+  it('reports the same revision on the list, editor and sync-status as soon as a resolver changes', async () => {
+    const { id } = await makeNode();
+    const confirmed = new Date(Date.now() - 60_000);
+    await prisma.node.update({ where: { id }, data: { desiredRevision: 7n, appliedRevision: 7n, lastInboundSyncAt: confirmed, status: 'online' } });
+    const read = async (url: string) => (await app.inject({ url, headers: auth() })).json();
+    const write = await app.inject({ method: 'PUT', url: '/api/nodes/' + id + '/dns', headers: auth(), payload: { dns: YANDEX } });
+    expect(write.statusCode).toBe(200);
+    const pending = write.json().configSync;
+    expect(pending).toMatchObject({ applied: false, online: true, lastInboundSyncAt: confirmed.toISOString() });
+    expect((await read('/api/nodes')).nodes.find((n: { id: string }) => n.id === id).configSync).toEqual(pending);
+    expect(await read('/api/nodes/' + id + '/sync-status')).toMatchObject(pending);
+    const saved = await prisma.node.findUniqueOrThrow({ where: { id } });
+    expect(saved.desiredRevision).toBe(8n);
+    // The same resolver read from JSONB may have its keys in a different order.
+    await editNode(id, { dns: YANDEX });
+    expect((await prisma.node.findUniqueOrThrow({ where: { id } })).desiredRevision).toBe(8n);
+    await prisma.node.update({ where: { id }, data: { appliedRevision: 8n, lastInboundSyncAt: new Date(), status: 'unreachable' } });
+    const after = (await read('/api/nodes')).nodes.find((n: { id: string }) => n.id === id).configSync;
+    expect(after).toMatchObject({ applied: true, online: false });
+    expect(await read('/api/nodes/' + id + '/sync-status')).toMatchObject(after);
+  });
+
   it('can be changed and cleared', async () => {
     const node = await makeNode(YANDEX);
     const changed = await editNode(node.id, { dns: CLOUDFLARE });

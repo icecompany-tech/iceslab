@@ -100,7 +100,7 @@ export async function ingestGeoFile(setId: string, input: IngestInput): Promise<
       data: [{ sha256, data: Buffer.from(dat), sizeBytes: dat.length }],
       skipDuplicates: true,
     });
-    versionId = await publishVersion(setId, {
+    versionId = await prisma.$transaction(tx => publishGeoVersion(tx, setId, {
       version,
       sha256,
       sourceSha256,
@@ -110,7 +110,7 @@ export async function ingestGeoFile(setId: string, input: IngestInput): Promise<
       format,
       etag: input.etag ?? null,
       lastModified: input.lastModified ?? null,
-    });
+    }));
   } catch (err) {
     // Not a bad file, and still never left at `checking`: the set says what
     // went wrong on this side.
@@ -119,7 +119,8 @@ export async function ingestGeoFile(setId: string, input: IngestInput): Promise<
   return { status: 'verified', versionId };
 }
 
-async function publishVersion(
+export async function publishGeoVersion(
+  tx: Prisma.TransactionClient,
   setId: string,
   v: {
     version: string;
@@ -134,32 +135,30 @@ async function publishVersion(
   },
 ): Promise<string> {
   const { version, sha256, sourceSha256, sizeBytes, now, tags, format, etag, lastModified } = v;
-  return prisma.$transaction(async (tx) => {
-    const row = await tx.geoSetVersion.upsert({
-      where: { geoSetId_sha256: { geoSetId: setId, sha256 } },
-      create: {
-        geoSetId: setId,
-        version,
-        sha256,
-        sourceSha256,
-        sizeBytes,
-        fetchedAt: now,
-        tags: tags as Prisma.InputJsonValue,
-        etag,
-        lastModified,
-      },
-      // The same content fetched again: the label, the date and the
-      // validators follow the latest fetch, the row (and every pin on it)
-      // stays.
-      update: { version, fetchedAt: now, etag, lastModified },
-      select: { id: true },
-    });
-    await tx.geoSet.update({
-      where: { id: setId },
-      data: { currentVersionId: row.id, status: 'verified', checkedAt: now, error: null, format },
-    });
-    return row.id;
+  const row = await tx.geoSetVersion.upsert({
+    where: { geoSetId_sha256: { geoSetId: setId, sha256 } },
+    create: {
+      geoSetId: setId,
+      version,
+      sha256,
+      sourceSha256,
+      sizeBytes,
+      fetchedAt: now,
+      tags: tags as Prisma.InputJsonValue,
+      etag,
+      lastModified,
+    },
+    // The same content fetched again: the label, the date and the
+    // validators follow the latest fetch, the row (and every pin on it)
+    // stays.
+    update: { version, fetchedAt: now, etag, lastModified },
+    select: { id: true },
   });
+  await tx.geoSet.update({
+    where: { id: setId },
+    data: { currentVersionId: row.id, status: 'verified', checkedAt: now, error: null, format },
+  });
+  return row.id;
 }
 export async function markBroken(setId: string, error: string): Promise<IngestOutcome> {
   await prisma.geoSet.update({

@@ -33,6 +33,7 @@ import { settingsRoutes } from './modules/settings/settings.routes.js';
 import { bullBoardRoutes } from './modules/admin/bull-board.routes.js';
 import { systemRoutes } from './modules/system/system.routes.js';
 import { recipesRoutes } from './modules/recipes/recipes.routes.js';
+import { ruleSetsRoutes } from './modules/rule-sets/rule-sets.routes.js';
 import { geoSetsRoutes } from './modules/geo-sets/geo-sets.routes.js';
 import { routingPresetsRoutes } from './modules/routing-presets/routing-presets.routes.js';
 import { subscriptionTemplatesRoutes } from './modules/subscription-templates/templates.routes.js';
@@ -331,6 +332,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(systemRoutes);
   await app.register(recipesRoutes);
   await app.register(geoSetsRoutes);
+  await app.register(ruleSetsRoutes);
   await app.register(routingPresetsRoutes);
   await app.register(subscriptionTemplatesRoutes);
   await app.register(auditRoutes);

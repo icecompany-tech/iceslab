@@ -1,3 +1,4 @@
+import { nodeConfigSync } from './nodes.config-sync.js';
 import type { Node } from '../../generated/prisma/client.js';
 import type {
   AwgProtocol,
@@ -71,12 +72,9 @@ export interface PublicNodeDto {
    *  `lastStatusChange`, which only moves on an online/offline transition and
    *  therefore never moves on a healthy node.
    *
-   *  The raw stamp, not a boolean: "applied" is only meaningful against the
-   *  moment the config last CHANGED, and for a node that moment is spread
-   *  across its bindings, profiles, hosts and cascades. Computing it per row
-   *  would put five aggregates behind every list page, so the comparison lives
-   *  in GET /api/nodes/:id/sync-status instead. */
+   *  The revision comparison is reported in configSync. */
   lastInboundSyncAt: string | null;
+  configSync: ReturnType<typeof nodeConfigSync>;
   /**
    * Why the last push did NOT land, in the core's own words.
    *
@@ -245,6 +243,7 @@ export const NODE_DTO_FIELDS = [
   'cores[].awgProtocol',
   'cores[].awgGenerations',
   'intendedEngines',
+  'configSync',
   'coreVersions',
   'engines',
   'hiddenByCascade',
@@ -277,6 +276,7 @@ export function mapNodeToPublic(node: Node): PublicNodeDto {
     coreRestarts: (node.coreRestarts as NodeCoreRestarts | null) ?? null,
     coreVersion: node.coreVersion,
     lastInboundSyncAt: node.lastInboundSyncAt?.toISOString() ?? null,
+    configSync: nodeConfigSync(node),
     lastInboundSyncError:
       (node.lastInboundSyncError as { at: string; message: string } | null) ?? null,
     chainStatus: (node.chainStatus as ChainStatus | null) ?? null,

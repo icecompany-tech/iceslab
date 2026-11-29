@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { DnsEditorBody } from './nodes.dns-schema.js';
 import { TRANSPORTS } from '@iceslab/shared';
 import { requireAuth } from '../auth/auth.hook.js';
 import { config } from '../../config.js';
@@ -411,6 +412,17 @@ export async function nodesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/nodes/:id/exposure', auth, async (request, reply) => {
     const params = NodeIdParamSchema.parse(request.params);
     return reply.send(await checkNodePortExposure(params.id));
+  });
+
+  app.put('/api/nodes/:id/dns', auth, async (request, reply) => {
+    const { id } = NodeIdParamSchema.parse(request.params);
+    const input = DnsEditorBody.parse(request.body);
+    try {
+      return reply.send(await nodesService.updateNode(id, input));
+    } catch (err) {
+      if (err instanceof nodesService.NodeNotFoundError) return reply.code(404).send({ error: 'NOT_FOUND' });
+      throw err;
+    }
   });
 
   app.put('/api/nodes/:id', auth, async (request, reply) => {
