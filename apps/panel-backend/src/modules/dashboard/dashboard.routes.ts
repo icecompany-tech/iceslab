@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { requireAuth } from '../auth/auth.hook.js';
 import * as dashboardService from './dashboard.service.js';
+import { registerInsightLists } from './insight-lists.js';
 import { getInsights } from './insights.service.js';
 import { getTrafficSeries, type TrafficSeriesPeriod } from './traffic-series.service.js';
 
@@ -166,6 +167,7 @@ const overviewResponseSchema = {
 } as const;
 
 export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
+  registerInsightLists(app);
   app.get(
     '/api/dashboard/overview',
     { onRequest: [requireAuth], schema: { response: { 200: overviewResponseSchema } } },

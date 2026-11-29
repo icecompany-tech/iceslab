@@ -61,6 +61,7 @@ export async function enforceHwid(
   userId: string,
   hwid: string | null,
   limit: number | null,
+  clientFamily?: string,
 ): Promise<HwidCheckResult> {
   if (!hwid) {
     // No header → no enforcement, no row. Return `active=0` for the
@@ -78,7 +79,7 @@ export async function enforceHwid(
   if (existing) {
     await prisma.hwidUserDevice.update({
       where: { id: existing.id },
-      data: { lastSeenAt: new Date() },
+      data: { lastSeenAt: new Date(), ...(clientFamily && { clientFamily }) },
     });
     // For the unlimited (audit-only) path `active` stays cosmetic (0/unlimited);
     // otherwise report the real device count for the X-Hwid-Active gauge.
@@ -115,7 +116,7 @@ export async function enforceHwid(
       return { status: 'denied' as const, active: current, limit };
     }
 
-    await tx.hwidUserDevice.create({ data: { userId, hwid } });
+    await tx.hwidUserDevice.create({ data: { userId, hwid, ...(clientFamily && { clientFamily }) } });
     return {
       status: 'allowed' as const,
       active: limit === null ? 0 : current + 1,

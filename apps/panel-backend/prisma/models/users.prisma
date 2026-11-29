@@ -149,6 +149,7 @@ model AmneziawgPeer {
 // it. Acceptable: the goal is preventing casual subscription sharing, not
 // hardening against adversarial users.
 model HwidUserDevice {
+  clientFamily String? @map("client_family") @db.VarChar(64)
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId      String   @map("user_id") @db.Uuid
   hwid        String   @db.VarChar(255)

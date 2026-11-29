@@ -41,6 +41,7 @@ import { subscriptionTemplatesRoutes } from './modules/subscription-templates/te
 import { auditRoutes } from './modules/audit/audit.routes.js';
 import { writeAuditOnSend } from './modules/audit/audit.hook.js';
 import { registerSecurityGate } from './lib/auth/security-gate.js';
+import { registerHttpStats } from './modules/dashboard/http-stats.js';
 import { registry as metricsRegistry, httpRequestDuration, routeLabel } from './lib/infra/metrics.js';
 import { requireAuth } from './modules/auth/auth.hook.js';
 import { enforceScopes } from './modules/auth/scope.hook.js';
@@ -193,6 +194,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   // scopes are least-privilege (default-deny on unmapped routes). Added before
   // every route below so it covers /metrics and all plugin routes.
   app.addHook('preHandler', enforceScopes);
+  registerHttpStats(app);
 
   // The admin audit log: a route marks its request (modules/audit audit()),
   // the rows go in as the answer leaves, with the outcome it carries.

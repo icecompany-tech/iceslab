@@ -7,7 +7,7 @@
 // are substrings of others (v2rayNG contains v2rayN; Clash.Meta contains
 // Clash). Each entry is a case-insensitive regex tested against the raw UA.
 // First hit wins; nothing matches -> "Other"; a missing UA -> "Unknown".
-const CLIENT_PATTERNS: readonly (readonly [RegExp, string])[] = [
+export const CLIENT_PATTERNS: readonly (readonly [RegExp, string])[] = [
   [/hiddify/i, 'Hiddify'],
   [/v2rayng/i, 'v2rayNG'],
   [/v2rayn/i, 'v2rayN'],

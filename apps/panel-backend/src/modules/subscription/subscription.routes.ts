@@ -37,6 +37,7 @@ import {
   getSubscriptionSettings,
   renderAnnounce,
 } from '../settings/settings.service.js';
+import { classifyClient } from '../dashboard/clients.js';
 import { effectiveHwidLimit, enforceHwid } from '../hwid/hwid.service.js';
 import { prisma } from '../../prisma.js';
 import { config } from '../../config.js';
@@ -623,7 +624,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           userMin.hwidDeviceLimit,
           userMin.groupMembers.map((m) => m.group.hwidDeviceLimit),
         );
-        const hwidResult = await enforceHwid(userMin.id, hwid, hwidLimit);
+        const hwidResult = await enforceHwid(userMin.id, hwid, hwidLimit, userAgent ? classifyClient(userAgent) : undefined);
         // Always emit the gauge header so the client can render "2/3" in
         // its profile detail UI, even on success, even when no limit set.
         // HTTP headers are ISO-8859-1; use ASCII-only "unlimited" instead
@@ -665,6 +666,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         cfCountry,
         // A-167: a client's fetch is history; the page in a browser is not,
         // nothing there carries a config to a client.
+        format,
         recordFetch: !wantsHtmlPage(query, (request.headers.accept ?? '').toString()),
       });
       // ?protocols=: narrowed HERE, once, on what the subscription hands out,

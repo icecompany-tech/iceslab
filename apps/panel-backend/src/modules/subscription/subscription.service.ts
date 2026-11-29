@@ -147,6 +147,7 @@ export interface RequestContext {
    * an empty User-Agent. Off unless asked.
    */
   recordFetch?: boolean;
+  format?: string;
 }
 
 export interface SubscriptionResult {
@@ -1526,6 +1527,7 @@ export async function generateSubscription(
         data: {
           userId: user.id,
           requestIp: ctx.ip ?? null,
+          format: ctx.format ?? null,
           userAgent: ctx.userAgent ?? null,
         },
       });
