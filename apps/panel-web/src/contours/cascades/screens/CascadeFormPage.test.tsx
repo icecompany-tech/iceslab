@@ -105,6 +105,24 @@ describe('CascadeFormPage', () => {
     expect(screen.getByText('Ничего. Выключенный каскад никому не отдаётся.')).toBeTruthy()
   })
 
+  it('keeps the Auto preference when a second exit is cleared and allows turning it off', async () => {
+    const first = cascade().directions[0]!
+    const saved = cascade({ autoProfile: true, directions: [first, { ...first, id: 'd2', countryCode: 'FI', nodeIds: ['n3'] }] })
+    server({ 'GET /api/cascades': { body: { cascades: [saved], fields: ['entryPolicy'] } } })
+    page()
+    expect(await screen.findByText('a4-test → Auto')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Выход/ }))
+    await userEvent.selectOptions(screen.getAllByRole('combobox', { name: 'Нода' })[1]!, '')
+    expect(screen.queryByText('a4-test → Auto')).toBeNull()
+    expect(screen.queryByText('выбирает клиент или балансер Auto')).toBeNull()
+    const subscription = screen.getByRole('button', { name: /Подписка.*Auto выбран/ })
+    await userEvent.click(subscription)
+    const auto = screen.getByRole<HTMLInputElement>('switch', { name: 'Строка Auto в подписке' })
+    expect(auto.checked).toBe(true)
+    await userEvent.click(auto)
+    expect(auto.checked).toBe(false)
+  })
+
   it('allows renaming a stored empty direction but requires a receiver before activation', async () => {
     const old = cascade({ enabled: false, directions: [{ id: 'd1', tag: 1, countryCode: 'SE', nodeIds: [], outboundId: null }] })
     const s = server({
@@ -255,6 +273,6 @@ describe('CascadeFormPage', () => {
     page()
     await screen.findByText(/Это обрыв связи, а не отказ ядра/)
     expect(screen.queryByText(/дро отказало/)).toBeNull()
-    expect(screen.getByText('не отвечает')).toBeTruthy()
+    expect(screen.getByText('агент не отвечает панели')).toBeTruthy()
   })
 })

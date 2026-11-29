@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { DICT } from '@/contours/cascades/dict'
 import { cascadeCreateBody, cascadeUpdateBody, isUntouched } from '@/contours/cascades/lib/cascadeBody'
-import { appendPosition, movePosition, withUnderlay } from '@/contours/cascades/lib/cascadeForm'
+import { appendPosition, movePosition, withUnderlay, type DirectionDraft } from '@/contours/cascades/lib/cascadeForm'
 import { draftOfCascade, newDraft, subscriberRows, type CascadeDraft } from '@/contours/cascades/lib/draft'
+import { buildFlow } from '@/contours/cascades/lib/flow'
 import type { Cascade } from '@/lib/old/cascades'
 
 const cascade = (over: Partial<Cascade> = {}): Cascade => ({
@@ -127,5 +129,54 @@ describe('Hysteria subscription preview', () => {
     expect(rows()).toEqual([{ kind: 'hysteria', country: null }])
     entry.nodeIds = []
     expect(rows()).toEqual([])
+  })
+})
+
+describe('exit selection in the scheme and preview', () => {
+  it.each([
+    ['xray', false, ['direction', 'direction'], false, DICT.en.exitClientPicks],
+    ['xray', true, ['auto', 'direction', 'direction'], true, DICT.en.exitClientOrAuto],
+    ['hysteria', false, ['hysteria'], true, DICT.en.exitAutoPolicy],
+    ['amneziawg', true, ['awg'], true, DICT.en.exitAutoPolicy],
+  ] as const)('%s entry with Auto preference %s', (protocol, autoProfile, kinds, diamond, caption) => {
+    const draft = stored()
+    const entry = draft.pools[0]!
+    entry.entryProtocol = protocol
+    entry.nodeIds.push('a2')
+    const exit = draft.directions[0]!
+    exit.nodeIds.push('c2')
+    const outbound: DirectionDraft = { ...exit, key: 9, countryCode: 'SE', nodeIds: [], outboundId: 'o1' }
+    draft.directions.push(outbound)
+    draft.autoProfile = autoProfile
+    const preview = () => subscriberRows(draft, id => id, { awg31: true, failed: false }).map(row => row.kind)
+    const flow = () => buildFlow({ ...draft, nodeById: new Map(), outboundById: null }, DICT.en)
+    expect(preview()).toEqual(kinds)
+    const columns = flow().columns
+    expect(columns[0]).toMatchObject({ caption: DICT.en.entryPool })
+    expect(columns.at(-1)?.caption).toBe(caption)
+    expect(Boolean(columns.at(-1)?.diamond)).toBe(diamond)
+    expect(columns.at(-1)?.groups[0]?.balancer).toBe(DICT.en.balancer)
+    const transit = draft.pools[1]!
+    const transitIds = transit.nodeIds
+    transit.nodeIds = ['']
+    expect(preview()).toEqual([])
+    expect(flow().columns.at(-1)?.diamond).toBeUndefined()
+    transit.nodeIds = transitIds
+    expect(preview()).toEqual(kinds)
+    outbound.outboundId = null
+    expect(flow().columns.at(-1)?.diamond).toBeUndefined()
+    expect(flow().columns.at(-1)?.caption).toBeUndefined()
+    expect(flow().columns.at(-1)?.groups[0]?.balancer).toBe(DICT.en.balancer)
+    expect(preview()).not.toContain('auto')
+    expect(draft.autoProfile).toBe(autoProfile)
+    outbound.outboundId = 'o1'
+    draft.hideHops = false
+    draft.enabled = false
+    expect(preview()).toEqual([])
+    expect(flow().columns.at(-1)?.diamond).toBeUndefined()
+    draft.enabled = true
+    entry.nodeIds = ['']
+    expect(preview()).toEqual([])
+    expect(flow().columns.at(-1)?.diamond).toBeUndefined()
   })
 })

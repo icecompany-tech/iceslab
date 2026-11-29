@@ -65,13 +65,14 @@ describe('CascadesPage', () => {
     await screen.findByText('Каскадов пока нет')
   })
 
-  it('reads the scheme: entry, balancer, a dead node skipped, an outbound ring, hops counted', async () => {
+  it('reads the scheme with a separate agent status, an outbound ring, and hop count', async () => {
     server()
     renderApp(<CascadesPage />, { route: '/cascades' })
     await screen.findByText('tr-01')
     expect(screen.getByText('3 из 5 хопов')).toBeTruthy()
     expect(screen.getAllByText('балансер').length).toBe(2)
-    expect(screen.getByText('не отвечает: балансер её пропускает')).toBeTruthy()
+    expect(screen.getByText('агент не отвечает панели')).toBeTruthy()
+    expect(screen.getByText('Балансер использует собственные проверки. Индикатор ноды показывает связь агента с панелью.')).toBeTruthy()
     expect(screen.getByText('выбирает клиент или балансер Auto')).toBeTruthy()
     expect(screen.getByText('hy2 в AWG')).toBeTruthy()
     await screen.findByText('fi-socks')

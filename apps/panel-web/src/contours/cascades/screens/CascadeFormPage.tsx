@@ -12,7 +12,7 @@ import { DICT } from '@/contours/cascades/dict'
 import { useCascadeForm, type CascadeForm, type StepId } from '@/contours/cascades/hooks/useCascadeForm'
 import { useCascadeStatus, useCascadesList, useFleet } from '@/contours/cascades/hooks/useCascades'
 import { MAX_LINKS, MAX_POSITIONS, directionEmpty, directionVia, chainEntryList } from '@/contours/cascades/lib/cascadeForm'
-import type { Blocker } from '@/contours/cascades/lib/draft'
+import { exitSelection, type Blocker } from '@/contours/cascades/lib/draft'
 import { buildFlow } from '@/contours/cascades/lib/flow'
 import { refusalCount } from '@/contours/cascades/lib/refusal'
 import { useDict, useLocale } from '@/lib/i18n'
@@ -100,7 +100,9 @@ function Steps({ form }: { form: CascadeForm }) {
   const entryNames = form.entryIds.map(form.nodeName).join(', ')
   const countries = draft.directions.map((d) => d.countryCode).filter(Boolean).join(', ') || words.notPicked
   const legs = draft.pools.length + draft.directions.filter((d) => !directionEmpty(d)).length - 1
-  const served = draft.directions.filter((d) => !directionEmpty(d)).length
+  const { missing, policy, autoAvailable } = exitSelection(draft.pools, draft.directions)
+  const autoSummary = policy ? words.exitAutoPolicy : draft.autoProfile ? autoAvailable && draft.enabled ? words.summaryOn : words.summarySaved : words.summaryOff
+  const autoHint = policy ? words.autoPolicyOnly : missing === 'entry' ? words.autoNeedsEntry : missing === 'transit' ? words.blockerTransit : autoAvailable ? words.autoProfileHint : words.autoNeedsTwo
   const exitNames = draft.directions.flatMap((d) => d.nodeIds).filter(Boolean).map(form.nodeName).join(', ')
   return (
     <>
@@ -116,13 +118,13 @@ function Steps({ form }: { form: CascadeForm }) {
       <Step optional title={words.stepLink} value={refusedAt(['cells', 'ports', 'underlay']) ?? words.summaryLegs(Math.max(legs, 0))} {...step('link')}>
         <LinkStep form={form} />
       </Step>
-      <Step optional title={words.stepSubscription} value={draft.autoProfile ? words.summaryOn : words.summaryOff} {...step('subscription')}>
+      <Step optional title={words.stepSubscription} value={autoSummary} {...step('subscription')}>
         <div className={styles.switches}>
           {form.cascade === null && <Switch label={words.stateLabel} checked={draft.enabled} onChange={enabled => form.patch({enabled})} />}
           <Switch label={words.hideHops} checked={draft.hideHops} onChange={(hideHops) => form.patch({ hideHops })} />
           <p className={styles.note}>{exitNames ? words.hideHopsNamed(exitNames) : words.hideHopsHint}</p>
-          <Switch label={words.autoProfile} checked={draft.autoProfile} disabled={served < 2} onChange={(autoProfile) => form.patch({ autoProfile })} />
-          <p className={styles.note}>{served < 2 ? words.autoNeedsTwo : words.autoProfileHint}</p>
+          {!policy && <Switch label={words.autoProfile} checked={draft.autoProfile} disabled={!autoAvailable && !draft.autoProfile} onChange={(autoProfile) => form.patch({ autoProfile })} />}
+          <p className={styles.note}>{autoHint}</p>
         </div>
       </Step>
     </>

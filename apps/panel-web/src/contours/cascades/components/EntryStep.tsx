@@ -108,7 +108,7 @@ export function EntryStep({ form }: { form: CascadeForm }) {
   }) : []
   return (
     <>
-      {form.cascade === null && form.entryIds.every(id => form.nodeById.has(id)) ? <EntryNodes form={form} /> : <PoolField form={form} label={words.poolEntry} ids={pool.nodeIds} onChange={(ids) => form.setPoolNodes(0, ids)} />}
+      {form.cascade === null && form.entryIds.every(id => form.nodeById.has(id)) ? <EntryNodes form={form} /> : <PoolField form={form} label={pool.entryProtocol === 'xray' ? words.entryXray : words.poolEntry} ids={pool.nodeIds} onChange={(ids) => form.setPoolNodes(0, ids)} />}
       {form.cascade === null ? <EntryProtocols form={form} value={pool.entryProtocol} /> : <Field label={words.entryProtocol}>{(a11y) => <Select {...a11y} value={pool.entryProtocol} onChange={(e) => form.setPool(0, { entryProtocol: e.target.value as CascadeProtocol })} options={protocolOptions(pool.entryProtocol)} />}</Field>}
       {kind === 'notCarried' && facts && <p className={styles.danger}>{words.entryNotCarried(facts.protocol, chainEntryList())}</p>}
       {kind === 'autoOnly' && facts && <p className={styles.note}>{words.entryAutoOnly(facts.protocol)}</p>}

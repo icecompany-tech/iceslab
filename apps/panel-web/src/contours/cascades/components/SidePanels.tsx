@@ -4,7 +4,7 @@ import { DICT } from '@/contours/cascades/dict'
 import type { CascadeForm } from '@/contours/cascades/hooks/useCascadeForm'
 import { useCascadeStatus, useRotateTunnels } from '@/contours/cascades/hooks/useCascades'
 import { lastAttemptFacts } from '@/contours/cascades/lib/cascadeForm'
-import { allNodeIds, subscriberRows, type SubscriberRow } from '@/contours/cascades/lib/draft'
+import { allNodeIds, missingPool, subscriberRows, type SubscriberRow } from '@/contours/cascades/lib/draft'
 import { tunnelNotFound, tunnelRows, type TunnelRow } from '@/contours/cascades/lib/tunnels'
 import { nodeHealth } from '@/lib/domain/overview'
 import { fmtDateTime } from '@/lib/format'
@@ -20,13 +20,15 @@ import { useToast } from '@/ui/Toast/useToast'
 export function SubscribersPanel({ form }: { form: CascadeForm }) {
   const words = useDict(DICT)
   const { draft } = form
+  const entry = draft.pools[0]
+  const missing = missingPool(draft.pools)
   const rows = subscriberRows(draft, (id) => form.nodeById.get(id)?.name, { awg31: form.entry.awg31, failed: form.entry.failed })
   const line = (row: SubscriberRow): { text: string; note: string } => {
     switch (row.kind) {
       case 'awg':
         return { text: `${words.subAwg}${row.awg31 ? ' · 3.1' : ''}`, note: row.unknown ? words.subAwgFailed : '' }
       case 'hysteria':
-        return { text: row.country ? words.subVia(draft.name, row.country) : words.subAuto(draft.name), note: row.country ? words.subStandard : words.subTagAuto }
+        return { text: row.country ? words.subVia(draft.name, row.country) : words.subAuto(draft.name), note: row.country ? words.subStandard : '' }
       case 'auto':
         return { text: words.subAuto(draft.name), note: words.subTagAuto }
       case 'direction':
@@ -35,12 +37,12 @@ export function SubscribersPanel({ form }: { form: CascadeForm }) {
         return { text: row.name, note: words.subDirect }
     }
   }
-  const hint = draft.pools[0]?.entryProtocol === 'amneziawg' ? words.subHintAwg : draft.pools[0]?.entryProtocol === 'hysteria' ? words.subHysteria : draft.directions.length > 1 ? words.subHintMany : words.subHintOne
+  const hint = entry?.entryProtocol === 'amneziawg' ? words.subHintAwg : entry?.entryProtocol === 'hysteria' ? words.subHysteria : words.subHintDirections
   return (
     <section className={styles.panel}>
       <h3 className={styles.panelTitle}>{words.subTitle}</h3>
       {!draft.enabled && <p className={styles.note}>{words.subDisabled}</p>}
-      {draft.enabled && rows.length === 0 && <p className={styles.note}>{words.subNone}</p>}
+      {draft.enabled && rows.length === 0 && <p className={styles.note}>{missing === 'entry' ? words.subNeedsEntry : missing === 'transit' ? words.blockerTransit : words.subNone}</p>}
       {draft.enabled && rows.length > 0 && (
         <ul className={styles.plainList}>
           {rows.map((row, i) => {

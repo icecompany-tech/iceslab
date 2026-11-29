@@ -1,4 +1,5 @@
 import { directionVia, legFacts, LEG_PORT_BASE, type DirectionDraft, type PositionDraft } from '@/contours/cascades/lib/cascadeForm'
+import { exitSelection } from '@/contours/cascades/lib/draft'
 import type { DICT } from '@/contours/cascades/dict'
 import { nodeHealth } from '@/lib/domain/overview'
 import { hopBroken } from '@/lib/old/cascadeStatus'
@@ -22,10 +23,8 @@ export interface FlowInput {
   hops?: readonly CascadeHopStatus[]
 }
 
-const AUTO_ENTRIES: readonly string[] = ['hysteria', 'amneziawg']
-
 /** F-V6: a refusal of the core and a node that did not answer stay two different sentences. */
-function pointOf(id: string, input: FlowInput, inBalancer: boolean, words: Words): FlowNode {
+function pointOf(id: string, input: FlowInput, words: Words): FlowNode {
   const node = input.nodeById.get(id)
   if (!node) return { key: id, name: words.nodeGone(id.slice(0, 8)), dot: 'failed' }
   const version = node.cores?.cores.find(c => c.version && c.installed !== false)
@@ -34,7 +33,7 @@ function pointOf(id: string, input: FlowInput, inBalancer: boolean, words: Words
   const hop = input.hops?.find((h) => h.nodeId === id)
   const health = nodeHealth(node.status)
   // A node that does not answer has refused nothing: "fetch failed" is a lost link, not the core's word.
-  if (node.status === 'unreachable' || node.status === 'offline' || hop?.online === false) return { ...info, dot: 'down', note: inBalancer ? words.balancerSkips : words.noAnswer }
+  if (node.status === 'unreachable' || node.status === 'offline' || hop?.online === false) return { ...info, dot: 'down', note: words.noAnswer }
   const broken = hop ? hopBroken(hop) : null
   if (broken) return { ...info, dot: 'failed', note: words.coreRefused(broken) }
   if (health === 'problem') return { ...info, dot: 'failed', note: node.lastStatusMessage || words.issue }
@@ -59,27 +58,27 @@ function poolColumn(pool: PositionDraft, i: number, input: FlowInput, words: Wor
   return {
     key: `p${pool.key}`,
     title: isEntry ? words.flowEntry(pool.entryProtocol) : words.flowTransit(i),
-    ...(isEntry && ids.length > 1 ? { caption: words.entryClientPicks } : {}),
+    ...(isEntry && ids.length > 1 ? { caption: words.entryPool } : {}),
     groups: [
       {
         key: 'pool',
         ...(balanced ? { balancer: words.balancer } : {}),
-        nodes: ids.length > 0 ? ids.map((id) => pointOf(id, input, balanced, words)) : [empty('empty', isEntry ? words.pendingEntry : words.pendingTransit)],
+        nodes: ids.length > 0 ? ids.map((id) => pointOf(id, input, words)) : [empty('empty', isEntry ? words.pendingEntry : words.pendingTransit)],
       },
     ],
   }
 }
 
 function exitColumn(input: FlowInput, words: Words): FlowColumn {
-  const many = input.directions.length > 1
-  const entryProtocol = input.pools[0]?.entryProtocol ?? ''
-  const auto = input.autoProfile && many
-  const caption = AUTO_ENTRIES.includes(entryProtocol) ? words.exitAutoPolicy : auto ? words.exitClientOrAuto : many ? words.exitClientPicks : undefined
+  const { missing, policy, served, autoAvailable } = exitSelection(input.pools, input.directions)
+  const many = input.enabled && !missing && served.length > 1
+  const auto = input.enabled && autoAvailable && input.autoProfile
+  const caption = many ? policy ? words.exitAutoPolicy : auto ? words.exitClientOrAuto : words.exitClientPicks : undefined
   return {
     key: 'exit',
     title: words.flowExit,
     ...(caption ? { caption } : {}),
-    ...(auto ? { diamond: true } : {}),
+    ...(auto || (policy && many) ? { diamond: true } : {}),
     groups: input.directions.map((d, i) => {
       const onOutbound = directionVia(d) === 'outbound'
       const ids = d.nodeIds.filter(Boolean)
@@ -89,7 +88,7 @@ function exitColumn(input: FlowInput, words: Words): FlowColumn {
         code: d.countryCode || null,
         ...(d.tag !== null ? { title: d.tag.toString(16).padStart(4, '0') } : d.countryCode || ids.length || d.outboundId ? { title: words.flowDirectionNew } : {}),
         ...(balanced ? { balancer: words.balancer } : {}),
-        nodes: onOutbound ? [outboundPoint(d, input, words)] : ids.length > 0 ? ids.map((id) => pointOf(id, input, balanced, words)) : [empty(`e${i}`, words.directionNoNodes)],
+        nodes: onOutbound ? [outboundPoint(d, input, words)] : ids.length > 0 ? ids.map((id) => pointOf(id, input, words)) : [empty(`e${i}`, words.directionNoNodes)],
       }
     }),
   }

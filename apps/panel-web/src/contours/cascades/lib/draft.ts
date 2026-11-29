@@ -151,25 +151,37 @@ export function firstBlocker(d: CascadeDraft, nodeName: (id: string) => string, 
 
 export type SubscriberRow = { kind: 'awg'; awg31: boolean; unknown: boolean } | { kind: 'auto' } | { kind: 'hysteria'; country: string | null } | { kind: 'direction'; where: string; tag: string } | { kind: 'direct'; name: string }
 
+export function exitSelection(pools: readonly PositionDraft[], directions: readonly DirectionDraft[]) {
+  const entry = pools[0]
+  const missing = missingPool(pools)
+  const protocol = entry?.entryProtocol
+  const policy = protocol === 'hysteria' || protocol === 'amneziawg'
+  const served = directions.filter(d => d.countryCode && !directionEmpty(d))
+  return { missing, protocol, policy, served, autoAvailable: !missing && !policy && served.length > 1 }
+}
+
 /** What lands in a client: a line per served direction, the Auto line when asked for and there are two to pick from. */
 export function subscriberRows(d: CascadeDraft, nodeName: (id: string) => string | undefined, awg: { awg31: boolean | undefined; failed: boolean }): SubscriberRow[] {
+  const { missing, protocol, served, autoAvailable } = exitSelection(d.pools, d.directions)
+  if (!d.enabled || missing || served.length === 0) return []
   const direct: SubscriberRow[] = d.hideHops
     ? []
-    : d.directions
+    : served
         .flatMap((x) => (directionVia(x) === 'pool' ? x.nodeIds.filter(Boolean) : []))
         .flatMap((id) => {
           const name = nodeName(id)
           return name ? [{ kind: 'direct' as const, name }] : []
         })
-  if (d.pools[0]?.entryProtocol === 'amneziawg') return [{ kind: 'awg', awg31: awg.awg31 === true, unknown: awg.failed }, ...direct]
-  const served = d.directions.filter((x) => !directionEmpty(x))
-  if (d.pools[0]?.entryProtocol === 'hysteria') {
-    if (!d.pools[0].nodeIds.some(Boolean) || !served.length) return direct
+  if (protocol === 'amneziawg') return [{ kind: 'awg', awg31: awg.awg31 === true, unknown: awg.failed }, ...direct]
+  if (protocol === 'hysteria') {
     // The backend names the password-based entry by its only exit, or Auto for multiple exits.
     const country = served.length === 1 ? served[0]?.countryCode : null
-    if (served.length === 1 && !country) return direct
     return [{ kind: 'hysteria', country: country ?? null }, ...direct]
   }
-  const lines: SubscriberRow[] = d.directions.flatMap((x, i) => (x.countryCode && !directionEmpty(x) ? [{ kind: 'direction' as const, where: x.countryCode, tag: (x.tag ?? nextFreeTag(d.directions, i, d.nextTag)).toString(16).padStart(4, '0') }] : []))
-  return [...(d.autoProfile && served.length > 1 ? [{ kind: 'auto' as const }] : []), ...lines, ...direct]
+  const lines: SubscriberRow[] = served.map(x => ({
+    kind: 'direction',
+    where: x.countryCode,
+    tag: (x.tag ?? nextFreeTag(d.directions, d.directions.indexOf(x), d.nextTag)).toString(16).padStart(4, '0'),
+  }))
+  return [...(d.autoProfile && autoAvailable ? [{ kind: 'auto' as const }] : []), ...lines, ...direct]
 }
