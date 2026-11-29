@@ -71,6 +71,7 @@ export const PAGE_CSS = String.raw`
   }
 
   *{box-sizing:border-box;}
+  [hidden]{display:none!important;}
   html,body{margin:0; padding:0;}
   body{
     background:var(--ground); color:var(--snow); font-family:var(--sans);
@@ -651,6 +652,7 @@ export const PAGE_CSS = String.raw`
     .active-layout .apps__row,.active-layout .all-apps__row {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
     .active-layout .connect-steps {grid-template-columns:1fr}
     .active-layout .step {display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px}
+    .active-layout .hbtn {font-size:12px;gap:5px}
     .active-layout .hbtn__full {display:inline}.active-layout .hbtn__short {display:none}
     .active-layout .head__actions {gap:6px}
   }

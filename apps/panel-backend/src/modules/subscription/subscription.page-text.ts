@@ -160,7 +160,7 @@ export const L: Record<'ru' | 'en', Labels> = {
         disabled: { badge: 'Disabled', title: 'The subscription is switched off', body: 'Support can switch it back on. Your setup stays the same.' },
         revoked: { badge: 'Revoked', title: 'This link has been withdrawn', body: 'Ask support for a new link.' },
       },
-      expiredDate: 'Valid until', contact: 'Contact support', link: 'Your link', copy: 'Copy link',
+      expiredDate: 'Was valid until', contact: 'Contact support', link: 'Your link', copy: 'Copy link',
       volume: (used, limit) => `${used} of ${limit} GiB`,
     },
     copyLink: 'Copy link',

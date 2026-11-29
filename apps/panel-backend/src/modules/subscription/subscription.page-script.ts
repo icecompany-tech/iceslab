@@ -152,6 +152,30 @@ export function pageScript(o: PageScriptOpts): string {
         else { fallback(); }
       });
     });
+
+    function wirePicker(picker, button) {
+      if (!button) return function () {};
+      function setOpen(open) {
+        picker.classList.toggle('is-open', open);
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+      function close(restoreFocus) {
+        if (!picker.classList.contains('is-open')) return;
+        setOpen(false);
+        if (restoreFocus) button.focus();
+      }
+      button.addEventListener('click', function () {
+        setOpen(!picker.classList.contains('is-open'));
+      });
+      document.addEventListener('click', function (e) {
+        if (!picker.contains(e.target)) close(false);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') close(picker.contains(document.activeElement));
+      });
+      return close;
+    }
+
     // AmneziaWG keys: server chooser plus the AmneziaVPN/AmneziaWG pair, one
     // code visible at a time. Every figure is already in the page; this only
     // decides which one is shown.
@@ -164,8 +188,8 @@ export function pageScript(o: PageScriptOpts): string {
       var appBtns = [].slice.call(document.querySelectorAll('.seg-group .seg-btn'));
       var onFig = figs.filter(function (f) { return f.classList.contains('on'); })[0] || figs[0];
       var curTarget = onFig.getAttribute('data-target');
-      var curApp = 'vpn';
-      function render() {
+      var curApp = onFig.getAttribute('data-app');
+      function render(restoreFocus) {
         figs.forEach(function (f) {
           f.classList.toggle(
             'on',
@@ -188,20 +212,11 @@ export function pageScript(o: PageScriptOpts): string {
           b.classList.toggle('is-on', on);
           b.setAttribute('aria-selected', on ? 'true' : 'false');
         });
-        if (picker) picker.classList.remove('is-open');
-        if (nodeBtn) nodeBtn.setAttribute('aria-expanded', 'false');
+        closeNodePicker(restoreFocus);
       }
-      if (nodeBtn) {
-        nodeBtn.addEventListener('click', function (e) {
-          e.stopPropagation();
-          var open = picker.classList.toggle('is-open');
-          nodeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        });
-        document.addEventListener('click', function () { picker.classList.remove('is-open'); });
-        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') picker.classList.remove('is-open'); });
-      }
+      var closeNodePicker = wirePicker(picker, nodeBtn);
       nodeItems.forEach(function (it) {
-        it.addEventListener('click', function () { curTarget = it.getAttribute('data-target'); render(); });
+        it.addEventListener('click', function () { curTarget = it.getAttribute('data-target'); render(true); });
       });
       appBtns.forEach(function (b) {
         b.addEventListener('click', function () { curApp = b.getAttribute('data-app'); render(); });
@@ -214,16 +229,39 @@ export function pageScript(o: PageScriptOpts): string {
     // Transfer window.
     var overlay = document.querySelector('[data-transfer]');
     var openBtn = document.querySelector('[data-open-transfer]');
-    function closeTransfer() { if (overlay) overlay.classList.remove('is-open'); }
+    var background = document.querySelector('.page');
+    function closeTransfer() {
+      if (!overlay || !overlay.classList.contains('is-open')) return;
+      overlay.classList.remove('is-open');
+      if (background) background.removeAttribute('inert');
+      if (openBtn && !openBtn.hidden) openBtn.focus();
+    }
     if (overlay && openBtn) {
-      openBtn.addEventListener('click', function (e) { e.stopPropagation(); overlay.classList.add('is-open'); });
       var closeBtn = overlay.querySelector('[data-close-transfer]');
-      if (closeBtn) closeBtn.addEventListener('click', closeTransfer);
-      // Anywhere outside the panel, and Escape. A modal with one way out is a
-      // trap on a phone, where the close button is at the far corner.
-      overlay.addEventListener('click', function (e) { if (e.target === overlay) closeTransfer(); });
-      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeTransfer(); });
       var mc = overlay.querySelector('[data-copy-modal]');
+      openBtn.addEventListener('click', function () {
+        if (openBtn.hidden) return;
+        overlay.classList.add('is-open');
+        if (background) background.setAttribute('inert', '');
+        closeBtn.focus();
+      });
+      closeBtn.addEventListener('click', closeTransfer);
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) closeTransfer(); });
+      document.addEventListener('keydown', function (e) {
+        if (!overlay.classList.contains('is-open')) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeTransfer();
+        } else if (e.key === 'Tab') {
+          var first = closeBtn;
+          var last = mc || first;
+          var active = document.activeElement;
+          if (!overlay.contains(active) || active === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          }
+        }
+      }, true);
       if (mc) {
         mc.addEventListener('click', function () {
           var word = mc.querySelector('span');
@@ -247,6 +285,7 @@ export function pageScript(o: PageScriptOpts): string {
     var items = picker ? [].slice.call(picker.querySelectorAll('.platform__item')) : [];
     var panels = [].slice.call(document.querySelectorAll('.panel'));
     var pickerBtn = picker && picker.querySelector('[data-platform-btn]');
+    var closePlatformPicker = wirePicker(picker, pickerBtn);
     function show(p) {
       panels.forEach(function (pl) { pl.classList.toggle('is-on', pl.getAttribute('data-platform') === p); });
       items.forEach(function (it) {
@@ -262,8 +301,7 @@ export function pageScript(o: PageScriptOpts): string {
           if (name) name.textContent = it.querySelector('span').textContent;
         }
       });
-      if (picker) picker.classList.remove('is-open');
-      if (pickerBtn) pickerBtn.setAttribute('aria-expanded', 'false');
+      closePlatformPicker(true);
       // No transfer button on a television or a router. Same reason the QR is
       // not offered there: nothing on those devices can read a code, and a
       // button leading to one is a control that cannot be used.
@@ -284,15 +322,7 @@ export function pageScript(o: PageScriptOpts): string {
         r.classList.toggle('is-fit', !!fits && fits.split(' ').indexOf(p) !== -1);
       });
     }
-    if (pickerBtn) {
-      pickerBtn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        var open = picker.classList.toggle('is-open');
-        pickerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      });
-      document.addEventListener('click', function () { picker.classList.remove('is-open'); });
-      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') picker.classList.remove('is-open'); });
-    }
+
     items.forEach(function (it) { it.addEventListener('click', function () { show(it.getAttribute('data-pick')); }); });
 
     // Выбор клиента. Карточка загорается, и два первых шага начинают говорить

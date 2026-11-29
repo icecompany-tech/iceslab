@@ -659,6 +659,22 @@ describe('a subscription that is not in force', () => {
     expect(client.json().error).toBe('NOT_FOUND');
   });
 
+
+  it.each([
+    ['en-US,en;q=0.9,ru;q=0.5', 'en'],
+    ['en-US;q=0.3, RU-RU;q=0.8', 'ru'],
+    ['ru-RU;q=0, en;q=0.4', 'en'],
+    ['fr, ru;q=0.7', 'ru'],
+  ])('honors browser language weights for %s', async (acceptLanguage, lang) => {
+    const page = await app.inject({
+      method: 'GET',
+      url: '/sub/nonexistent-language-check',
+      headers: { ...browser, 'accept-language': acceptLanguage },
+    });
+    expect(page.statusCode).toBe(404);
+    expect(page.body).toContain(`<html lang="${lang}">`);
+  });
+
   it('shows the page, and still answers 403', async () => {
     const user = await createUser('lapsed');
     await createNode('lapsed-n', '10.0.0.31:8443');

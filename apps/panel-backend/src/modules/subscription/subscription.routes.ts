@@ -43,7 +43,6 @@ import { subscriptionRequests } from '../../lib/infra/metrics.js';
 import { notifyTelegramAsync, escapeMarkdown } from '../../lib/notify/telegram-notify.js';
 import { redis } from '../../lib/infra/redis.js';
 import { isPublicRoutableIp } from '../../lib/util/ip.js';
-import { headerSafeUrl } from '../../lib/util/header-url.js';
 
 const TokenParamSchema = z.object({
   token: z.string().min(8).max(128),
@@ -215,8 +214,7 @@ async function applySubscriptionHeaders(
   // /sub down for every user; one that cannot be made safe is left out.
   // The other operator-set headers are base64 (Profile-Title, Announce) or a
   // number (Profile-Update-Interval).
-  const supportUrl = headerSafeUrl(settings.supportUrl);
-  if (supportUrl) reply.header('Support-URL', supportUrl);
+  if (settings.supportUrl) reply.header('Support-URL', settings.supportUrl);
 
   // Subscription-Userinfo. `upload+download === used`. We don't track
   // upload separately yet (per-user xray stats sum both directions),
@@ -299,8 +297,21 @@ function wantsHtmlPage(
   return acceptHeader.toLowerCase().includes('text/html');
 }
 
-function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' {
-  return (acceptLanguage ?? '').toLowerCase().includes('ru') ? 'ru' : 'en';
+function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' | null {
+  let selected: 'ru' | 'en' | null = null;
+  let bestQuality = 0;
+  for (const entry of (acceptLanguage ?? '').split(',')) {
+    const [range = '', weight = 'q=1'] = entry.trim().toLowerCase().split(';', 2);
+    const lang = /^(ru|en)(?:-[a-z0-9]{1,8})*$/.exec(range.trim())?.[1];
+    const quality = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(weight.trim());
+    if (!quality || (lang !== 'ru' && lang !== 'en')) continue;
+    const q = Number(quality[1]);
+    if (q > bestQuality) {
+      selected = lang;
+      bestQuality = q;
+    }
+  }
+  return selected;
 }
 
 /**
@@ -319,6 +330,15 @@ function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' {
  * deleted user): the caller then falls back to the JSON, because a page about
  * nobody is worse than an error object.
  */
+function pageLanguage(
+  explicit: 'ru' | 'en' | undefined,
+  settings: { defaultLocale: 'ru' | 'en' | null; pageLocale: 'ru' | 'en' | null },
+  header: string | undefined,
+): 'ru' | 'en' {
+  if (explicit) return explicit;
+  const browser = pickLang(header);
+  return settings.pageLocale ? browser ?? settings.pageLocale : settings.defaultLocale ?? browser ?? 'en';
+}
 async function refusalPage(
   token: string,
   reason: 'REVOKED' | 'DISABLED' | 'EXPIRED' | 'LIMITED',
@@ -338,10 +358,7 @@ async function refusalPage(
   const settings = await getSubscriptionSettings();
   return buildSubscriptionPage({
     brandTitle: settings.profileTitle ?? settings.brandName ?? 'Iceslab',
-    lang:
-      query.lang ??
-      settings.defaultLocale ??
-      pickLang(request.headers['accept-language'] as string | undefined),
+    lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
     subUrl: await subscriptionUrl(token),
     supportUrl: settings.supportUrl,
     user: {
@@ -357,6 +374,7 @@ async function refusalPage(
     // Именно эта страница и читает тексты оператора: сюда попадает тот, кому
     // отказали, и строка под его именем это единственное, что ему скажут.
     deadTexts: settings.deadTexts,
+    appIds: settings.pageApps,
   });
 }
 
@@ -817,10 +835,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             // Language priority: in-page ?lang selector (per visitor) > panel
             // default (mirrored from the operator's UI language) > the visitor's
             // Accept-Language guess.
-            lang:
-              query.lang ??
-              settings.defaultLocale ??
-              pickLang(request.headers['accept-language'] as string | undefined),
+            lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
             subUrl,
             supportUrl: settings.supportUrl,
             user: result.json.user,
@@ -841,6 +856,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             telegramProxies,
             outlineNodes,
             deadTexts: settings.deadTexts,
+            appIds: settings.pageApps,
           }),
         );
       }
@@ -1110,7 +1126,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           const settings = await getSubscriptionSettings();
           const html = missingSubscriptionPage({
             brandTitle: settings.profileTitle ?? settings.brandName ?? 'Iceslab',
-            lang: query.lang ?? settings.defaultLocale ?? pickLang(request.headers['accept-language'] as string | undefined),
+            lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
             supportUrl: settings.supportUrl,
           });
           return reply.code(404).type('text/html; charset=utf-8').header('referrer-policy','no-referrer').send(html);

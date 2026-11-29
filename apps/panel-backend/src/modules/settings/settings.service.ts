@@ -1,3 +1,5 @@
+import type { ClientId } from '@iceslab/shared';
+import { isPageAppId } from '../subscription/subscription.page-apps.js';
 import {
   DEFAULT_FORMAT_NAMES,
   isRoutingPresetId,
@@ -6,6 +8,7 @@ import {
 } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
 import { getLogger } from '../../lib/infra/logger.js';
+import { subscriptionSupportUrl } from '../../lib/util/header-url.js';
 
 /**
  * Resolved subscription-related settings. Read by `/sub/:token` to set
@@ -35,6 +38,8 @@ export interface SubscriptionSettings {
    *  language. NULL = fall back to the visitor's Accept-Language. The /sub page
    *  has an in-page RU/EN selector (?lang=) that overrides this per visitor. */
   defaultLocale: 'ru' | 'en' | null;
+  pageLocale: 'ru' | 'en' | null;
+  pageApps: ClientId[] | null;
   /**
    * How many interchangeable entry nodes one profile hands a subscriber.
    *
@@ -105,6 +110,14 @@ let settingsCache: { value: SubscriptionSettings; expiresAt: number } | null = n
 /** Clear the subscription-settings cache. Call after any settings write. */
 export function invalidateSubscriptionSettingsCache(): void {
   settingsCache = null;
+}
+
+export function normalizeSubscriptionPublicHost(value: string | null): string | null {
+  const match = /^(?:https?:\/\/)?([a-z0-9.-]+(?::(\d{1,5}))?)$/i.exec(value ?? '');
+  if (!match) return null;
+  const port = match[2];
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) return null;
+  return match[1] ?? null;
 }
 
 /**
@@ -222,10 +235,12 @@ export async function getSubscriptionSettings(): Promise<SubscriptionSettings> {
     return Object.keys(out).length > 0 ? out : null;
   })();
 
+  const pageLocale = asString('subscriptionPageLocale');
+  const pageApps = map.get('subscriptionPageApps');
   const value: SubscriptionSettings = {
     profileTitle: asString('subscriptionProfileTitle'),
     updateIntervalHours: asInt('subscriptionUpdateIntervalHours', 24),
-    supportUrl: asString('subscriptionSupportUrl'),
+    supportUrl: subscriptionSupportUrl(asString('subscriptionSupportUrl')),
     announceTemplate: asString('subscriptionAnnounceTemplate'),
     brandName: asString('brandName'),
     routingPreset: isRoutingPresetId(routingRaw) ? routingRaw : 'proxy-all',
@@ -233,16 +248,15 @@ export async function getSubscriptionSettings(): Promise<SubscriptionSettings> {
     customRoutingRules,
     customDomainLists,
     defaultLocale,
+    pageLocale: pageLocale === 'ru' || pageLocale === 'en' ? pageLocale : null,
+    pageApps: Array.isArray(pageApps) && pageApps.every(isPageAppId) ? pageApps : null,
     // Negative or garbage reads as "no cap": the failure mode of a bad row must
     // be a subscriber seeing everything, never a subscriber seeing nothing.
     entryPoolSize: Math.max(0, asInt('subscriptionEntryPoolSize', 0)),
     defaultFormat,
     linkShape,
     deadTexts,
-    // Stored without a scheme, and the one thing worth rejecting here is a
-    // value carrying one: `https://host` would concatenate into
-    // `https://https://host`.
-    publicHost: asString('subscriptionPublicHost')?.replace(/^https?:\/\//, '') ?? null,
+    publicHost: normalizeSubscriptionPublicHost(asString('subscriptionPublicHost')),
   };
   settingsCache = { value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
   return value;

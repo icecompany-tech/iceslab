@@ -108,3 +108,103 @@ describe('the AmneziaWG key selector and the platform selector keep their own st
     }
   });
 });
+
+describe('keyboard focus and popover dismissal', () => {
+  function press(doc: Document, key: string, shiftKey = false) {
+    return doc.activeElement!.dispatchEvent(
+      new doc.defaultView!.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }),
+    );
+  }
+
+  it('keeps the transfer window modal until dismissal and restores its trigger', () => {
+    const doc = page({ lang: 'ru' });
+    const trigger = doc.querySelector('[data-open-transfer]') as HTMLButtonElement;
+    const close = doc.querySelector('[data-close-transfer]') as HTMLButtonElement;
+    const copy = doc.querySelector('[data-copy-modal]') as HTMLButtonElement;
+    const overlay = doc.querySelector('[data-transfer]')!;
+    const background = doc.querySelector('.page')!;
+    click(trigger);
+    expect(doc.activeElement).toBe(close);
+    expect(background.hasAttribute('inert')).toBe(true);
+    expect(press(doc, 'Tab', true)).toBe(false);
+    expect(doc.activeElement).toBe(copy);
+    expect(press(doc, 'Tab')).toBe(false);
+    expect(doc.activeElement).toBe(close);
+    copy.focus();
+    press(doc, 'Escape');
+    expect(overlay.classList.contains('is-open')).toBe(false);
+    expect(background.hasAttribute('inert')).toBe(false);
+    expect(doc.activeElement).toBe(trigger);
+
+    for (const dismiss of [close, overlay]) {
+      click(trigger);
+      click(dismiss);
+      expect(overlay.classList.contains('is-open')).toBe(false);
+      expect(doc.activeElement).toBe(trigger);
+    }
+  });
+
+  it.each([
+    ['[data-platform-picker]', '[data-platform-btn]'],
+    ['[data-node-picker]', '[data-node-btn]'],
+  ])('synchronizes %s when clicked outside or dismissed by keyboard', (root, button) => {
+    const doc = page();
+    const picker = doc.querySelector(root)!;
+    const trigger = picker.querySelector(button) as HTMLButtonElement;
+    const option = picker.querySelector('.platform__item') as HTMLButtonElement;
+    const expectClosed = () => {
+      expect(picker.classList.contains('is-open')).toBe(false);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    };
+    click(trigger);
+    expect(picker.classList.contains('is-open')).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    option.focus();
+    press(doc, 'Escape');
+    expectClosed();
+    expect(doc.activeElement).toBe(trigger);
+
+    click(trigger);
+    click(doc.body);
+    expectClosed();
+
+    click(trigger);
+    click(option);
+    expectClosed();
+    expect(doc.activeElement).toBe(trigger);
+  });
+});
+
+
+it('hides the transfer button on televisions and routers and restores it on phones', () => {
+  const doc = page();
+  const trigger = doc.querySelector('[data-open-transfer]') as HTMLButtonElement;
+  const window = doc.defaultView!;
+  for (const platform of ['androidtv', 'appletv', 'router']) {
+    click(doc.querySelector('[data-pick="' + platform + '"]'));
+    expect(trigger.hidden).toBe(true);
+    expect(window.getComputedStyle(trigger).display).toBe('none');
+    click(trigger);
+    expect(doc.querySelector('[data-transfer]')?.classList.contains('is-open')).toBe(false);
+  }
+  for (const platform of ['ios', 'android']) {
+    click(doc.querySelector('[data-pick="' + platform + '"]'));
+    expect(trigger.hidden).toBe(false);
+    expect(window.getComputedStyle(trigger).display).not.toBe('none');
+  }
+});
+
+it('shows manual Android steps without a dead Karing import action', () => {
+  const doc = page({ lang: 'ru' });
+  click(doc.querySelector('[data-pick="android"]'));
+  const panel = doc.querySelector('[data-platform="android"]')!;
+  click(panel.querySelector('[data-app="Karing"]'));
+  const put = panel.querySelector('[data-app-put]')!;
+  const actions = put.parentElement!;
+  expect(put.hasAttribute('href')).toBe(false);
+  expect(actions.hidden).toBe(true);
+  expect(doc.defaultView!.getComputedStyle(actions).display).toBe('none');
+  expect(panel.querySelectorAll('.connect-steps .step')).toHaveLength(3);
+  expect(panel.querySelector('.step__help')?.textContent).toContain('Скопируйте ссылку');
+  expect(doc.querySelector('#copy')).not.toBeNull();
+});

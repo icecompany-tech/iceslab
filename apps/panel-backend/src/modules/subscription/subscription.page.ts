@@ -15,6 +15,7 @@ import {
   PROTOCOL_NAMES,
   XRAY_SUBPROTOCOLS,
   doorOf,
+  type ClientId,
   type ProtocolName,
   type SubscriptionFormat,
 } from '@iceslab/shared';
@@ -43,6 +44,7 @@ import {
 } from './subscription.page-icons.js';
 
 export interface SubscriptionPageData {
+  appIds?: readonly ClientId[] | null;
   brandTitle: string;
   lang: 'ru' | 'en';
   subUrl: string;
@@ -239,10 +241,12 @@ function appsFor(
   userProtocols: ProtocolName[],
   hasAwg: boolean,
   hasOutline: boolean,
+  appIds?: readonly ClientId[] | null,
 ): AppDef[] {
   const protoSet = new Set(userProtocols);
   return APPS.filter(
     (a) =>
+      (appIds == null || appIds.includes(a.id)) &&
       a.platforms.includes(platform) &&
       a.protocols.some((p) => protoSet.has(p)) &&
       (a.action.kind === 'deeplink' || a.action.kind === 'manual'
@@ -573,7 +577,7 @@ function renderPanel(
   icons: GlyphSheet,
   hasOutline = false,
 ): string {
-  const apps = appsFor(platform, data.protocols, hasAwg, hasOutline);
+  const apps = appsFor(platform, data.protocols, hasAwg, hasOutline, data.appIds);
   if (apps.length === 0) return '';
   const { row, rest } = splitApps(apps);
   return (
@@ -691,10 +695,10 @@ function renderDownloads(
     }));
   const router: Row[] = [
     ...(carries('xkeen') ? [{ fmt: 'xkeen' }] : []),
-    ...(hasAwg ? perNode('wgconf') : []),
+    ...(hasAwg && (data.appIds == null || data.appIds.some((id) => ['amneziawg', 'wgQuick', 'keenetic', 'openwrt'].includes(id))) ? perNode('wgconf') : []),
   ];
   const other: Row[] = [
-    ...(hasAwg ? perNode('amneziavpn') : []),
+    ...(hasAwg && (data.appIds == null || data.appIds.includes('amneziavpn')) ? perNode('amneziavpn') : []),
     { fmt: 'plain', noDownload: true },
   ];
 
@@ -782,7 +786,7 @@ function renderDownloads(
    * into "Add server", and the same key on the open button, which the app has
    * registered as a link scheme.
    */
-  const outline = (data.outlineNodes ?? [])
+  const outline = (data.appIds == null || data.appIds.includes('outline') ? data.outlineNodes ?? [] : [])
     .map((n) => {
       const name = `${t.formatNames['outline'] ?? 'Outline'} · ${n.nodeName}`;
       return (
@@ -1173,7 +1177,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
   // the condition rather than as a constant so it starts working the day the
   // route learns to answer HTML for a refusal.
   // Nothing on a page that cannot connect anybody: see dead above.
-  const downloadsHtml = dead ? '' : renderDownloads(data, hasAwg, false, t, icons);
+  const downloadsHtml = dead || data.appIds?.length === 0 ? '' : renderDownloads(data, hasAwg, false, t, icons);
 
   /**
    * The protocols line, and since `?protocols=` a switcher when there is a
@@ -1220,9 +1224,11 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
 
   const figures: string[] = [];
   awgNodes.forEach((n, ni) => {
+    const vpnAllowed = data.appIds == null || data.appIds.includes('amneziavpn');
+    const confAllowed = data.appIds == null || data.appIds.includes('amneziawg');
     // The first node's vpn:// QR is what the widget opens on.
     const vpnOn = ni === 0 ? ' on' : '';
-    if (n.vpnKey) {
+    if (n.vpnKey && vpnAllowed) {
       const copyBtn = `<button class="copyk" type="button" data-key="${esc(n.vpnKey)}">${esc(t.copyKey)}</button>`;
       // The code carries the app's own chunk format, not the vpn:// string:
       // AmneziaVPN's scanner never took the key (E39, amneziaQrChunkFromKey).
@@ -1233,9 +1239,9 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
           `<figcaption>AmneziaVPN${n.awg3 ? `<br><small>${esc(t.awg3Client)}</small>` : ''}</figcaption>${copyBtn}</figure>`,
       );
     }
-    if (n.conf) {
+    if (n.conf && confAllowed) {
       figures.push(
-        `<figure class="qrf" data-target="awg:${esc(n.nodeName)}" data-app="conf">` +
+        `<figure class="qrf${ni === 0 && (!n.vpnKey || !vpnAllowed) ? ' on' : ''}" data-target="awg:${esc(n.nodeName)}" data-app="conf">` +
           qrBox({ text: n.conf, fallback: n.conf, note: t.qrNeedsJs, esc }) +
           `<figcaption>AmneziaWG</figcaption><a class="step-btn" href="${esc(withQuery(data.subUrl, 'format=wgconf&node=' + encodeURIComponent(n.id ?? n.nodeName) + '&dl=1'))}">${esc(t.dlGet)}</a></figure>`,
       );
@@ -1264,7 +1270,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
   // AmneziaVPN against AmneziaWG is one thing in two forms, not two actions,
   // so it is a segmented block like the pair in the header, not two buttons
   // standing apart.
-  const appSel = hasAwg
+  const appSel = hasAwg && (data.appIds == null || (data.appIds.includes('amneziavpn') && data.appIds.includes('amneziawg')))
     ? `<div class="seg-group" role="tablist">
       <button class="seg-btn is-on" type="button" role="tab" aria-selected="true" data-app="vpn">AmneziaVPN</button>
       <button class="seg-btn" type="button" role="tab" aria-selected="false" data-app="conf">AmneziaWG</button>
@@ -1381,7 +1387,7 @@ ${compact ? stoppedSubscription(data, compact, expiresStr, trafficStr) : `<div c
        and this whole section disappeared, taking with it the one row that
        could have handed the reader their proxy link. The page then showed a
        working subscription with nothing on it at all (issue #41). */
-    !dead && (platforms.length > 0 || downloadsHtml !== '')
+    !dead && (platforms.length > 0 || downloadsHtml !== '' || noServers || narrowedToNothing)
       ? `<section class="card install">
     <div class="install__head">
       <h1 class="install__title">${esc(t.setup)}</h1>

@@ -7,12 +7,14 @@ import { DEFAULT_FORMAT_NAMES, ROUTING_PRESET_IDS } from '@iceslab/shared';
 import { requireAuth } from '../auth/auth.hook.js';
 import { prisma } from '../../prisma.js';
 import { redis } from '../../lib/infra/redis.js';
-import { headerSafeUrl } from '../../lib/util/header-url.js';
+import { subscriptionSupportUrl } from '../../lib/util/header-url.js';
 import { config, subscriptionOrigin } from '../../config.js';
 import { buildSubscriptionPage } from '../subscription/subscription.page.js';
+import { isPageAppId, PAGE_APP_OPTIONS } from '../subscription/subscription.page-apps.js';
 import {
   getSubscriptionSettings,
   invalidateSubscriptionSettingsCache,
+  normalizeSubscriptionPublicHost,
 } from './settings.service.js';
 import { readCapped, subscriptionProbeAnswered } from './settings.probe.js';
 import { audit } from '../audit/audit.hook.js';
@@ -114,9 +116,9 @@ const UpsertInput = z.object({
     .string()
     .url()
     .transform((v, ctx) => {
-      const safe = headerSafeUrl(v);
+      const safe = subscriptionSupportUrl(v);
       if (!safe) {
-        ctx.addIssue({ code: 'custom', message: 'not a URL an HTTP header can carry' });
+        ctx.addIssue({ code: 'custom', message: 'use a valid http://, https:// or tg:// URL' });
         return z.NEVER;
       }
       return safe;
@@ -156,6 +158,9 @@ const UpsertInput = z.object({
   // RU/EN selector (?lang=) that overrides per visitor, so this is the default,
   // not a hard lock.
   defaultLocale: z.enum(['ru', 'en']).optional(),
+  subscriptionPageLocale: z.enum(['ru', 'en']).nullable().optional(),
+  subscriptionPageApps: z.array(z.custom<import('@iceslab/shared').ClientId>(isPageAppId))
+    .max(PAGE_APP_OPTIONS.length).transform((ids) => [...new Set(ids)]).nullable().optional(),
   // What the bare link hands a client that asked for nothing: no ?format=, no
   // user-agent rule, no JSON in Accept. Was hard-coded to `plain`.
   // From the shared list: the frontend's selector reads the same one, so the
@@ -188,9 +193,9 @@ const UpsertInput = z.object({
   subscriptionPublicHost: z
     .string()
     .max(253)
-    .regex(
-      /^(https?:\/\/)?[a-z0-9.-]+(:\d{1,5})?$/i,
-      'Host only, for example nw.example.com. No path, no trailing slash.',
+    .refine(
+      (value) => normalizeSubscriptionPublicHost(value) !== null,
+      'Host only, with an optional port between 1 and 65535. No path or trailing slash.',
     )
     .nullable()
     .optional(),
@@ -209,7 +214,28 @@ const UpsertInput = z.object({
  * "sometimes you may". It is never editable here; what changes is where the
  * value came from, and that is what the screen should say.
  */
+
+const PreviewChoice = z.object({
+  state: z.enum(['active', 'expiring', 'expired', 'limited', 'disabled']).optional(),
+  lang: z.enum(['ru', 'en']).optional(),
+});
+const PreviewDraft = UpsertInput.pick({
+  subscriptionProfileTitle: true, subscriptionPageLocale: true,
+  subscriptionPageApps: true, subscriptionDeadTexts: true,
+}).strict();
+const PreviewInput = PreviewChoice.extend({ draft: PreviewDraft.optional() });
+const PREVIEW_SECONDS = 900;
+
+async function previewTicket(input: z.infer<typeof PreviewInput>) {
+  const token = randomUUID();
+  const { state = 'active', lang, draft } = input;
+  await redis.set(`sub:preview:${token}`, JSON.stringify({ state, lang, draft }), 'EX', PREVIEW_SECONDS);
+  const url = `${config.PUBLIC_URL.replace(/\/$/, '')}/api/settings/subscription/preview/${token}`;
+  return { url: lang ? `${url}?lang=${lang}` : url, expiresInSeconds: PREVIEW_SECONDS };
+}
+
 const READ_ONLY_KEYS = {
+  subscriptionPageAppOptions: () => PAGE_APP_OPTIONS,
   subscriptionPathPrefix: async () => config.SUBSCRIPTION_PATH_PREFIX,
   subscriptionPathPrefixSource: async () => 'env' as const,
   /**
@@ -284,18 +310,18 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
           detail: { changed },
         });
       }
-      for (const [key, value] of entries) {
+      await prisma.$transaction(entries.map(([key, value]) => {
         // Prisma's `Json` column accepts any JSON-serialisable value at the
         // SQL layer, but the TS surface insists on `Prisma.InputJsonValue`.
         // Strings ARE valid JSON, so the cast is sound, TS just refuses
         // string→object without the explicit `unknown` step.
         const jsonValue = value as unknown as object;
-        await prisma.appSetting.upsert({
+        return prisma.appSetting.upsert({
           where: { key },
           create: { key, value: jsonValue, isPublic: PUBLIC_KEYS.has(key) },
           update: { value: jsonValue },
         });
-      }
+      }));
       // B5 - bust the /sub settings cache so admin changes take effect now.
       invalidateSubscriptionSettingsCache();
       return reply.send({ ok: true, updated: entries.map(([k]) => k) });
@@ -375,33 +401,10 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
      * way to see the expired one without expiring somebody.
      */
     admin.get('/api/settings/subscription/preview-url', async (req, reply) => {
-      const q = z
-        .object({
-          state: z.enum(['active', 'expiring', 'expired', 'limited', 'disabled']).optional(),
-          // Same parameter the real page takes, and for a sharper reason here:
-          // the operator writes the dead-state texts in TWO languages on this
-          // screen and could only ever see one of them, whichever the panel
-          // default happened to be. A preview that cannot show the other half
-          // of the form is not a preview of it.
-          lang: z.enum(['ru', 'en']).optional(),
-        })
-        .parse(req.query);
-      const token = randomUUID();
-      await redis.set(
-        `sub:preview:${token}`,
-        JSON.stringify({ state: q.state ?? 'active', lang: q.lang }),
-        'EX',
-        900,
-      );
-      const url = `${config.PUBLIC_URL.replace(/\/$/, '')}/api/settings/subscription/preview/${token}`;
-      return reply.send({
-        // The language rides in the token AND in the query, so the iframe can
-        // switch it without asking for a new token: the in-page RU/EN links on
-        // the real page work by query, and the preview must behave the same or
-        // it is previewing something else.
-        url: q.lang ? `${url}?lang=${q.lang}` : url,
-        expiresInSeconds: 900,
-      });
+      return reply.header('Cache-Control', 'no-store').send(await previewTicket(PreviewChoice.parse(req.query)));
+    });
+    admin.post('/api/settings/subscription/preview-url', async (req, reply) => {
+      return reply.header('Cache-Control', 'no-store').send(await previewTicket(PreviewInput.parse(req.body)));
     });
   });
 
@@ -416,41 +419,45 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/settings/subscription/preview/:token', async (req, reply) => {
     const { token } = z.object({ token: z.string().uuid() }).parse(req.params);
     const q = z.object({ lang: z.enum(['ru', 'en']).optional() }).parse(req.query);
+    reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     const raw = await redis.get(`sub:preview:${token}`);
     if (!raw) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Preview link expired' });
     }
-    const { state, lang: tokenLang } = JSON.parse(raw) as {
-      state: string;
-      lang?: 'ru' | 'en';
-    };
+    const { state, lang: tokenLang, draft } = PreviewInput.parse(JSON.parse(raw));
     const settings = await getSubscriptionSettings();
+    const title = draft?.subscriptionProfileTitle === undefined ? settings.profileTitle : draft.subscriptionProfileTitle;
+    const locale = draft?.subscriptionPageLocale === undefined ? settings.pageLocale : draft.subscriptionPageLocale;
+    const apps = draft?.subscriptionPageApps === undefined ? settings.pageApps : draft.subscriptionPageApps;
+    const deadTexts = draft?.subscriptionDeadTexts === undefined ? settings.deadTexts : draft.subscriptionDeadTexts;
+    const daysUntilExpiry = state === 'expired' ? -5 : state === 'expiring' ? 3 : 82;
     const day = 86_400_000;
     const gib = 1024 ** 3;
     // Invented, and obviously so: the name says preview and the host is the
     // documentation domain. Nothing here reads the database.
     const html = buildSubscriptionPage({
-      brandTitle: settings.profileTitle ?? settings.brandName ?? 'Iceslab',
+      brandTitle: title ?? settings.brandName ?? 'Iceslab',
       // Same order the real page uses: the ?lang= in front of the visitor,
       // then what the token was minted with, then the panel default. The page
       // footer's RU/EN links are plain `?lang=` hrefs, so this is what makes
       // them work inside the preview as well.
-      lang: q.lang ?? tokenLang ?? settings.defaultLocale ?? 'ru',
+      lang: q.lang ?? tokenLang ?? locale ?? settings.defaultLocale ?? 'ru',
       // The operator's OWN wording for the dead states, which is the single
       // thing this preview exists to show them and was not being passed at
       // all: they could switch the state, see our built-in sentence, and never
       // find out what their own looked like on the page.
-      deadTexts: settings.deadTexts,
+      deadTexts,
+      appIds: apps,
       subUrl: `${subscriptionOrigin()}${config.SUBSCRIPTION_PATH_PREFIX}/preview-token`,
       supportUrl: settings.supportUrl,
       user: {
         username: 'preview',
-        status: state === 'active' || state === 'expiring' ? 'active' : state,
-        expireAt: new Date(Date.now() + (state === 'expiring' ? 3 : 82) * day).toISOString(),
+        status: state === 'expiring' ? 'active' : state ?? 'active',
+        expireAt: new Date(Date.now() + daysUntilExpiry * day).toISOString(),
         trafficLimitBytes: 200 * gib,
         trafficUsedBytes: (state === 'limited' ? 200 : 118) * gib,
       },
-      protocols: state === 'active' || state === 'expiring' ? ['xray', 'hysteria', 'shadowsocks'] : [],
+      protocols: state === undefined || state === 'active' || state === 'expiring' ? ['xray', 'hysteria', 'shadowsocks'] : [],
     });
     return reply.type('text/html; charset=utf-8').send(html);
   });

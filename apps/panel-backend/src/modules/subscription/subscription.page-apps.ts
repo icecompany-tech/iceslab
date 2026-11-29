@@ -23,9 +23,9 @@ import type { GlyphKey } from './subscription.page-icons.js';
 export type { PlatformId } from '@iceslab/shared';
 
 /** The catalog's half of an app entry: who it is, where it runs, where to get it. */
-function fromCatalog(id: ClientId): Pick<AppDef, 'name' | 'platforms' | 'site'> {
+function fromCatalog(id: ClientId): Pick<AppDef, 'id' | 'name' | 'platforms' | 'site'> {
   const c: ClientDef = CLIENTS[id];
-  return { name: c.name, platforms: [...c.platforms], ...(c.site ? { site: c.site } : {}) };
+  return { id, name: c.name, platforms: [...c.platforms], ...(c.site ? { site: c.site } : {}) };
 }
 
 /** Which glyph stands for a platform in the selector.
@@ -97,6 +97,7 @@ export type AppAction =
   | { kind: 'manual' }; // paste the subscription link
 
 export interface AppDef {
+  id: ClientId;
   name: string;
   platforms: PlatformId[];
   protocols: ProtocolName[];
@@ -311,6 +312,11 @@ export const APPS: AppDef[] = [
   },
 ];
 
+export const PAGE_APP_OPTIONS = APPS.map(({ id, name, platforms }) => ({ id, name, platforms }));
+
+export function isPageAppId(value: unknown): value is ClientId {
+  return PAGE_APP_OPTIONS.some((app) => app.id === value);
+}
 export function deeplinkHref(
   scheme: Extract<AppAction, { kind: 'deeplink' }>['scheme'],
   subUrl: string,
