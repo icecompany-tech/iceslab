@@ -2,7 +2,7 @@ import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
-import { useNodeDraftLeave } from '@/contours/nodes/components/NodeDraftLeave'
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'
 import { NodeRoutes } from '@/contours/nodes/components/NodeRoutes'
 import { CoreVersions } from '@/contours/nodes/components/CoreVersions'
 import { CoresStep, EgressStep, HostsBlock, PolicyStep, ServiceStep } from '@/contours/nodes/components/NodeSteps'
@@ -67,7 +67,7 @@ function NodeForm({ node }: { node: Node }) {
   const squads = useSquads()
   const lastOf = lastHostCheck(nodeHosts.data?.hosts.map((h) => h.id), squads.data)
   const currentSync = sync.isSuccess && health === 'ok' && sync.data.online ? sync.data : null
-  const leave = useNodeDraftLeave(changed || update.isPending, update.isPending)
+  const leave = useDraftLeave(changed || update.isPending, update.isPending)
   const degraded = node.status === 'degraded'
   const linkDown = health === 'problem' && !degraded
   const coreError = (health === 'ok' || degraded) ? node.lastInboundSyncError : null

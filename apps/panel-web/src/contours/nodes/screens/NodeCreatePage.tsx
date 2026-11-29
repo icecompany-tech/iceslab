@@ -3,7 +3,7 @@ import { type EngineName, type NodeCoreVersions } from '@iceslab/shared'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
-import { useNodeDraftLeave } from '@/contours/nodes/components/NodeDraftLeave'
+import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'
 import { guardedLeave } from '@/lib/leaveGuard'
 import { CorePicker } from '@/contours/nodes/components/CorePicker'
 import { CoreVersions } from '@/contours/nodes/components/CoreVersions'
@@ -77,7 +77,7 @@ export default function NodeCreatePage() {
   const hardening = hardeningBody(harden)
   const dirty = Boolean(name || host || country || domain || region || maxUsers || engines.length ||
     hardening || Object.keys(versions).length || port !== String(DEFAULT_NODE_PORT) || multiplier !== '1')
-  const leave = useNodeDraftLeave(!created && (dirty || create.isPending), create.isPending)
+  const leave = useDraftLeave(!created && (dirty || create.isPending), create.isPending)
   const exit = () => guardedLeave(() => void navigate('/nodes'))
   if (created) return <InstallStep node={created} />
 

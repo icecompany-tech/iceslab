@@ -11,6 +11,7 @@ export interface PopoverProps {
    */
   look?: 'menu' | 'sheet' | 'field'
   fitViewport?: boolean
+  gap?: number
   children: ReactNode | ((close: () => void) => ReactNode)
 }
 
@@ -25,7 +26,7 @@ const inNestedLayer = (target: Element) => target.closest('[data-trigger]') !== 
  * Open under its trigger and out of any scrolling parent: `fixed`, the place set on the
  * element, since the page's CSP refuses style attributes. Esc and a click outside close it.
  */
-export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, children }: PopoverProps) {
+export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, gap = GAPS[look], children }: PopoverProps) {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLSpanElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -37,7 +38,6 @@ export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, 
     const place = el.getBoundingClientRect()
     const left = align === 'end' ? box.right - place.width : box.left
     el.style.left = `${Math.max(MARGIN, Math.min(left, window.innerWidth - MARGIN - place.width))}px`
-    const gap = GAPS[look]
     const below = box.bottom + gap
     const fits = below + place.height <= window.innerHeight - MARGIN
     if (fitViewport) {
@@ -50,7 +50,7 @@ export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, 
       return
     }
     el.style.top = `${fits ? below : Math.max(MARGIN, box.top - gap - place.height)}px`
-  }, [open, align, fitViewport, look])
+  }, [open, align, fitViewport, gap])
 
   useEffect(() => {
     if (!open) return

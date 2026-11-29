@@ -4,6 +4,7 @@ import { Icon, type IconName } from '@/ui/Icon/Icon'
 import styles from '@/ui/QueryState/QueryState.module.css'
 
 export interface QueryFailedProps {
+  fullPage?: boolean
   title: string
   body: string
   retryLabel: string
@@ -11,9 +12,9 @@ export interface QueryFailedProps {
 }
 
 /** A list or a number that did not arrive. It is not "empty" and not "zero" (F-K1). */
-export function QueryFailed({ title, body, retryLabel, onRetry }: QueryFailedProps) {
+export function QueryFailed({ title, body, retryLabel, onRetry, fullPage }: QueryFailedProps) {
   return (
-    <div role="alert" className={styles.box}>
+    <div role="alert" className={fullPage ? `${styles.box} ${styles.emptyPage}` : styles.box}>
       <span className={styles.icon}>
         <Icon name="warn" size="xl" />
       </span>
