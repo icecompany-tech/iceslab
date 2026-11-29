@@ -1,4 +1,5 @@
 .page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
@@ -108,8 +109,17 @@
 .saveRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--spacing-2);
-  align-items: end;
+  max-width: 80ch;
+}
+
+@container (max-width: 700px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 460px) {
+  .addRow { grid-template-columns: minmax(0, 1fr); }
 }
 
 .facts {

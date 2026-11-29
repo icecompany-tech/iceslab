@@ -36,10 +36,10 @@ function BrandField({ stored }: { stored: string }) {
   }
   return (
     <>
-      <div className={styles.saveRow}>
-        {/* The refusal only after an edit: a panel without its own name seeds the field empty. */}
-        <Field label={words.brandName} hint={words.brandHint} error={touched && typed.trim() === '' ? words.brandEmpty : undefined}>
-          {(a11y) => (
+      {/* The refusal only after an edit: a panel without its own name seeds the field empty. */}
+      <Field label={words.brandName} hint={words.brandHint} error={touched && typed.trim() === '' ? words.brandEmpty : undefined}>
+        {(a11y) => (
+          <div className={styles.saveRow}>
             <Input
               {...a11y}
               placeholder="Iceslab"
@@ -50,12 +50,12 @@ function BrandField({ stored }: { stored: string }) {
                 setTyped(e.target.value)
               }}
             />
-          )}
-        </Field>
-        <Button variant="primary" loading={save.isPending} disabled={!body} onClick={send}>
-          {words.save}
-        </Button>
-      </div>
+            <Button variant="primary" loading={save.isPending} disabled={!body} onClick={send}>
+              {words.save}
+            </Button>
+          </div>
+        )}
+      </Field>
       {failure && <p className={styles.danger}>{failure}</p>}
     </>
   )
