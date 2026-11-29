@@ -1,3 +1,4 @@
+import { DICT } from '@/contours/cascades/dict';
 import { describe, expect, it } from 'vitest';
 import {
   CHAIN_ENTRY_PROTOCOLS as SHARED_CHAIN_ENTRY_PROTOCOLS,
@@ -144,12 +145,11 @@ describe('направление на именованном выходе (фа�
   });
 
   it('directionLines: пустое до кнопки, отказ EMPTY второй раз не пишется', () => {
-    const t = (k: string, o?: Record<string, unknown>) => `${k}${o ? JSON.stringify(o) : ''}`;
     const ds = [dir({ via: 'outbound', outboundId: null })];
     const refusal = { kind: 'shape' as const, code: 'DIRECTION_EMPTY' as const, index: 0, tag: 1 };
-    expect(directionLines(ds, 0, refusal, t)).toEqual(['cascadeCreate.directionEmpty{"n":1}']);
-    expect(directionLines([dir({})], 0, { kind: 'shape', code: 'DIRECTION_OUTBOUND_AND_NODES', index: 0, tag: 1 }, t)).toEqual([
-      'cascadeCreate.directionRefused.DIRECTION_OUTBOUND_AND_NODES{"n":1}',
+    expect(directionLines(ds, 0, refusal, DICT.ru)).toEqual([DICT.ru.directionEmpty(1)]);
+    expect(directionLines([dir({})], 0, { kind: 'shape', code: 'DIRECTION_OUTBOUND_AND_NODES', index: 0, tag: 1 }, DICT.ru)).toEqual([
+      DICT.ru.directionBoth(1),
     ]);
   });
 

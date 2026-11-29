@@ -88,8 +88,8 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
     return spent
   }
   const nodeName = (id: string) => nodeById.get(id)?.name ?? '?'
-  const blocker = firstBlocker(draft, nodeName)
   const body = cascade ? cascadeUpdateBody(initial, draft) : null
+  const blocker = firstBlocker(draft, nodeName, !body || !!body.directions || body.enabled === true)
   const untouched = body !== null && isUntouched(body)
   const saving = create.isPending || update.isPending
 
@@ -126,6 +126,7 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
   }
 
   const save = () => {
+    if (blocker || untouched || saving) return
     clear()
     consented.current.clear()
     if (!cascade) {

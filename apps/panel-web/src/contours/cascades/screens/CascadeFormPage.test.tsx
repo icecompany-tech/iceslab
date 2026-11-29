@@ -105,17 +105,34 @@ describe('CascadeFormPage', () => {
     expect(screen.getByText('Ничего. Выключенный каскад никому не отдаётся.')).toBeTruthy()
   })
 
+  it('allows renaming a stored empty direction but requires a receiver before activation', async () => {
+    const old = cascade({ enabled: false, directions: [{ id: 'd1', tag: 1, countryCode: 'SE', nodeIds: [], outboundId: null }] })
+    const s = server({
+      'GET /api/cascades': { body: { cascades: [old], fields: ['directions[].outboundId'] } },
+      'PUT /api/cascades/c1': { body: { ...old, name: 'renamed' } },
+    })
+    page()
+    fireEvent.change(await screen.findByLabelText(/Имя/), { target: { value: 'renamed' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/cascades/c1', body: { name: 'renamed' } }]))
+    await userEvent.click(screen.getByRole('switch', { name: 'Каскад включён' }))
+    expect((await saveLive()).disabled).toBe(true)
+    expect(screen.getByText('Выберите ноду или свой выход для направления 1.')).toBeTruthy()
+  })
+
   it('a new direction goes back with the old ones by id, no tag or port', async () => {
     const s = server({ 'PUT /api/cascades/c1': { body: cascade() } })
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Выход/ }))
     await userEvent.click(screen.getByRole('button', { name: '+ Направление' }))
     await pickCountry(1, 'FI')
+    expect((await saveLive()).disabled).toBe(true)
+    await userEvent.selectOptions(screen.getAllByRole('combobox', { name: 'Нода' })[1]!, 'n3')
     await userEvent.click(await saveLive())
     await waitFor(() => expect(s.writes()).toHaveLength(1))
     const body = s.writes()[0]?.body as { directions: unknown[]; positions: unknown[] }
     expect(body.positions).toEqual([{ nodeIds: ['n1'], position: 0, entryProtocol: 'xray', linkProtocol: 'vless' }])
-    expect(body.directions).toEqual([{ id: 'd1', countryCode: 'SE', nodeIds: ['n2'] }, { countryCode: 'FI', nodeIds: [] }])
+    expect(body.directions).toEqual([{ id: 'd1', countryCode: 'SE', nodeIds: ['n2'] }, { countryCode: 'FI', nodeIds: ['n3'] }])
   })
 
   it('shows the two empty endpoints until a node is selected and restores them when it is cleared', async () => {
@@ -167,6 +184,8 @@ describe('CascadeFormPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Выход/ }))
     await userEvent.click(screen.getByRole('button', { name: '+ Направление' }))
     await pickCountry(1, 'FI')
+    expect((await saveLive()).disabled).toBe(true)
+    await userEvent.selectOptions(screen.getAllByRole('combobox', { name: 'Нода' })[1]!, 'n3')
     await userEvent.click(await saveLive())
     await screen.findByText(/Сохранению нужно тегов: 2, осталось: 1/)
     expect((screen.getByRole('button', { name: '+ Направление' }) as HTMLButtonElement).disabled).toBe(true)
@@ -194,6 +213,8 @@ describe('CascadeFormPage', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'de-01' }))
     await userEvent.click(screen.getByRole('button', { name: /Выход/ }))
     await pickCountry(0, 'SE')
+    expect(save.disabled).toBe(true)
+    expect(s.writes()).toEqual([])
     fireEvent.change(screen.getByLabelText('Нода'), { target: { value: 'n2' } })
     await waitFor(() => expect(save.disabled).toBe(false))
     await userEvent.click(save)

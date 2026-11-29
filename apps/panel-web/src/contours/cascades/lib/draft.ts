@@ -1,4 +1,4 @@
-import { directionEmpty, directionVia, entryChainFacts, isKnownProtocol, MAX_LINKS, storedEntryPolicy, type DirectionDraft, type PositionDraft } from '@/contours/cascades/lib/cascadeForm'
+import { directionEmpty, directionVia, outboundTakenBy, entryChainFacts, isKnownProtocol, MAX_LINKS, storedEntryPolicy, type DirectionDraft, type PositionDraft } from '@/contours/cascades/lib/cascadeForm'
 import { isRealisedLinkCell } from '@/lib/old/engines'
 import type { Cascade, CascadeProtocol } from '@/lib/old/cascades'
 import type { Node } from '@/lib/old/nodes'
@@ -109,24 +109,37 @@ export function legacyProtocols(pools: readonly PositionDraft[], nodeName: (id: 
   })
 }
 
+export function missingPool(pools: readonly PositionDraft[]): 'entry' | 'transit' | null {
+  if (!pools[0]?.nodeIds.some(Boolean)) return 'entry'
+  return pools.some(pool => !pool.nodeIds.some(Boolean)) ? 'transit' : null
+}
+
 export type Blocker =
   | { kind: 'name' }
   | { kind: 'distinct' }
   | { kind: 'entry' }
   | { kind: 'transit' }
   | { kind: 'direction' }
+  | { kind: 'emptyDirection' | 'outboundTaken'; direction: number }
   | { kind: 'links'; links: number }
   | { kind: 'legacy'; node: string; values: string[] }
   | { kind: 'notCarried'; protocol: string }
 
-/** The first thing that keeps the save closed, said beside the button. A direction only needs a country: an empty pool is a state the server can hold, unless it is the only way out of a new cascade. */
-export function firstBlocker(d: CascadeDraft, nodeName: (id: string) => string): Blocker | null {
+/** Report the first field to fix. The API validates direction targets on topology writes and activation. */
+export function firstBlocker(d: CascadeDraft, nodeName: (id: string) => string, validateDirectionTargets = true): Blocker | null {
   const ids = allNodeIds(d)
   if (d.name.trim() === '') return { kind: 'name' }
   if (new Set(ids).size !== ids.length) return { kind: 'distinct' }
-  if (!(d.pools[0]?.nodeIds.some(Boolean) ?? false)) return { kind: 'entry' }
-  if (!d.pools.every((p) => p.nodeIds.some(Boolean))) return { kind: 'transit' }
+  const missing = missingPool(d.pools)
+  if (missing) return { kind: missing }
   if (!d.directions.every((x) => x.countryCode !== '')) return { kind: 'direction' }
+  if (validateDirectionTargets) {
+    for (const [index, direction] of d.directions.entries()) {
+      if (directionEmpty(direction)) return { kind: 'emptyDirection', direction: index + 1 }
+      const owner = outboundTakenBy(d.directions, index)
+      if (owner !== null) return { kind: 'outboundTaken', direction: owner }
+    }
+  }
   const links = countLinks(d.pools, d.directions)
   if (links > MAX_LINKS) return { kind: 'links', links }
   const legacy = legacyProtocols(d.pools, nodeName)[0]

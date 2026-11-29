@@ -5,6 +5,7 @@ import styles from '@/ui/Select/Select.module.css'
 export interface SelectOption {
   value: string
   label: string
+  disabled?: boolean
 }
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
@@ -19,7 +20,7 @@ export function Select({ options, look = 'field', className, ...rest }: SelectPr
     <div className={`${styles.wrap} ${styles[look]} ${className ?? ''}`}>
       <select className={styles.select} {...rest}>
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}

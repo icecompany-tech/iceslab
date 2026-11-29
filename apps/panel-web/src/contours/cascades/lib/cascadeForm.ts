@@ -1,3 +1,4 @@
+import type { DICT } from '@/contours/cascades/dict';
 import { CHAIN_ENTRY_PROTOCOLS as SHARED_CHAIN_ENTRY_PROTOCOLS, MAX_CASCADE_HOPS, type XraySubprotocol } from '@iceslab/shared';
 import type { CascadeDirectionInput, CascadeProtocol } from '@/lib/old/cascades';
 import { linkCellPair, nativeEngineOfIntent, type EnginePair, type EngineName } from '@/lib/old/engines';
@@ -352,8 +353,7 @@ export function directionVia(d: Pick<DirectionDraft, 'via' | 'outboundId'>): Dir
   return d.via ?? (d.outboundId ? 'outbound' : 'pool');
 }
 
-/** Ни нод, ни выхода: сервер откажет DIRECTION_EMPTY. Экран говорит это до
- *  кнопки строкой, кнопку не гасит. */
+/** A direction needs a node pool or a named outbound. */
 export function directionEmpty(d: Pick<DirectionDraft, 'via' | 'outboundId' | 'nodeIds'>): boolean {
   return directionVia(d) === 'outbound' ? !d.outboundId : d.nodeIds.filter(Boolean).length === 0;
 }
@@ -574,22 +574,22 @@ export function directionLines(
   directions: Pick<DirectionDraft, 'via' | 'outboundId' | 'nodeIds' | 'tag'>[],
   index: number,
   refusal: DirectionRefusal | null,
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  words: Pick<typeof DICT.ru, 'directionEmpty' | 'outboundTaken' | 'directionBoth' | 'directionNotFound' | 'directionType'>,
 ): string[] {
   const d = directions[index];
   if (!d) return [];
   const n = index + 1;
   const out: string[] = [];
   const empty = directionEmpty(d);
-  if (empty) out.push(t('cascadeCreate.directionEmpty', { n }));
+  if (empty) out.push(words.directionEmpty(n));
   const taken = outboundTakenBy(directions, index);
-  if (taken !== null) out.push(t('cascadeCreate.outboundTaken', { n: taken }));
+  if (taken !== null) out.push(words.outboundTaken(taken));
   if (refusal && directionOfRefusal(refusal, directions) === index) {
     if (refusal.kind === 'shape' && !(refusal.code === 'DIRECTION_EMPTY' && empty)) {
-      out.push(t(`cascadeCreate.directionRefused.${refusal.code}`, { n }));
+      out.push(refusal.code === 'DIRECTION_EMPTY' ? words.directionEmpty(n) : words.directionBoth(n));
     }
-    if (refusal.kind === 'notFound') out.push(t('cascadeCreate.directionRefused.notFound'));
-    if (refusal.kind === 'type') out.push(t('cascadeCreate.directionRefused.type', { type: refusal.type }));
+    if (refusal.kind === 'notFound') out.push(words.directionNotFound);
+    if (refusal.kind === 'type') out.push(words.directionType(refusal.type));
   }
   return out;
 }

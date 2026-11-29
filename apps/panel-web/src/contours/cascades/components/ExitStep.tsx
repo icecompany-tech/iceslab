@@ -21,26 +21,13 @@ function DirectionRow({ form, direction, index }: { form: CascadeForm; direction
   const creating = form.cascade === null
   const { directions, nextTag } = form.draft
   const via = directionVia(direction)
+  const outboundOptions = form.outboundOptions.map((o) => {
+    const owner = directions.findIndex((d, i) => i !== index && directionVia(d) === 'outbound' && d.outboundId === o.id)
+    const disabled = owner >= 0 && o.id !== direction.outboundId
+    const label = disabled ? `${o.name} · ${words.outboundTaken(owner + 1)}` : `${o.name} ${outboundAddress(o)}`
+    return { value: o.id, label, disabled }
+  })
   const refusal = form.refusal?.kind === 'direction' ? form.refusal.refusal : null
-  const say = (key: string, opts?: Record<string, unknown>): string => {
-    const n = Number(opts?.n ?? 0)
-    switch (key) {
-      case 'cascadeCreate.directionEmpty':
-        return words.directionEmpty(n)
-      case 'cascadeCreate.outboundTaken':
-        return words.outboundTaken(n)
-      case 'cascadeCreate.directionRefused.DIRECTION_OUTBOUND_AND_NODES':
-        return words.directionBoth(n)
-      case 'cascadeCreate.directionRefused.DIRECTION_EMPTY':
-        return words.directionHollow(n)
-      case 'cascadeCreate.directionRefused.notFound':
-        return words.directionNotFound
-      case 'cascadeCreate.directionRefused.type':
-        return words.directionType(String(opts?.type ?? ''))
-      default:
-        return key
-    }
-  }
   const pickVia = (next: DirectionVia) => form.setDirection(index, { via: next, outboundTouched: true, ...(next === 'outbound' ? { nodeIds: [''] } : { outboundId: null }) })
   const pickOutbound = (id: string) => {
     const o = form.outboundOptions.find((x) => x.id === id)
@@ -69,13 +56,13 @@ function DirectionRow({ form, direction, index }: { form: CascadeForm; direction
           {words.outboundNone} <Link className={styles.link} to="/outbounds">{words.open}</Link>
         </p>
       ) : (
-        <Field label={words.outboundField} labelHidden={creating}>{(a11y) => <Select {...a11y} value={direction.outboundId ?? ''} onChange={(e) => pickOutbound(e.target.value)} options={[{ value: '', label: words.outboundPick }, ...form.outboundOptions.map((o) => ({ value: o.id, label: `${o.name} ${outboundAddress(o)}` }))]} />}</Field>
+        <Field label={words.outboundField} labelHidden={creating}>{(a11y) => <Select {...a11y} value={direction.outboundId ?? ''} onChange={(e) => pickOutbound(e.target.value)} options={[{ value: '', label: words.outboundPick }, ...outboundOptions]} />}</Field>
       )}
       <small className={styles.note} title={words.directionTag + ' ' + (direction.tag ?? nextFreeTag(directions, index, nextTag))}>
         {direction.tag === null ? words.flowDirectionNew : words.tagOf(direction.tag)}
       </small>
       </div>
-      {directionLines(directions, index, refusal, say).map((line) => (
+      {directionLines(directions, index, refusal, words).map((line) => (
         <p key={line} className={styles.danger}>
           {line}
         </p>

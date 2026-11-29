@@ -41,6 +41,10 @@ function blockerWords(blocker: Blocker, words: typeof DICT.ru): string {
       return words.blockerTransit
     case 'direction':
       return words.blockerDirection
+    case 'emptyDirection':
+      return words.directionEmpty(blocker.direction)
+    case 'outboundTaken':
+      return words.outboundTaken(blocker.direction)
     case 'links':
       return words.tooManyLinks(blocker.links, MAX_LINKS)
     case 'legacy':
