@@ -17,10 +17,11 @@ export function ColumnsPanel({ view, onChange }: { view: ColumnView; onChange: (
     else pins[id] = side
     onChange({ ...view, pins })
   }
-  const dropOn = (target: ColumnId) => {
-    if (!dragged || dragged === target) return
-    const order = view.order.filter((id) => id !== dragged)
-    order.splice(order.indexOf(target), 0, dragged)
+  const move = (source: ColumnId, target: ColumnId | undefined) => {
+    if (!target || source === target) return
+    const index = view.order.indexOf(target)
+    const order = view.order.filter((id) => id !== source)
+    order.splice(index, 0, source)
     onChange({ ...view, order })
   }
   return (
@@ -46,14 +47,40 @@ export function ColumnsPanel({ view, onChange }: { view: ColumnView; onChange: (
         </button>
       </div>
       <ul className={styles.columnsList}>
-        {view.order.map((id) => {
+        {view.order.map((id, index) => {
           const name = words.column[id]
           if (!COLUMN_BY_ID.has(id)) return null
           return (
-            <li key={id} className={styles.columnsRow} draggable onDragStart={() => setDragged(id)} onDragEnd={() => setDragged(null)} onDragOver={(e) => e.preventDefault()} onDrop={() => dropOn(id)}>
-              <span className={styles.grip} title={words.moveColumn(name)}>
+            <li key={id} className={styles.columnsRow}
+              onDragOver={(e) => { if (dragged) e.preventDefault() }}
+              onDrop={(e) => {
+                if (!dragged) return
+                e.preventDefault()
+                move(dragged, id)
+                setDragged(null)
+              }}
+            >
+              <button type="button" className={styles.grip} title={words.moveColumn(name)}
+                aria-label={words.moveColumn(name)} aria-keyshortcuts="ArrowUp ArrowDown" draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = 'move'
+                  e.dataTransfer.setData('text/plain', id)
+                  setDragged(id)
+                }}
+                onDragEnd={() => setDragged(null)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                  e.preventDefault()
+                  move(id, view.order[index + (e.key === 'ArrowUp' ? -1 : 1)])
+                  const handle = e.currentTarget
+                  requestAnimationFrame(() => {
+                    handle.focus({ preventScroll: true })
+                    handle.scrollIntoView({ block: 'nearest' })
+                  })
+                }}
+              >
                 <Icon name="grip" size="md" />
-              </span>
+              </button>
               <button type="button" className={`${styles.pinButton} ${view.pins[id] === 'left' ? styles.pinOn : ''}`} aria-label={words.pinLeft(name)} aria-pressed={view.pins[id] === 'left'} onClick={() => pin(id, 'left')}>
                 <Icon name="pinLeft" size="md" />
               </button>

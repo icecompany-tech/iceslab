@@ -138,7 +138,7 @@ export function UserWindow({ user, squads, squadsFailed, nodes, panel, onClose }
         </div>
         {advanced && <AdvancedFields draft={draft} onChange={patch} errors={errors} />}
       </section>
-      <section className={styles.block}>
+      <section className={`${styles.block} ${styles.dangerGroup}`}>
         <h3 className={styles.blockTitle}>
           <span className={styles.danger}>
             <Icon name="warn" size="lg" />

@@ -167,6 +167,46 @@ describe('UsersPage', () => {
     expect(screen.queryByRole('group', { name: 'С даты' })).toBeNull()
   })
 
+  it('reorders a column down one place and onto the last place, retaining it when reopened', async () => {
+    server()
+    page()
+    await screen.findByText('kate_m')
+    const open = screen.getByRole('button', { name: 'Колонки' })
+    await userEvent.click(open)
+    const handles = () => screen.getAllByRole('button', { name: /^Перетащить:/ })
+    const source = handles()[2]!
+    const drop = (target: HTMLElement) => {
+      fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } })
+      fireEvent.drop(target)
+      fireEvent.dragEnd(source)
+    }
+    drop(handles()[3]!)
+    expect(handles()[3]).toBe(source)
+    drop(handles().at(-1)!)
+    expect(handles().at(-1)).toBe(source)
+    const label = source.getAttribute('aria-label')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(open)
+    expect(handles().at(-1)?.getAttribute('aria-label')).toBe(label)
+  })
+
+  it('shows both active creation dates again when the filters reopen', async () => {
+    server()
+    page()
+    await screen.findByText('kate_m')
+    const filters = screen.getByRole('button', { name: 'Фильтры' })
+    await userEvent.click(filters)
+    const days = () => [
+      screen.getByLabelText<HTMLInputElement>('Создан, с даты'),
+      screen.getByLabelText<HTMLInputElement>('По дату'),
+    ]
+    fireEvent.change(days()[0]!, { target: { value: '2026-11-20' } })
+    fireEvent.change(days()[1]!, { target: { value: '2026-11-28' } })
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(filters)
+    expect(days().map(field => field.value)).toEqual(['2026-11-20', '2026-11-28'])
+  })
+
   it('the columns window: «Юзер» is pinned left by default, its switch is locked with the reason, «Открепить» unpins', async () => {
     server()
     page()

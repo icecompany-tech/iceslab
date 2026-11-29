@@ -31,6 +31,14 @@
   gap: var(--spacing-2);
 }
 
+.topRow,
+.chips,
+.topActions,
+.bulkBar,
+.bulkActions {
+  flex-wrap: wrap;
+}
+
 /* Paper Footer: page size and arrows 12 apart, the arrows 4 apart. */
 .pager {
   display: flex;
@@ -197,7 +205,7 @@
   height: var(--size-user-row);
   padding: 0 var(--spacing-1-5);
   overflow: hidden;
-  border-bottom: var(--border-hairline) solid var(--color-border);
+  border-bottom: var(--border-hairline) solid var(--color-border-strong);
   background: var(--color-surface);
   color: var(--color-text);
   white-space: nowrap;
@@ -225,7 +233,12 @@
 
 /* Stronger than `.table th { position: relative }`: a pinned cell lost to it moved by its own offset onto the next column. */
 .table .pinned {
+  --pin-left: auto;
+  --pin-right: auto;
+
   position: sticky;
+  right: var(--pin-right);
+  left: var(--pin-left);
   z-index: 2;
 }
 
@@ -243,6 +256,14 @@
   right: 0;
   padding-right: var(--spacing-4);
   text-align: right;
+}
+
+/* Leave the filters reachable when the pinned cells would cover the scrollable columns. */
+@container (max-width: 540px) {
+  .table .pinned {
+    right: auto;
+    left: auto;
+  }
 }
 
 /* No width of its own: the spare width when «Юзер» is the operator's (owner 10.11). */
@@ -437,6 +458,11 @@
   padding: var(--spacing-3);
 }
 
+.filtersPanel {
+  width: min(var(--size-columns), calc(100vw - var(--spacing-5)));
+  box-sizing: border-box;
+}
+
 /* Paper ui/Popover/срок: 248 together with the box's own border. */
 .filterPanel {
   box-sizing: border-box;
@@ -491,7 +517,7 @@
 
 .filtersPair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-filter-field-min)), 1fr));
   gap: var(--spacing-2);
 }
 
@@ -500,8 +526,9 @@
   display: flex;
   flex-direction: column;
   /* Inside the popover's own 1 px border, so the whole box is 380x600. */
-  width: calc(var(--size-columns) - 2 * var(--border-hairline));
+  width: min(calc(var(--size-columns) - 2 * var(--border-hairline)), calc(100vw - var(--spacing-5)));
   height: calc(var(--size-columns-height) - 2 * var(--border-hairline));
+  min-height: 0;
 }
 
 .columnsHead {
@@ -545,6 +572,7 @@
   margin: 0;
   padding: var(--spacing-1-5);
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 
@@ -579,6 +607,12 @@
 
 .grip {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--color-text-muted);
   cursor: grab;
 }
@@ -605,6 +639,7 @@
   cursor: not-allowed;
 }
 
+.grip:focus-visible,
 .iconButton:focus-visible,
 .pinButton:focus-visible,
 .textButton:focus-visible {
@@ -631,6 +666,10 @@
 
 .row {
   cursor: pointer;
+}
+
+.table :where(.row:nth-child(even)) td {
+  background-color: color-mix(in srgb, var(--color-surface-raised) 65%, var(--color-surface));
 }
 
 /* Each cell paints its slice of one row-wide tint: --row-width and --cell-x come from UsersTable. */
@@ -1332,10 +1371,20 @@ dialog:has(> div > .newLayout) > header button {
   resize: vertical;
 }
 
+.dangerGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+
+.dangerGroup > h3,
 .dangerRow {
-  display: flex;
+  grid-column: 1 / -1;
+}
+
+.dangerRow {
+  display: grid;
+  grid-template-columns: subgrid;
   align-items: center;
-  justify-content: space-between;
   gap: var(--spacing-3);
   padding: var(--spacing-2-5) var(--spacing-3);
   border: var(--border-hairline) solid var(--color-border);

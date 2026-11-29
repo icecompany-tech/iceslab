@@ -260,6 +260,7 @@
   --size-switch-knob: 10px;
   --size-toolbar-row: 40px;
   --size-filter-row: 64px;
+  --size-filter-field-min: 152px;
   --size-filters: 248px;
   --size-columns: 380px;
   --size-col-select: 38px;

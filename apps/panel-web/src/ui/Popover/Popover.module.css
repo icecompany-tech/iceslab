@@ -5,6 +5,7 @@
 .panel {
   position: fixed;
   z-index: 40;
+  max-width: calc(100vw - var(--spacing-4));
   max-height: calc(100vh - var(--spacing-4));
   overflow-y: auto;
   border: var(--border-hairline) solid var(--color-border);
@@ -14,6 +15,8 @@
 }
 
 .sheet {
+  display: flex;
+  flex-direction: column;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-toast);
 }

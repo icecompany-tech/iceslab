@@ -223,6 +223,7 @@ export default function UsersPage() {
             <Popover
               align="end"
               look="sheet"
+              fitViewport
               trigger={(props) => (
                 <button type="button" className={styles.viewButton} aria-label={words.columnsPanel} {...props}>
                   <Icon name="columns" size="lg" />

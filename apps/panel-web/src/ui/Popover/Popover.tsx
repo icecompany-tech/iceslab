@@ -36,6 +36,7 @@ export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, 
     if (!open || !box || !el) return
     const place = el.getBoundingClientRect()
     const left = align === 'end' ? box.right - place.width : box.left
+    el.style.left = `${Math.max(MARGIN, Math.min(left, window.innerWidth - MARGIN - place.width))}px`
     const gap = GAPS[look]
     const below = box.bottom + gap
     const fits = below + place.height <= window.innerHeight - MARGIN
@@ -45,11 +46,9 @@ export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, 
       const above = !fits && roomAbove > roomBelow
       const height = Math.min(place.height, Math.max(0, above ? roomAbove : roomBelow))
       el.style.maxHeight = `${height}px`
-      el.style.left = `${Math.max(MARGIN, Math.min(left, window.innerWidth - MARGIN - place.width))}px`
       el.style.top = `${above ? box.top - gap - height : below}px`
       return
     }
-    el.style.left = `${Math.max(MARGIN, left)}px`
     el.style.top = `${fits ? below : Math.max(MARGIN, box.top - gap - place.height)}px`
   }, [open, align, fitViewport, look])
 
@@ -62,7 +61,11 @@ export function Popover({ trigger, align = 'start', look = 'menu', fitViewport, 
     }
     const onKey = (event: KeyboardEvent) => {
       // An Esc a nested calendar already took closes only it.
-      if (event.key === 'Escape' && !event.defaultPrevented) setOpen(false)
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (panel.current?.contains(document.activeElement)) {
+        anchor.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+      }
+      setOpen(false)
     }
     const onResize = () => setOpen(false)
     const onScroll = (event: Event) => {

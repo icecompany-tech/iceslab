@@ -13,6 +13,12 @@ import { Select, type SelectOption } from '@/ui/Select/Select'
 
 const dayIso = (date: string, end: boolean) => (date ? new Date(`${date}T${end ? '23:59:59' : '00:00:00'}`).toISOString() : '')
 
+const localDay = (iso?: string) => {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('sv-SE')
+}
+
 /** Applied at once. These are the parameters of the columns hidden by default. */
 export function FiltersPopover({ list, squads }: { list: ListState; squads: readonly Squad[] }) {
   const words = useDict(DICT)
@@ -25,6 +31,7 @@ export function FiltersPopover({ list, squads }: { list: ListState; squads: read
   return (
     <Popover
       align="end"
+      fitViewport
       trigger={(props) => (
         <Button icon={<Icon name="filter" size="md" />} {...props}>
           {words.filters}
@@ -43,8 +50,8 @@ export function FiltersPopover({ list, squads }: { list: ListState; squads: read
           {pick(words.linkRevoked, 'revoked', yesNo(['yes', 'no']))}
         </div>
         <div className={styles.filtersPair}>
-          <Field label={`${words.created}, ${words.fromDate.toLowerCase()}`}>{(a11y) => <Input {...a11y} type="date" onChange={(e) => list.setFilter('createdAfter', dayIso(e.target.value, false))} />}</Field>
-          <Field label={words.toDate}>{(a11y) => <Input {...a11y} type="date" onChange={(e) => list.setFilter('createdBefore', dayIso(e.target.value, true))} />}</Field>
+          <Field label={`${words.created}, ${words.fromDate.toLowerCase()}`}>{(a11y) => <Input {...a11y} type="date" defaultValue={localDay(list.filters.createdAfter)} onChange={(e) => list.setFilter('createdAfter', dayIso(e.target.value, false))} />}</Field>
+          <Field label={words.toDate}>{(a11y) => <Input {...a11y} type="date" defaultValue={localDay(list.filters.createdBefore)} onChange={(e) => list.setFilter('createdBefore', dayIso(e.target.value, true))} />}</Field>
         </div>
       </div>
     </Popover>

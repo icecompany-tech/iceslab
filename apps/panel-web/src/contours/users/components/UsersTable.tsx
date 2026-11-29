@@ -228,7 +228,10 @@ export function UsersTable({ layout, list, users, context, selection, actions, e
     const leftPins = columns.filter((c) => view.pins[c.id] === 'left')
     const rightPins = columns.filter((c) => view.pins[c.id] === 'right')
     const place = (id: string, side: 'left' | 'right', offset: number) => {
-      for (const el of root.querySelectorAll<HTMLElement>(`[data-col="${id}"]`)) el.style[side] = `${offset}px`
+      for (const el of root.querySelectorAll<HTMLElement>(`[data-col="${id}"]`)) {
+        el.style.removeProperty(side === 'left' ? '--pin-right' : '--pin-left')
+        el.style.setProperty(`--pin-${side}`, `${offset}px`)
+      }
     }
     const drawn = (id: string) => root.querySelector<HTMLElement>(`th[data-col="${id}"]`)?.offsetWidth ?? 0
     // The table is at least the sum of its columns and scrolls sideways past it; a wider window
