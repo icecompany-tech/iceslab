@@ -165,8 +165,6 @@ func policyOutboundTag(a dto.NodePolicyAction) (string, error) {
 // admin settings (slice 23 will move these into the inbounds table) and kept
 // constant across user mutations.
 type InboundConfig struct {
-	// Private agent socket on the local host, filled only by the running adapter.
-	torrentWebhook string
 	// ID is the panel's binding id, the key the adapter holds it under; empty
 	// for the install-time inbound. A user scoped to inbounds (A-022) is
 	// rendered on the ones whose ID they name.
@@ -801,7 +799,7 @@ func renderMultiConfig(
 	policy []dto.NodePolicyRule,
 	dns *dto.DnsCfg,
 ) ([]byte, error) {
-	return renderMultiConfigInto(inboundCfgs, users, cascade, apiPort, policy, dns, nil)
+	return renderMultiConfigInto(inboundCfgs, users, cascade, apiPort, policy, dns, "", nil)
 }
 
 // renderMultiConfigInto is renderMultiConfig that also hands back, through
@@ -815,6 +813,7 @@ func renderMultiConfigInto(
 	apiPort int,
 	policy []dto.NodePolicyRule,
 	dns *dto.DnsCfg,
+	torrentWebhook string,
 	report **dto.PolicyDrawn,
 ) ([]byte, error) {
 	inbounds := make([]any, 0, len(inboundCfgs)+1)
@@ -904,8 +903,8 @@ func renderMultiConfigInto(
 	}
 
 	torrentRule := map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "blocked"}
-	if len(inboundCfgs) > 0 && inboundCfgs[0].torrentWebhook != "" {
-		torrentRule["webhook"] = map[string]any{"url": inboundCfgs[0].torrentWebhook}
+	if torrentWebhook != "" {
+		torrentRule["webhook"] = map[string]any{"url": torrentWebhook}
 	}
 	rules := []any{
 		// Loopback management: api inbound traffic only ever talks

@@ -84,9 +84,9 @@ func (a *Adapter) ensureTorrentSocket() string {
 }
 
 // Use only the inbounds in the configuration accepted by the running process.
-func (a *Adapter) markTorrentSourceLocked(inbounds []InboundConfig) {
+func (a *Adapter) markTorrentSourceLocked(inbounds []InboundConfig, webhook string) {
 	a.torrentProcess, a.torrentInbounds = nil, nil
-	if len(inbounds) == 0 || inbounds[0].torrentWebhook == "" {
+	if webhook == "" {
 		return
 	}
 	a.torrentProcess = a.proc

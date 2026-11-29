@@ -852,6 +852,10 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	binPath := a.cfg.BinaryPath
 	run := a.cfg.RunCmd
 	proc := a.proc
+	var torrentWebhook string
+	if a.torrentRecorder != nil && a.torrentProcess == proc && proc != nil {
+		torrentWebhook = a.torrentRecorder.url
+	}
 	a.mu.Unlock()
 
 	// Live mgmt only works against a running xray (HandlerService up). In
@@ -866,12 +870,7 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	// the same way regenerateAndRestart does it: rendering the single
 	// install-time inbound here would overwrite a multi-inbound config on disk
 	// with one that serves a fraction of it. Written at the end, see there.
-	a.mu.Lock()
-	if a.torrentRecorder != nil {
-		inbounds[0].torrentWebhook = a.torrentRecorder.url
-	}
-	a.mu.Unlock()
-	blob, err := renderMultiConfig(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns)
+	blob, err := renderMultiConfigInto(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns, torrentWebhook, nil)
 	if err != nil {
 		return false
 	}
@@ -1698,10 +1697,11 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	if len(pushed) == 0 && inbound.RealityPrivateKey != "" {
 		pushed = []InboundConfig{inbound}
 	}
+	var torrentWebhook string
 	if len(pushed) > 0 && binPath != "" {
-		pushed[0].torrentWebhook = a.ensureTorrentSocket()
+		torrentWebhook = a.ensureTorrentSocket()
 	}
-	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, &report)
+	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, torrentWebhook, &report)
 	if err != nil {
 		report = nil
 		return &refusedError{fmt.Errorf("render xray config: %w", err)}
@@ -1724,7 +1724,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		return err
 	} else if live {
 		a.mu.Lock()
-		a.markTorrentSourceLocked(pushed)
+		a.markTorrentSourceLocked(pushed, torrentWebhook)
 		a.mu.Unlock()
 		return nil
 	}
@@ -1797,7 +1797,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	}
 	a.mu.Lock()
 	a.proc = proc
-	a.markTorrentSourceLocked(pushed)
+	a.markTorrentSourceLocked(pushed, torrentWebhook)
 	a.started = true
 	a.geoRunning = geo
 	a.mu.Unlock()
