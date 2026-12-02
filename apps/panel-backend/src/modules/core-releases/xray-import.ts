@@ -3,7 +3,7 @@ import { CORE_ARCHES, compareCoreVersions, type CoreArch } from '@iceslab/shared
 import { z } from 'zod';
 import { prisma } from '../../prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
-import { CatalogError, Digest, ensure, keepBytes } from './catalog.js';
+import { CatalogError, Digest, ensure, keepBytes, MAX_FILE } from './catalog.js';
 import { fetchBytes } from './imports.js';
 import { requireXrayEntry } from './entries.js';
 import {
@@ -31,8 +31,14 @@ type Source = { repository: string; prereleases: boolean };
 const cleanVersion = (tag: string) => tag.replace(/^v/, '');
 const tagSchema = z.string().refine((t) => versionSchema.safeParse(cleanVersion(t)).success);
 export { tagSchema };
-const readJson = async (url: string) =>
-  JSON.parse(new TextDecoder().decode(await fetchBytes(url, 12 * 1024 * 1024))) as unknown;
+// Share one deadline across GitHub requests so large archives have time to arrive,
+// while leaving a minute of the proxy timeout for verification and persistence.
+const importDeadline = () => AbortSignal.timeout(240_000);
+async function readJson(url: string, deadline: AbortSignal): Promise<unknown> {
+  const signal = AbortSignal.any([deadline, AbortSignal.timeout(60_000)]);
+  const bytes = await fetchBytes(url, 12 * 1024 * 1024, signal);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
 function githubUrl(repository: string) {
   return 'https://api.github.com/repos/' + repository + '/releases';
 }
@@ -52,10 +58,10 @@ async function sourceFor(catalogId: string): Promise<Source> {
   if (entry.source !== 'github' || !repository) throw new CatalogError(409, 'NO_GITHUB_SOURCE');
   return { repository, prereleases: policy?.prereleases ?? false };
 }
-async function byTag(source: Source, tag: string) {
+async function byTag(source: Source, tag: string, deadline: AbortSignal) {
   tagSchema.parse(tag);
   const url = githubUrl(source.repository) + '/tags/' + encodeURIComponent(tag);
-  const row = github.parse(await readJson(url));
+  const row = github.parse(await readJson(url, deadline));
   ensure(
     row.tag_name === tag && !row.draft && (!row.prerelease || source.prereleases),
     'RELEASE_UNAVAILABLE',
@@ -63,13 +69,13 @@ async function byTag(source: Source, tag: string) {
   );
   return row;
 }
-async function list(source: Source) {
+async function list(source: Source, deadline: AbortSignal) {
   const rows: GithubRelease[] = [];
   // Retain metadata only for real release tags with at least one matching Linux file.
   for (let page = 1; ; page++) {
     const batch = github
       .array()
-      .parse(await readJson(githubUrl(source.repository) + '?per_page=100&page=' + page));
+      .parse(await readJson(githubUrl(source.repository) + '?per_page=100&page=' + page, deadline));
     for (const r of batch)
       if (
         !r.draft &&
@@ -83,7 +89,7 @@ async function list(source: Source) {
   }
 }
 export async function xrayUpstream(catalogId: string) {
-  const rows = await list(await sourceFor(catalogId));
+  const rows = await list(await sourceFor(catalogId), importDeadline());
   return {
     releases: rows
       .filter((r) => compatible(cleanVersion(r.tag_name)))
@@ -100,6 +106,7 @@ async function transfer(
   source: Source,
   row: GithubRelease,
   arches: CoreArch[],
+  deadline: AbortSignal,
   origin: 'manual' | 'auto',
   visibility?: Visibility,
   scanId?: string,
@@ -146,7 +153,7 @@ async function transfer(
           encodeURIComponent(row.tag_name) +
           '/' +
           file;
-        const bytes = await fetchBytes(url);
+        const bytes = await fetchBytes(url, MAX_FILE, deadline);
         await verifyXrayZip(bytes, asset.sha256, arch);
         blobs.set(asset.sha256, bytes);
         asset.verified = true;
@@ -214,7 +221,8 @@ export async function downloadXray(
   visibility: Visibility,
 ) {
   const source = await sourceFor(catalogId);
-  await transfer(catalogId, source, await byTag(source, tag), arches, 'manual', visibility);
+  const deadline = importDeadline();
+  await transfer(catalogId, source, await byTag(source, tag, deadline), arches, deadline, 'manual', visibility);
 }
 export async function retryXray(catalogId: string, version: string, arch: CoreArch) {
   const row = (await xrayCatalog(catalogId)).releases.find((r) => r.version === version);
@@ -222,11 +230,13 @@ export async function retryXray(catalogId: string, version: string, arch: CoreAr
     throw new CatalogError(409, 'RELEASE_UNAVAILABLE');
   const source = await sourceFor(catalogId);
   ensure(source.repository.toLowerCase() === row.repository.toLowerCase(), 'SOURCE_CHANGED', 409);
+  const deadline = importDeadline();
   const retried = await transfer(
     catalogId,
     source,
-    await byTag(source, row.tag),
+    await byTag(source, row.tag, deadline),
     [arch],
+    deadline,
     row.origin === 'auto' ? 'auto' : 'manual',
   );
   await prisma.$transaction(async (db) => {
@@ -282,6 +292,7 @@ export async function scanXray(catalogId: string, force: boolean) {
     });
   });
   if (!policy) return;
+  const deadline = importDeadline();
   const results: XrayRun['releases'] = [];
   const finish = (lastError: string | null) => {
     const checkedAt = new Date();
@@ -296,7 +307,7 @@ export async function scanXray(catalogId: string, force: boolean) {
   };
   try {
     const source = await sourceFor(catalogId);
-    const rows = (await list(source)).filter((r) => compatible(cleanVersion(r.tag_name)));
+    const rows = (await list(source, deadline)).filter((r) => compatible(cleanVersion(r.tag_name)));
     rows.sort(
       (a, b) =>
         compareCoreVersions(cleanVersion(b.tag_name), cleanVersion(a.tag_name)) ??
@@ -340,7 +351,7 @@ export async function scanXray(catalogId: string, force: boolean) {
       if (row) wanted.set(row, [...(wanted.get(row) ?? []), arch]);
     }
     for (const [row, arches] of wanted)
-      results.push(await transfer(catalogId, source, row, arches, 'auto', undefined, scanId));
+      results.push(await transfer(catalogId, source, row, arches, deadline, 'auto', undefined, scanId));
     await finish(null);
   } catch (error) {
     await finish(error instanceof CatalogError ? error.message : 'IMPORT_FAILED');

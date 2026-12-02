@@ -10,9 +10,9 @@ const Item = z.object({
   assets: z.array(z.object({ name: z.string(), browser_download_url: z.string(), digest: z.string().nullish() })),
 });
 const archFiles = native.releases[0]!.assets!;
-export async function fetchBytes(url: string, limit = MAX_FILE) {
+export async function fetchBytes(url: string, limit = MAX_FILE, signal = AbortSignal.timeout(60_000)) {
   try {
-    const res = await fetchPublicHttps(url, { signal: AbortSignal.timeout(60_000) });
+    const res = await fetchPublicHttps(url, { signal });
     if (!res.ok) {
       await res.body?.cancel();
       throw new Error('HTTP ' + res.status);

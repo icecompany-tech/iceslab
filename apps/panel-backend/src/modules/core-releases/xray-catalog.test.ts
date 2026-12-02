@@ -74,11 +74,14 @@ describe('Xray release catalogue', () => {
     const tag = 'v26.7.28';
     const row = release(tag, all);
     const reads: CoreArch[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const downloadSignals: Array<AbortSignal | null | undefined> = [];
     let wrong = true;
-    vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (url) => {
+    vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (url, options) => {
       if (url.includes('/releases/tags/')) return Response.json(row);
       const arch = all.find((a) => url.endsWith('/' + xrayFile(a)))!;
       reads.push(arch);
+      downloadSignals.push(options.signal);
       return new Response(new Uint8Array(zip(arch, wrong && arch === 'armv7' ? 1 : 0)));
     });
     expect((await app.inject({ url: root })).statusCode).toBe(401);
@@ -105,6 +108,13 @@ describe('Xray release catalogue', () => {
     expect(retry.statusCode, retry.body).toBe(200);
     expect(retry.json().releases[0].visibleArches).toEqual(all);
     expect(reads).toEqual([...all, 'armv7']);
+    // All files in one operator action have one budget, independent of metadata timeouts.
+    const longBudgets = timeout.mock.calls.flatMap(([ms], index) =>
+      ms > 60_000 && ms < 300_000 ? [timeout.mock.results[index]!.value] : [],
+    );
+    expect(longBudgets).toHaveLength(2);
+    expect(downloadSignals).toEqual([longBudgets[0], longBudgets[0], longBudgets[0], longBudgets[1]]);
+    expect(longBudgets[0]).not.toBe(longBudgets[1]);
     const packet = await resolveXrayAsset('xray', '26.7.28');
     const artifact = await app.inject({ url: new URL(packet.assets!.armv7!.url!).pathname });
     expect(artifact.rawPayload.equals(zip('armv7'))).toBe(true);
