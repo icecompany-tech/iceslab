@@ -27,3 +27,11 @@ sql:
         package: sqlcgen
         out: internal/subscribers/squads/sqlcgen
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/snapshot/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/delivery/snapshot/sqlcgen
+        sql_package: pgx/v5
