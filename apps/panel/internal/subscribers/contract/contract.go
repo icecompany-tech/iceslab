@@ -40,9 +40,16 @@ type Credentials struct {
 	AmneziawgPublicKey  string
 }
 
-// SquadRecord is a squad's own settings. What it reaches (hosts, cascade exits,
-// policies) is read with the bindings, in a later slice.
+// SquadHostGrant records the complete profile and host lists for one squad.
+// A nil list is unknown. An explicit empty HostIDs grants every host of its profiles.
+type SquadHostGrant struct {
+	ProfileIDs []string `json:"profileIds"`
+	HostIDs    []string `json:"hostIds"`
+}
+
+// SquadRecord is a squad's settings and host grants in the subscription snapshot.
 type SquadRecord struct {
+	HostGrant             *SquadHostGrant
 	ID                    string
 	Name                  string
 	HwidDeviceLimit       *int32

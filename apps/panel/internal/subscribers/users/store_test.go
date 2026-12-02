@@ -114,7 +114,8 @@ func TestTheSnapshotRecordsAreTheRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	i := slices.IndexFunc(sq, func(s contract.SquadRecord) bool { return s.ID == squadID })
-	if i < 0 || sq[i].HwidDeviceLimit == nil || *sq[i].HwidDeviceLimit != 3 || sq[i].RoutingPreset == nil || *sq[i].RoutingPreset != "ru-direct" {
+	if i < 0 || sq[i].HostGrant == nil || sq[i].HostGrant.ProfileIDs == nil || sq[i].HostGrant.HostIDs == nil ||
+		len(sq[i].HostGrant.ProfileIDs) != 0 || len(sq[i].HostGrant.HostIDs) != 0 || sq[i].HwidDeviceLimit == nil || *sq[i].HwidDeviceLimit != 3 || sq[i].RoutingPreset == nil || *sq[i].RoutingPreset != "ru-direct" {
 		t.Fatalf("%+v", sq)
 	}
 }

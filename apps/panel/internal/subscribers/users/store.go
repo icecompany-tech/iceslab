@@ -57,8 +57,7 @@ func (r *Reader) SnapshotUsers(ctx context.Context) ([]contract.UserRecord, erro
 		}
 		squadIDs := squads[id]
 		if squadIDs == nil {
-			// No membership means All (03-domain.md, «Подписчики»); the record says
-			// so with an empty list, not with a missing one.
+			// Grant only recorded memberships, including membership of the system All squad.
 			squadIDs = []string{}
 		}
 		out = append(out, contract.UserRecord{

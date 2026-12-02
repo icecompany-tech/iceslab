@@ -12,9 +12,13 @@ import (
 )
 
 const allSquads = `-- name: AllSquads :many
-SELECT id, name, hwid_device_limit, routing_preset, custom_routing_preset_id
-FROM groups
-ORDER BY id
+SELECT g.id, g.name, g.hwid_device_limit, g.routing_preset, g.custom_routing_preset_id,
+       ARRAY(SELECT gp.profile_id::text FROM group_profiles gp
+             WHERE gp.group_id = g.id ORDER BY gp.profile_id)::text[] AS profile_ids,
+       ARRAY(SELECT gh.host_id::text FROM group_hosts gh
+             WHERE gh.group_id = g.id ORDER BY gh.host_id)::text[] AS host_ids
+FROM groups g
+ORDER BY g.id
 `
 
 type AllSquadsRow struct {
@@ -23,6 +27,8 @@ type AllSquadsRow struct {
 	HwidDeviceLimit       pgtype.Int4
 	RoutingPreset         pgtype.Text
 	CustomRoutingPresetID pgtype.UUID
+	ProfileIds            []string
+	HostIds               []string
 }
 
 func (q *Queries) AllSquads(ctx context.Context) ([]AllSquadsRow, error) {
@@ -40,6 +46,8 @@ func (q *Queries) AllSquads(ctx context.Context) ([]AllSquadsRow, error) {
 			&i.HwidDeviceLimit,
 			&i.RoutingPreset,
 			&i.CustomRoutingPresetID,
+			&i.ProfileIds,
+			&i.HostIds,
 		); err != nil {
 			return nil, err
 		}

@@ -1,5 +1,5 @@
 // Package squads is the Subscribers context's module of squads. In C1 it only reads
-// a squad's own settings for the subscription snapshot.
+// squad settings and grants for the subscription snapshot.
 package squads
 
 import (
@@ -35,6 +35,7 @@ func (r *Reader) SnapshotSquads(ctx context.Context) ([]contract.SquadRecord, er
 			HwidDeviceLimit:       pgconv.Int4(row.HwidDeviceLimit),
 			RoutingPreset:         pgconv.Text(row.RoutingPreset),
 			CustomRoutingPresetID: pgconv.UUIDPtr(row.CustomRoutingPresetID),
+			HostGrant:             &contract.SquadHostGrant{ProfileIDs: row.ProfileIds, HostIDs: row.HostIds},
 		})
 	}
 	return out, nil
