@@ -1,0 +1,3745 @@
+{
+ "cases": [
+  {
+   "name": "vless 1",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1"
+  },
+  {
+   "name": "trojan 1",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "vless 2",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 2",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 3",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 3",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 4",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision#"
+  },
+  {
+   "name": "trojan 4",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 5",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1"
+  },
+  {
+   "name": "trojan 5",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "vless 6",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 6",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 7",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 7",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 8",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision#"
+  },
+  {
+   "name": "trojan 8",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 9",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1"
+  },
+  {
+   "name": "trojan 9",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "vless 10",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 10",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 11",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 11",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 12",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision#"
+  },
+  {
+   "name": "trojan 12",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=raw&security=tls&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 13",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none&encryption=none&flow=xtls-rprx-vision#DE%20de-1"
+  },
+  {
+   "name": "trojan 13",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none#DE%20de-1"
+  },
+  {
+   "name": "vless 14",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none&encryption=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 14",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 15",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none&encryption=none&flow=xtls-rprx-vision#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 15",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 16",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision#"
+  },
+  {
+   "name": "trojan 16",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "raw",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 17",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 17",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 18",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 18",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 19",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 19",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 20",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision&path=%2Fws#"
+  },
+  {
+   "name": "trojan 20",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 21",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "trojan 21",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "vless 22",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 22",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 23",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 23",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 24",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "trojan 24",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=xhttp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "vless 25",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 25",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 26",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fws&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 26",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 27",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 27",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 28",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&encryption=none&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 28",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=tls&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 29",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&encryption=none&flow=xtls-rprx-vision&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 29",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 30",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&encryption=none&flow=xtls-rprx-vision&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 30",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=xhttp&security=none&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com&mode=stream-up#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 31",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&encryption=none&flow=xtls-rprx-vision&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 31",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 32",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision&path=%2Fws#"
+  },
+  {
+   "name": "trojan 32",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "xhttp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=xhttp&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 33",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "trojan 33",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "vless 34",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 34",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 35",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 35",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 36",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "trojan 36",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "vless 37",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 37",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 38",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 38",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 39",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 39",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 40",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 40",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 41",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 41",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 42",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&encryption=none&sni=www.cloudflare.com&fp=firefox&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 42",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=ws&security=tls&sni=www.cloudflare.com&fp=firefox&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 43",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 43",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 44",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 44",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=tls&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 45",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&encryption=none&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "trojan 45",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "vless 46",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&encryption=none&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 46",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 47",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&encryption=none&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 47",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 48",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=ws&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "trojan 48",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "ws",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=ws&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "vless 49",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox#DE%20de-1"
+  },
+  {
+   "name": "trojan 49",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox#DE%20de-1"
+  },
+  {
+   "name": "vless 50",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&serviceName=grpc+svc#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 50",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&serviceName=grpc+svc#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 51",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 51",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 52",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "trojan 52",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 53",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "trojan 53",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "vless 54",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 54",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 55",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&serviceName=grpc+svc#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 55",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&serviceName=grpc+svc#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 56",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "trojan 56",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 57",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "trojan 57",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&sni=www.cloudflare.com&fp=chrome#DE%20de-1"
+  },
+  {
+   "name": "vless 58",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 58",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 59",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 59",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 60",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&serviceName=grpc+svc#"
+  },
+  {
+   "name": "trojan 60",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=grpc&security=tls&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&serviceName=grpc+svc#"
+  },
+  {
+   "name": "vless 61",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none&encryption=none#DE%20de-1"
+  },
+  {
+   "name": "trojan 61",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none#DE%20de-1"
+  },
+  {
+   "name": "vless 62",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none&encryption=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 62",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 63",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none&encryption=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 63",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 64",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "trojan 64",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "grpc",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=grpc&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1#"
+  },
+  {
+   "name": "vless 65",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 65",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 66",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 66",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 67",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 67",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 68",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 68",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 69",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "trojan 69",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#DE%20de-1"
+  },
+  {
+   "name": "vless 70",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 70",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 71",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 71",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 72",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "trojan 72",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=httpupgrade&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#"
+  },
+  {
+   "name": "vless 73",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 73",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 74",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 74",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 75",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 75",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&sni=www.cloudflare.com&fp=chrome&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 76",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 76",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=tls&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 77",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&encryption=none&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "trojan 77",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&path=%2Fws#DE%20de-1"
+  },
+  {
+   "name": "vless 78",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&encryption=none&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 78",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=httpupgrade&security=none&path=%2Fa+b%3Fc%3Dd%26e%2F%D1%84&host=cdn.example.com#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 79",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&encryption=none&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 79",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&path=%2Fws#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 80",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "trojan 80",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "httpupgrade",
+    "securityLayer": "none",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "serviceName": "grpc svc",
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=httpupgrade&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&path=%2Fws#"
+  },
+  {
+   "name": "vless 81",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "trojan 81",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "vless 82",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 82",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 83",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 83",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 84",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "trojan 84",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=firefox&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "vless 85",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "trojan 85",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "vless 86",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 86",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 87",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 87",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 88",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "trojan 88",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "default",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "vless 89",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "trojan 89",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&sni=www.cloudflare.com&fp=chrome&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "vless 90",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 90",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "serviceName": "grpc svc",
+    "xhttpMode": "stream-up",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=kcp&security=tls&sni=www.cloudflare.com&fp=chrome&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 91",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": ""
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&encryption=none&sni=www.cloudflare.com&fp=firefox&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 91",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "fingerprint": "firefox",
+    "flow": "",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&sni=www.cloudflare.com&fp=firefox&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 92",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&encryption=none&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "trojan 92",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "tls",
+    "path": "/ws",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=tls&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "vless 93",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&encryption=none&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "trojan 93",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "DE de-1",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&headerType=none#DE%20de-1"
+  },
+  {
+   "name": "vless 94",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&encryption=none&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "trojan 94",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "🇩🇪 Германия · узел 1",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "xhttpMode": "stream-up",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&headerType=none#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "name": "vless 95",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "serviceName": "grpc svc"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&encryption=none&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "trojan 95",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "a&b=c?d#e/f g+h%i'(j)*k!~",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/ws",
+    "serviceName": "grpc svc",
+    "password": "22222222-2222-4222-8222-222222222222"
+   },
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&headerType=none#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "name": "vless 96",
+   "kind": "vless",
+   "opts": {
+    "uuid": "22222222-2222-4222-8222-222222222222",
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto"
+   },
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=kcp&security=none&encryption=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  },
+  {
+   "name": "trojan 96",
+   "kind": "trojan",
+   "opts": {
+    "host": "de-1.example.com",
+    "port": 443,
+    "publicKey": "Qx8eVXr-pBk_eY",
+    "shortId": "a1b2",
+    "sni": "www.cloudflare.com",
+    "name": "",
+    "network": "kcp",
+    "securityLayer": "none",
+    "path": "/a b?c=d&e/ф",
+    "hostHeader": "cdn.example.com",
+    "alpn": [
+     "h2",
+     "http/1.1"
+    ],
+    "allowInsecure": true,
+    "xhttpMode": "auto",
+    "password": "p@ss w/rd:+"
+   },
+   "out": "trojan://p%40ss%20w%2Frd%3A%2B@de-1.example.com:443?type=kcp&security=none&alpn=h2%2Chttp%2F1.1&allowInsecure=1&headerType=none#"
+  }
+ ],
+ "remarks": [
+  {
+   "uri": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1",
+   "remark": "DE de-1",
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1"
+  },
+  {
+   "uri": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1",
+   "remark": "🇩🇪 Германия · узел 1",
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201"
+  },
+  {
+   "uri": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201",
+   "remark": "a&b=c?d#e/f g+h%i'(j)*k!~",
+   "out": "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~"
+  },
+  {
+   "uri": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201",
+   "remark": "",
+   "out": "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#"
+  }
+ ],
+ "plain": {
+  "uris": [
+   "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#DE%20de-1",
+   "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#DE%20de-1",
+   "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201",
+   "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%C2%B7%20%D1%83%D0%B7%D0%B5%D0%BB%201",
+   "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~",
+   "trojan://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome#a%26b%3Dc%3Fd%23e%2Ff%20g%2Bh%25i'(j)*k!~",
+   "vless://22222222-2222-4222-8222-222222222222@de-1.example.com:443?type=raw&security=reality&encryption=none&pbk=Qx8eVXr-pBk_eY&sid=a1b2&sni=www.cloudflare.com&fp=chrome&alpn=h2%2Chttp%2F1.1&allowInsecure=1&flow=xtls-rprx-vision#",
+   ""
+  ],
+  "out": "dmxlc3M6Ly8yMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjJAZGUtMS5leGFtcGxlLmNvbTo0NDM/dHlwZT1yYXcmc2VjdXJpdHk9cmVhbGl0eSZlbmNyeXB0aW9uPW5vbmUmcGJrPVF4OGVWWHItcEJrX2VZJnNpZD1hMWIyJnNuaT13d3cuY2xvdWRmbGFyZS5jb20mZnA9Y2hyb21lJmZsb3c9eHRscy1ycHJ4LXZpc2lvbiNERSUyMGRlLTEKdHJvamFuOi8vMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyQGRlLTEuZXhhbXBsZS5jb206NDQzP3R5cGU9cmF3JnNlY3VyaXR5PXJlYWxpdHkmcGJrPVF4OGVWWHItcEJrX2VZJnNpZD1hMWIyJnNuaT13d3cuY2xvdWRmbGFyZS5jb20mZnA9Y2hyb21lI0RFJTIwZGUtMQp2bGVzczovLzIyMjIyMjIyLTIyMjItNDIyMi04MjIyLTIyMjIyMjIyMjIyMkBkZS0xLmV4YW1wbGUuY29tOjQ0Mz90eXBlPXJhdyZzZWN1cml0eT1yZWFsaXR5JmVuY3J5cHRpb249bm9uZSZwYms9UXg4ZVZYci1wQmtfZVkmc2lkPWExYjImc25pPXd3dy5jbG91ZGZsYXJlLmNvbSZmcD1jaHJvbWUmZmxvdz14dGxzLXJwcngtdmlzaW9uIyVGMCU5RiU4NyVBOSVGMCU5RiU4NyVBQSUyMCVEMCU5MyVEMCVCNSVEMSU4MCVEMCVCQyVEMCVCMCVEMCVCRCVEMCVCOCVEMSU4RiUyMCVDMiVCNyUyMCVEMSU4MyVEMCVCNyVEMCVCNSVEMCVCQiUyMDEKdHJvamFuOi8vMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyQGRlLTEuZXhhbXBsZS5jb206NDQzP3R5cGU9cmF3JnNlY3VyaXR5PXJlYWxpdHkmcGJrPVF4OGVWWHItcEJrX2VZJnNpZD1hMWIyJnNuaT13d3cuY2xvdWRmbGFyZS5jb20mZnA9Y2hyb21lIyVGMCU5RiU4NyVBOSVGMCU5RiU4NyVBQSUyMCVEMCU5MyVEMCVCNSVEMSU4MCVEMCVCQyVEMCVCMCVEMCVCRCVEMCVCOCVEMSU4RiUyMCVDMiVCNyUyMCVEMSU4MyVEMCVCNyVEMCVCNSVEMCVCQiUyMDEKdmxlc3M6Ly8yMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjJAZGUtMS5leGFtcGxlLmNvbTo0NDM/dHlwZT1yYXcmc2VjdXJpdHk9cmVhbGl0eSZlbmNyeXB0aW9uPW5vbmUmcGJrPVF4OGVWWHItcEJrX2VZJnNpZD1hMWIyJnNuaT13d3cuY2xvdWRmbGFyZS5jb20mZnA9Y2hyb21lJmZsb3c9eHRscy1ycHJ4LXZpc2lvbiNhJTI2YiUzRGMlM0ZkJTIzZSUyRmYlMjBnJTJCaCUyNWknKGopKmshfgp0cm9qYW46Ly8yMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjJAZGUtMS5leGFtcGxlLmNvbTo0NDM/dHlwZT1yYXcmc2VjdXJpdHk9cmVhbGl0eSZwYms9UXg4ZVZYci1wQmtfZVkmc2lkPWExYjImc25pPXd3dy5jbG91ZGZsYXJlLmNvbSZmcD1jaHJvbWUjYSUyNmIlM0RjJTNGZCUyM2UlMkZmJTIwZyUyQmglMjVpJyhqKSprIX4Kdmxlc3M6Ly8yMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjJAZGUtMS5leGFtcGxlLmNvbTo0NDM/dHlwZT1yYXcmc2VjdXJpdHk9cmVhbGl0eSZlbmNyeXB0aW9uPW5vbmUmcGJrPVF4OGVWWHItcEJrX2VZJnNpZD1hMWIyJnNuaT13d3cuY2xvdWRmbGFyZS5jb20mZnA9Y2hyb21lJmFscG49aDIlMkNodHRwJTJGMS4xJmFsbG93SW5zZWN1cmU9MSZmbG93PXh0bHMtcnByeC12aXNpb24j"
+ }
+}
