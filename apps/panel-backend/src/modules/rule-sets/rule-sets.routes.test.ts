@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
+import * as http from 'undici';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
 import { closeRedis } from '../../lib/infra/redis.js';
@@ -10,6 +11,11 @@ import { nodeGeoFor } from '../geo-sets/geo-push.js';
 import { geositeRuleSet, parseGeoDat } from '../geo-sets/geo-dat.js';
 import { applyInboundsRequestForNode } from '../inbounds/inbounds.queue.js';
 import { geoSetsQueue, queueDueUrlFetches } from '../geo-sets/geo-sets.queue.js';
+
+vi.mock(import('undici'), async (original) => {
+  const http = await original();
+  return { ...http, fetch: vi.fn(http.fetch) };
+});
 
 let app: FastifyInstance;
 let token: string;
@@ -151,8 +157,7 @@ describe('editable rule lists', () => {
     const remote = { ...domain, source: 'url', url: 'https://lists.example/office', refreshHours: 2 };
     const { id } = (await call('POST', base, remote)).json();
     const url = base + '/' + id;
-    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('domain:first.example\nfull:second.example\n'));
-    vi.stubGlobal('fetch', mock);
+    const mock = vi.mocked(http.fetch).mockResolvedValueOnce(new http.Response('domain:first.example\nfull:second.example\n'));
     const result = await call('POST', url + '/refresh');
     expect(result.statusCode, result.body).toBe(200);
     expect(result.json()).toMatchObject({ count: 2, revision: 2, lastError: null });
@@ -160,17 +165,17 @@ describe('editable rule lists', () => {
     expect(await queueDueUrlFetches()).toBe(0);
     expect(await queueDueUrlFetches(new Date(Date.now() + 3 * 3600000))).toBe(1);
     expect(queue).toHaveBeenCalledWith('refreshRuleSet', { setId: id }, { jobId: 'rule-' + id });
-    mock.mockResolvedValueOnce(new Response('', { status: 404 }));
+    mock.mockResolvedValueOnce(new http.Response('', { status: 404 }));
     expect((await call('POST', url + '/refresh')).statusCode).toBe(502);
     expect((await call('GET', url)).json()).toMatchObject({ count: 2, lastError: 'List source returned HTTP 404' });
-    let resolve!: (r: Response) => void;
+    let resolve!: (r: http.Response) => void;
     let started!: () => void;
     const waiting = new Promise<void>(r => { started = r; });
-    mock.mockImplementationOnce(() => { started(); return new Promise<Response>(r => { resolve = r; }); });
+    mock.mockImplementationOnce(() => { started(); return new Promise<http.Response>(r => { resolve = r; }); });
     const pending = call('POST', url + '/refresh').then(r => r.statusCode);
     await waiting;
     expect((await call('PUT', url, domain)).statusCode).toBe(200);
-    resolve(new Response('full:stale.example'));
+    resolve(new http.Response('full:stale.example'));
     expect(await pending).toBe(409);
     expect((await call('GET', url)).json().entries).toEqual(domain.entries);
   });
