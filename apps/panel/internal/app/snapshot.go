@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
@@ -23,6 +24,39 @@ import (
 // snapshotHold is how long a long poll waits for a change before 304.
 const snapshotHold = 25 * time.Second
 
+// Read memberships and grants from the same revision. Otherwise an atomic move
+// between squads could pair an old membership with a newly widened host grant.
+func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
+	return func(ctx context.Context) (snapshot.Snapshot, error) {
+		var result snapshot.Snapshot
+		opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
+			var err error
+			if result.Users, err = users.NewReader(tx).SnapshotUsers(ctx); err != nil {
+				return err
+			}
+			if result.Squads, err = squads.NewReader(tx).SnapshotSquads(ctx); err != nil {
+				return err
+			}
+			result.DirectSettings, err = snapshot.ReadDirectSettings(ctx, tx)
+			if err != nil {
+				return err
+			}
+			result.DirectHosts, err = snapshot.ReadDirectHosts(ctx, tx)
+			if err != nil {
+				return err
+			}
+			result.AWGPeers, err = snapshot.ReadAWGPeers(ctx, tx, result.DirectHosts)
+			if err != nil {
+				return err
+			}
+			result.CascadeRecords, err = snapshot.ReadCascadeRecords(ctx, tx, result.DirectHosts)
+			return err
+		})
+		return result, err
+	}
+}
+
 // startSnapshot builds the subscription snapshot from the Subscribers context and
 // serves it to `sub` over mTLS on its own listener, apart from the edge nginx sees.
 func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgxpool.Pool, logger *slog.Logger) (func(), error) {
@@ -30,7 +64,7 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 	if err != nil {
 		return nil, fmt.Errorf("mTLS: %w", err)
 	}
-	publisher := snapshot.NewPublisher(users.NewReader(pool), squads.NewReader(pool), kernel.SystemClock{})
+	publisher := snapshot.NewPublisher(snapshotSource(pool), kernel.SystemClock{})
 	runCtx, cancel := context.WithCancel(ctx)
 	go publisher.Run(runCtx, cfg.Every, func(err error) { logger.Warn("snapshot: build failed", "err", err) })
 
@@ -58,17 +92,11 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 // answers only its liveness with the snapshot's age; the subscription itself is
 // slice 2, and nothing sends clients here before B-2 and ARCH's word.
 func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.Logger) error {
-	tlsConfig, err := mtls.Client(cfg.CertFile, cfg.KeyFile, cfg.CAFile)
+	held, puller, err := subPuller(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("mTLS: %w", err)
+		return err
 	}
-	client := &http.Client{
-		// Longer than the api's hold, so a long poll ends with its 304, not here.
-		Timeout:   snapshotHold + 30*time.Second,
-		Transport: &http.Transport{TLSClientConfig: tlsConfig, DisableCompression: true},
-	}
-	held := mirror.New(kernel.SystemClock{})
-	go mirror.NewPuller(client, cfg.SnapshotURL, held, logger).Run(ctx)
+	go puller.Run(ctx)
 
 	server := &http.Server{Addr: cfg.Listen, Handler: subHandler(held, version), ReadHeaderTimeout: readHeaderTimeout}
 	done := make(chan error, 1)

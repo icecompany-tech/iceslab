@@ -83,13 +83,11 @@ func (p *Puller) Once(ctx context.Context) error {
 	// an alarm, not a broken stream.
 	if f, err := strconv.Atoi(res.Header.Get(snapshot.FormatHeader)); err == nil && f != snapshot.FormatVersion {
 		unknown := fmt.Errorf("%w: %d, this build reads %d", snapshot.ErrUnknownFormat, f, snapshot.FormatVersion)
-		p.mirror.Apply(fingerprint, snapshot.Snapshot{}, unknown)
-		// An error, so Run waits before asking again: the api answers at once.
-		return unknown
+		// Run waits before asking again when the api answers at once.
+		return p.mirror.Apply(fingerprint, snapshot.Snapshot{}, unknown)
 	}
 	s, err := snapshot.Decode(res.Body)
-	p.mirror.Apply(fingerprint, s, err)
-	if err != nil {
+	if err := p.mirror.Apply(fingerprint, s, err); err != nil {
 		return fmt.Errorf("snapshot: %w", err)
 	}
 	return nil

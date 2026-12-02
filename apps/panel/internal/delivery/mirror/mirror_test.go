@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,14 +30,68 @@ var at = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
 type source struct{ users []contract.UserRecord }
 
-func (s *source) SnapshotUsers(context.Context) ([]contract.UserRecord, error) { return s.users, nil }
-func (s *source) SnapshotSquads(context.Context) ([]contract.SquadRecord, error) {
-	return []contract.SquadRecord{{ID: "s1", Name: "All"}}, nil
+func (s *source) records(context.Context) (snapshot.Snapshot, error) {
+	return snapshot.Snapshot{Users: s.users, Squads: []contract.SquadRecord{{ID: "s1", Name: "All"}}}, nil
 }
 
 func anna() contract.UserRecord {
 	return contract.UserRecord{ID: "u1", Username: "anna", TokenSHA256: strings.Repeat("ab", 32), Status: "active",
 		EnabledProtocols: []string{}, SquadIDs: []string{}}
+}
+
+func TestHostGrantsStayWithinOneMembership(t *testing.T) {
+	m := mirror.New(kernel.FixedClock(at))
+	u := anna()
+	u.SquadIDs = []string{"a", "b", "legacy", "missing", "partial"}
+	s := snapshot.Snapshot{
+		Users: []contract.UserRecord{u},
+		Squads: []contract.SquadRecord{
+			{ID: "a", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"p"}, HostIDs: []string{"h1"}}},
+			{ID: "b", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"q"}, HostIDs: []string{"h2"}}},
+			{ID: "legacy"},
+			{ID: "partial", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"p"}}},
+			{ID: "other", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"p"}, HostIDs: []string{}}},
+		},
+	}
+	m.Apply("narrowed", s, nil)
+	before, ok := m.Lookup(u.TokenSHA256)
+	if !ok {
+		t.Fatal("missing subscriber")
+	}
+	before.User.SquadIDs[0] = "other"
+	if !slices.Equal(before.HostGrantingSquads("p", "h1"), []string{"a"}) {
+		t.Fatal("lost the granting membership")
+	}
+	missing, ok := m.Lookup("unknown")
+	if ok || len(missing.HostGrantingSquads("p", "h1")) != 0 {
+		t.Fatal("granted unknown subscriber")
+	}
+	for _, c := range [][2]string{{"p", "h2"}, {"unknown", "h1"}, {"", "h1"}, {"p", ""}} {
+		if got := before.HostGrantingSquads(c[0], c[1]); len(got) != 0 {
+			t.Fatalf("unexpected granting squads: %v", got)
+		}
+	}
+	// A complete, explicitly empty host list widens B only for its own profiles.
+	s.Squads[1].HostGrant = &contract.SquadHostGrant{ProfileIDs: []string{"p"}, HostIDs: []string{}}
+	m.Apply("open-b", s, nil)
+	current, ok := m.Lookup(u.TokenSHA256)
+	if !ok {
+		t.Fatal("missing subscriber after new snapshot")
+	}
+	if len(before.HostGrantingSquads("p", "h2")) != 0 {
+		t.Fatal("in-flight lookup changed snapshot")
+	}
+	if !slices.Equal(current.HostGrantingSquads("p", "h1"), []string{"a", "b"}) {
+		t.Fatal("both granting squads are needed for later cascade restrictions")
+	}
+	if !slices.Equal(current.HostGrantingSquads("p", "h2"), []string{"b"}) {
+		t.Fatal("missing unrestricted membership")
+	}
+	m.Apply("old", snapshot.Snapshot{Users: s.Users, Squads: []contract.SquadRecord{{ID: "b"}}}, nil)
+	old, ok := m.Lookup(u.TokenSHA256)
+	if !ok || len(old.HostGrantingSquads("p", "h2")) != 0 {
+		t.Fatal("older snapshot kept stale grants")
+	}
 }
 
 func TestAnUnknownFormatKeepsWhatIsHeldAndRaisesTheAlarm(t *testing.T) {
@@ -131,7 +186,7 @@ func newPKI(t *testing.T) pki {
 func stand(t *testing.T, users []contract.UserRecord) (*httptest.Server, *snapshot.Publisher, pki) {
 	t.Helper()
 	keys := newPKI(t)
-	pub := snapshot.NewPublisher(&source{users: users}, &source{}, kernel.FixedClock(at))
+	pub := snapshot.NewPublisher((&source{users: users}).records, kernel.FixedClock(at))
 	if _, err := pub.Rebuild(context.Background()); err != nil {
 		t.Fatal(err)
 	}

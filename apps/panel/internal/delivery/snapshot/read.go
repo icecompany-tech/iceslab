@@ -29,10 +29,14 @@ const FormatVersion = 1
 
 // Snapshot is one build.
 type Snapshot struct {
-	Format  int
-	BuiltAt time.Time
-	Users   []contract.UserRecord
-	Squads  []contract.SquadRecord
+	Format         int
+	BuiltAt        time.Time
+	Users          []contract.UserRecord
+	Squads         []contract.SquadRecord
+	CascadeRecords []CascadeRecord // nil for producers without cascade projection.
+	AWGPeers       []AWGPeer       // Prepared allocations only, no peer addresses or key material.
+	DirectSettings *DirectSettings // nil for producers predating multi-host selection.
+	DirectHosts    []DirectHost    // nil denotes a producer without direct host records.
 }
 
 // ErrUnknownFormat is a snapshot this reader cannot read: a newer `api`.
@@ -40,6 +44,29 @@ var ErrUnknownFormat = errors.New("snapshot: unknown format")
 
 // ErrBroken is a stream that ended early or does not add up.
 var ErrBroken = errors.New("snapshot: broken stream")
+
+type hostCatalogLine struct {
+	Kind     string          `json:"kind"`
+	Count    int             `json:"count"`
+	Settings *DirectSettings `json:"settings,omitempty"`
+}
+type awgPeerLine struct {
+	Kind string `json:"kind"`
+	AWGPeer
+}
+
+type cascadeLine struct {
+	Kind   string        `json:"kind"`
+	Record CascadeRecord `json:"record"`
+}
+type cascadeHeader struct {
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
+}
+type directHostLine struct {
+	Kind string     `json:"kind"`
+	Host DirectHost `json:"host"`
+}
 
 type header struct {
 	Kind    string `json:"kind"`
@@ -55,12 +82,33 @@ type end struct {
 }
 
 type squadLine struct {
-	Kind                  string  `json:"kind"`
-	ID                    string  `json:"id"`
-	Name                  string  `json:"name"`
-	HwidDeviceLimit       *int32  `json:"hwidDeviceLimit,omitempty"`
-	RoutingPreset         *string `json:"routingPreset,omitempty"`
-	CustomRoutingPresetID *string `json:"customRoutingPresetId,omitempty"`
+	HostGrant             *contract.SquadHostGrant `json:"hostGrant,omitempty"`
+	GrantParts            int                      `json:"grantParts,omitempty"`
+	Kind                  string                   `json:"kind"`
+	ID                    string                   `json:"id"`
+	Name                  string                   `json:"name"`
+	HwidDeviceLimit       *int32                   `json:"hwidDeviceLimit,omitempty"`
+	RoutingPreset         *string                  `json:"routingPreset,omitempty"`
+	CustomRoutingPresetID *string                  `json:"customRoutingPresetId,omitempty"`
+}
+
+// Split large grants so even a squad with tens of thousands of hosts fits
+// the reader's per-line bound. The first line always distinguishes an empty
+// host list from a restriction, even if a reader only understands that line.
+const grantChunkSize = 1024
+
+type grantPart struct {
+	Kind       string   `json:"kind"`
+	SquadID    string   `json:"squadId"`
+	Part       int      `json:"part"`
+	ProfileIDs []string `json:"profileIds"`
+	HostIDs    []string `json:"hostIds"`
+}
+
+func takeGrant(g contract.SquadHostGrant) (first, rest contract.SquadHostGrant) {
+	p, h := min(len(g.ProfileIDs), grantChunkSize), min(len(g.HostIDs), grantChunkSize)
+	return contract.SquadHostGrant{ProfileIDs: g.ProfileIDs[:p], HostIDs: g.HostIDs[:h]},
+		contract.SquadHostGrant{ProfileIDs: g.ProfileIDs[p:], HostIDs: g.HostIDs[h:]}
 }
 
 type userLine struct {
@@ -119,12 +167,64 @@ func content(s Snapshot) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
+	if s.DirectHosts != nil {
+		if err := enc.Encode(hostCatalogLine{Kind: "directHostCatalog", Count: len(s.DirectHosts), Settings: s.DirectSettings}); err != nil {
+			return nil, err
+		}
+		if s.DirectSettings != nil && s.DirectSettings.Full != nil {
+			if err := encodeConfigRecords(enc, s.DirectSettings.Full); err != nil {
+				return nil, err
+			}
+			if !s.validExtendedGates() {
+				return nil, fmt.Errorf("%w: missing host format gates", ErrBroken)
+			}
+			if err := writeRequestPolicy(enc, s.DirectSettings.Full); err != nil {
+				return nil, err
+			}
+		}
+		for _, host := range s.DirectHosts {
+			if err := enc.Encode(directHostLine{"directHost", host}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, peer := range s.AWGPeers {
+		if err := enc.Encode(awgPeerLine{"awgPeer", peer}); err != nil {
+			return nil, err
+		}
+	}
+	if s.CascadeRecords != nil {
+		if err := enc.Encode(cascadeHeader{"cascadeCatalog", len(s.CascadeRecords)}); err != nil {
+			return nil, err
+		}
+		for _, row := range s.CascadeRecords {
+			if err := enc.Encode(cascadeLine{"cascadeRelation", row}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, q := range s.Squads {
-		if err := enc.Encode(squadLine{
+		line := squadLine{
 			Kind: "squad", ID: q.ID, Name: q.Name, HwidDeviceLimit: q.HwidDeviceLimit,
 			RoutingPreset: q.RoutingPreset, CustomRoutingPresetID: q.CustomRoutingPresetID,
-		}); err != nil {
+		}
+		var remaining contract.SquadHostGrant
+		if q.HostGrant != nil {
+			var head contract.SquadHostGrant
+			head, remaining = takeGrant(*q.HostGrant)
+			line.HostGrant = &head
+			n := max(len(remaining.ProfileIDs), len(remaining.HostIDs))
+			line.GrantParts = (n + grantChunkSize - 1) / grantChunkSize
+		}
+		if err := enc.Encode(line); err != nil {
 			return nil, fmt.Errorf("squad %s: %w", q.ID, err)
+		}
+		for part := 1; part <= line.GrantParts; part++ {
+			var chunk contract.SquadHostGrant
+			chunk, remaining = takeGrant(remaining)
+			if err := enc.Encode(grantPart{Kind: "squadGrantPart", SquadID: q.ID, Part: part, ProfileIDs: chunk.ProfileIDs, HostIDs: chunk.HostIDs}); err != nil {
+				return nil, fmt.Errorf("squad %s grant part %d: %w", q.ID, part, err)
+			}
 		}
 	}
 	for _, u := range s.Users {
@@ -227,7 +327,11 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%w: header time", ErrBroken)
 	}
 	out := Snapshot{Format: h.Format, BuiltAt: *built}
+	hostCount, cascadeCount := -1, -1
+	var config configRecordReader
+	var policy requestPolicyReader
 	hash := sha256.New()
+	var needParts, receivedParts int
 	for scan.Scan() {
 		line := scan.Bytes()
 		var kind struct {
@@ -236,8 +340,82 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 		if err := json.Unmarshal(line, &kind); err != nil {
 			return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
 		}
+		if needParts != receivedParts && kind.Kind != "squadGrantPart" {
+			return Snapshot{}, fmt.Errorf("%w: missing squad grant part", ErrBroken)
+		}
+		if config.parts != 0 && kind.Kind != "fullConfigPart" {
+			return Snapshot{}, fmt.Errorf("%w: interrupted configuration record", ErrBroken)
+		}
+		if next := policy.nextKind(); next != "" && kind.Kind != next {
+			return Snapshot{}, fmt.Errorf("%w: incomplete request policy", ErrBroken)
+		}
 		switch kind.Kind {
+		case "requestPolicy", "requestRule", "requestTemplate", "requestTemplateName", "requestTemplateExtra", "requestRoutingPart":
+			if out.DirectSettings == nil {
+				return Snapshot{}, fmt.Errorf("%w: missing policy settings", ErrBroken)
+			}
+			if err := policy.read(kind.Kind, line, out.DirectSettings.Full); err != nil {
+				return Snapshot{}, err
+			}
+		case "awgPeer":
+			var rec awgPeerLine
+			if err := json.Unmarshal(line, &rec); err != nil || rec.UserID == "" || rec.ProfileID == "" {
+				return Snapshot{}, fmt.Errorf("%w: invalid AWG peer relation", ErrBroken)
+			}
+			out.AWGPeers = append(out.AWGPeers, rec.AWGPeer)
+		case "cascadeCatalog":
+			var header cascadeHeader
+			if err := json.Unmarshal(line, &header); err != nil || header.Count < 0 || cascadeCount != -1 {
+				return Snapshot{}, fmt.Errorf("%w: invalid cascade catalog", ErrBroken)
+			}
+			cascadeCount = header.Count
+			out.CascadeRecords = []CascadeRecord{}
+		case "cascadeRelation":
+			var row cascadeLine
+			if err := json.Unmarshal(line, &row); err != nil || len(out.CascadeRecords) >= cascadeCount || !row.Record.valid() {
+				return Snapshot{}, fmt.Errorf("%w: invalid cascade relation", ErrBroken)
+			}
+			out.CascadeRecords = append(out.CascadeRecords, row.Record)
+		case "directHostCatalog":
+			var cat hostCatalogLine
+			if err := json.Unmarshal(line, &cat); err != nil || cat.Count < 0 || hostCount != -1 {
+				return Snapshot{}, fmt.Errorf("%w: invalid direct host catalog", ErrBroken)
+			}
+			if cat.Settings != nil && cat.Settings.EntryPoolSize < 0 {
+				return Snapshot{}, fmt.Errorf("%w: negative entry pool size", ErrBroken)
+			}
+			out.DirectSettings = cat.Settings
+			hostCount = cat.Count
+			out.DirectHosts = []DirectHost{}
+		case "fullConfigPart":
+			if out.DirectSettings == nil || out.DirectSettings.Full == nil {
+				return Snapshot{}, fmt.Errorf("%w: missing full configuration header", ErrBroken)
+			}
+			if err := config.read(line, out.DirectSettings.Full); err != nil {
+				return Snapshot{}, err
+			}
+		case "directHost":
+			var record directHostLine
+			if err := json.Unmarshal(line, &record); err != nil || len(out.DirectHosts) >= hostCount || record.Host.ID == "" || record.Host.ProfileID == "" {
+				return Snapshot{}, fmt.Errorf("%w: invalid direct host", ErrBroken)
+			}
+			if out.DirectSettings != nil && (record.Host.BindingID == "" || record.Host.NodeID == "") {
+				return Snapshot{}, fmt.Errorf("%w: missing direct host binding or node", ErrBroken)
+			}
+			out.DirectHosts = append(out.DirectHosts, record.Host)
 		case "end":
+			if !out.validExtendedGates() {
+				return Snapshot{}, fmt.Errorf("%w: missing host format gates", ErrBroken)
+			}
+			if out.DirectSettings != nil && out.DirectSettings.Full != nil && !config.domains {
+				return Snapshot{}, fmt.Errorf("%w: missing domain lists", ErrBroken)
+			}
+			if cascadeCount >= 0 && len(out.CascadeRecords) != cascadeCount {
+				return Snapshot{}, fmt.Errorf("%w: incomplete cascade catalog", ErrBroken)
+			}
+			if hostCount >= 0 && len(out.DirectHosts) != hostCount {
+				return Snapshot{}, fmt.Errorf("%w: incomplete direct host catalog", ErrBroken)
+			}
 			var e end
 			if err := json.Unmarshal(line, &e); err != nil {
 				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
@@ -245,16 +423,44 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 			if e.Users != len(out.Users) || e.Squads != len(out.Squads) || e.Content != hex.EncodeToString(hash.Sum(nil)) {
 				return Snapshot{}, fmt.Errorf("%w: the end line does not match the records", ErrBroken)
 			}
+			// Force the gzip reader through its checksum and trailer before applying the build.
+			if scan.Scan() {
+				return Snapshot{}, fmt.Errorf("%w: data after end line", ErrBroken)
+			}
+			if err := scan.Err(); err != nil {
+				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
+			}
 			return out, nil
 		case "squad":
 			var q squadLine
 			if err := json.Unmarshal(line, &q); err != nil {
 				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
 			}
+			if q.GrantParts < 0 || (q.GrantParts > 0 && q.HostGrant == nil) {
+				return Snapshot{}, fmt.Errorf("%w: invalid squad grant header", ErrBroken)
+			}
+			needParts, receivedParts = q.GrantParts, 0
 			out.Squads = append(out.Squads, contract.SquadRecord{
-				ID: q.ID, Name: q.Name, HwidDeviceLimit: q.HwidDeviceLimit,
+				HostGrant: q.HostGrant,
+				ID:        q.ID, Name: q.Name, HwidDeviceLimit: q.HwidDeviceLimit,
 				RoutingPreset: q.RoutingPreset, CustomRoutingPresetID: q.CustomRoutingPresetID,
 			})
+		case "squadGrantPart":
+			var part grantPart
+			if err := json.Unmarshal(line, &part); err != nil {
+				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
+			}
+			if receivedParts >= needParts || part.Part != receivedParts+1 || part.SquadID != out.Squads[len(out.Squads)-1].ID {
+				return Snapshot{}, fmt.Errorf("%w: unexpected squad grant part", ErrBroken)
+			}
+			g := out.Squads[len(out.Squads)-1].HostGrant
+			if (len(part.ProfileIDs) > 0 && len(g.ProfileIDs) == 0) || (len(part.HostIDs) > 0 && len(g.HostIDs) == 0) ||
+				(len(part.ProfileIDs) == 0 && len(part.HostIDs) == 0) {
+				return Snapshot{}, fmt.Errorf("%w: inconsistent squad grant part", ErrBroken)
+			}
+			g.ProfileIDs = append(g.ProfileIDs, part.ProfileIDs...)
+			g.HostIDs = append(g.HostIDs, part.HostIDs...)
+			receivedParts++
 		case "user":
 			u, err := userOf(line)
 			if err != nil {
@@ -299,4 +505,20 @@ func userOf(line []byte) (contract.UserRecord, error) {
 			AmneziawgPrivateKey: u.AmneziawgPrivateKey, AmneziawgPublicKey: u.AmneziawgPublicKey,
 		},
 	}, nil
+}
+
+func (s *Snapshot) validExtendedGates() bool {
+	if s.DirectSettings == nil || s.DirectSettings.Full == nil {
+		return true
+	}
+	p := s.DirectSettings.Full.RequestPolicy
+	if p == nil || !p.ExtendedFrames {
+		return true
+	}
+	for _, host := range s.DirectHosts {
+		if host.Full == nil || !host.Full.ExtendedFormats {
+			return false
+		}
+	}
+	return true
 }

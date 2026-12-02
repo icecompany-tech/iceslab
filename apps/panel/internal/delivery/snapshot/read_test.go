@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -43,6 +44,25 @@ func sample() snapshot.Snapshot {
 				EnabledProtocols: []string{}, SquadIDs: []string{},
 			},
 		},
+	}
+}
+
+func TestDecodeRequiresCompleteGzipAndTerminalEnd(t *testing.T) {
+	s := sample()
+	encoded, err := snapshot.Encode(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := snapshot.Lines(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badCRC := bytes.Clone(encoded)
+	badCRC[len(badCRC)-8] ^= 1
+	for _, stream := range [][]byte{encoded[:len(encoded)-3], badCRC, gz(t, string(lines)+"{}\n")} {
+		if _, err := snapshot.Decode(bytes.NewReader(stream)); !errors.Is(err, snapshot.ErrBroken) {
+			t.Fatal("damaged or extended snapshot accepted")
+		}
 	}
 }
 
@@ -133,6 +153,84 @@ func TestAKindAddedLaterIsSkipped(t *testing.T) {
 	}
 	if len(out.Users) != 0 || len(out.Squads) != 0 {
 		t.Fatalf("%+v", out)
+	}
+}
+
+func TestLargeSquadGrantsRequireAllParts(t *testing.T) {
+	data := sample()
+	data.Users = nil
+	data.Squads = data.Squads[:1]
+	ids := make([]string, 30000)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%08x-0000-4000-8000-000000000000", i)
+	}
+	g := &contract.SquadHostGrant{ProfileIDs: []string{"p"}, HostIDs: ids}
+	data.Squads[0].HostGrant = g
+	encoded, err := snapshot.Lines(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := snapshot.DecodeLines(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(parsed.Squads[0].HostGrant, g) {
+		t.Fatal("lost a grant at a chunk boundary")
+	}
+
+	lines := bytes.Split(bytes.TrimSpace(encoded), []byte("\n"))
+	if len(lines) < 5 {
+		t.Fatal("expected several grant parts")
+	}
+	// Recompute the stream digest: the parser must reject an incomplete or
+	// duplicated set of parts even when the transport checksum is correct.
+	for _, corrupt := range []func([][]byte) [][]byte{
+		func(x [][]byte) [][]byte { return append(x[:1], x[2:]...) },
+		func(x [][]byte) [][]byte { x[2] = x[1]; return x },
+		func(x [][]byte) [][]byte { return x[:len(x)-1] },
+	} {
+		records := corrupt(append([][]byte(nil), lines[1:len(lines)-1]...))
+		var wire bytes.Buffer
+		wire.Write(lines[0])
+		wire.WriteByte('\n')
+		content := append(bytes.Join(records, []byte("\n")), '\n')
+		wire.Write(content)
+		fmt.Fprintf(&wire, `{"kind":"end","users":0,"squads":1,"sha256":"%x"}`+"\n", sha256.Sum256(content))
+		if _, err := snapshot.DecodeLines(&wire); !errors.Is(err, snapshot.ErrBroken) {
+			t.Fatalf("accepted inconsistent grant parts: %v", err)
+		}
+	}
+}
+
+func TestSquadGrantsRoundTripAndChangeFingerprint(t *testing.T) {
+	data := sample()
+	last, err := snapshot.Fingerprint(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []*contract.SquadHostGrant{
+		{ProfileIDs: []string{"p"}, HostIDs: nil},
+		{ProfileIDs: []string{"p"}, HostIDs: []string{}},
+		{ProfileIDs: []string{"p"}, HostIDs: []string{"h"}},
+		{ProfileIDs: []string{"p2"}, HostIDs: []string{"h"}},
+	} {
+		data.Squads[0].HostGrant = g
+		current, err := snapshot.Fingerprint(data)
+		if err != nil || current == last {
+			t.Fatalf("fingerprint did not change: %v", err)
+		}
+		encoded, err := snapshot.Encode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := snapshot.Decode(bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(decoded.Squads[0].HostGrant, g) {
+			t.Fatal("host grants changed on the wire")
+		}
+		last = current
 	}
 }
 

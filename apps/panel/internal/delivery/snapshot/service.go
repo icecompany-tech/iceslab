@@ -7,18 +7,10 @@ import (
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 )
 
-// The sources are the Subscribers context's readers, called downwards; app wires
-// them (03-domain.md, section 6, kind 1).
-type userSource interface {
-	SnapshotUsers(ctx context.Context) ([]contract.UserRecord, error)
-}
-
-type squadSource interface {
-	SnapshotSquads(ctx context.Context) ([]contract.SquadRecord, error)
-}
+// Source reads users, their memberships and squad grants at one database snapshot.
+type Source func(context.Context) (Snapshot, error)
 
 // Built is one build ready to hand out.
 type Built struct {
@@ -35,9 +27,9 @@ type Built struct {
 
 // Publisher keeps the latest build and wakes those waiting for a newer one.
 type Publisher struct {
-	users  userSource
-	squads squadSource
-	clock  kernel.Clock
+	source  Source
+	buildMu sync.Mutex
+	clock   kernel.Clock
 
 	mu      sync.Mutex
 	current *Built
@@ -45,22 +37,20 @@ type Publisher struct {
 }
 
 // NewPublisher builds from the sources.
-func NewPublisher(users userSource, squads squadSource, clock kernel.Clock) *Publisher {
-	return &Publisher{users: users, squads: squads, clock: clock, changed: make(chan struct{})}
+func NewPublisher(source Source, clock kernel.Clock) *Publisher {
+	return &Publisher{source: source, clock: clock, changed: make(chan struct{})}
 }
 
 // Rebuild reads the sources and replaces the build when the content changed. It says
 // whether it did.
 func (p *Publisher) Rebuild(ctx context.Context) (bool, error) {
-	users, err := p.users.SnapshotUsers(ctx)
+	p.buildMu.Lock()
+	defer p.buildMu.Unlock()
+	s, err := p.source(ctx)
 	if err != nil {
-		return false, fmt.Errorf("snapshot users: %w", err)
+		return false, fmt.Errorf("snapshot records: %w", err)
 	}
-	squads, err := p.squads.SnapshotSquads(ctx)
-	if err != nil {
-		return false, fmt.Errorf("snapshot squads: %w", err)
-	}
-	s := Snapshot{Format: FormatVersion, BuiltAt: p.clock.Now(), Users: users, Squads: squads}
+	s.Format, s.BuiltAt = FormatVersion, p.clock.Now()
 	fp, err := Fingerprint(s)
 	if err != nil {
 		return false, err
@@ -75,7 +65,7 @@ func (p *Publisher) Rebuild(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	built := &Built{Fingerprint: fp, BuiltAt: s.BuiltAt, Users: len(users), Squads: len(squads), Body: body}
+	built := &Built{Fingerprint: fp, BuiltAt: s.BuiltAt, Users: len(s.Users), Squads: len(s.Squads), Body: body}
 	p.mu.Lock()
 	p.current = built
 	close(p.changed)

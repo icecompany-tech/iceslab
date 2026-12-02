@@ -22,16 +22,10 @@ type source struct {
 	err    error
 }
 
-func (s *source) SnapshotUsers(context.Context) ([]contract.UserRecord, error) {
+func (s *source) records(context.Context) (snapshot.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.users, s.err
-}
-
-func (s *source) SnapshotSquads(context.Context) ([]contract.SquadRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.squads, s.err
+	return snapshot.Snapshot{Users: s.users, Squads: s.squads}, s.err
 }
 
 func (s *source) set(users []contract.UserRecord) {
@@ -42,7 +36,7 @@ func (s *source) set(users []contract.UserRecord) {
 
 func newPublisher() (*snapshot.Publisher, *source) {
 	src := &source{users: sample().Users, squads: sample().Squads}
-	return snapshot.NewPublisher(src, src, kernel.FixedClock(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))), src
+	return snapshot.NewPublisher(src.records, kernel.FixedClock(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))), src
 }
 
 func TestAReBuildOfTheSameDataChangesNothing(t *testing.T) {
