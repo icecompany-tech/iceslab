@@ -398,7 +398,7 @@ apply_core_versions_from_payload() {
   while IFS='=' read -r key value; do
     [[ -n "$key" ]] || continue
     case "$key" in
-      XRAY_VERSION|XRAY_SHA256|SINGBOX_VERSION|SINGBOX_SHA256|HYSTERIA_VERSION|HYSTERIA_SHA256|\
+      XRAY_CATALOG_URL|XRAY_CATALOG_UNAVAILABLE|HYSTERIA_CATALOG_URL|HYSTERIA_CATALOG_UNAVAILABLE|XRAY_VERSION|XRAY_SHA256|SINGBOX_VERSION|SINGBOX_SHA256|HYSTERIA_VERSION|HYSTERIA_SHA256|\
       MTG_VERSION|MTG_SHA256|MIERU_VERSION|MIERU_SHA256|\
       AWG_MODULE_TAG|AWG_MODULE_SHA|AWG_TOOLS_TAG|AWG_TOOLS_SHA)
         from_payload[$key]="$value" ;;
@@ -406,6 +406,11 @@ apply_core_versions_from_payload() {
     esac
   done <<<"$out"
 
+  for prefix in XRAY HYSTERIA; do
+    if [[ -n "${from_payload[${prefix}_CATALOG_UNAVAILABLE]:-}" ]] && has_engine "${prefix,,}"; then
+      fail "The selected catalogue build has no verified ${prefix} file for this architecture"
+    fi
+  done
   for prefix in XRAY SINGBOX HYSTERIA MTG MIERU AWG_MODULE AWG_TOOLS; do
     case "$prefix" in
       AWG_*) a="${prefix}_TAG"; b="${prefix}_SHA" ;;
@@ -415,6 +420,9 @@ apply_core_versions_from_payload() {
     if [[ -n "${!a:-}" || -n "${!b:-}" ]]; then
       log "core versions: $a/$b set in the environment, the panel's choice is not used"
       continue
+    fi
+    if [[ -n "${from_payload[${prefix}_CATALOG_URL]:-}" ]]; then
+      export "${prefix}_CATALOG_URL=${from_payload[${prefix}_CATALOG_URL]}"
     fi
     export "$a=${from_payload[$a]}" "$b=${from_payload[$b]}"
     log "core versions: ${a}=${from_payload[$a]} from the panel"

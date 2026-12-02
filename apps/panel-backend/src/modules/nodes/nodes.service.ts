@@ -27,8 +27,9 @@ import type {
   ListNodesQuery,
   HardeningInput,
 } from './nodes.schemas.js';
-import { resolveCoreVersions, type EngineName } from '@iceslab/shared';
-import { applyCoreVersionsPatch, readCoreVersions } from './node-core-versions.js';
+import type { EngineName, NodeCores } from '@iceslab/shared';
+import { resolveNodeCatalog } from '../core-releases/catalog.js';
+import { applyCatalogPatch, readCoreVersions } from './node-core-versions.js';
 import { hostsByEngine, withNeededBy } from './node-core-gate.js';
 import { cascadeNeedsByNode, type CascadeEngineNeed } from './node-cascade-needs.js';
 import { engineSet, resolveNodeEngines } from './node-intended-engines.js';
@@ -135,10 +136,11 @@ export async function createNode(
   if (byAddress) throw new NodeAlreadyExistsError('address', input.address);
 
   // Checked before the row exists: a refused version creates nothing.
-  const coreVersions = applyCoreVersionsPatch({}, input.coreVersions ?? {});
+  const coreVersions = await applyCatalogPatch({}, input.coreVersions ?? {});
   // The set of cores, the label derived from it and the sing-box flag, in step.
   const engines = resolveNodeEngines(input);
 
+  const installVersions = await resolveNodeCatalog(coreVersions, engines.intendedEngines);
   let node;
   try {
     node = await repo.create({
@@ -174,7 +176,7 @@ export async function createNode(
   // A-295: the payload the bootstrap redeem hands out, built by the same
   // function, for the operator who pastes or downloads it instead of using
   // the token. Only here: the panel keeps no node key to issue it again.
-  const payload = await buildNodePayload(node, resolveCoreVersions(coreVersions));
+  const payload = await buildNodePayload(node, installVersions);
 
   const tokenInfo = await issueBootstrapToken(node.id);
   const bootstrap: BootstrapInfo = {
@@ -538,16 +540,6 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
     if (input.policyId) await assertPolicyFitsNode(input.policyId, id);
     data.policyId = input.policyId;
   }
-  // Which core versions the operator wants. `'coreVersions' in input`, not
-  // `??`: an absent key is no edit, null is "every pin", and a map patches per
-  // component. Checked against the manifest on the merged result.
-  if ('coreVersions' in input && input.coreVersions !== undefined) {
-    data.coreVersions = applyCoreVersionsPatch(
-      readCoreVersions(existing.coreVersions),
-      input.coreVersions,
-    );
-  }
-
   // Three fields feed the config we push to the agent, so editing any of them
   // has to re-push it. Detect them before the write, otherwise the live config
   // drifts until an unrelated binding/profile edit or an agent restart happens
@@ -587,7 +579,19 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
 
   let updated;
   try {
-    updated = await repo.updateById(id, data);
+    const patch = input.coreVersions;
+    if (patch === undefined) {
+      updated = await repo.updateById(id, data);
+    } else {
+      updated = await prisma.$transaction(async tx => {
+        // Two independent component assignments must merge even when both dialogs started on the same node.
+        await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id}::uuid FOR UPDATE`;
+        const current = await tx.node.findFirst({ where: { id, deletedAt: null }, select: { coreVersions: true, cores: true } });
+        if (!current) throw new NodeNotFoundError(id);
+        data.coreVersions = await applyCatalogPatch(readCoreVersions(current.coreVersions), patch, (current.cores as NodeCores | null)?.arch, tx);
+        return tx.node.update({ where: { id }, data });
+      });
+    }
   } catch (err) {
     throw nodeClashOf(err, input) ?? err;
   }

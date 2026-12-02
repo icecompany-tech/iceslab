@@ -106,7 +106,8 @@ export type DnsInput = z.infer<typeof DnsSchema>;
  * puts that component back on the pin; a component left out is not touched, and
  * `coreVersions: null` puts every component back on the pin.
  */
-const CoreVersionValueSchema = z.string().min(1).max(64);
+// A custom Xray pin includes its catalogue UUID and the upstream version.
+const CoreVersionValueSchema = z.union([z.string().min(1).max(64), z.string().regex(/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i)]);
 const CoreComponentSchema = z.enum(CORE_COMPONENTS);
 const CoreVersionsCreateSchema = z.partialRecord(CoreComponentSchema, CoreVersionValueSchema);
 const CoreVersionsPatchSchema = z

@@ -2,7 +2,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { Node } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
 import { buildNodePayload } from './node-payload.js';
-import { resolveCoreVersions, type BootstrapCoreVersions } from '@iceslab/shared';
+import type { Prisma } from '../../generated/prisma/client.js';
+import type { BootstrapCoreVersions } from '@iceslab/shared';
+import { CatalogError, resolveNodeCatalog } from '../core-releases/catalog.js';
+import { intendedEngines } from './node-engines.js';
 import { readCoreVersions } from './node-core-versions.js';
 
 const TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -36,20 +39,35 @@ type FileInstallSettings = Pick<Node,
   'id' | 'name' | 'address' | 'protocol' | 'intendedEngines' | 'singboxEngine' |
   'hardening' | 'coreVersions' | 'heartbeatSecret'>;
 
-function fileTicketSignature(node: FileInstallSettings, nonce: string): Buffer {
+function fileTicketSignature(node: FileInstallSettings, nonce: string, versions: BootstrapCoreVersions): Buffer {
   // Sign the fields the command and payload depend on, separately from the
   // heartbeat bearer. Periodic health reports do not invalidate a ticket.
   return createHmac('sha256', node.heartbeatSecret)
     .update(JSON.stringify([
       'node-bootstrap-file/v1', nonce, node.id, node.name, node.address, node.protocol,
       node.intendedEngines, node.singboxEngine, node.hardening, node.coreVersions,
+      ...(versions.hysteria?.catalog ? [versions.hysteria] : []),
+      ...(versions.xray?.catalog ? [versions.xray] : []),
     ]))
     .digest().subarray(0, 16);
 }
 
-export function issueBootstrapFileToken(node: FileInstallSettings) {
+export async function issueBootstrapFileToken(node: FileInstallSettings) {
   const nonce = randomBytes(24).toString('base64url');
-  const signature = fileTicketSignature(node, nonce).toString('base64url');
+  // A ticket can be issued for an old invalid intent. Redemption reports the
+  // validation error without consuming it, as with the network bootstrap.
+  let versions: BootstrapCoreVersions = {};
+  const intent = readCoreVersions(node.coreVersions);
+  const engines = intendedEngines(node);
+  const { xray, hysteria } = intent;
+  if (xray || hysteria || engines.includes('hysteria') || engines.includes('xray')) {
+    try {
+      versions = await resolveNodeCatalog({ xray, hysteria }, engines);
+    } catch (error) {
+      if (!(error instanceof CatalogError)) throw error;
+    }
+  }
+  const signature = fileTicketSignature(node, nonce, versions).toString('base64url');
   const token = FILE_TOKEN_PREFIX + nonce + signature;
   return storeBootstrapToken(node.id, token, fileTicketKey(token));
 }
@@ -59,15 +77,15 @@ function fileTicketKey(token: string): string {
   return 'bf#' + createHash('sha256').update(token).digest('base64url');
 }
 
-function isFileTicketCurrent(node: FileInstallSettings, token: string): boolean {
+function isFileTicketCurrent(node: FileInstallSettings, token: string, versions: BootstrapCoreVersions): boolean {
   const nonce = token.slice(FILE_TOKEN_PREFIX.length, FILE_TOKEN_PREFIX.length + 32);
   const signature = Buffer.from(token.slice(FILE_TOKEN_PREFIX.length + 32), 'base64url');
-  return signature.length === 16 && timingSafeEqual(signature, fileTicketSignature(node, nonce));
+  return signature.length === 16 && timingSafeEqual(signature, fileTicketSignature(node, nonce, versions));
 }
 
-function coreVersionsFor(node: Pick<Node, 'coreVersions'>): BootstrapCoreVersions {
+async function coreVersionsFor(node: Pick<Node, 'coreVersions' | 'intendedEngines' | 'protocol' | 'singboxEngine'>, db: Prisma.TransactionClient = prisma) {
   try {
-    return resolveCoreVersions(readCoreVersions(node.coreVersions));
+    return await resolveNodeCatalog(readCoreVersions(node.coreVersions), intendedEngines(node), db);
   } catch (err) {
     throw new BootstrapTokenError(
       'CORE_VERSION_NOT_LISTED',
@@ -92,7 +110,7 @@ export async function redeemBootstrapToken(token: string): Promise<string> {
   if (!row) throw new BootstrapTokenError('NOT_FOUND', 404);
   verifyUnused(row);
   if (row.node.deletedAt) throw new BootstrapTokenError('NOT_FOUND', 404);
-  const coreVersions = coreVersionsFor(row.node);
+  const coreVersions = await coreVersionsFor(row.node);
   const claim = await prisma.nodeBootstrapToken.updateMany({
     where: { id: row.id, consumedAt: null },
     data: { consumedAt: new Date() },
@@ -111,10 +129,10 @@ export async function redeemBootstrapFileToken(nodeId: string, token: string): P
     const row = await tx.nodeBootstrapToken.findUnique({ where: { token: fileTicketKey(token) }, include: { node: true } });
     if (!row || row.nodeId !== nodeId || row.node.deletedAt) throw new BootstrapTokenError('NOT_FOUND', 404);
     verifyUnused(row);
-    if (!isFileTicketCurrent(row.node, token)) {
+    const coreVersions = await coreVersionsFor(row.node, tx);
+    if (!isFileTicketCurrent(row.node, token, coreVersions)) {
       throw new BootstrapTokenError('BOOTSTRAP_CONFIG_CHANGED', 409, 'Node installation settings changed. Request a new download.');
     }
-    const coreVersions = coreVersionsFor(row.node);
     const now = new Date();
     const claim = await tx.nodeBootstrapToken.updateMany({
       where: { id: row.id, consumedAt: null, expiresAt: { gt: now } },

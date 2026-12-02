@@ -1,18 +1,21 @@
 import {
   CORE_COMPONENTS,
   checkCoreVersionIntent,
+  type CoreArch,
   type CoreComponent,
   type NodeCoreVersions,
 } from '@iceslab/shared';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { prisma } from '../../prisma.js';
+import { allowed, Asset, CatalogError, published, xraySelection } from '../core-releases/catalog.js';
 
 /**
  * Node.coreVersions: which core versions the operator wants on one node.
  *
  * An intent, not a report (that is `cores`). Stored as { component: version };
- * a missing key is the pin, so '{}' follows the manifest when the pin moves.
- * Every write is checked against the manifest: a component it knows, and a
- * version it lists, because the manifest is where a version gets its sha256 and
- * a version without one is not installed.
+ * a missing key follows the configured catalogue default or the built-in pin.
+ * Xray pins can identify a custom catalogue as UUID@version. New assignments
+ * use verified files offered by that catalogue for the reported architecture.
  */
 
 /**
@@ -59,6 +62,7 @@ export function readCoreVersions(raw: unknown): NodeCoreVersions {
 export function applyCoreVersionsPatch(
   stored: NodeCoreVersions,
   patch: CoreVersionsPatch | null,
+  catalogSelections: NodeCoreVersions = {},
 ): NodeCoreVersions {
   const next: NodeCoreVersions = patch === null ? {} : { ...stored };
   if (patch) {
@@ -69,7 +73,54 @@ export function applyCoreVersionsPatch(
       else next[component] = value;
     }
   }
-  const problems = checkCoreVersionIntent(next);
+  const validated = { ...next };
+  for (const component of ['xray', 'hysteria'] as const) {
+    if (catalogSelections[component] === validated[component]) delete validated[component];
+  }
+  const problems = checkCoreVersionIntent(validated);
   if (problems.length) throw new CoreVersionIntentError(problems);
   return next;
+}
+
+
+export async function applyCatalogPatch(
+  stored: NodeCoreVersions, patch: CoreVersionsPatch | null, arch?: CoreArch, db: Prisma.TransactionClient = prisma,
+) {
+  const label = patch && ('hysteria' in patch ? patch.hysteria : stored.hysteria);
+  const valid: NodeCoreVersions = {};
+  if (label && checkCoreVersionIntent({ hysteria: label }).length) {
+    const release = await published(label, db);
+    const assets = release && Asset.array().parse(release.manifest);
+    if (release && allowed(release.version) && (label === stored.hysteria || !arch || assets?.some(a => a.arch === arch && a.verified))) {
+      valid.hysteria = label;
+    }
+  }
+  const xray = patch && ('xray' in patch ? patch.xray : stored.xray);
+  if (arch && stored.xray && (patch === null || patch.xray === null)) {
+    const { xrayChoices } = await import('../core-releases/xray-catalog.js');
+    if (!(await xrayChoices('xray', arch, db)).recommended) {
+      throw new CoreVersionIntentError(['xray: the catalogue default has no verified release for ' + arch]);
+    }
+  }
+  if (xray) {
+    const { xrayCatalog } = await import('../core-releases/xray-catalog.js');
+    try {
+      const { catalogId, version } = xraySelection(xray);
+      const { releases } = await xrayCatalog(catalogId, db);
+      const release = releases.find(r => r.version === version && r.compatible);
+      // Hiding a release stops new assignments. Existing pins keep resolving, including during unrelated edits.
+      const usable = release && (stored.xray === xray
+        ? release.assets.some(a => a.verified)
+        : arch ? release.visibleArches.includes(arch) : release.visibleArches.length > 0);
+      if (!usable) {
+        const problems = checkCoreVersionIntent({ xray });
+        throw new CoreVersionIntentError(!release && problems.length ? problems : ['xray: release unavailable for this node']);
+      }
+      valid.xray = xray;
+    } catch (err) {
+      if (err instanceof CatalogError && (err.status === 400 || err.status === 404)) throw new CoreVersionIntentError(['xray: unknown catalogue']);
+      throw err;
+    }
+  }
+  return applyCoreVersionsPatch(stored, patch, valid);
 }

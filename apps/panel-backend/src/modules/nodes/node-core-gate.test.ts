@@ -134,6 +134,18 @@ describe('the core gate on putting a host on a node', () => {
     });
   });
 
+  it('requires the node installation file for a catalogue default or a custom pin when the agent reports no Xray', async () => {
+    const nodeId = await makeNode();
+    const profileId = await makeProfile('xray', REALITY);
+    await report(nodeId, [{ name: 'xray', engine: 'xray', installed: false }], 'arm64');
+    await prisma.xrayCatalogPolicy.create({ data: { catalogId: 'xray', recommended: '26.7.28' } });
+    const expected = { error: 'CORE_NOT_ON_NODE', howToInstall: { command: null, pinned: false, why: 'catalog' } };
+    expect((await bind(profileId, nodeId)).json()).toMatchObject(expected);
+    await prisma.node.update({ where: { id: nodeId }, data: { coreVersions: { xray: '12345678-aaaa-4000-8000-123456789abc@26.3.27' } } });
+    expect((await host(profileId, nodeId)).json()).toMatchObject(expected);
+    expect(await prisma.profileNodeBinding.count()).toBe(0);
+  });
+
   it('refuses a known-bad version', async () => {
     const nodeId = await makeNode();
     const profileId = await makeProfile('xray', REALITY);

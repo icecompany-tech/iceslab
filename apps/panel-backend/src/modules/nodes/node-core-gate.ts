@@ -3,14 +3,18 @@ import {
   type AwgProtocol,
   componentsOfEngine,
   coreInstallCommand,
+  coreReleaseOf,
   CORE_VERSIONS,
   judgeCoreVersion,
   type CoreComponent,
+  type NodeCoreVersions,
+  type CoreArch,
   type EngineName,
   type NodeCoreInfo,
   type NodeCores,
 } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { effectiveEngineOf } from './node-engines.js';
 import { readCoreVersions } from './node-core-versions.js';
 
@@ -29,7 +33,24 @@ import { readCoreVersions } from './node-core-versions.js';
  * turns its hosts off.
  */
 
-export type HowToInstall = ReturnType<typeof coreInstallCommand>;
+export type HowToInstall = ReturnType<typeof coreInstallCommand> | { command: null; pinned: false; why: 'catalog' };
+
+async function missingCoreInstall(engine: EngineName, intent: NodeCoreVersions, arch: CoreArch | undefined, db: Prisma.TransactionClient): Promise<HowToInstall> {
+  if (engine === 'xray' || engine === 'hysteria') {
+    let version = intent[engine];
+    if (!version) {
+      const source = engine === 'xray'
+        ? await db.xrayCatalogPolicy.findUnique({ where: { catalogId: 'xray' }, select: { recommended: true } })
+        : await db.coreReleaseSource.findUnique({ where: { engine }, select: { recommended: true } });
+      version = source?.recommended ?? undefined;
+    }
+    if (version) {
+      if (!coreReleaseOf(engine, version)) return { command: null, pinned: false, why: 'catalog' };
+      return coreInstallCommand(engine, { ...intent, [engine]: version }, arch);
+    }
+  }
+  return coreInstallCommand(engine, intent, arch);
+}
 
 export class CoreNotOnNodeError extends Error {
   readonly code = 'CORE_NOT_ON_NODE';
@@ -38,7 +59,8 @@ export class CoreNotOnNodeError extends Error {
     public engine: EngineName,
     public howToInstall: HowToInstall,
   ) {
-    super(`Node "${nodeName}" has no ${engine} core installed. Install it on the node first: ${howToInstall.command}`);
+    const remedy = howToInstall.command ?? 'Issue a fresh installation command or file from the node page for the selected catalogue build.';
+    super(`Node "${nodeName}" has no ${engine} core installed. Install it on the node first: ${remedy}`);
     this.name = 'CoreNotOnNodeError';
   }
 }
@@ -310,10 +332,11 @@ export function coreGateReply(err: unknown): { status: 409; body: Record<string,
  * node's module has to speak (after the install and the version: those carry
  * the command that fixes them).
  */
-export function assertCoreOnNode(
+export async function assertCoreOnNode(
   node: { name: string; cores: unknown; coreVersions: unknown },
   profile: { protocol: string; engine: string | null; awgProtocol?: number | null },
-): void {
+  db: Prisma.TransactionClient = prisma,
+): Promise<void> {
   const engine = effectiveEngineOf(profile);
   const cores = (node.cores as NodeCores | null) ?? null;
   const rows = cores?.cores.filter((c) => c.engine === engine) ?? [];
@@ -328,7 +351,7 @@ export function assertCoreOnNode(
   const present = rows.filter((c) => c.installed !== false);
   const intent = readCoreVersions(node.coreVersions);
   if (present.length === 0) {
-    throw new CoreNotOnNodeError(node.name, engine, coreInstallCommand(engine, intent, cores?.arch));
+    throw new CoreNotOnNodeError(node.name, engine, await missingCoreInstall(engine, intent, cores?.arch, db));
   }
 
   for (const component of componentsOfEngine(engine)) {

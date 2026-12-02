@@ -346,7 +346,7 @@ version_of() {
 # `hysteria version` says "v2.12.3"; the manifest keeps the bare number.
 if [[ -x "$INSTALL_PATH" ]]; then
   CURRENT=$(version_of "$INSTALL_PATH" || true)
-  if [[ "${CURRENT#v}" == "$HYSTERIA_VERSION" ]]; then
+  if [[ "${CURRENT#v}" == "$HYSTERIA_VERSION" ]] && { [[ -z "${HYSTERIA_CATALOG_URL:-}" ]] || [[ "$(sha256sum "$INSTALL_PATH" | awk '{print $1}')" == "${HYSTERIA_SHA256:-}" ]]; }; then
     log "hysteria $CURRENT is already installed, which is the wanted version"
     node_env_own_by_root "$INSTALL_PATH"
     finish
@@ -379,10 +379,14 @@ ASSET="${HYSTERIA_PINNED_FILE[$HY_ARCH]:-}"
 # Releases are tagged `app/vX.Y.Z` upstream, hence the escaped slash.
 TAG="${HYSTERIA_PINNED_TAG//"$HYSTERIA_PINNED_VERSION"/$HYSTERIA_VERSION}"
 DOWNLOAD_URL="https://github.com/apernet/hysteria/releases/download/${TAG//\//%2F}/${ASSET}"
-log "Downloading hysteria $HYSTERIA_VERSION from $DOWNLOAD_URL"
+if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
+  [[ "$HYSTERIA_CATALOG_URL" == https://* && -n "${HYSTERIA_SHA256:-}" ]] || fail "Invalid catalogue download"
+  DOWNLOAD_URL="$HYSTERIA_CATALOG_URL"
+fi
+log "Downloading hysteria $HYSTERIA_VERSION"
 
 TMP=$(mktemp)
-curl -fsSL --progress-bar "$DOWNLOAD_URL" -o "$TMP" || { rm -f "$TMP"; fail "download failed: $DOWNLOAD_URL"; }
+curl --proto '=https' --proto-redir '=https' -fsSL --progress-bar "$DOWNLOAD_URL" -o "$TMP" || { rm -f "$TMP"; fail "hysteria download failed"; }
 GOT_SHA=$(sha256sum "$TMP" | awk '{print $1}')
 [[ "$GOT_SHA" == "$WANT_SHA" ]] \
   || { rm -f "$TMP"; fail "checksum mismatch for $ASSET: got $GOT_SHA, expected $WANT_SHA"; }

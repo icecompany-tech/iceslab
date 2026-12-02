@@ -10,6 +10,7 @@ import { prisma } from '../../prisma.js';
 import { enforceScopes } from '../auth/scope.hook.js';
 import { decodeNodePayload } from '../keygen/keygen.service.js';
 import { nodesRoutes } from './nodes.routes.js';
+import { issueBootstrapFileToken } from './bootstrap.service.js';
 
 vi.mock('../../config.js', async (original) => {
   const module = await original<typeof import('../../config.js')>();
@@ -193,6 +194,70 @@ it('preserves HTTPS bootstrap and does not advertise file download there', async
   const url = '/api/internal/bootstrap/' + bootstrap.token;
   expect((await app.inject({ url })).statusCode).toBe(200);
   expect((await app.inject({ url })).statusCode).toBe(410);
+});
+
+it('pins a verified custom Xray independently from the report and keeps a hidden pin on reinstall', async () => {
+  config.PUBLIC_URL = 'https://panel.example.test';
+  const { id } = await create();
+  const other = await create('other-node');
+  const version = '26.3.27';
+  const fork = await prisma.coreCatalogEntry.create({ data: { name: 'Fork', nameKey: 'fork', source: 'custom', adapter: 'xray' } });
+  const sha = 'b'.repeat(64);
+  const report = { arch: 'amd64', cores: [{ name: 'xray', engine: 'xray', version: '26.2.6' }], observedAt: new Date().toISOString() };
+  await prisma.node.update({ where: { id }, data: { cores: report } });
+  await prisma.xrayCatalogPolicy.create({ data: { catalogId: fork.id, releases: { create: {
+    version, tag: 'v' + version, origin: 'custom', visibility: 'always',
+    assets: [{ arch: 'amd64', file: 'Xray-linux-64.zip', verified: true, sha256: sha, issue: null }],
+  } } } });
+  const pin = fork.id + '@' + version;
+  const choose = (node: string, value: string | null) => app.inject({
+    method: 'PUT', url: nodeUrl(node), headers: session(), payload: { coreVersions: { xray: value } },
+  });
+  expect((await choose(id, pin)).statusCode).toBe(200);
+  const stored = await prisma.node.findUniqueOrThrow({ where: { id } });
+  expect(stored.coreVersions).toEqual({ xray: pin });
+  expect(stored.cores).toEqual(report);
+  const file = await issueBootstrapFileToken(stored);
+  await prisma.xrayCatalogVersion.update({ where: { catalogId_version: { catalogId: fork.id, version } }, data: { visibility: 'hidden' } });
+  expect((await choose(other.id, pin)).statusCode).toBe(400);
+  const payload = await download(id, file.token);
+  expect(payload.statusCode).toBe(200);
+  const installed = JSON.parse(Buffer.from(payload.body, 'base64url').toString()).coreVersions.xray;
+  expect(installed).toMatchObject({ version, catalog: true, assets: { amd64: { sha256: sha } } });
+  expect(Object.keys(installed.assets)).toEqual(['amd64']);
+  expect(new URL(installed.assets.amd64.url).pathname.startsWith('/api/internal/core-files/' + sha + '/')).toBe(true);
+
+  await prisma.xrayCatalogVersion.update({ where: { catalogId_version: { catalogId: fork.id, version } }, data: { visibility: 'always' } });
+  await prisma.node.update({ where: { id: other.id }, data: { cores: { ...report, arch: 'arm64' } } });
+  expect((await choose(other.id, pin)).statusCode).toBe(400);
+  const stale = await issueBootstrapFileToken(stored);
+  await prisma.xrayCatalogPolicy.create({ data: { catalogId: 'xray', recommended: '26.7.28', releases: { create: {
+    version: '26.7.28', tag: 'v26.7.28', origin: 'manual', visibility: 'always',
+    assets: [{ arch: 'arm64', file: 'Xray-linux-arm64-v8a.zip', verified: true, sha256: sha, issue: null }],
+  } } } });
+  expect((await choose(id, null)).statusCode).toBe(400);
+  expect((await prisma.node.findUniqueOrThrow({ where: { id } })).coreVersions).toEqual({ xray: pin });
+  await prisma.xrayCatalogPolicy.update({ where: { catalogId: 'xray' }, data: { recommended: version } });
+  expect((await choose(id, null)).statusCode).toBe(200);
+  expect((await download(id, stale.token)).json().error).toBe('BOOTSTRAP_CONFIG_CHANGED');
+  const fresh = await issueBootstrapFileToken(await prisma.node.findUniqueOrThrow({ where: { id } }));
+  const official = await download(id, fresh.token);
+  expect(official.statusCode).toBe(200);
+  const officialXray = JSON.parse(Buffer.from(official.body, 'base64url').toString()).coreVersions.xray;
+  expect(officialXray.version).toBe(version);
+  expect(officialXray.assets.amd64.sha256).not.toBe(sha);
+  expect(officialXray.assets.amd64.url).toBeUndefined();
+});
+
+it('preserves previously accepted v-prefixed manifest pins on assignment and in the payload', async () => {
+  const { id } = await create();
+  const res = await app.inject({ method: 'PUT', url: nodeUrl(id), headers: session(), payload: { coreVersions: { xray: 'v26.3.27' } } });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().coreVersions.xray).toBe('v26.3.27');
+  const file = await issue(id);
+  const installed = await download(id, file.token);
+  expect(installed.statusCode).toBe(200);
+  expect(JSON.parse(Buffer.from(installed.body, 'base64url').toString()).coreVersions.xray.version).toBe('26.3.27');
 });
 
 it('rejects Telegram WEB as a node protocol or intended engine', async () => {

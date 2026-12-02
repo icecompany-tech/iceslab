@@ -377,7 +377,7 @@ async function planHostCreate(input: CreateHostInput): Promise<{
   // A second host on a binding that already exists is still a host put on this
   // node, and the node's core is what serves it.
   if (existing) {
-    assertCoreOnNode(node, profile);
+    await assertCoreOnNode(node, profile);
     return { bindingId: existing.id, profile };
   }
 

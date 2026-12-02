@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 // carries it. Mirrors CoreRelease in packages/shared/src/core-versions.ts
 // (BootstrapCoreVersions is a map of these by component).
 type CoreRelease struct {
+	Catalog bool                 `json:"catalog,omitempty"`
 	Version string               `json:"version"`
 	Tag     string               `json:"tag"`
 	Assets  map[string]CoreAsset `json:"assets,omitempty"`
@@ -21,6 +23,7 @@ type CoreRelease struct {
 
 // CoreAsset is one release file and the sha256 upstream published for it.
 type CoreAsset struct {
+	URL    string `json:"url,omitempty"`
 	File   string `json:"file"`
 	Sha256 string `json:"sha256"`
 }
@@ -96,6 +99,16 @@ func CoreEnv(versions map[string]CoreRelease, arch string) (lines, warnings []st
 			warnings = append(warnings, fmt.Sprintf("%s: not a component this agent knows; its script keeps its own pin", c))
 			continue
 		}
+		if r.Catalog {
+			asset, ok := r.Assets[arch]
+			u, err := url.Parse(asset.URL)
+			if (c != "hysteria" && c != "xray") || r.Commit != "" || !ok || err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+				!versionShape.MatchString(r.Version) || !validCatalogPath(u.EscapedPath(), asset.Sha256) {
+				lines = append(lines, prefix+"_CATALOG_UNAVAILABLE=1")
+				continue
+			}
+			lines = append(lines, prefix+"_CATALOG_URL="+u.String())
+		}
 		switch {
 		case r.Commit != "":
 			if !tagShape.MatchString(r.Tag) || !commitShape.MatchString(r.Commit) {
@@ -123,4 +136,13 @@ func CoreEnv(versions map[string]CoreRelease, arch string) (lines, warnings []st
 		}
 	}
 	return lines, warnings
+}
+
+func validCatalogPath(path, sha string) bool {
+	const prefix = "/api/internal/core-files/"
+	if !strings.HasPrefix(path, prefix) || !sha256Shape.MatchString(sha) {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, prefix), "/")
+	return len(parts) == 2 && parts[0] == sha && sha256Shape.MatchString(parts[1])
 }

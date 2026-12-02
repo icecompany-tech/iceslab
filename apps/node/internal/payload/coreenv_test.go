@@ -186,3 +186,24 @@ func shellQuoteAll(lines []string) string {
 	}
 	return strings.Join(q, " ")
 }
+
+func TestCatalogArtifactMatchesArchitecture(t *testing.T) {
+	url := "https://panel.example.test/api/internal/core-files/" + xraySha + "/" + strings.Repeat("a", 64)
+	for component, version := range map[string]string{"hysteria": "2.12.4", "xray": "26.7.28"} {
+		t.Run(component, func(t *testing.T) {
+			prefix := componentEnv[component]
+			releases := map[string]CoreRelease{component: {Catalog: true, Version: version, Assets: map[string]CoreAsset{"amd64": {Sha256: xraySha, URL: url}}}}
+			lines, _ := CoreEnv(releases, "amd64")
+			want := []string{prefix + "_CATALOG_URL=" + url, prefix + "_VERSION=" + version, prefix + "_SHA256=" + xraySha}
+			if !reflect.DeepEqual(lines, want) {
+				t.Fatal("wrong catalogue selection")
+			}
+			for _, arch := range []string{"armv7", ""} {
+				lines, _ := CoreEnv(releases, arch)
+				if !reflect.DeepEqual(lines, []string{prefix + "_CATALOG_UNAVAILABLE=1"}) {
+					t.Fatal("unsupported architecture did not stop catalogue installation")
+				}
+			}
+		})
+	}
+}

@@ -609,7 +609,7 @@ async function applyProfileEdit(
       for (const b of deployed) {
         // The core's own report too (A-161): a node whose sing-box is a
         // refused version took the move with the engine list alone.
-        assertCoreOnNode(b.node, next);
+        await assertCoreOnNode(b.node, next, tx);
         assertNodeRendersProfile(b.node, next);
       }
     }
@@ -1028,7 +1028,7 @@ export async function assertBindingFitsNode(
     Parameters<typeof assertAdapterSlotFree>[1],
   overrides?: unknown,
 ): Promise<void> {
-  assertCoreOnNode(node, profile);
+  await assertCoreOnNode(node, profile);
   assertNodeRendersProfile(node, profile);
   assertSingboxServesBinding(profile, overrides);
   await assertAwgSubnetFree(node, profile);
