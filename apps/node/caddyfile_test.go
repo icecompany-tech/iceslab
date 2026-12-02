@@ -140,7 +140,7 @@ func assertRewritten(t *testing.T, what string, r caddyRefresh, prefix string) {
 		"panel.example.com {",
 		"reverse_proxy 127.0.0.1:8080",
 		"log iceslab_secret_paths",
-		"@secret_paths path " + prefix + "/* /api/internal/bootstrap/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*",
+		"@secret_paths path " + prefix + "/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*",
 		"include http.log.error",
 		"trusted_proxies static 173.245.48.0/20 ",
 		"trusted_proxies_strict\n",
