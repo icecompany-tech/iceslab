@@ -334,6 +334,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(bullBoardRoutes);
   await app.register(queuesRoutes);
   await app.register(systemRoutes);
+  await app.register((await import('./modules/core-releases/routes.js')).coreReleaseRoutes);
   await app.register(recipesRoutes);
   await app.register(geoSetsRoutes);
   await app.register(ruleSetsRoutes);

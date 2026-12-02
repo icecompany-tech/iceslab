@@ -139,6 +139,14 @@ export function startCronTasksWorker(): Worker {
           if (n > 0) getLogger().info(`[cron] alert-near-expiry - digest sent for ${n} user(s)`);
           break;
         }
+        case 'xray-release-import': {
+          await (await import('../core-releases/xray-import.js')).scanDueXray();
+          break;
+        }
+        case 'core-release-import': {
+          await (await import('../core-releases/imports.js')).scan(false);
+          break;
+        }
         case 'geo-url-refresh': {
           const n = await queueDueUrlFetches();
           if (n > 0) getLogger().info(`[cron] geo-url-refresh - queued ${n} geo set fetch(es)`);

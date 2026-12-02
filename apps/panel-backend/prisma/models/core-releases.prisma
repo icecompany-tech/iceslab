@@ -1,0 +1,38 @@
+model CoreReleaseSource {
+  engine        String    @id
+  repository    String    @default("apernet/hysteria")
+  enabled       Boolean   @default(false)
+  prereleases   Boolean   @default(false)
+  autoPublish   Boolean   @default(false) @map("auto_publish")
+  intervalHours Int       @default(6) @map("interval_hours")
+  recommended   String?
+  checkedAt     DateTime? @map("checked_at") @db.Timestamptz(6)
+  scanId        String?   @map("scan_id")
+  leaseUntil    DateTime? @map("lease_until") @db.Timestamptz(6)
+  lastError     String?   @map("last_error")
+  @@map("core_release_sources")
+}
+
+model CatalogRelease {
+  id         String   @id @default(uuid()) @db.Uuid
+  engine     String
+  label      String
+  version    String
+  origin     String
+  sourceKey  String?  @unique @map("source_key")
+  tag        String?
+  repository String?
+  revision   Int      @default(1)
+  published  Boolean  @default(false)
+  issue      String?
+  manifest   Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@unique([engine, label])
+  @@map("catalog_releases")
+}
+
+model CoreReleaseBlob {
+  sha256 String @id
+  bytes  Bytes
+  @@map("core_release_blobs")
+}

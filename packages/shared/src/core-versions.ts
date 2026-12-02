@@ -50,6 +50,8 @@ export type CoreComponent = (typeof CORE_COMPONENTS)[number];
 
 /** One downloadable file of a release, with the sha256 upstream published. */
 export interface CoreAsset {
+  /** Immutable verified catalogue artifact, served by the panel. */
+  url?: string;
   file: string;
   sha256: string;
 }
@@ -63,6 +65,8 @@ export interface CoreAsset {
  * (a tag can be moved, a commit cannot).
  */
 export interface CoreRelease {
+  /** A catalogue install must resolve an artifact for the target architecture. */
+  catalog?: boolean;
   /** As the binary reports it, e.g. "26.3.27", "1.0.20260618-2". */
   version: string;
   /** The upstream tag to fetch, e.g. "v26.3.27", "app/v2.12.3". */

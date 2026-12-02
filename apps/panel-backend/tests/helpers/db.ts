@@ -84,6 +84,12 @@ export const TABLES = [
   'geo_set_versions',
   'geo_sets',
   'geo_blobs',
+  'xray_catalog_versions',
+  'xray_catalog_policies',
+  'core_release_sources',
+  'core_catalog_entries',
+  'catalog_releases',
+  'core_release_blobs',
   'nodes',
   'regions',
   // Recipes the operator saved and hid (25.09). Keyed by recipe id, so a row
