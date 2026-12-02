@@ -137,7 +137,7 @@ function NodeForm({ node }: { node: Node }) {
           <header><h2 className={styles.panelTitle}>{words.nodeSettings}</h2><p className={styles.note}>{words.editSteps}</p></header>
           <Step title={words.coresTitle} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={(node.engines ?? node.intendedEngines ?? []).join(', ') || '-'}>
             <CoresStep node={node} versions={draft.coreVersions}>{selected => node.coreVersions !== undefined && selected !== 'tproxy-server' &&
-              <CoreVersions selected={selected} value={draft.coreVersions} onChange={(coreVersions) => patch({ coreVersions })} refusal={versionsRefused} />}
+              <CoreVersions selected={selected} value={draft.coreVersions} onChange={(coreVersions) => patch({ coreVersions })} refusal={versionsRefused} arch={node.cores?.arch} />}
             </CoresStep>
           </Step>
           <EgressStep node={node} open={steps.isOpen('egress')} onToggle={() => steps.toggle('egress')} memberName={member?.cascade.name ?? null} cascadesKnown={cascades.data !== undefined} />

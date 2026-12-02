@@ -11,7 +11,7 @@ const pkg = JSON.parse(readFileSync(resolve(here, 'package.json'), 'utf-8')) as 
 
 const network = ['nodes', 'hosts', 'cascades']
 const traffic = ['traffic', 'subscription']
-const admin = ['account', 'settings']
+const admin = ['account', 'settings', 'core-releases', 'queues']
 
 function screenGroup(name: string, contours: string[], wordsOnly = false) {
   return {
@@ -20,7 +20,7 @@ function screenGroup(name: string, contours: string[], wordsOnly = false) {
     test(id: string) {
       // The shell reads each manifest before any screen is opened.
       if (id.endsWith('/manifest.ts')) return false
-      if (wordsOnly && !/\/(?:dict|\w+Dict|operationLabels)\.ts$/.test(id)) return false
+      if (wordsOnly && !/\/(?:dict|\w+Dict|cfgWords|routingWords|templateWords|operationLabels)\.ts$/.test(id)) return false
       return contours.some((contour) => id.includes(`/contours/${contour}/`))
     },
   }
@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => ({
           return resolve(here, 'src/ui/DateTimeField/panelCalendar.ts')
       },
     },
-    react(),
+    react({ jsxImportSource: mode === 'production' ? '@/lib' : 'react' }),
   ],
   // Scope CSS modules with the same Lightning CSS engine Vite uses for minification.
   css: { transformer: 'lightningcss' },
@@ -57,7 +57,7 @@ export default defineConfig(({ mode }) => ({
     manifest: true,
     ...(mode === 'production' && {
       minify: 'terser' as const,
-      terserOptions: { module: true, compress: { passes: 2 }, maxWorkers: 2 },
+      terserOptions: { module: true, compress: { passes: 3 }, maxWorkers: 2 },
     }),
     rolldownOptions: {
       output: {
@@ -75,11 +75,13 @@ export default defineConfig(({ mode }) => ({
             { name: 'overlays', test: /\/(?:ui\/(?:Dialog|Confirm|Popover|Menu)\/|useDialogPortal\.ts$)/ },
             { name: 'registry-ui', test: /\/ui\/(?:Check|Flag|Meter|StatCard|Chip|RegistryIcon|Segmented|Switch|Step|HopMeter|CascadeFlow|CoreChip|RadioRow)\// },
             // Calendar and squad picker share the lazy accessibility controls.
-            { name: 'aria-controls', test: /\/node_modules\/(?:@internationalized|@react-aria|@react-stately|react-aria-components|react-aria|react-stately)\/|\/ui\/(?:DateTimeField\/DateTimeField|SquadSelect\/SquadSelect)\.tsx$/ },
+            { name: 'aria-controls', test: /\/node_modules\/(?:@internationalized|@react-aria|@react-stately|react-aria-components|react-aria|react-stately)\/|\/ui\/(?:DateTimeField\/DateTimeField|SquadSelect\/SquadSelect|Select\/SearchList)\.tsx$/ },
             {
               ...panelScreens,
               test(id: string) {
                 return panelScreens.test(id) ||
+                  /\/lib\/domain\/(?:hostInventory|nodeUsers|expiringUsers|squads)\.ts$/.test(id) ||
+                  /\/packages\/shared\/(?:src|dist)\/core-versions\.[jt]s$/.test(id) ||
                   /\/(?:lib\/old|ui\/CodeArea|contours\/(?:audit|overview)\/(?:screens|components|hooks|lib))\//.test(id)
               },
             },

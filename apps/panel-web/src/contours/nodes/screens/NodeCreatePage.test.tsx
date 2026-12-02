@@ -54,12 +54,13 @@ describe('NodeCreatePage', () => {
 
   it('core versions: the picker comes with the server field, nothing chosen sends no key, a pin sends only itself', async () => {
     const pin = coreVersionChoices('xray').find((c) => c.kind !== 'recommended' && c.blocked === null)
-    const s = server({ 'GET /api/nodes': { body: { nodes: [], total: 0, fields: ['coreVersions', 'intendedEngines'] } }, 'POST /api/nodes': { status: 400, body: { error: 'CORE_VERSION_NOT_LISTED', problems: ['xray: no such release'] } } })
+    const s = server({ 'GET /api/nodes': { body: { nodes: [], total: 0, fields: ['coreVersions', 'intendedEngines'] } },
+      'GET /api/core-releases/xray/choices': { status: 404 }, 'POST /api/nodes': { status: 400, body: { error: 'CORE_VERSION_NOT_LISTED', problems: ['xray: no such release'] } } })
     renderApp(<NodeCreatePage />, { route: '/nodes/new' })
     await userEvent.click(screen.getByRole('button', { name: /Ядра/ }))
     await screen.findByText('Версии ядер')
     expect(screen.getByRole('checkbox', { name: 'xray', checked: false })).toBeTruthy()
-    expect(screen.getByRole('radio', { name: /Рекомендуемая/ })).toBeTruthy()
+    expect(await screen.findByRole('radio', { name: /Рекомендуемая/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('checkbox', { name: 'xray' }))
     await userEvent.click(await screen.findByRole('radio', { name: new RegExp('Закрепить ' + pin?.value) }))
     fill('de-09', '9.9.9.9')
@@ -67,6 +68,16 @@ describe('NodeCreatePage', () => {
     await waitFor(() => expect(s.writes()).toHaveLength(1))
     expect((s.writes()[0]?.body as { coreVersions: object }).coreVersions).toEqual({ xray: pin?.value })
     await screen.findByText('xray: no such release')
+  })
+
+  it('offers only server-visible Xray releases when the catalogue is available', async () => {
+    server({ 'GET /api/nodes': { body: { nodes: [], total: 0, fields: ['coreVersions', 'intendedEngines'] } },
+      'GET /api/core-releases/xray/choices': { body: { recommended: '26.3.27',
+        releases: [{ label: '26.3.27', version: '26.3.27', arches: ['amd64', 'arm64'] }] } } })
+    renderApp(<NodeCreatePage />, { route: '/nodes/new' })
+    await userEvent.click(screen.getByRole('button', { name: /Ядра/ }))
+    await screen.findByRole('radio', { name: /Рекомендуемая.*26\.3\.27/ })
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
   })
 
   it('core versions: an older server gets no picker and no key', async () => {

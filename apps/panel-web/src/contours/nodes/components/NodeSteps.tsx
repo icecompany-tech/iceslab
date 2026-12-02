@@ -1,5 +1,6 @@
-import { coreInstallCommand, coreRemoveCommand, type ConnLogTraceResponse, type NodeCoreVersions } from '@iceslab/shared'
+import { CORE_VERSIONS, coreInstallCommand, coreRemoveCommand, type ConnLogTraceResponse, type NodeCoreVersions } from '@iceslab/shared'
 import { useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { CorePicker } from '@/contours/nodes/components/CorePicker'
 import { Link } from 'react-router-dom'
 import styles from '@/contours/nodes/components/nodes.module.css'
@@ -14,6 +15,8 @@ import { egressOf } from '@/contours/nodes/lib/nodeEditForm'
 import { isPayloadOnly, savePayload } from '@/contours/nodes/lib/payloadInstall'
 import { policyCoverage } from '@/contours/nodes/lib/policyReach'
 import { useNow } from '@/lib/clock'
+import { choicesQueryKey, getCoreChoices } from '@/lib/domain/coreCatalog'
+import { useHysteriaReleases } from '@/contours/nodes/hooks/useHysteriaReleases'
 import { engineLabel, isEngine } from '@/lib/domain/engines'
 import { fmtDate, fmtDateTime, fmtNumber } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
@@ -32,7 +35,12 @@ import { Step } from '@/ui/Step/Step'
 import { Switch } from '@/ui/Switch/Switch'
 import { useToast } from '@/ui/Toast/useToast'
 
-function CoreRow({ core, node, showRemove }: { core: NodeCore; node: Node; showRemove: boolean }) {
+function CatalogueInstall({ node }: { node: Node }) {
+  const words = useDict(DICT)
+  return <><p className={styles.note}>{words.coreCatalogueInstall}</p><ReissueRow node={node} /></>
+}
+
+function CoreRow({ core, node, showRemove, catalogueInstall }: { core: NodeCore; node: Node; showRemove: boolean; catalogueInstall: boolean }) {
   const words = useDict(DICT)
   const [shown, setShown] = useState<'update' | 'remove' | null>(null)
   const engine = coreEngine(core)
@@ -49,9 +57,9 @@ function CoreRow({ core, node, showRemove }: { core: NodeCore; node: Node; showR
         {core.version && <span className={styles.mono}>{core.version}</span>}
         <span className={core.installed === false ? (need.brokenForHosts ? styles.danger : styles.muted) : styles.muted}>{need.brokenForHosts ? words.coreBroken : core.installed === false ? words.coreNotInstalled : words.coreInstalled}</span>
         {need.needed > 0 && <span className={styles.muted}>{words.coreNeeded(need.needed)}</span>}
-        {moved && <span className={styles.amber}>{words.coreDrift}</span>}
+        {moved && !catalogueInstall && <span className={styles.amber}>{words.coreDrift}</span>}
         <span className={styles.coreActions}>
-          {moved && (
+          {core.installed !== false && (catalogueInstall ? showRemove : Boolean(moved)) && (
             <Button onClick={() => setShown(shown === 'update' ? null : 'update')}>{words.coreHowUpdate}</Button>
           )}
           {showRemove && remove?.kind === 'allowed' && <Button onClick={() => setShown(shown === 'remove' ? null : 'remove')}>{words.coreHowRemove}</Button>}
@@ -60,7 +68,8 @@ function CoreRow({ core, node, showRemove }: { core: NodeCore; node: Node; showR
       {core.error && <div className={styles.danger}>{core.error}</div>}
       {showRemove && remove?.kind === 'refused' && <div className={styles.note}>{remove.reasons.map((r) => (r.kind === 'hosts' ? words.coreRemoveHosts(r.count) : words.coreRemoveCascade(r.name))).join(' ')}</div>}
       {showRemove && remove?.kind === 'unknown' && <div className={styles.note}>{words.coreRemoveUnknown}</div>}
-      {shown === 'update' && moved?.command && (moved.command.kind === 'command' ? <Command text={moved.command.text} {...copy} /> : <div className={styles.note}>{words.coreNoCommand}</div>)}
+      {shown === 'update' && (catalogueInstall ? <CatalogueInstall node={node} /> : moved?.command &&
+        (moved.command.kind === 'command' ? <Command text={moved.command.text} {...copy} /> : <div className={styles.note}>{words.coreNoCommand}</div>))}
       {shown === 'remove' && engine && <Command text={coreRemoveCommand(engine).command} {...copy} />}
     </li>
   )
@@ -74,6 +83,20 @@ export function CoresStep({ node, versions, children }: { node: Node; versions: 
   const [asking, setAsking] = useState(false)
   const reported = node.cores?.cores ? coreRowsInManifestOrder(node.cores.cores) : null
   const hasNative = reported?.some(isNativeHysteria) ?? false
+  const xrayPin = node.coreVersions?.xray
+  const hysteriaPin = node.coreVersions?.hysteria
+  const xray = useQuery({ queryKey: [...choicesQueryKey, 'xray', undefined], retry: false,
+    enabled: !xrayPin && (reported?.some(core => coreEngine(core) === 'xray') ?? false), queryFn: () => getCoreChoices('xray') })
+  const hysteria = useHysteriaReleases(!hysteriaPin && hasNative)
+  const needsPayload = (engine: string) => {
+    if (engine !== 'xray' && engine !== 'hysteria') return false
+    const spec = CORE_VERSIONS[engine]
+    const pin = node.coreVersions?.[engine]
+    if (pin) return !spec.releases.some(release => release.version === pin)
+    const query = engine === 'xray' ? xray : hysteria
+    if (!query.data && isApiError(query.error) && query.error.status === 404) return false
+    return query.isFetching || query.isError || query.data?.recommended !== spec.pinned
+  }
   const [install, setInstall] = useState<string | null>(null)
   return (
     <>
@@ -84,14 +107,14 @@ export function CoresStep({ node, versions, children }: { node: Node; versions: 
           const rows = reported?.filter(core => (coreEngine(core) ?? core.name) === engine) ?? []
           if (rows.some(core => core.installed === false && coreNeed(core).brokenForHosts)) return 'danger'
           const installed = rows.filter(core => core.installed !== false)
-          if (installed.some(core => coreVersionFacts(core, node.cores?.arch, node.coreVersions ?? {}).some(line => line.command))) return 'amber'
+          if (!needsPayload(engine) && installed.some(core => coreVersionFacts(core, node.cores?.arch, node.coreVersions ?? {}).some(line => line.command))) return 'amber'
           if (installed.length) return installed.some(core => (core.neededBy ?? 0) > 0) ? 'active' : 'idle'
         }}>
         {engine => {
           const rows = reported?.filter(core => (coreEngine(core) ?? core.name) === engine) ?? []
           return <>
             {rows.length ? <ul className={styles.coreList}>{rows.map((core, i) =>
-              <CoreRow key={core.name} core={core} node={node} showRemove={firstRowOfEngine(rows, i)} />)}</ul>
+              <CoreRow key={core.name} core={core} node={node} showRemove={firstRowOfEngine(rows, i)} catalogueInstall={needsPayload(engine)} />)}</ul>
               : <p className={styles.note}>{engine === 'tproxy-server' ? words.webUnavailable : (isEngine(engine) && node.intendedEngines?.includes(engine) ? engineLabel(engine) + ', ' : '') + words.coresUnknown}</p>}
             {engine === 'amneziawg' && rows.some(core => core.awgGenerations?.length) &&
               <p className={styles.note}>AWG {rows.flatMap(core => core.awgGenerations ?? []).map(value => value === 3 ? '3.1' : '1.x').join(', ')}</p>}
@@ -99,7 +122,8 @@ export function CoresStep({ node, versions, children }: { node: Node; versions: 
             {isEngine(engine) && rows.length > 0 && rows.every(core => core.installed === false) &&
               <Button onClick={() => setInstall(install === engine ? null : engine)}>{words.coreHowInstall}</Button>}
             {isEngine(engine) && install === engine && rows.every(core => core.installed === false) &&
-              <Command text={coreInstallCommand(engine, node.coreVersions, node.cores?.arch).command} copyLabel={words.copy} copiedLabel={words.copied} />}
+              (needsPayload(engine) ? <CatalogueInstall node={node} /> :
+                <Command text={coreInstallCommand(engine, node.coreVersions, node.cores?.arch).command} copyLabel={words.copy} copiedLabel={words.copied} />)}
           </>
         }}
       </CorePicker>

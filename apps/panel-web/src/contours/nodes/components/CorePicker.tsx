@@ -31,7 +31,7 @@ export function CorePicker({ first = 'xray', extra = [], installed = [], toggle,
       {toggle && isEngine(key) ? <Check label={engineLabel(key)} checked={installed.includes(key)} onChange={() => toggle(key)} />
         : <span className={styles.coreMarker} data-state={state?.(key)} />}
       <button type="button" aria-pressed={selected === key} onClick={() => select(key)}>
-        <b>{label(key)} {pin && <code>{pin}</code>}</b><small>{protocols[key] ?? key}</small>
+        <b>{label(key)} {pin && <code>{pin.split('@').at(-1)}</code>}</b><small>{protocols[key] ?? key}</small>
       </button>
     </div>
     )

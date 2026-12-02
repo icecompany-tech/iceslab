@@ -98,7 +98,8 @@ describe('NodeEditPage', () => {
 
   it('core versions: a pin sends only that component, a refusal stands in the cores step in the server words', async () => {
     const pin = coreVersionChoices('xray').find((c) => c.kind === 'pin' && c.blocked === null) ?? coreVersionChoices('xray').find((c) => c.kind === 'pinCurrent')
-    const s = server(node({ coreVersions: {} }), { 'PUT /api/nodes/n1': { status: 400, body: { error: 'CORE_VERSION_NOT_LISTED', problems: ['xray 0.0.1 is not in the manifest'] } } })
+    const s = server(node({ coreVersions: {} }), { 'GET /api/core-releases/xray/choices': { status: 404 },
+      'PUT /api/nodes/n1': { status: 400, body: { error: 'CORE_VERSION_NOT_LISTED', problems: ['xray 0.0.1 is not in the manifest'] } } })
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Ядра/ }))
     const picker = await screen.findByRole('radio', { name: new RegExp('Закрепить ' + pin?.value) })
@@ -115,6 +116,29 @@ describe('NodeEditPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Ядра/ }))
     await screen.findByText(/ядра ставятся и снимаются командами/)
     expect(screen.queryByText('Версии ядер')).toBeNull()
+  })
+
+  it('keeps an existing hidden Xray pin without offering it as a new choice', async () => {
+    server(node({ coreVersions: { xray: '26.2.6' } }), { 'GET /api/core-releases/xray/choices': {
+      body: { recommended: '26.3.27', releases: [{ label: '26.3.27', version: '26.3.27', arches: ['amd64'] }] },
+    } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Ядра/ }))
+    const hidden = await screen.findByRole('radio', { name: /26\.2\.6.*Текущий выбор/ }) as HTMLInputElement
+    expect(hidden.checked).toBe(true)
+    expect(hidden.disabled).toBe(true)
+    expect((screen.getByRole('radio', { name: /Рекомендуемая.*26\.3\.27/ }) as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('directs catalogue-only Xray pins to the node installation data', async () => {
+    const s = server(node({ coreVersions: { xray: '10000000-1000-4000-8000-000000000001@26.3.27-lab.1' } }), {
+      'GET /api/core-releases/xray/choices': { body: { recommended: '26.3.27', releases: [] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Ядра/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /Как обновить/ }))
+    await screen.findByText(/выпустите новые данные установки этой ноды/)
+    expect(s.writes()).toEqual([])
   })
 
   it('F-20: a change of host warns before the save and promises no reissue of the node certificate', async () => {
