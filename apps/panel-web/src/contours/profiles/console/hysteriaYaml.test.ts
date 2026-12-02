@@ -9,6 +9,10 @@ describe('Hysteria YAML', () => {
     expect(text).not.toContain(initial.hyObfsPassword)
     expect(readHysteria(text.replace('one.example', 'two.example'), initial)).toEqual({ ...initial, hyMasqueradeUrl: 'https://two.example' })
   })
+  it('preserves URL punctuation, escaping and a Unicode control character in a quoted value', () => {
+    const config = { ...initial, hyMasqueradeUrl: 'https://one.example/a"b\\c?q=1:2#x\u0085y' }
+    expect(readHysteria(printHysteria(config), config)).toEqual(config)
+  })
   it('round trips one-way and two-way limits', () => {
     for (const config of [{ ...initial, hyBrutalUp: 25 }, { ...initial, hyBrutalUp: 25, hyBrutalDown: 50 }]) {
       expect(readHysteria(printHysteria(config), config)).toEqual(config)

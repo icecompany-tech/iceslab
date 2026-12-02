@@ -7,6 +7,12 @@ const snapshot = JSON.parse(readFileSync(new URL('../../../../packages/shared/sr
 const recipes = snapshot.recipes.map((recipe) => ({ ...recipe, sourceId: 'builtin' }))
 const editable = ['name', 'description', 'enabled', 'config', 'engine', 'awgProtocol', 'reviewInbound', 'reviewDocument']
 
+const reviewExamples = JSON.parse(readFileSync(new URL('../../src/contours/profiles/console/paper-examples.json', import.meta.url), 'utf8'))
+
+export function profileReviewList(profiles) {
+  return { profiles, reviewConsole: true, reviewExamples }
+}
+
 export function newProfileReview() {
   const { profiles } = readPanel(new URL('http://localhost/api/profiles'))
   return { profiles: structuredClone(profiles), created: new Set(), hidden: [] }
@@ -31,7 +37,7 @@ export function profileReviewReply(state, method, url, body) {
   const [, , , id, action] = parts
   const profiles = state.profiles
   const row = profiles.find((profile) => profile.id === id)
-  if (method === 'GET' && !id) return [200, { profiles, reviewConsole: true }]
+  if (method === 'GET' && !id) return [200, profileReviewList(profiles)]
   if (id && !row) return [404, { error: 'NOT_FOUND' }]
   if (method === 'POST' && action === 'test-connect' && state.created.has(id)) return [200, { results: [] }]
   if (method === 'GET' && action === 'key-impact' && state.created.has(id)) {

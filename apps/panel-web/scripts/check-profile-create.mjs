@@ -4,6 +4,7 @@ import { writeFile, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { createReviewServer } from './serve-paper-review.mjs'
+import { profileReviewList } from './fixtures/profiles-paper.mjs'
 
 const [dist, out] = process.argv.slice(2)
 if (!dist || !out) throw Error('Usage: node scripts/check-profile-create.mjs DIST CHECKS')
@@ -88,9 +89,18 @@ try {
   for (const name of names) { await radio(name).click(); assert.ok(await radio(name).isChecked()) }
   assert.equal(await enabled.isChecked(), false)
   await enabled.check()
+  await radio('NaiveProxy').click()
+  await radio('Консоль').click()
+  const sample = profileReviewList([]).reviewExamples.naive
+  assert.equal(await field(sample.file).inputValue(), sample.text)
+  await radio('Форма').click()
   await radio('VLESS').click()
+  let previousStep = 'Протокол'
   for (const [id, height, title] of [['QHI-0',922,'Ядро'],['QYV-0',1094,'Транспорт'],['QP5-0',968,'Защита'],['R5J-0',1174,'Маскировка'],['RDR-0',1136,'Дополнительно']]) {
-    await button('Дальше').click()
+    const previous = main.getByRole('button', { name: previousStep, exact: true, expanded: true })
+    await previous.locator('..').getByRole('button', { name: 'Дальше', exact: true }).click()
+    await previous.click()
+    previousStep = title
     await main.getByRole('button', { name: title, exact: true, expanded: true }).waitFor()
     await shot(id,1440,height,'Нажать «Дальше» до шага «'+title+'»','Открыт один шаг, имя и описание сохранены.')
   }
@@ -209,11 +219,12 @@ try {
   await radio('Консоль').click()
   assert.equal(JSON.parse(await editor.inputValue()).sniffing.routeOnly,false)
   await page.screenshot({path:join(dir,'browser','console-reopened.png')})
-  await page.route('**/api/profiles',route => route.fulfill({json:{profiles:[],reviewConsole:true}}))
+  await page.route('**/api/profiles',route => route.fulfill({json:profileReviewList([])}))
   await page.goto(origin+'/profiles')
   await main.getByRole('heading',{name:'Профилей пока нет'}).waitFor()
-  await shot('3822-0',1440,900,'Открыть реестр с пустым ответом GET /api/profiles','Показаны создание вручную и вход через рецепт. Для этого кадра использован отдельный пустой ответ.')
-  await button('Начать с рецепта').click()
+  await shot('3822-0',1440,900,'Открыть реестр с пустым ответом GET /api/profiles','Показана кнопка создания профиля. Для этого кадра использован отдельный пустой ответ.')
+  await button('Создать профиль').click()
+  await button('Все рецепты').click()
   await dialog.getByRole('heading',{name:'Все рецепты'}).waitFor()
   await dialog.getByRole('listitem').filter({hasText:'gRPC'}).first().getByRole('button',{name:'Применить'}).click()
   await main.getByRole('button',{name:/^Транспорт.*grpc/i}).waitFor()

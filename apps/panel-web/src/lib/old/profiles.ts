@@ -149,10 +149,19 @@ export interface UpdateBindingInput {
   enabled?: boolean;
 }
 
+export type ProfileConsoleExamples = Record<string, { file: string; engine: string; text: string }>;
+
+interface ProfileListResponse {
+  profiles: Profile[];
+  /** Supplied by the Paper review HTTP fixture. */
+  reviewConsole?: boolean;
+  reviewExamples?: ProfileConsoleExamples;
+}
+
 export async function listProfiles(params?: {
   protocol?: ProtocolName;
-}): Promise<{ profiles: Profile[] }> {
-  const { data } = await api.get<{ profiles: Profile[] }>('/api/profiles', { params });
+}): Promise<ProfileListResponse> {
+  const { data } = await api.get<ProfileListResponse>('/api/profiles', { params });
   return data;
 }
 

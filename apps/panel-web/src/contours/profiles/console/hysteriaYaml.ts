@@ -1,4 +1,4 @@
-import { CORE_SCHEMA, YAML11_SCHEMA, YAMLException, constructFromEvents, dump, getScalarValue, parseEvents,
+import { CORE_SCHEMA, YAML11_SCHEMA, YAMLException, constructFromEvents, getScalarValue, parseEvents,
   EVENT_ALIAS, EVENT_DOCUMENT, EVENT_MAPPING, EVENT_POP, EVENT_SCALAR, EVENT_SEQUENCE, type Event } from 'js-yaml'
 import type { Locale } from '@/lib/i18n'
 import type { FormValues } from '@/contours/profiles/lib/profileFormValues'
@@ -40,16 +40,23 @@ export const isNativeHysteria = (v: FormValues) => v.protocol === 'hysteria' && 
 export const hysteriaFile = { file: 'config.yaml', engine: 'hysteria' }
 
 export function printHysteria(v: FormValues): string {
-  const sections = []
-  if (v.hyObfsPassword) sections.push({ obfs: { type: 'salamander', salamander: { password: mask } } })
-  if (v.hyMasqueradeUrl) sections.push({ masquerade: { type: 'proxy', proxy: { url: v.hyMasqueradeUrl, rewriteHost: true } } })
+  const sections: string[] = []
+  if (v.hyObfsPassword) {
+    sections.push('obfs:\n  type: salamander\n  salamander:\n    password: ' + JSON.stringify(mask))
+  }
+  if (v.hyMasqueradeUrl) {
+    // JSON quoting is valid YAML. YAML also treats some C1 characters as line breaks.
+    const url = JSON.stringify(v.hyMasqueradeUrl).replace(/[\u007f-\u009f\u2028\u2029]/gu,
+      char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
+    sections.push('masquerade:\n  type: proxy\n  proxy:\n    url: ' + url + '\n    rewriteHost: true')
+  }
   if (v.hyBrutalUp || v.hyBrutalDown) {
-    sections.push({ bandwidth: {
-      ...(v.hyBrutalUp && { up: v.hyBrutalUp + ' mbps' }),
-      ...(v.hyBrutalDown && { down: v.hyBrutalDown + ' mbps' }),
-    } })
-  } else sections.push({ ignoreClientBandwidth: true })
-  return sections.map(section => dump(section).trimEnd()).join('\n\n')
+    const rates = ['bandwidth:']
+    if (v.hyBrutalUp) rates.push('  up: ' + v.hyBrutalUp + ' mbps')
+    if (v.hyBrutalDown) rates.push('  down: ' + v.hyBrutalDown + ' mbps')
+    sections.push(rates.join('\n'))
+  } else sections.push('ignoreClientBandwidth: true')
+  return sections.join('\n\n')
 }
 
 function locationError(text: string, offset: number, reason: string): Error {

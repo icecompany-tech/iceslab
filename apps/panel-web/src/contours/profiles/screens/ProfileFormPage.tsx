@@ -24,7 +24,7 @@ import { fmtNumber } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
 import { guardedLeave, useLeaveGuard } from '@/lib/leaveGuard'
 import { failureText } from '@/lib/net/messages'
-import type { Profile, ProfileKeyImpact, RevisionSource, TestConnectResult } from '@/lib/old/profiles'
+import type { Profile, ProfileConsoleExamples, ProfileKeyImpact, RevisionSource, TestConnectResult } from '@/lib/old/profiles'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { Confirm } from '@/ui/Dialog/Confirm'
@@ -33,7 +33,6 @@ import { Flag } from '@/ui/Flag/Flag'
 import { Icon } from '@/ui/Icon/Icon'
 import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
 import { Segmented } from '@/ui/Segmented/Segmented'
-import paperExamples from '@/contours/profiles/console/paper-examples.json'
 import { hysteriaFile, isNativeHysteria, printHysteria, readHysteria } from '@/contours/profiles/console/hysteriaYaml'
 import { useRevisionConsole } from '@/contours/profiles/console/useRevisionConsole'
 import { CreateConsole } from '@/contours/profiles/console/CreateConsole'
@@ -163,7 +162,7 @@ function RightColumn({ profile, values, rail, revisions }: { profile: Profile | 
   )
 }
 
-function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole: boolean; profile: Profile | null; onDone: (saved: Profile) => void; reload?: () => Promise<Profile> }) {
+function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { reviewConsole: boolean; examples?: ProfileConsoleExamples; profile: Profile | null; onDone: (saved: Profile) => void; reload?: () => Promise<Profile> }) {
   const words = useDict(DICT)
   const recipeWords = useDict(RECIPE_DICT)
   const { locale } = useLocale()
@@ -183,8 +182,7 @@ function ProfileForm({ profile, onDone, reviewConsole, reload }: { reviewConsole
   const canConsole = hysteria || supportsConsole(values)
   const tile = tileOf(values)
   const exampleKey = (tile?.key ?? '') + (values.engine === 'singbox' ? '/singbox' : '')
-  const examples: Record<string, { file: string; engine: string; text: string }> = reviewConsole ? paperExamples : {}
-  const example = !hysteria ? examples[exampleKey] : undefined
+  const example = !hysteria && reviewConsole ? examples?.[exampleKey] : undefined
   const storedDocument = reviewConsole && profile && 'reviewDocument' in profile ? profile.reviewDocument : null
   const exampleInitial = isObject(storedDocument) && storedDocument.key === exampleKey && typeof storedDocument.text === 'string' ? storedDocument.text : example?.text
   const [exampleDrafts, setExampleDrafts] = useState<Record<string, string>>({})
@@ -710,13 +708,13 @@ export default function ProfileFormPage() {
   const { locale } = useLocale()
   const navigate = useNavigate()
   const list = useProfilesList()
-  const reviewConsole = list.data !== undefined && 'reviewConsole' in list.data && list.data.reviewConsole === true
-  if (!id) return <ProfileForm reviewConsole={reviewConsole} profile={null} onDone={(saved) => void navigate(`/profiles/${saved.id}`, { replace: true })} />
+  const reviewConsole = list.data?.reviewConsole === true
+  if (!id) return <ProfileForm reviewConsole={reviewConsole} examples={list.data?.reviewExamples} profile={null} onDone={(saved) => void navigate(`/profiles/${saved.id}`, { replace: true })} />
   if (list.isPending) return <QueryLoading label={words.loading} />
   if (list.isError && !list.data) return <QueryFailed title={words.failedTitle} body={failureText(list.error, locale)} retryLabel={words.retry} onRetry={() => void list.refetch()} />
   const profile = list.data?.profiles.find((p) => p.id === id)
   if (!profile) return <QueryFailed title={words.goneTitle} body={words.goneBody} retryLabel={words.backToList} onRetry={() => void navigate('/profiles')} />
-  return <ProfileForm reviewConsole={reviewConsole} key={profile.id} profile={profile} onDone={() => undefined} reload={async () => {
+  return <ProfileForm reviewConsole={reviewConsole} examples={list.data?.reviewExamples} key={profile.id} profile={profile} onDone={() => undefined} reload={async () => {
     const fresh = (await list.refetch({ throwOnError: true })).data?.profiles.find(item => item.id === profile.id)
     if (!fresh) throw new Error(words.goneTitle)
     return fresh
