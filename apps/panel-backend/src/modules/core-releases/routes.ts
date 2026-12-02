@@ -63,8 +63,11 @@ async function saveDraft(req: FastifyRequest) {
 
 export async function coreReleaseRoutes(app: FastifyInstance) {
   await app.register(multipart, { limits: { files: 3, fileSize: MAX_FILE, fields: 1, parts: 4, fieldSize: 16000 } });
-  const auth = { onRequest: [requireAuth, async (req: FastifyRequest) => {
-    if (req.apiToken || req.admin?.role !== 'admin') throw new CatalogError(403, 'ADMIN_SESSION_REQUIRED');
+  const session = { onRequest: [requireAuth, async (req: FastifyRequest) => {
+    if (req.apiToken) throw new CatalogError(403, 'ADMIN_SESSION_REQUIRED');
+  }] };
+  const auth = { onRequest: [...session.onRequest, async (req: FastifyRequest) => {
+    if (req.admin?.role !== 'admin') throw new CatalogError(403, 'ADMIN_SESSION_REQUIRED');
   }] };
   app.setErrorHandler((err: Error & { code?: string; statusCode?: number }, _req, reply) => {
     if (err instanceof CatalogError) return reply.code(err.status).send({ error: err.message });
@@ -80,9 +83,9 @@ export async function coreReleaseRoutes(app: FastifyInstance) {
     const { catalogId } = z.object({ catalogId: z.string() }).parse(req.params);
     return uploadXrayFile(catalogId, req);
   });
-  registerXrayRoutes(app, auth);
+  registerXrayRoutes(app, auth, session);
   app.get(base, auth, catalog);
-  app.get(base + '/choices', { onRequest: [requireAuth] }, async () => {
+  app.get(base + '/choices', session, async () => {
     const [settings, rows] = await Promise.all([prisma.coreReleaseSource.findUnique({ where: { engine: ENGINE } }),
       prisma.catalogRelease.findMany({ where: { engine: ENGINE, published: true }, select: { label: true, version: true }, orderBy: { createdAt: 'desc' } })]);
     return { recommended: settings?.recommended ?? native.pinned, releases: rows.filter(r => allowed(r.version)) };

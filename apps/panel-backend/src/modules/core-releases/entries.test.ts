@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
@@ -36,6 +37,18 @@ describe('operator core catalogue', () => {
     expect(rows).toContainEqual(expect.objectContaining({ id: 'hysteria', nodeCount: 1 }));
     for (const name of ['xRaY laB ', 'Xray']) {
       expect((await app.inject({ method: 'POST', url, headers, payload: { ...input, name } })).statusCode).toBe(409);
+    }
+  });
+
+  it('serves wizard choices to signed-in operators and refuses a full API token', async () => {
+    const secret = 'icp_' + randomUUID();
+    await prisma.apiToken.create({ data: {
+      name: 'fixture-catalog', tokenHash: createHash('sha256').update(secret).digest('hex'), scopes: ['*'],
+    } });
+    const apiAuth = { authorization: 'Bearer ' + secret };
+    for (const path of [url, url + '/hysteria/choices', url + '/xray/choices']) {
+      expect((await app.inject({ url: path, headers })).statusCode).toBe(200);
+      expect((await app.inject({ url: path, headers: apiAuth })).statusCode).toBe(403);
     }
   });
 

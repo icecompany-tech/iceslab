@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, onRequestHookHandler } from 'fastify';
-import { requireAuth } from '../auth/auth.hook.js';
 import {
   archSchema,
   archesSchema,
@@ -14,12 +13,14 @@ import {
 } from './xray-catalog.js';
 import { downloadXray, retryXray, scanXray, setXraySource, tagSchema, xrayUpstream } from './xray-import.js';
 
-export function registerXrayRoutes(app: FastifyInstance, auth: { onRequest: onRequestHookHandler[] }) {
+type RouteAuth = { onRequest: onRequestHookHandler[] };
+
+export function registerXrayRoutes(app: FastifyInstance, auth: RouteAuth, session: RouteAuth) {
   const root = '/api/core-releases/:catalogId';
   const id = (request: FastifyRequest) =>
     z.object({ catalogId: z.union([z.literal('xray'), z.uuid()]) }).parse(request.params).catalogId;
   app.get(root, auth, (req) => xrayCatalog(id(req)));
-  app.get(root + '/choices', { onRequest: [requireAuth] }, (req) => {
+  app.get(root + '/choices', session, (req) => {
     const { arch } = z.object({ arch: archSchema.optional() }).parse(req.query);
     return xrayChoices(id(req), arch);
   });
