@@ -1,0 +1,95 @@
+# The codex's linters (docs/arch/spec/02-code.md): zero findings from the first line.
+version: "2"
+linters:
+  enable:
+    - errcheck # rule 4
+    - wrapcheck # rule 4
+    - gochecknoglobals # rule 5
+    - interfacebloat # rule 6
+    - exhaustive # rules 2 and 7
+    - depguard # rules 3 and 17
+    - forbidigo # rule 17
+    - nolintlint # a suppression only with its reason
+  settings:
+    interfacebloat:
+      max: 5
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Now$
+          msg: an aggregate takes the time from a kernel.Clock (rule 17)
+        - pattern: ^uuid\.(New|NewString|NewRandom|Must)$
+          msg: an aggregate takes ids from outside (rule 17)
+        # SQL goes through queries.sql and sqlc, where the table registry test reads
+        # it (rule 14). A call that takes SQL text directly would write past it.
+        # forbidigo cannot tell a literal argument from a generated constant, so the
+        # call itself is refused outside sqlcgen; a deliberate exception is listed
+        # in the exclusions with its reason.
+        - pattern: ^(pgx\.Conn|pgx\.Tx|pgxpool\.Pool|pgxpool\.Conn|pgxpool\.Tx)\.(Exec|Query|QueryRow|SendBatch|CopyFrom)$
+          msg: SQL goes through queries.sql and sqlc, not straight to the driver (rule 14)
+        - pattern: ^sql\.(DB|Tx|Conn)\.(Exec|ExecContext|Query|QueryContext|QueryRow|QueryRowContext)$
+          msg: SQL goes through queries.sql and sqlc, not straight to the driver (rule 14)
+    depguard:
+      rules:
+        core:
+          files:
+            - "**/internal/**/*.go"
+            - "!**/store.go"
+            - "!**/http.go"
+            - "!**/internal/app/*.go"
+            - "!**/sqlcgen/*.go"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: rules do not know about HTTP
+            - pkg: github.com/jackc/pgx/v5
+              desc: rules do not know about the database
+        # Rule 17: the aggregate file of a module, internal/<context>/<module>/<module>.go,
+        # knows the standard library's pure parts and the kernel only. Every such file
+        # is named here and in forbidigo's exclusion below; internal/aggregates_test.go
+        # goes red on one that is missing.
+        aggregate:
+          files:
+            - "**/internal/access/auth/auth.go"
+          deny:
+            - pkg: encoding/json
+              desc: an aggregate has no json, the read model has (rule 17)
+            - pkg: database/sql
+              desc: an aggregate has no SQL (rule 17)
+            - pkg: github.com/riverqueue
+              desc: an aggregate has no queue (rule 17)
+            - pkg: github.com/danielgtaylor/huma
+              desc: an aggregate has no HTTP (rule 17)
+            - pkg: github.com/redis
+              desc: an aggregate has no store (rule 17)
+            - pkg: log/slog
+              desc: an aggregate decides, the service logs
+  exclusions:
+    paths:
+      - sqlcgen
+    rules:
+      - path: _test\.go
+        linters:
+          - wrapcheck
+          - gochecknoglobals
+          - errcheck
+      # Tests seed and read rows with raw SQL on purpose.
+      - path: _test\.go
+        linters:
+          - forbidigo
+        text: not straight to the driver
+      # The clock and id rules speak only to aggregate files, the same list as
+      # depguard's aggregate rule.
+      - path-except: (^|/)internal/access/auth/auth\.go$
+        linters:
+          - forbidigo
+        text: (kernel\.Clock|takes ids from outside)
+      # The migration runner creates the schema panel before goose can run, and
+      # goose itself is not sqlc: DDL of the platform, not a module's data.
+      - path: (^|/)internal/platform/schema/store\.go$
+        linters:
+          - forbidigo
+        text: not straight to the driver
