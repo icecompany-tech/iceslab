@@ -69,6 +69,14 @@ func RunAPI(ctx context.Context, cfg settings.Settings, version string, logger *
 		return err
 	}
 
+	if cfg.Snapshot.On() {
+		stop, err := startSnapshot(ctx, cfg.Snapshot, pool, logger)
+		if err != nil {
+			return fmt.Errorf("snapshot: %w", err)
+		}
+		defer stop()
+	}
+
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 	done := make(chan error, 1)
 	go func() {

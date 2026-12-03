@@ -1,5 +1,6 @@
 # Go reads the old backend's tables through sqlc, over a snapshot of Prisma's
 # schema (01-target.md, rule 3). CI regenerates both and fails on a difference.
+# One entry per module: each module's queries.sql and its own sqlcgen.
 version: "2"
 sql:
   - engine: postgresql
@@ -9,4 +10,20 @@ sql:
       go:
         package: sqlcgen
         out: internal/access/auth/sqlcgen
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/users/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/subscribers/users/sqlcgen
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/squads/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/subscribers/squads/sqlcgen
         sql_package: pgx/v5

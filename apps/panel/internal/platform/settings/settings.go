@@ -38,6 +38,102 @@ type Settings struct {
 	TelegramChat  string
 	// EdgeProbe turns on the service route the C0 gates are checked through.
 	EdgeProbe bool
+	// Snapshot is the listener `sub` pulls the subscription snapshot from. Off
+	// unless all of it is set: C1 is written, not switched on, before B-2.
+	Snapshot SnapshotListener
+}
+
+// SnapshotListener is the api's mTLS listener for `sub`.
+type SnapshotListener struct {
+	Listen   string
+	CertFile string
+	KeyFile  string
+	// ClientCAFile is the CA whose certificates a `sub` shows.
+	ClientCAFile string
+	// Every is how often the snapshot is rebuilt to find a change (the seam
+	// «Сигнал изменений» up to 60 s, 01-target.md).
+	Every time.Duration
+}
+
+// On says whether the listener is set up.
+func (s SnapshotListener) On() bool { return s.Listen != "" }
+
+// Sub is what the role `sub` needs.
+type Sub struct {
+	// Listen is where `sub` answers; in slice 1 only its liveness and the
+	// snapshot's age.
+	Listen      string
+	SnapshotURL string
+	CertFile    string
+	KeyFile     string
+	// CAFile is the CA of the api's certificate.
+	CAFile string
+}
+
+const (
+	defaultSnapshotEvery = 30 * time.Second
+	maxSnapshotEvery     = 60 * time.Second
+)
+
+// snapshotFromEnv reads API_SNAPSHOT_*: all or nothing.
+func snapshotFromEnv(lookup func(string) (string, bool)) (SnapshotListener, error) {
+	names := []string{"API_SNAPSHOT_LISTEN", "API_SNAPSHOT_TLS_CERT", "API_SNAPSHOT_TLS_KEY", "API_SNAPSHOT_CLIENT_CA"}
+	values := make([]string, len(names))
+	var set, unset []string
+	for i, name := range names {
+		v, _ := lookup(name)
+		values[i] = strings.TrimSpace(v)
+		if values[i] == "" {
+			unset = append(unset, name)
+		} else {
+			set = append(set, name)
+		}
+	}
+	if len(set) == 0 {
+		return SnapshotListener{}, nil
+	}
+	if len(unset) > 0 {
+		return SnapshotListener{}, fmt.Errorf("the snapshot listener needs all of its settings; set: %s, not set: %s",
+			strings.Join(set, ", "), strings.Join(unset, ", "))
+	}
+	s := SnapshotListener{Listen: values[0], CertFile: values[1], KeyFile: values[2], ClientCAFile: values[3], Every: defaultSnapshotEvery}
+	if v, ok := lookup("API_SNAPSHOT_EVERY_SEC"); ok && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || time.Duration(n)*time.Second > maxSnapshotEvery {
+			return SnapshotListener{}, fmt.Errorf("API_SNAPSHOT_EVERY_SEC must be from 1 to %d, got %q", int(maxSnapshotEvery.Seconds()), v)
+		}
+		s.Every = time.Duration(n) * time.Second
+	}
+	return s, nil
+}
+
+// SubFromEnv reads the role `sub`'s settings.
+func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
+	var missing []string
+	required := func(name string) string {
+		v, ok := lookup(name)
+		if !ok || strings.TrimSpace(v) == "" {
+			missing = append(missing, name)
+			return ""
+		}
+		return strings.TrimSpace(v)
+	}
+	s := Sub{Listen: ":3100"}
+	if v, ok := lookup("SUB_LISTEN"); ok && v != "" {
+		s.Listen = v
+	}
+	s.SnapshotURL = required("SUB_SNAPSHOT_URL")
+	s.CertFile = required("SUB_TLS_CERT")
+	s.KeyFile = required("SUB_TLS_KEY")
+	s.CAFile = required("SUB_TLS_CA")
+	if len(missing) > 0 {
+		return Sub{}, fmt.Errorf("required and not set: %s", strings.Join(missing, ", "))
+	}
+	parsed, err := url.Parse(s.SnapshotURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return Sub{}, errors.New("SUB_SNAPSHOT_URL must be an https URL with a host: the link is mTLS")
+	}
+	return s, nil
 }
 
 var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
@@ -112,6 +208,9 @@ func FromEnv(lookup func(string) (string, bool)) (Settings, error) {
 	s.TelegramChat, _ = lookup("TELEGRAM_CHAT_ID")
 	if v, ok := lookup("ICESLAB_EDGE_PROBE"); ok && v == "1" {
 		s.EdgeProbe = true
+	}
+	if s.Snapshot, err = snapshotFromEnv(lookup); err != nil {
+		return Settings{}, err
 	}
 	return s, nil
 }

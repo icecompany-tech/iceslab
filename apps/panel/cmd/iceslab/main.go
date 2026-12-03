@@ -1,5 +1,6 @@
 // Command iceslab is the panel's one binary; the role is chosen at start.
-// Only `api` exists so far: the edge in front of the old backend (01-target.md).
+// `api` is the edge in front of the old backend; `sub` holds the subscription
+// snapshot (01-target.md, roles).
 package main
 
 import (
@@ -25,16 +26,26 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) != 1 || args[0] != "api" {
-		return fmt.Errorf("usage: iceslab api")
+	if len(args) != 1 || (args[0] != "api" && args[0] != "sub") {
+		return fmt.Errorf("usage: iceslab api | iceslab sub")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if args[0] == "sub" {
+		cfg, err := settings.SubFromEnv(os.LookupEnv)
+		if err != nil {
+			return fmt.Errorf("settings: %w", err)
+		}
+		if err := app.RunSub(ctx, cfg, version, logger); err != nil {
+			return fmt.Errorf("sub: %w", err)
+		}
+		return nil
 	}
 	cfg, err := settings.FromEnv(os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := app.RunAPI(ctx, cfg, version, logger); err != nil {
 		return fmt.Errorf("api: %w", err)
 	}

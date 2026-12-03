@@ -24,7 +24,9 @@ func TestEveryAggregateIsLinted(t *testing.T) {
 			return err
 		}
 		parts := strings.Split(filepath.ToSlash(path), "/")
-		if len(parts) != 3 || !isContext(parts[0]) || parts[2] != parts[1]+".go" {
+		// A context's contract is its door, not a module: contract/contract.go holds
+		// read models, which carry no rules to keep pure.
+		if len(parts) != 3 || !isContext(parts[0]) || parts[1] == "contract" || parts[2] != parts[1]+".go" {
 			return nil
 		}
 		found++

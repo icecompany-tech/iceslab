@@ -69,6 +69,8 @@ type world struct {
 	hosts   map[string]string
 	squads  map[string]string
 	users   map[string]*userState
+	// batch is the users a step named together, for «these users».
+	batch []string
 }
 
 type nodeState struct {
@@ -178,6 +180,9 @@ func Scenario(cfg Config) func(*godog.ScenarioContext) {
 			return w.subscriptionHasHost(ctx, u, h, false)
 		})
 		sc.Step(`^подписка "([^"]*)" отказывает словами "([^"]*)" и причиной "([^"]*)"$`, w.subscriptionRefuses)
+
+		w.deliverySteps(sc)
+		w.formatSteps(sc)
 	}
 }
 

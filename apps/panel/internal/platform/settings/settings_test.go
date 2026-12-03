@@ -81,3 +81,55 @@ func TestParsedValues(t *testing.T) {
 		t.Errorf("listen = %q", s.Listen)
 	}
 }
+
+func TestTheSnapshotListenerIsAllOrNothing(t *testing.T) {
+	base := map[string]string{
+		"API_TS_BACKEND": "http://backend:3000", "DATABASE_URL": "postgres://x", "REDIS_URL": "redis://x",
+		"JWT_SECRET": "0123456789012345678901234567890123456789", "API_TRUST_PROXY_HOPS": "1",
+	}
+	lookup := func(extra map[string]string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			if v, ok := extra[k]; ok {
+				return v, true
+			}
+			v, ok := base[k]
+			return v, ok
+		}
+	}
+	s, err := settings.FromEnv(lookup(nil))
+	if err != nil || s.Snapshot.On() {
+		t.Fatalf("off by default: %+v %v", s.Snapshot, err)
+	}
+	full := map[string]string{"API_SNAPSHOT_LISTEN": ":3443", "API_SNAPSHOT_TLS_CERT": "c", "API_SNAPSHOT_TLS_KEY": "k", "API_SNAPSHOT_CLIENT_CA": "ca"}
+	s, err = settings.FromEnv(lookup(full))
+	if err != nil || !s.Snapshot.On() || s.Snapshot.Every.Seconds() != 30 {
+		t.Fatalf("%+v %v", s.Snapshot, err)
+	}
+	half := map[string]string{"API_SNAPSHOT_LISTEN": ":3443", "API_SNAPSHOT_TLS_CERT": "c"}
+	if _, err := settings.FromEnv(lookup(half)); err == nil {
+		t.Fatal("half a listener started")
+	}
+	for _, every := range []string{"0", "61", "x"} {
+		full["API_SNAPSHOT_EVERY_SEC"] = every
+		if _, err := settings.FromEnv(lookup(full)); err == nil {
+			t.Errorf("every %q taken", every)
+		}
+	}
+}
+
+func TestSubNeedsAnHTTPSURLAndItsPair(t *testing.T) {
+	env := map[string]string{"SUB_SNAPSHOT_URL": "https://api:3443/snapshot", "SUB_TLS_CERT": "c", "SUB_TLS_KEY": "k", "SUB_TLS_CA": "ca"}
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	s, err := settings.SubFromEnv(lookup)
+	if err != nil || s.Listen != ":3100" || s.SnapshotURL != env["SUB_SNAPSHOT_URL"] {
+		t.Fatalf("%+v %v", s, err)
+	}
+	env["SUB_SNAPSHOT_URL"] = "http://api:3443/snapshot"
+	if _, err := settings.SubFromEnv(lookup); err == nil {
+		t.Fatal("plain http taken for an mTLS link")
+	}
+	delete(env, "SUB_TLS_KEY")
+	if _, err := settings.SubFromEnv(lookup); err == nil {
+		t.Fatal("no key and started")
+	}
+}
