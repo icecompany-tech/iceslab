@@ -50,6 +50,8 @@ type ApiToken struct {
 	Name             string
 	TokenHash        string
 	Scopes           []byte
+	Operations       []byte
+	Revision         int32
 	LastUsedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	CreatedByAdminID pgtype.UUID
@@ -147,6 +149,58 @@ type CascadeTunnel struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type CatalogRelease struct {
+	ID         pgtype.UUID
+	Engine     string
+	Label      string
+	Version    string
+	Origin     string
+	SourceKey  pgtype.Text
+	Tag        pgtype.Text
+	Repository pgtype.Text
+	Revision   int32
+	Published  bool
+	Issue      pgtype.Text
+	Manifest   []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
+type CoreCatalogEntry struct {
+	ID         pgtype.UUID
+	Name       string
+	NameKey    string
+	Adapter    string
+	Source     string
+	Repository pgtype.Text
+	CreatedAt  pgtype.Timestamptz
+}
+
+type CoreReleaseBlob struct {
+	Sha256 string
+	Bytes  []byte
+}
+
+type CoreReleaseSource struct {
+	Engine        string
+	Repository    string
+	Enabled       bool
+	Prereleases   bool
+	AutoPublish   bool
+	IntervalHours int32
+	Recommended   pgtype.Text
+	CheckedAt     pgtype.Timestamptz
+	ScanID        pgtype.Text
+	LeaseUntil    pgtype.Timestamptz
+	LastError     pgtype.Text
+}
+
+type DashboardClientTrafficDay struct {
+	Date           pgtype.Date
+	TotalBytes     int64
+	ToUsersBytes   pgtype.Int8
+	FromUsersBytes pgtype.Int8
+}
+
 type ErasedUserSource struct {
 	SourceIDSha256 string
 	ErasedAt       pgtype.Timestamptz
@@ -163,6 +217,9 @@ type GeoSet struct {
 	ID               pgtype.UUID
 	Name             string
 	Kind             string
+	RuleName         pgtype.Text
+	RuleEntries      []string
+	RuleRevision     int32
 	SourceType       string
 	SourceTag        pgtype.Text
 	Url              pgtype.Text
@@ -201,6 +258,7 @@ type Group struct {
 	RoutingPreset         pgtype.Text
 	CustomRoutingPresetID pgtype.UUID
 	HwidDeviceLimit       pgtype.Int4
+	DisplayOrder          int32
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 }
@@ -273,12 +331,13 @@ type HostPortOverrideA150Backup struct {
 }
 
 type HwidUserDevice struct {
-	ID          pgtype.UUID
-	UserID      pgtype.UUID
-	Hwid        string
-	FirstSeenAt pgtype.Timestamptz
-	LastSeenAt  pgtype.Timestamptz
-	Label       pgtype.Text
+	ClientFamily pgtype.Text
+	ID           pgtype.UUID
+	UserID       pgtype.UUID
+	Hwid         string
+	FirstSeenAt  pgtype.Timestamptz
+	LastSeenAt   pgtype.Timestamptz
+	Label        pgtype.Text
 }
 
 type KeygenCa struct {
@@ -364,6 +423,12 @@ type NodeGeoPin struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type NodeMinuteTraffic struct {
+	NodeID pgtype.UUID
+	Minute pgtype.Timestamptz
+	Bytes  int64
+}
+
 type NodePolicy struct {
 	ID          pgtype.UUID
 	Name        string
@@ -386,6 +451,14 @@ type NodePolicyRule struct {
 	ActionDirectionID pgtype.UUID
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type NodeStatsPollCursor struct {
+	NodeID        pgtype.UUID
+	ObservationID pgtype.UUID
+	ScheduledAt   pgtype.Timestamptz
+	LeaseToken    pgtype.UUID
+	LeaseUntil    pgtype.Timestamptz
 }
 
 type NodeUsageHistory struct {
@@ -451,6 +524,19 @@ type ProfileNodeBinding struct {
 	LinkChangedAt pgtype.Timestamptz
 }
 
+type ProfileRevision struct {
+	ProfileID        pgtype.UUID
+	Revision         int32
+	CreatedAt        pgtype.Timestamptz
+	Kind             string
+	ActorType        pgtype.Text
+	ActorName        pgtype.Text
+	Source           pgtype.Text
+	RestoredFrom     pgtype.Int4
+	Document         []byte
+	ProtectedVersion int32
+}
+
 type RecipeHidden struct {
 	ID string
 }
@@ -499,6 +585,7 @@ type SubscriptionEvent struct {
 }
 
 type SubscriptionRequestHistory struct {
+	Format      pgtype.Text
 	ID          int64
 	UserID      pgtype.UUID
 	RequestIp   pgtype.Text
@@ -525,6 +612,38 @@ type SubscriptionTemplate struct {
 	Body      string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type SubscriptionTemplateCheck struct {
+	Type      string
+	BodyHash  string
+	Ok        pgtype.Bool
+	CheckedAt pgtype.Timestamptz
+}
+
+type SubscriptionTemplateRevision struct {
+	TemplateID   pgtype.UUID
+	Revision     int32
+	CreatedAt    pgtype.Timestamptz
+	Kind         string
+	ActorType    pgtype.Text
+	ActorName    pgtype.Text
+	RestoredFrom pgtype.Int4
+	Name         string
+	Body         string
+	IsBuiltIn    bool
+}
+
+type TorrentSample struct {
+	NodeID            pgtype.UUID
+	SampleID          string
+	UserID            pgtype.UUID
+	At                pgtype.Timestamptz
+	Attempts          int32
+	PolicyThreshold   pgtype.Int4
+	PolicyWindowHours pgtype.Int4
+	ObservedCount     pgtype.Int8
+	Action            string
 }
 
 type User struct {
@@ -565,4 +684,29 @@ type UserTraffic struct {
 	FirstConnectedAt     pgtype.Timestamptz
 	LastConnectedNodeID  pgtype.UUID
 	LastTrafficResetAt   pgtype.Timestamptz
+}
+
+type XrayCatalogPolicy struct {
+	CatalogID     string
+	Repository    pgtype.Text
+	Enabled       bool
+	Prereleases   bool
+	IntervalHours int32
+	Arches        []string
+	Recommended   pgtype.Text
+	CheckedAt     pgtype.Timestamptz
+	LastRun       []byte
+	LastError     pgtype.Text
+	ScanID        pgtype.Text
+	LeaseUntil    pgtype.Timestamptz
+}
+
+type XrayCatalogVersion struct {
+	CatalogID  string
+	Version    string
+	Origin     string
+	Visibility string
+	Tag        string
+	Repository pgtype.Text
+	Assets     []byte
 }

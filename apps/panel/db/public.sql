@@ -60,6 +60,8 @@ CREATE TABLE "api_tokens" (
     "name" VARCHAR(64) NOT NULL,
     "token_hash" VARCHAR(255) NOT NULL,
     "scopes" JSONB NOT NULL DEFAULT '[]',
+    "operations" JSONB,
+    "revision" INTEGER NOT NULL DEFAULT 1,
     "last_used_at" TIMESTAMPTZ(6),
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "created_by_admin_id" UUID,
@@ -183,10 +185,80 @@ CREATE TABLE "cascade_tunnels" (
 );
 
 -- CreateTable
+CREATE TABLE "core_catalog_entries" (
+    "id" UUID NOT NULL,
+    "name" VARCHAR(64) NOT NULL,
+    "name_key" TEXT NOT NULL,
+    "adapter" TEXT NOT NULL,
+    "source" TEXT NOT NULL,
+    "repository" TEXT,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "core_catalog_entries_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "core_release_sources" (
+    "engine" TEXT NOT NULL,
+    "repository" TEXT NOT NULL DEFAULT 'apernet/hysteria',
+    "enabled" BOOLEAN NOT NULL DEFAULT false,
+    "prereleases" BOOLEAN NOT NULL DEFAULT false,
+    "auto_publish" BOOLEAN NOT NULL DEFAULT false,
+    "interval_hours" INTEGER NOT NULL DEFAULT 6,
+    "recommended" TEXT,
+    "checked_at" TIMESTAMPTZ(6),
+    "scan_id" TEXT,
+    "lease_until" TIMESTAMPTZ(6),
+    "last_error" TEXT,
+
+    CONSTRAINT "core_release_sources_pkey" PRIMARY KEY ("engine")
+);
+
+-- CreateTable
+CREATE TABLE "catalog_releases" (
+    "id" UUID NOT NULL,
+    "engine" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "version" TEXT NOT NULL,
+    "origin" TEXT NOT NULL,
+    "source_key" TEXT,
+    "tag" TEXT,
+    "repository" TEXT,
+    "revision" INTEGER NOT NULL DEFAULT 1,
+    "published" BOOLEAN NOT NULL DEFAULT false,
+    "issue" TEXT,
+    "manifest" JSONB NOT NULL,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "catalog_releases_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "core_release_blobs" (
+    "sha256" TEXT NOT NULL,
+    "bytes" BYTEA NOT NULL,
+
+    CONSTRAINT "core_release_blobs_pkey" PRIMARY KEY ("sha256")
+);
+
+-- CreateTable
+CREATE TABLE "dashboard_client_traffic_days" (
+    "date" DATE NOT NULL,
+    "total_bytes" BIGINT NOT NULL,
+    "to_users_bytes" BIGINT,
+    "from_users_bytes" BIGINT,
+
+    CONSTRAINT "dashboard_client_traffic_days_pkey" PRIMARY KEY ("date")
+);
+
+-- CreateTable
 CREATE TABLE "geo_sets" (
     "id" UUID NOT NULL,
     "name" VARCHAR(32) NOT NULL,
     "kind" VARCHAR(16) NOT NULL,
+    "rule_name" VARCHAR(100),
+    "rule_entries" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "rule_revision" INTEGER NOT NULL DEFAULT 0,
     "source_type" VARCHAR(16) NOT NULL,
     "source_tag" VARCHAR(64),
     "url" TEXT,
@@ -381,6 +453,26 @@ CREATE TABLE "node_usage_history" (
 );
 
 -- CreateTable
+CREATE TABLE "node_minute_traffic" (
+    "node_id" UUID NOT NULL,
+    "minute" TIMESTAMPTZ(6) NOT NULL,
+    "bytes" BIGINT NOT NULL,
+
+    CONSTRAINT "node_minute_traffic_pkey" PRIMARY KEY ("node_id","minute")
+);
+
+-- CreateTable
+CREATE TABLE "node_stats_poll_cursors" (
+    "node_id" UUID NOT NULL,
+    "observation_id" UUID,
+    "scheduled_at" TIMESTAMPTZ(6),
+    "lease_token" UUID,
+    "lease_until" TIMESTAMPTZ(6),
+
+    CONSTRAINT "node_stats_poll_cursors_pkey" PRIMARY KEY ("node_id")
+);
+
+-- CreateTable
 CREATE TABLE "node_user_traffic_snapshot" (
     "node_id" UUID NOT NULL,
     "user_id" UUID NOT NULL,
@@ -391,6 +483,21 @@ CREATE TABLE "node_user_traffic_snapshot" (
     "updated_at" TIMESTAMPTZ(6) NOT NULL,
 
     CONSTRAINT "node_user_traffic_snapshot_pkey" PRIMARY KEY ("node_id","user_id","protocol","engine")
+);
+
+-- CreateTable
+CREATE TABLE "torrent_samples" (
+    "node_id" UUID NOT NULL,
+    "sample_id" CHAR(32) NOT NULL,
+    "user_id" UUID NOT NULL,
+    "at" TIMESTAMPTZ(6) NOT NULL,
+    "attempts" INTEGER NOT NULL,
+    "policy_threshold" INTEGER,
+    "policy_window_hours" INTEGER,
+    "observed_count" BIGINT,
+    "action" VARCHAR(16) NOT NULL DEFAULT 'record',
+
+    CONSTRAINT "torrent_samples_pkey" PRIMARY KEY ("node_id","sample_id")
 );
 
 -- CreateTable
@@ -409,6 +516,22 @@ CREATE TABLE "profiles" (
     "link_changed_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "profiles_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "profile_revisions" (
+    "profile_id" UUID NOT NULL,
+    "revision" INTEGER NOT NULL,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "kind" VARCHAR(16) NOT NULL,
+    "actor_type" VARCHAR(16),
+    "actor_name" VARCHAR(128),
+    "source" VARCHAR(16),
+    "restored_from" INTEGER,
+    "document" JSONB NOT NULL,
+    "protected_version" INTEGER NOT NULL DEFAULT 1,
+
+    CONSTRAINT "profile_revisions_pkey" PRIMARY KEY ("profile_id","revision")
 );
 
 -- CreateTable
@@ -535,6 +658,7 @@ CREATE TABLE "groups" (
     "routing_preset" VARCHAR(32),
     "custom_routing_preset_id" UUID,
     "hwid_device_limit" INTEGER,
+    "display_order" SERIAL NOT NULL,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(6) NOT NULL,
 
@@ -626,7 +750,34 @@ CREATE TABLE "subscription_templates" (
 );
 
 -- CreateTable
+CREATE TABLE "subscription_template_revisions" (
+    "template_id" UUID NOT NULL,
+    "revision" INTEGER NOT NULL,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "kind" VARCHAR(16) NOT NULL,
+    "actor_type" VARCHAR(16),
+    "actor_name" VARCHAR(128),
+    "restored_from" INTEGER,
+    "name" VARCHAR(64) NOT NULL,
+    "body" TEXT NOT NULL,
+    "is_built_in" BOOLEAN NOT NULL,
+
+    CONSTRAINT "subscription_template_revisions_pkey" PRIMARY KEY ("template_id","revision")
+);
+
+-- CreateTable
+CREATE TABLE "subscription_template_checks" (
+    "type" VARCHAR(32) NOT NULL,
+    "body_hash" VARCHAR(64) NOT NULL,
+    "ok" BOOLEAN,
+    "checked_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "subscription_template_checks_pkey" PRIMARY KEY ("type","body_hash")
+);
+
+-- CreateTable
 CREATE TABLE "subscription_request_history" (
+    "format" VARCHAR(32),
     "id" BIGSERIAL NOT NULL,
     "user_id" UUID NOT NULL,
     "request_ip" VARCHAR(45),
@@ -703,6 +854,7 @@ CREATE TABLE "amneziawg_peers" (
 
 -- CreateTable
 CREATE TABLE "hwid_user_devices" (
+    "client_family" VARCHAR(64),
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "user_id" UUID NOT NULL,
     "hwid" VARCHAR(255) NOT NULL,
@@ -711,6 +863,37 @@ CREATE TABLE "hwid_user_devices" (
     "label" VARCHAR(64),
 
     CONSTRAINT "hwid_user_devices_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "xray_catalog_policies" (
+    "catalog_id" TEXT NOT NULL,
+    "repository" TEXT,
+    "enabled" BOOLEAN NOT NULL DEFAULT false,
+    "prereleases" BOOLEAN NOT NULL DEFAULT false,
+    "interval_hours" INTEGER NOT NULL DEFAULT 6,
+    "arches" TEXT[] DEFAULT ARRAY['amd64', 'arm64', 'armv7']::TEXT[],
+    "recommended" TEXT,
+    "checked_at" TIMESTAMPTZ(6),
+    "last_run" JSONB,
+    "last_error" TEXT,
+    "scan_id" TEXT,
+    "lease_until" TIMESTAMPTZ(6),
+
+    CONSTRAINT "xray_catalog_policies_pkey" PRIMARY KEY ("catalog_id")
+);
+
+-- CreateTable
+CREATE TABLE "xray_catalog_versions" (
+    "catalog_id" TEXT NOT NULL,
+    "version" TEXT NOT NULL,
+    "origin" TEXT NOT NULL,
+    "visibility" TEXT NOT NULL DEFAULT 'auto',
+    "tag" TEXT NOT NULL,
+    "repository" TEXT,
+    "assets" JSONB NOT NULL DEFAULT '[]',
+
+    CONSTRAINT "xray_catalog_versions_pkey" PRIMARY KEY ("catalog_id","version")
 );
 
 -- CreateIndex
@@ -786,7 +969,19 @@ CREATE INDEX "cascade_tunnels_to_node_id_port_idx" ON "cascade_tunnels"("to_node
 CREATE UNIQUE INDEX "cascade_tunnels_cascade_id_from_node_id_to_node_id_key" ON "cascade_tunnels"("cascade_id", "from_node_id", "to_node_id");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "core_catalog_entries_name_key_key" ON "core_catalog_entries"("name_key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "catalog_releases_source_key_key" ON "catalog_releases"("source_key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "catalog_releases_engine_label_key" ON "catalog_releases"("engine", "label");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "geo_sets_name_key" ON "geo_sets"("name");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "geo_sets_rule_name_key" ON "geo_sets"("rule_name");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "geo_sets_current_version_id_key" ON "geo_sets"("current_version_id");
@@ -850,6 +1045,15 @@ CREATE INDEX "node_usage_history_node_id_hour_idx" ON "node_usage_history"("node
 
 -- CreateIndex
 CREATE INDEX "node_usage_history_hour_idx" ON "node_usage_history"("hour" DESC);
+
+-- CreateIndex
+CREATE INDEX "node_minute_traffic_minute_idx" ON "node_minute_traffic"("minute");
+
+-- CreateIndex
+CREATE INDEX "torrent_samples_user_id_at_idx" ON "torrent_samples"("user_id", "at");
+
+-- CreateIndex
+CREATE INDEX "torrent_samples_at_idx" ON "torrent_samples"("at");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "profiles_name_key" ON "profiles"("name");
@@ -928,6 +1132,9 @@ CREATE INDEX "subscription_response_rules_priority_idx" ON "subscription_respons
 
 -- CreateIndex
 CREATE UNIQUE INDEX "subscription_templates_type_name_key" ON "subscription_templates"("type", "name");
+
+-- CreateIndex
+CREATE INDEX "subscription_template_checks_type_checked_at_idx" ON "subscription_template_checks"("type", "checked_at" DESC);
 
 -- CreateIndex
 CREATE INDEX "subscription_request_history_user_id_requested_at_idx" ON "subscription_request_history"("user_id", "requested_at" DESC);
@@ -1077,6 +1284,21 @@ ALTER TABLE "node_user_usage_history" ADD CONSTRAINT "node_user_usage_history_us
 ALTER TABLE "node_usage_history" ADD CONSTRAINT "node_usage_history_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "node_minute_traffic" ADD CONSTRAINT "node_minute_traffic_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
+
+-- AddForeignKey
+ALTER TABLE "node_stats_poll_cursors" ADD CONSTRAINT "node_stats_poll_cursors_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
+
+-- AddForeignKey
+ALTER TABLE "torrent_samples" ADD CONSTRAINT "torrent_samples_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "torrent_samples" ADD CONSTRAINT "torrent_samples_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "profile_revisions" ADD CONSTRAINT "profile_revisions_profile_id_fkey" FOREIGN KEY ("profile_id") REFERENCES "profiles"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "profile_node_bindings" ADD CONSTRAINT "profile_node_bindings_profile_id_fkey" FOREIGN KEY ("profile_id") REFERENCES "profiles"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -1156,3 +1378,6 @@ ALTER TABLE "amneziawg_peers" ADD CONSTRAINT "amneziawg_peers_user_id_fkey" FORE
 
 -- AddForeignKey
 ALTER TABLE "hwid_user_devices" ADD CONSTRAINT "hwid_user_devices_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "xray_catalog_versions" ADD CONSTRAINT "xray_catalog_versions_catalog_id_fkey" FOREIGN KEY ("catalog_id") REFERENCES "xray_catalog_policies"("catalog_id") ON DELETE CASCADE ON UPDATE CASCADE;
