@@ -30,6 +30,7 @@ import {
 } from '../cascades/cascade.service.js';
 import { getSubscriptionSettings } from '../settings/settings.service.js';
 import { entriesSwitchedOff } from '../users/user-reach.js';
+import { selectBindingHosts } from './subscription.host-grants.js';
 import { getCachedBindings, bindingsCacheKey } from './subscription.bindings-cache.js';
 import { buildNaiveUri } from '../../core-adapters/naive/index.js';
 import { deriveTuicPassword, deriveAnytlsPassword, deriveShadowtlsPassword, deriveSsPassword } from '../../lib/auth/credentials.js';
@@ -648,10 +649,10 @@ export async function generateSubscription(
   });
   const groupIds = memberships.map((g) => g.groupId);
 
-  const cachedBindings =
+  const [cachedBindings, narrowedGroups] =
     groupIds.length === 0
-      ? []
-      : await getCachedBindings(bindingsCacheKey(groupIds), Date.now(), () =>
+      ? [[], []] as const
+      : await getCachedBindings(bindingsCacheKey(groupIds), Date.now(), () => prisma.$transaction([
           prisma.profileNodeBinding.findMany({
             where: {
               enabled: true,
@@ -687,7 +688,12 @@ export async function generateSubscription(
               // loudly, it just never connects.
               // awgProtocol (t07-6c): a 3.1 profile is handed out as the node's
               // 3.1 interface, from the node's geometry below.
-              profile: { select: { id: true, protocol: true, engine: true, config: true, awgProtocol: true } },
+              profile: {
+                select: {
+                  id: true, protocol: true, engine: true, config: true, awgProtocol: true,
+                  groupProfiles: { where: { groupId: { in: groupIds } }, select: { groupId: true } },
+                },
+              },
               node: {
                 select: {
                   id: true,
@@ -722,71 +728,25 @@ export async function generateSubscription(
                 // Which squads narrowed themselves to this specific host.
                 // Read here rather than as a second query so the whole ACL
                 // decision stays inside the cached binding set.
-                include: { groupHosts: { select: { groupId: true } } },
+                include: { groupHosts: { where: { groupId: { in: groupIds } }, select: { groupId: true } } },
               },
             },
             orderBy: [{ port: 'asc' }],
           }),
-        );
-  // Shallow copy - the cached array is shared across requests/users, and the
-  // sort here plus the topN filter below both mutate the array in place.
-  const bindings = [...cachedBindings];
-
-  // Per-squad host allow-list. A squad grants PROFILES, and every host of a
-  // granted profile came with it, which made "this tier sees two countries,
-  // that one sees all" impossible without duplicating the profile.
-  //
-  // OPT-IN, the same rule the cascade exit allow-list uses: a squad with NO
-  // rows restricts nothing. Only squads that actually narrowed themselves are
-  // collected here, so a user in a narrowed squad and an unrestricted one
-  // still sees everything, which is the permissive-union behaviour the rest of
-  // the ACL already has.
-  const narrowedSquads = new Set(
-    (
-      await prisma.groupHost.findMany({
-        where: { groupId: { in: groupIds } },
-        select: { groupId: true },
-        distinct: ['groupId'],
-      })
-    ).map((r) => r.groupId),
-  );
-  if (narrowedSquads.size > 0) {
-    // A host is served when at least one of the user's squads reaches it:
-    // either a squad that never narrowed itself, or one that named this host.
-    const unrestricted = groupIds.some((g) => !narrowedSquads.has(g));
-    if (!unrestricted) {
-      for (const b of bindings) {
-        b.hosts = b.hosts.filter((h) =>
-          h.groupHosts.some((gh) => groupIds.includes(gh.groupId)),
-        );
-      }
-    }
-  }
-  // A-116: a squad that switched off a cascade entered through hysteria or
-  // AmneziaWG does not reach that entry's inbound (entriesSwitchedOff): the node
-  // cannot leave the squad out of the chain, so the host is not handed out. A
-  // binding there stays when another squad of the user grants it, reaches one
-  // of its hosts and did not switch the cascade off; user-reach.ts follows the
-  // same rule, so the node and the subscription agree.
+          prisma.group.findMany({
+            where: { id: { in: groupIds }, groupHosts: { some: {} } }, select: { id: true },
+          }),
+        ], { isolationLevel: 'RepeatableRead' }));
+  // A host row on any profile makes its squad narrowed, including when that
+  // row points to a disabled host outside the cached candidate set.
+  const narrowedSquads = new Set(narrowedGroups.map((g) => g.id));
   const switchedOff = await entriesSwitchedOff(groupIds);
-  if (switchedOff.size > 0) {
-    const grants = await prisma.groupProfile.findMany({
-      where: { groupId: { in: groupIds } },
-      select: { groupId: true, profileId: true },
-    });
-    const kept = bindings.filter((b) => {
-      const key = `${b.node.id}|${b.profile.protocol}`;
-      if (![...switchedOff.values()].some((keys) => keys.has(key))) return true;
-      return groupIds.some(
-        (g) =>
-          !switchedOff.get(g)?.has(key) &&
-          grants.some((r) => r.groupId === g && r.profileId === b.profile.id) &&
-          (!narrowedSquads.has(g) || b.hosts.some((h) => h.groupHosts.some((gh) => gh.groupId === g))),
-      );
-    });
-    bindings.length = 0;
-    bindings.push(...kept);
-  }
+  const bindings = cachedBindings.flatMap((binding) => {
+    const grant = selectBindingHosts(binding.hosts, binding.profile.groupProfiles, narrowedSquads,
+      switchedOff, `${binding.node.id}|${binding.profile.protocol}`);
+    // Empty bindings serve nobody and must not consume a slot in topN or a pool.
+    return grant.hosts.length > 0 ? [{ ...binding, ...grant }] : [];
+  });
   // Sort by node createdAt then port so the order across formats stays stable.
   bindings.sort((a, b) => {
     const t = a.node.createdAt.getTime() - b.node.createdAt.getTime();
@@ -898,8 +858,6 @@ export async function generateSubscription(
   // switch off (field 2026-08-08). Built from the same host grants the ACL
   // above uses, so the two can't drift.
   //
-  // Unrestricted squads (no host rows at all) reach every entry, matching the
-  // opt-in convention the host and exit allow-lists already follow.
   const entryReach = new Map<string, Set<string>>();
   for (const b of bindings) {
     let reach = entryReach.get(b.node.id);
@@ -907,10 +865,7 @@ export async function generateSubscription(
       reach = new Set<string>();
       entryReach.set(b.node.id, reach);
     }
-    for (const g of groupIds) {
-      if (!narrowedSquads.has(g) || b.hosts.some((h) => h.groupHosts.some((gh) => gh.groupId === g)))
-        reach.add(g);
-    }
+    for (const groupId of b.grantingSquads) reach.add(groupId);
   }
   const balancerExits = await getRouteProfilesByEntryNode(
     [...new Set(bindings.map((b) => b.node.id))],

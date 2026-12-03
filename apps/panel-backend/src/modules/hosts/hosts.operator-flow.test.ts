@@ -201,3 +201,52 @@ it('returns one common order after moving a host across bindings', async () => {
   expect(refreshed.every((host, i) => host.id === desired[i])).toBe(true);
   expect(refreshed.map((host) => host.priority)).toEqual([0, 1, 2]);
 });
+
+it('uses the granting squad for both the subscription host and the node inbound', async () => {
+  const ctx = await base();
+  const other = await prisma.node.create({ data: {
+    name: 'host-other-node', address: '192.0.2.51', status: 'online',
+    heartbeatSecret: Buffer.alloc(32), createdAt: new Date('2020-01-01'),
+  } });
+  const first = await api('POST', hostApi, 201, { ...ctx, port: 18001, remark: 'First' });
+  const second = await api('POST', hostApi, 201, { ...ctx, nodeId: other.id, port: 18002, remark: 'Second' });
+  const narrow = await api('POST', '/api/squads', 201, {
+    name: 'One host', profileIds: [ctx.profileId], hostIds: [first.id],
+  });
+  const extra = await api('POST', '/api/squads', 201, { name: 'Extra squad' });
+  const user = await prisma.user.create({ data: {
+    shortId: 'mixedHostSquads', username: 'mixed-host-squads',
+    subscriptionToken: randomUUID().replaceAll('-', ''), xrayUuid: randomUUID(),
+    hysteriaPassword: 'fixture', amneziawgPrivateKey: 'fixture', amneziawgPublicKey: 'fixture',
+    naivePassword: 'fixture', enabledProtocols: ['xray'],
+  } });
+  const groupIds = [narrow.id, extra.id];
+  await prisma.groupMember.createMany({ data: groupIds.map((groupId) => ({ groupId, userId: user.id })) });
+  const subscription = async (format: string) => {
+    const res = await app.inject({ url: `${config.SUBSCRIPTION_PATH_PREFIX}/${user.subscriptionToken}?format=${format}` });
+    expect(res.statusCode).toBe(200);
+    return res.body;
+  };
+  const rawNames = async (query = 'raw') => (await subscription(query)).split('\n').filter(Boolean)
+    .map((line) => decodeURIComponent(new URL(line).hash.slice(1))).sort();
+  const reached = async () => {
+    const byGroup = await bindingsReachedBySquads(groupIds);
+    return [...new Set([...byGroup.values()].flat().map((b) => b.id))].sort();
+  };
+
+  // The older, ungranted node would take the sole topN slot on a tied score.
+  expect(await rawNames()).toEqual(['First']);
+  expect(await rawNames('raw&topN=1')).toEqual(['First']);
+  const mihomo = parseYaml(await subscription('mihomo')) as { proxies: { name: string }[] };
+  expect(mihomo.proxies.map((proxy) => proxy.name)).toEqual(['First-xray']);
+  expect(await reached()).toEqual([first.bindingId]);
+
+  // The second squad can widen access only after it grants this profile.
+  const url = `/api/squads/${extra.id}`;
+  await api('PUT', url, 200, { profileIds: [ctx.profileId] });
+  expect(await rawNames()).toEqual(['First', 'Second']);
+  expect(await reached()).toEqual([first.bindingId, second.bindingId].sort());
+  await api('PUT', url, 200, { profileIds: [], hostIds: [second.id] });
+  expect(await rawNames()).toEqual(['First']);
+  expect(await reached()).toEqual([first.bindingId]);
+});
