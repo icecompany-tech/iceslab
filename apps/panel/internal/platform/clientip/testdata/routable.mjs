@@ -1,8 +1,8 @@
 // Writes routable.json: what the old backend's isPublicRoutableIp answers.
-// Run from apps/panel-backend: pnpm exec tsx ../panel/internal/clientip/testdata/routable.mjs
+// Run from apps/panel-backend: pnpm exec tsx ../panel/internal/platform/clientip/testdata/routable.mjs
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { isPublicRoutableIp } from '../../../../panel-backend/src/lib/util/ip.ts';
+
+import { isPublicRoutableIp } from '../../../../../panel-backend/src/lib/util/ip.ts';
 
 const addresses = [
   '8.8.8.8', '45.33.1.1', '192.0.2.1', '198.51.100.1', '203.0.113.9', '240.0.0.1', '255.255.255.255',
@@ -20,6 +20,6 @@ const addresses = [
   'not an address', '', '1.2.3', '1.2.3.4.5', '01.2.3.4',
 ];
 const out = addresses.map((ip) => ({ ip, ts: isPublicRoutableIp(ip) }));
-const path = join(process.cwd(), '..', 'panel', 'internal', 'clientip', 'testdata', 'routable.json');
+const path = new URL('./routable.json', import.meta.url);
 writeFileSync(path, `${JSON.stringify(out, null, 1)}\n`);
 console.log(out.length);

@@ -1,6 +1,6 @@
 // Writes proxy-addr.json: what the old backend's libraries answer for each chain.
 // Run from apps/panel-backend, which has @fastify/proxy-addr's parent installed:
-//   node --input-type=module < ../panel/internal/clientip/testdata/proxy-addr.mjs
+//   node ../panel/internal/platform/clientip/testdata/proxy-addr.mjs
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -39,6 +39,6 @@ for (const socket of sockets) {
     }
   }
 }
-const here = join(process.cwd(), '..', 'panel', 'internal', 'clientip', 'testdata', 'proxy-addr.json');
+const here = new URL('./proxy-addr.json', import.meta.url);
 writeFileSync(here, `${JSON.stringify(out, null, 1)}\n`);
 console.log('cases', out.length, readFileSync(here).length);
