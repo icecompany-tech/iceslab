@@ -178,14 +178,13 @@ type LimitVerdict struct {
 	TTL          time.Duration
 }
 
-// verdict turns the store's answer into the plugin's (index.js, applyRateLimit).
-func verdict(current int64, ttl time.Duration) LimitVerdict {
-	remaining := LimitPerMinute - int(current)
+func routeVerdict(current int64, ttl time.Duration, limit int) LimitVerdict {
+	remaining := limit - int(current)
 	if remaining < 0 {
 		remaining = 0
 	}
 	return LimitVerdict{
-		Allowed:      current <= LimitPerMinute,
+		Allowed:      current <= int64(limit),
 		Remaining:    remaining,
 		ResetSeconds: int(math.Ceil(ttl.Seconds())),
 		TTL:          ttl,

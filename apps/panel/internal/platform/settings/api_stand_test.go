@@ -21,3 +21,27 @@ func TestAPIStandSettings(t *testing.T) {
 		t.Fatal("partial mTLS configuration accepted")
 	}
 }
+
+func TestNodeInstallStandSettings(t *testing.T) {
+	values := map[string]string{"RATE_LIMIT_BOOTSTRAP_PER_MIN": "1", "PANEL_PUBLIC_IP": "192.0.2.1", "ACME_DEFAULT_EMAIL": "ambient@example.test"}
+	cfg, err := settings.APIStandFromEnv(standEnv(values))
+	if err != nil || cfg.BootstrapPerMinute != 10 || cfg.PanelPublicIP != "" || cfg.ACMEEmail != "" {
+		t.Fatal("unexpected bootstrap defaults", err)
+	}
+	values["ICESLAB_STAND_RATE_LIMIT_BOOTSTRAP_PER_MIN"] = "3"
+	values["ICESLAB_STAND_PANEL_PUBLIC_IP"] = " 2001:db8::1 "
+	values["ICESLAB_STAND_ACME_DEFAULT_EMAIL"] = " ops@example.test "
+	cfg, err = settings.APIStandFromEnv(standEnv(values))
+	if err != nil || cfg.BootstrapPerMinute != 3 || cfg.PanelPublicIP != "2001:db8::1" || cfg.ACMEEmail != "ops@example.test" {
+		t.Fatal("unexpected scoped bootstrap settings", err)
+	}
+	values["ICESLAB_STAND_RATE_LIMIT_BOOTSTRAP_PER_MIN"] = "0"
+	if _, err = settings.APIStandFromEnv(standEnv(values)); err == nil {
+		t.Fatal("accepted disabled bootstrap budget")
+	}
+	values["ICESLAB_STAND_RATE_LIMIT_BOOTSTRAP_PER_MIN"] = "1"
+	values["ICESLAB_STAND_PANEL_PUBLIC_IP"] = "invalid"
+	if _, err = settings.APIStandFromEnv(standEnv(values)); err == nil {
+		t.Fatal("accepted invalid IP")
+	}
+}

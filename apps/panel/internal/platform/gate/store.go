@@ -65,14 +65,24 @@ func (s *Store) Ban(ctx context.Context, ip string, ttl time.Duration) (bool, er
 
 // CountRequest counts one request against the address's budget.
 func (s *Store) CountRequest(ctx context.Context, ip string) (LimitVerdict, error) {
+	return s.count(ctx, LimitKey(ip), LimitPerMinute)
+}
+
+// CountRouteRequest uses the same child-store key as Fastify for a route with
+// an explicit rate limit. route must be a method and a static route template.
+func (s *Store) CountRouteRequest(ctx context.Context, route, ip string, limit int) (LimitVerdict, error) {
+	return s.count(ctx, LimitKey(route+"-"+ip), limit)
+}
+
+func (s *Store) count(ctx context.Context, key string, limit int) (LimitVerdict, error) {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	res, err := s.limit.Run(ctx, s.client, []string{LimitKey(ip)}, limitWindow.Milliseconds()).Int64Slice()
+	res, err := s.limit.Run(ctx, s.client, []string{key}, limitWindow.Milliseconds()).Int64Slice()
 	if err != nil {
 		return LimitVerdict{}, fmt.Errorf("count request: %w", err)
 	}
 	if len(res) != 2 {
 		return LimitVerdict{}, fmt.Errorf("count request: %d values from the script", len(res))
 	}
-	return verdict(res[0], time.Duration(res[1])*time.Millisecond), nil
+	return routeVerdict(res[0], time.Duration(res[1])*time.Millisecond, limit), nil
 }

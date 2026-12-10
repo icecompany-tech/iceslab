@@ -1,16 +1,23 @@
 package settings
 
-import "fmt"
+import (
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+)
 
 // APIStand holds the isolated operator stores and the origin clients use for subscriptions.
 type APIStand struct {
 	Settings
-	Session      OperatorSession
-	GitHubRepo   string
-	GitHubToken  string
-	PanelOrigin  string
-	PublicOrigin string
-	PathPrefix   string
+	Session                  OperatorSession
+	GitHubRepo               string
+	GitHubToken              string
+	PanelOrigin              string
+	PublicOrigin             string
+	PathPrefix               string
+	BootstrapPerMinute       int
+	PanelPublicIP, ACMEEmail string
 }
 
 func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
@@ -48,5 +55,20 @@ func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
 	if err != nil {
 		return APIStand{}, err
 	}
-	return APIStand{PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
+	limit := 10
+	if raw, ok := stand("RATE_LIMIT_BOOTSTRAP_PER_MIN"); ok {
+		limit, err = strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || limit < 1 {
+			return APIStand{}, fmt.Errorf("RATE_LIMIT_BOOTSTRAP_PER_MIN must be a positive integer")
+		}
+	}
+	ip, _ := stand("PANEL_PUBLIC_IP")
+	ip = strings.TrimSpace(ip)
+	if ip != "" {
+		if addr, e := netip.ParseAddr(ip); e != nil || addr.Zone() != "" {
+			return APIStand{}, fmt.Errorf("PANEL_PUBLIC_IP must be an IP address")
+		}
+	}
+	email, _ := stand("ACME_DEFAULT_EMAIL")
+	return APIStand{BootstrapPerMinute: limit, PanelPublicIP: ip, ACMEEmail: strings.TrimSpace(email), PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
 }
