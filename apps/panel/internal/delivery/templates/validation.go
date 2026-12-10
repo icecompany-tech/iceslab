@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+
 	"regexp"
 	"slices"
 	"strconv"
@@ -51,6 +51,8 @@ func jsonLocation(s string, off int64) (int, int) {
 	return 1 + strings.Count(before, "\n"), 1 + httpjson.UTF16Length(before[p+1:])
 }
 
+var jsonLine = regexp.MustCompile(`\(line ([0-9]+) column ([0-9]+)\)$`)
+
 var yamlLine = regexp.MustCompile("^yaml: line ([0-9]+): (.*)$")
 
 func yamlProblem(err error) error {
@@ -77,14 +79,17 @@ func uniqueKeys(n *yaml.Node) error {
 		return nil
 	}
 	if n.Kind == yaml.MappingNode {
-		type scalar struct{ tag, value string }
-		keys := map[scalar]bool{}
+		keys := map[scalarKey]bool{}
 		for i := 0; i < len(n.Content); i += 2 {
 			k := n.Content[i]
 			if k.Kind != yaml.ScalarNode {
 				continue
 			}
-			if key := (scalar{k.ShortTag(), k.Value}); keys[key] {
+			key, comparable := resolvedKey(k)
+			if !comparable {
+				continue
+			}
+			if keys[key] {
 				return invalid(fmt.Sprintf("not valid YAML: Map keys must be unique at line %d, column %d:", k.Line, k.Column), k.Line, k.Column)
 			} else {
 				keys[key] = true
@@ -133,32 +138,40 @@ func validateBody(t, body string) error {
 		return invalid("the template is larger than 256 KiB", 0, 0)
 	}
 	if isJSONType(t) && !json.Valid([]byte(body)) {
-		var v any
-		err := json.Unmarshal([]byte(body), &v)
-		var syntax *json.SyntaxError
-		if errors.As(err, &syntax) {
-			pos := syntax.Offset - 1
-			if strings.Contains(err.Error(), "unexpected end") {
-				pos = int64(len(body))
+		message := httpjson.JSONParseMessage([]byte(body))
+		line, col := 0, 0
+		if m := jsonLine.FindStringSubmatch(message); m != nil {
+			line, _ = strconv.Atoi(m[1])
+			col, _ = strconv.Atoi(m[2])
+		} else {
+			// Fastify uses YAML source coordinates only when JSON.parse did
+			// not supply a location. Valid YAML may still be invalid JSON.
+			var loc yaml.Node
+			if err := yaml.Unmarshal([]byte(body), &loc); err != nil {
+				var v json.RawMessage
+				var syntax *json.SyntaxError
+				if e := json.Unmarshal([]byte(body), &v); errors.As(e, &syntax) {
+					pos := syntax.Offset - 1
+					if strings.Contains(e.Error(), "unexpected end") {
+						pos = int64(len(body))
+					}
+					line, col = jsonLocation(body, pos)
+				}
 			}
-			line, col := jsonLocation(body, pos)
-			return invalid("not valid JSON: "+err.Error(), line, col)
 		}
-		return invalid("not valid JSON", 0, 0)
+		first, _, _ := strings.Cut(message, "\n")
+		return invalid("not valid JSON: "+first, line, col)
 	}
-	var doc yaml.Node
-	dec := yaml.NewDecoder(strings.NewReader(body))
-	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
-		return yamlProblem(err)
+	doc, e := templateDocument(body)
+	if e != nil {
+		var invalid *invalidTemplate
+		if errors.As(e, &invalid) {
+			return e
+		}
+		return yamlProblem(e)
 	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); err == nil {
-		return invalid("not valid YAML: Source contains multiple documents; please use YAML.parseAllDocuments()", extra.Line, extra.Column)
-	} else if !errors.Is(err, io.EOF) {
-		return yamlProblem(err)
-	}
-	if err := uniqueKeys(&doc); err != nil {
-		return err
+	if e = uniqueKeys(doc); e != nil {
+		return e
 	}
 	var root *yaml.Node
 	if len(doc.Content) > 0 {

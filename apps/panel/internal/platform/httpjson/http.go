@@ -83,7 +83,7 @@ func parseRequestBody(req *http.Request) (any, *Answer) {
 		return map[string]any{}, nil
 	}
 	if !json.Valid(raw) {
-		return nil, rejectedBody(400, updateJSONError(raw))
+		return nil, rejectedBody(400, JSONParseMessage(raw))
 	}
 	var value any
 	d := json.NewDecoder(bytes.NewReader(raw))

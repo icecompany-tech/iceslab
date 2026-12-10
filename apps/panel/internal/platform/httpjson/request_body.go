@@ -158,9 +158,9 @@ func decodeUpdateZstd(encoded []byte) ([]byte, error) {
 	return out, nil
 }
 
-// updateJSONError keeps common JSON.parse diagnostics, including UTF-16 offsets.
+// JSONParseMessage keeps common JSON.parse diagnostics, including UTF-16 offsets.
 // V8 quotes a bounded excerpt for unexpected tokens. This is a response to its author.
-func updateJSONError(raw []byte) string {
+func JSONParseMessage(raw []byte) string {
 	var value json.RawMessage
 	err := json.Unmarshal(raw, &value)
 	var syntaxErr *json.SyntaxError
