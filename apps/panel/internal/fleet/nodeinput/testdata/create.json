@@ -1,0 +1,2613 @@
+[
+ {
+  "label": "name0",
+  "body": {
+   "name": "",
+   "address": "node.example"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 1,
+    "inclusive": true,
+    "path": [
+     "name"
+    ],
+    "message": "Name is required"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9._-]+$/",
+    "path": [
+     "name"
+    ],
+    "message": "Name may contain letters, digits, dot, underscore, hyphen"
+   }
+  ]
+ },
+ {
+  "label": "name1",
+  "body": {
+   "name": "é",
+   "address": "node.example"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9._-]+$/",
+    "path": [
+     "name"
+    ],
+    "message": "Name may contain letters, digits, dot, underscore, hyphen"
+   }
+  ]
+ },
+ {
+  "label": "name2",
+  "body": {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "address": "node.example"
+  },
+  "expected": {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "address": "node.example",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "name3",
+  "body": {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "address": "node.example"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "too_big",
+    "maximum": 64,
+    "inclusive": true,
+    "path": [
+     "name"
+    ],
+    "message": "Name too long"
+   }
+  ]
+ },
+ {
+  "label": "address0",
+  "body": {
+   "name": "edge-1",
+   "address": "ab"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 3,
+    "inclusive": true,
+    "path": [
+     "address"
+    ],
+    "message": "Address is required"
+   }
+  ]
+ },
+ {
+  "label": "address1",
+  "body": {
+   "name": "edge-1",
+   "address": "..."
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "...",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "address2",
+  "body": {
+   "name": "edge-1",
+   "address": "127.0.0.1:00001"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "127.0.0.1:00001",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "address3",
+  "body": {
+   "name": "edge-1",
+   "address": "node:0"
+  },
+  "issues": [
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ },
+ {
+  "label": "address4",
+  "body": {
+   "name": "edge-1",
+   "address": "node:65535"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node:65535",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "address5",
+  "body": {
+   "name": "edge-1",
+   "address": "node:65536"
+  },
+  "issues": [
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ },
+ {
+  "label": "address6",
+  "body": {
+   "name": "edge-1",
+   "address": "node:1e3"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   }
+  ]
+ },
+ {
+  "label": "address7",
+  "body": {
+   "name": "edge-1",
+   "address": "[::1]:443"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ },
+ {
+  "label": "address8",
+  "body": {
+   "name": "edge-1",
+   "address": "https://node"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ },
+ {
+  "label": "regionId0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "regionId": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "regionId": null
+  }
+ },
+ {
+  "label": "regionId1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "regionId": "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "uuid",
+    "pattern": "/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/",
+    "path": [
+     "regionId"
+    ],
+    "message": "Invalid UUID"
+   }
+  ]
+ },
+ {
+  "label": "regionId2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "regionId": "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "regionId": "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  }
+ },
+ {
+  "label": "regionId3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "regionId": "00000000-0000-0000-0000-000000000000"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "regionId": "00000000-0000-0000-0000-000000000000"
+  }
+ },
+ {
+  "label": "regionId4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "regionId": "12345678-abcd-4234-b000-123456789ABC"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "regionId": "12345678-abcd-4234-b000-123456789ABC"
+  }
+ },
+ {
+  "label": "maxUsers0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "maxUsers": null
+  }
+ },
+ {
+  "label": "maxUsers1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": 0
+  },
+  "issues": [
+   {
+    "origin": "number",
+    "code": "too_small",
+    "minimum": 0,
+    "inclusive": false,
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Too small: expected number to be >0"
+   }
+  ]
+ },
+ {
+  "label": "maxUsers2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": 0.5
+  },
+  "issues": [
+   {
+    "expected": "int",
+    "format": "safeint",
+    "code": "invalid_type",
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Invalid input: expected int, received number"
+   }
+  ]
+ },
+ {
+  "label": "maxUsers3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": 1
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "maxUsers": 1
+  }
+ },
+ {
+  "label": "maxUsers4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": 100000
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "maxUsers": 100000
+  }
+ },
+ {
+  "label": "maxUsers5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": 100001
+  },
+  "issues": [
+   {
+    "origin": "number",
+    "code": "too_big",
+    "maximum": 100000,
+    "inclusive": true,
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Too big: expected number to be <=100000"
+   }
+  ]
+ },
+ {
+  "label": "maxUsers6",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "maxUsers": "1"
+  },
+  "issues": [
+   {
+    "expected": "number",
+    "code": "invalid_type",
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Invalid input: expected number, received string"
+   }
+  ]
+ },
+ {
+  "label": "consumptionMultiplier0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": null
+  },
+  "issues": [
+   {
+    "expected": "number",
+    "code": "invalid_type",
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "Invalid input: expected number, received null"
+   }
+  ]
+ },
+ {
+  "label": "consumptionMultiplier1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": -1
+  },
+  "issues": [
+   {
+    "origin": "number",
+    "code": "too_small",
+    "minimum": 0,
+    "inclusive": true,
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "Too small: expected number to be >=0"
+   }
+  ]
+ },
+ {
+  "label": "consumptionMultiplier2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 0
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 0
+  }
+ },
+ {
+  "label": "consumptionMultiplier3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "consumptionMultiplier4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1.25
+  },
+  "issues": [
+   {
+    "code": "custom",
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "the multiplier goes in steps of 0.1"
+   }
+  ]
+ },
+ {
+  "label": "consumptionMultiplier5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1.1
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1.1
+  }
+ },
+ {
+  "label": "consumptionMultiplier6",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1.00000000001
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1.00000000001
+  }
+ },
+ {
+  "label": "consumptionMultiplier7",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 100
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 100
+  }
+ },
+ {
+  "label": "consumptionMultiplier8",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 101
+  },
+  "issues": [
+   {
+    "origin": "number",
+    "code": "too_big",
+    "maximum": 100,
+    "inclusive": true,
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "Too big: expected number to be <=100"
+   }
+  ]
+ },
+ {
+  "label": "intendedEngines0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": null
+  },
+  "issues": [
+   {
+    "expected": "array",
+    "code": "invalid_type",
+    "path": [
+     "intendedEngines"
+    ],
+    "message": "Invalid input: expected array, received null"
+   }
+  ]
+ },
+ {
+  "label": "intendedEngines1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": []
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [],
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "intendedEngines2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "xray"
+   ]
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "xray"
+   ],
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "intendedEngines3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "anytls"
+   ]
+  },
+  "issues": [
+   {
+    "code": "invalid_value",
+    "values": [
+     "xray",
+     "hysteria",
+     "singbox",
+     "amneziawg",
+     "naive",
+     "mieru",
+     "mtproto"
+    ],
+    "path": [
+     "intendedEngines",
+     0
+    ],
+    "message": "Invalid option: expected one of \"xray\"|\"hysteria\"|\"singbox\"|\"amneziawg\"|\"naive\"|\"mieru\"|\"mtproto\""
+   }
+  ]
+ },
+ {
+  "label": "intendedEngines4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "xray",
+    "xray"
+   ]
+  },
+  "issues": [
+   {
+    "code": "custom",
+    "path": [
+     "intendedEngines"
+    ],
+    "message": "an engine is listed twice"
+   }
+  ]
+ },
+ {
+  "label": "intendedEngines5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "hysteria",
+    "singbox"
+   ]
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "intendedEngines": [
+    "hysteria",
+    "singbox"
+   ],
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "protocol0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": null
+  },
+  "issues": [
+   {
+    "code": "invalid_value",
+    "values": [
+     "xray",
+     "hysteria",
+     "amneziawg",
+     "naive",
+     "shadowsocks",
+     "mtproto",
+     "mieru",
+     "tuic",
+     "anytls",
+     "shadowtls"
+    ],
+    "path": [
+     "protocol"
+    ],
+    "message": "Invalid option: expected one of \"xray\"|\"hysteria\"|\"amneziawg\"|\"naive\"|\"shadowsocks\"|\"mtproto\"|\"mieru\"|\"tuic\"|\"anytls\"|\"shadowtls\""
+   }
+  ]
+ },
+ {
+  "label": "protocol1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": "anytls"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": "anytls",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "protocol2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": "mtproto"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": "mtproto",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "protocol3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "protocol": "singbox"
+  },
+  "issues": [
+   {
+    "code": "invalid_value",
+    "values": [
+     "xray",
+     "hysteria",
+     "amneziawg",
+     "naive",
+     "shadowsocks",
+     "mtproto",
+     "mieru",
+     "tuic",
+     "anytls",
+     "shadowtls"
+    ],
+    "path": [
+     "protocol"
+    ],
+    "message": "Invalid option: expected one of \"xray\"|\"hysteria\"|\"amneziawg\"|\"naive\"|\"shadowsocks\"|\"mtproto\"|\"mieru\"|\"tuic\"|\"anytls\"|\"shadowtls\""
+   }
+  ]
+ },
+ {
+  "label": "domain0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "domain": ""
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+$/",
+    "path": [
+     "domain"
+    ],
+    "message": "Domain must be a bare FQDN (no scheme, no port)"
+   }
+  ]
+ },
+ {
+  "label": "domain1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "domain": "a.b"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "domain": "a.b"
+  }
+ },
+ {
+  "label": "domain2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "domain": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "domain": null
+  }
+ },
+ {
+  "label": "domain3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "domain": "a.b:1"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+$/",
+    "path": [
+     "domain"
+    ],
+    "message": "Domain must be a bare FQDN (no scheme, no port)"
+   }
+  ]
+ },
+ {
+  "label": "countryCode0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "countryCode": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "countryCode": null,
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "countryCode1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "countryCode": "DE"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "countryCode": "DE",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "countryCode2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "countryCode": "de"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[A-Z]{2}$/",
+    "path": [
+     "countryCode"
+    ],
+    "message": "Invalid string: must match pattern /^[A-Z]{2}$/"
+   }
+  ]
+ },
+ {
+  "label": "hardening0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": null
+  }
+ },
+ {
+  "label": "hardening1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {}
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {}
+  }
+ },
+ {
+  "label": "hardening2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "fail2ban": false
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {
+    "fail2ban": false
+   }
+  }
+ },
+ {
+  "label": "hardening3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "unknown": 1
+   }
+  },
+  "issues": [
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "unknown"
+    ],
+    "path": [
+     "hardening"
+    ],
+    "message": "Unrecognized key: \"unknown\""
+   }
+  ]
+ },
+ {
+  "label": "hardening4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": []
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {
+    "sshAllowlist": []
+   }
+  }
+ },
+ {
+  "label": "hardening5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "2001:db8::1/128"
+    ]
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {
+    "sshAllowlist": [
+     "2001:db8::1/128"
+    ]
+   }
+  }
+ },
+ {
+  "label": "hardening6",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "2001:db8::1/129"
+    ]
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "cidrv6",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     0
+    ],
+    "message": "Must be an IP or CIDR"
+   }
+  ]
+ },
+ {
+  "label": "hardening7",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "192.0.2.1/32"
+    ]
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {
+    "sshAllowlist": [
+     "192.0.2.1/32"
+    ]
+   }
+  }
+ },
+ {
+  "label": "hardening8",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "192.0.2.1/33"
+    ]
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "cidrv6",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     0
+    ],
+    "message": "Must be an IP or CIDR"
+   }
+  ]
+ },
+ {
+  "label": "hardening9",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "::ffff:192.0.2.1"
+    ]
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "hardening": {
+    "sshAllowlist": [
+     "::ffff:192.0.2.1"
+    ]
+   }
+  }
+ },
+ {
+  "label": "hardening10",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "hardening": {
+    "sshAllowlist": [
+     "fe80::1%eth0"
+    ]
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "cidrv6",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     0
+    ],
+    "message": "Must be an IP or CIDR"
+   }
+  ]
+ },
+ {
+  "label": "dns0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "dns": null
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "dns": null
+  }
+ },
+ {
+  "label": "dns1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "dns": {}
+  },
+  "issues": [
+   {
+    "expected": "array",
+    "code": "invalid_type",
+    "path": [
+     "dns",
+     "servers"
+    ],
+    "message": "Invalid input: expected array, received undefined"
+   }
+  ]
+ },
+ {
+  "label": "dns2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "dns": {
+    "servers": []
+   }
+  },
+  "issues": [
+   {
+    "origin": "array",
+    "code": "too_small",
+    "minimum": 1,
+    "inclusive": true,
+    "path": [
+     "dns",
+     "servers"
+    ],
+    "message": "Too small: expected array to have >=1 items"
+   }
+  ]
+ },
+ {
+  "label": "dns3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "dns": {
+    "servers": [
+     {
+      "address": "one",
+      "extra": 1
+     }
+    ],
+    "ignored": 2
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "dns": {
+    "servers": [
+     {
+      "address": "one",
+      "domains": [],
+      "expectIps": [],
+      "skipFallback": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "label": "dns4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "dns": {
+    "servers": [
+     {
+      "address": "one",
+      "expectIps": [
+       "a"
+      ],
+      "domains": [
+       "b"
+      ],
+      "skipFallback": true
+     }
+    ],
+    "disableCache": false,
+    "queryStrategy": "UseIPv6"
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "dns": {
+    "servers": [
+     {
+      "address": "one",
+      "domains": [
+       "b"
+      ],
+      "expectIps": [
+       "a"
+      ],
+      "skipFallback": true
+     }
+    ],
+    "queryStrategy": "UseIPv6",
+    "disableCache": false
+   }
+  }
+ },
+ {
+  "label": "coreVersions0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": null
+  },
+  "issues": [
+   {
+    "expected": "record",
+    "code": "invalid_type",
+    "path": [
+     "coreVersions"
+    ],
+    "message": "Invalid input: expected record, received null"
+   }
+  ]
+ },
+ {
+  "label": "coreVersions1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {}
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreVersions": {}
+  }
+ },
+ {
+  "label": "coreVersions2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {
+    "xray": "v"
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreVersions": {
+    "xray": "v"
+   }
+  }
+ },
+ {
+  "label": "coreVersions3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {
+    "fake": "x"
+   }
+  },
+  "issues": [
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "fake"
+    ],
+    "path": [
+     "coreVersions"
+    ],
+    "message": "Unrecognized key: \"fake\""
+   }
+  ]
+ },
+ {
+  "label": "coreVersions4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {
+    "xray": null
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ],
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ]
+    ],
+    "path": [
+     "coreVersions",
+     "xray"
+    ],
+    "message": "Invalid input"
+   }
+  ]
+ },
+ {
+  "label": "coreVersions5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {
+    "xray": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "too_big",
+       "maximum": 64,
+       "inclusive": true,
+       "path": [],
+       "message": "Too big: expected string to have <=64 characters"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "regex",
+       "pattern": "/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i",
+       "path": [],
+       "message": "Invalid string: must match pattern /^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i"
+      }
+     ]
+    ],
+    "path": [
+     "coreVersions",
+     "xray"
+    ],
+    "message": "Invalid input"
+   }
+  ]
+ },
+ {
+  "label": "coreVersions6",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreVersions": {
+    "xray": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreVersions": {
+    "xray": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+   }
+  }
+ },
+ {
+  "label": "coreRecipes0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": null
+  },
+  "issues": [
+   {
+    "expected": "object",
+    "code": "invalid_type",
+    "path": [
+     "coreRecipes"
+    ],
+    "message": "Invalid input: expected object, received null"
+   }
+  ]
+ },
+ {
+  "label": "coreRecipes1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {}
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreRecipes": {}
+  }
+ },
+ {
+  "label": "coreRecipes2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {
+    "naive": null
+   }
+  },
+  "issues": [
+   {
+    "expected": "object",
+    "code": "invalid_type",
+    "path": [
+     "coreRecipes",
+     "naive"
+    ],
+    "message": "Invalid input: expected object, received null"
+   }
+  ]
+ },
+ {
+  "label": "coreRecipes3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {
+    "other": {}
+   }
+  },
+  "issues": [
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "other"
+    ],
+    "path": [
+     "coreRecipes"
+    ],
+    "message": "Unrecognized key: \"other\""
+   }
+  ]
+ },
+ {
+  "label": "coreRecipes4",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {
+    "tproxy-server": {
+     "engine": "tproxy-server",
+     "commit": "ffffffffffffffffffffffffffffffffffffffff"
+    }
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreRecipes": {
+    "tproxy-server": {
+     "engine": "tproxy-server",
+     "commit": "ffffffffffffffffffffffffffffffffffffffff"
+    }
+   }
+  }
+ },
+ {
+  "label": "coreRecipes5",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {
+    "tproxy-server": {
+     "engine": "tproxy-server",
+     "commit": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    }
+   }
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-f0-9]{40}$/",
+    "path": [
+     "coreRecipes",
+     "tproxy-server",
+     "commit"
+    ],
+    "message": "Invalid string: must match pattern /^[a-f0-9]{40}$/"
+   }
+  ]
+ },
+ {
+  "label": "coreRecipes6",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "coreRecipes": {
+    "naive": {
+     "engine": "naive",
+     "caddy": "v1.2.3",
+     "xcaddy": "v1.2.3",
+     "forwardproxy": "v0.0.0-20261010101010-aaaaaaaaaaaa"
+    }
+   }
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "coreRecipes": {
+    "naive": {
+     "engine": "naive",
+     "caddy": "v1.2.3",
+     "xcaddy": "v1.2.3",
+     "forwardproxy": "v0.0.0-20261010101010-aaaaaaaaaaaa"
+    }
+   }
+  }
+ },
+ {
+  "label": "singboxEngine0",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "singboxEngine": null
+  },
+  "issues": [
+   {
+    "expected": "boolean",
+    "code": "invalid_type",
+    "path": [
+     "singboxEngine"
+    ],
+    "message": "Invalid input: expected boolean, received null"
+   }
+  ]
+ },
+ {
+  "label": "singboxEngine1",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "singboxEngine": false
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "singboxEngine": false
+  }
+ },
+ {
+  "label": "singboxEngine2",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "singboxEngine": true
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1,
+   "singboxEngine": true
+  }
+ },
+ {
+  "label": "singboxEngine3",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "singboxEngine": "true"
+  },
+  "issues": [
+   {
+    "expected": "boolean",
+    "code": "invalid_type",
+    "path": [
+     "singboxEngine"
+    ],
+    "message": "Invalid input: expected boolean, received string"
+   }
+  ]
+ },
+ {
+  "label": "unknown root",
+  "body": {
+   "name": "edge-1",
+   "address": "node.example",
+   "foo": 22,
+   "NAME": "wrong"
+  },
+  "expected": {
+   "name": "edge-1",
+   "address": "node.example",
+   "consumptionMultiplier": 1
+  }
+ },
+ {
+  "label": "empty",
+  "body": {},
+  "issues": [
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "name"
+    ],
+    "message": "Invalid input: expected string, received undefined"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "address"
+    ],
+    "message": "Invalid input: expected string, received undefined"
+   }
+  ]
+ },
+ {
+  "label": "rootNull",
+  "body": null,
+  "issues": [
+   {
+    "expected": "object",
+    "code": "invalid_type",
+    "path": [],
+    "message": "Invalid input: expected object, received null"
+   }
+  ]
+ },
+ {
+  "label": "rootArray",
+  "body": [],
+  "issues": [
+   {
+    "expected": "object",
+    "code": "invalid_type",
+    "path": [],
+    "message": "Invalid input: expected object, received array"
+   }
+  ]
+ },
+ {
+  "label": "typeOrder",
+  "body": {
+   "maxUsers": false,
+   "address": 0,
+   "name": null,
+   "dns": 0
+  },
+  "issues": [
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "name"
+    ],
+    "message": "Invalid input: expected string, received null"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "address"
+    ],
+    "message": "Invalid input: expected string, received number"
+   },
+   {
+    "expected": "number",
+    "code": "invalid_type",
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Invalid input: expected number, received boolean"
+   },
+   {
+    "expected": "object",
+    "code": "invalid_type",
+    "path": [
+     "dns"
+    ],
+    "message": "Invalid input: expected object, received number"
+   }
+  ]
+ },
+ {
+  "label": "multiple",
+  "body": {
+   "name": "test",
+   "address": "node.example",
+   "dns": {
+    "servers": [
+     {},
+     {
+      "address": 1,
+      "domains": [
+       null
+      ],
+      "skipFallback": 0
+     }
+    ]
+   },
+   "coreRecipes": {
+    "naive": {
+     "extra": 3,
+     "engine": "x",
+     "caddy": "",
+     "xcaddy": false
+    }
+   },
+   "hardening": {
+    "7": true,
+    "z": 1,
+    "a": 2,
+    "sshAllowlist": [
+     "invalid",
+     null,
+     "::/NaN",
+     "2001:db8::/1.5"
+    ]
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "cidrv6",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     0
+    ],
+    "message": "Must be an IP or CIDR"
+   },
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ],
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ],
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ],
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     1
+    ],
+    "message": "Must be an IP or CIDR"
+   },
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "custom",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     2
+    ],
+    "message": "Must be an IP or CIDR"
+   },
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "ipv4",
+       "pattern": "/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/",
+       "path": [],
+       "message": "Invalid IPv4 address"
+      }
+     ],
+     [
+      {
+       "code": "invalid_format",
+       "format": "ipv6",
+       "path": [],
+       "message": "Invalid IPv6 address"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "cidrv4",
+       "pattern": "/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\/([0-9]|[1-2][0-9]|3[0-2])$/",
+       "path": [],
+       "message": "Invalid IPv4 range"
+      }
+     ],
+     [
+      {
+       "code": "custom",
+       "path": [],
+       "message": "Invalid IPv6 range"
+      }
+     ]
+    ],
+    "path": [
+     "hardening",
+     "sshAllowlist",
+     3
+    ],
+    "message": "Must be an IP or CIDR"
+   },
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "7",
+     "z",
+     "a"
+    ],
+    "path": [
+     "hardening"
+    ],
+    "message": "Unrecognized keys: \"7\", \"z\", \"a\""
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "dns",
+     "servers",
+     0,
+     "address"
+    ],
+    "message": "Invalid input: expected string, received undefined"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "dns",
+     "servers",
+     1,
+     "address"
+    ],
+    "message": "Invalid input: expected string, received number"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "dns",
+     "servers",
+     1,
+     "domains",
+     0
+    ],
+    "message": "Invalid input: expected string, received null"
+   },
+   {
+    "expected": "boolean",
+    "code": "invalid_type",
+    "path": [
+     "dns",
+     "servers",
+     1,
+     "skipFallback"
+    ],
+    "message": "Invalid input: expected boolean, received number"
+   },
+   {
+    "code": "invalid_value",
+    "values": [
+     "naive"
+    ],
+    "path": [
+     "coreRecipes",
+     "naive",
+     "engine"
+    ],
+    "message": "Invalid input: expected \"naive\""
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
+    "path": [
+     "coreRecipes",
+     "naive",
+     "caddy"
+    ],
+    "message": "Invalid string: must match pattern /^v[0-9]+\\.[0-9]+\\.[0-9]+$/"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "coreRecipes",
+     "naive",
+     "xcaddy"
+    ],
+    "message": "Invalid input: expected string, received boolean"
+   },
+   {
+    "expected": "string",
+    "code": "invalid_type",
+    "path": [
+     "coreRecipes",
+     "naive",
+     "forwardproxy"
+    ],
+    "message": "Invalid input: expected string, received undefined"
+   },
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "extra"
+    ],
+    "path": [
+     "coreRecipes",
+     "naive"
+    ],
+    "message": "Unrecognized key: \"extra\""
+   }
+  ]
+ },
+ {
+  "label": "arrayCap",
+  "body": {
+   "name": "test",
+   "address": "node.example",
+   "intendedEngines": [
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x",
+    "x"
+   ]
+  },
+  "issues": [
+   {
+    "origin": "array",
+    "code": "too_big",
+    "maximum": 7,
+    "inclusive": true,
+    "path": [
+     "intendedEngines"
+    ],
+    "message": "Too big: expected array to have <=7 items"
+   }
+  ]
+ },
+ {
+  "label": "unknownKeys",
+  "body": {
+   "name": "test",
+   "address": "node.example",
+   "coreVersions": {
+    "3": 1,
+    "8": 1,
+    "mita": null,
+    "other": "x",
+    "xray": ""
+   }
+  },
+  "issues": [
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ],
+     [
+      {
+       "expected": "string",
+       "code": "invalid_type",
+       "path": [],
+       "message": "Invalid input: expected string, received null"
+      }
+     ]
+    ],
+    "path": [
+     "coreVersions",
+     "mita"
+    ],
+    "message": "Invalid input"
+   },
+   {
+    "code": "invalid_union",
+    "errors": [
+     [
+      {
+       "origin": "string",
+       "code": "too_small",
+       "minimum": 1,
+       "inclusive": true,
+       "path": [],
+       "message": "Too small: expected string to have >=1 characters"
+      }
+     ],
+     [
+      {
+       "origin": "string",
+       "code": "invalid_format",
+       "format": "regex",
+       "pattern": "/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i",
+       "path": [],
+       "message": "Invalid string: must match pattern /^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i"
+      }
+     ]
+    ],
+    "path": [
+     "coreVersions",
+     "xray"
+    ],
+    "message": "Invalid input"
+   },
+   {
+    "code": "unrecognized_keys",
+    "keys": [
+     "3",
+     "8",
+     "other"
+    ],
+    "path": [
+     "coreVersions"
+    ],
+    "message": "Unrecognized keys: \"3\", \"8\", \"other\""
+   }
+  ]
+ },
+ {
+  "label": "bounds",
+  "body": {
+   "name": "test",
+   "address": "node.example",
+   "maxUsers": 1000000000000000000,
+   "consumptionMultiplier": 101.15
+  },
+  "issues": [
+   {
+    "origin": "number",
+    "code": "too_big",
+    "maximum": 100,
+    "inclusive": true,
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "Too big: expected number to be <=100"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "consumptionMultiplier"
+    ],
+    "message": "the multiplier goes in steps of 0.1"
+   },
+   {
+    "code": "too_big",
+    "maximum": 9007199254740991,
+    "note": "Integers must be within the safe integer range.",
+    "origin": "int",
+    "inclusive": true,
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Too big: expected int to be <=9007199254740991"
+   },
+   {
+    "origin": "number",
+    "code": "too_big",
+    "maximum": 100000,
+    "inclusive": true,
+    "path": [
+     "maxUsers"
+    ],
+    "message": "Too big: expected number to be <=100000"
+   }
+  ]
+ },
+ {
+  "label": "addressBoth",
+  "body": {
+   "name": "test",
+   "address": "x:abc"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ },
+ {
+  "label": "awg",
+  "body": {
+   "name": "test",
+   "address": "node.example",
+   "coreRecipes": {
+    "amneziawg": {
+     "engine": "amneziawg",
+     "toolsTag": "bad",
+     "toolsCommit": "bad",
+     "moduleTag": "bad",
+     "moduleCommit": "bad"
+    }
+   }
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$/",
+    "path": [
+     "coreRecipes",
+     "amneziawg",
+     "moduleTag"
+    ],
+    "message": "Invalid string: must match pattern /^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$/"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-f0-9]{40}$/",
+    "path": [
+     "coreRecipes",
+     "amneziawg",
+     "moduleCommit"
+    ],
+    "message": "Invalid string: must match pattern /^[a-f0-9]{40}$/"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$/",
+    "path": [
+     "coreRecipes",
+     "amneziawg",
+     "toolsTag"
+    ],
+    "message": "Invalid string: must match pattern /^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$/"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-f0-9]{40}$/",
+    "path": [
+     "coreRecipes",
+     "amneziawg",
+     "toolsCommit"
+    ],
+    "message": "Invalid string: must match pattern /^[a-f0-9]{40}$/"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "coreRecipes",
+     "amneziawg"
+    ],
+    "message": "Incompatible AmneziaWG module and tools"
+   }
+  ]
+ },
+ {
+  "label": "mixed",
+  "body": {
+   "name": "",
+   "address": ":0",
+   "countryCode": "!",
+   "intendedEngines": [
+    "invalid"
+   ],
+   "hardening": {
+    "sshAllowlist": 17
+   }
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 1,
+    "inclusive": true,
+    "path": [
+     "name"
+    ],
+    "message": "Name is required"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9._-]+$/",
+    "path": [
+     "name"
+    ],
+    "message": "Name may contain letters, digits, dot, underscore, hyphen"
+   },
+   {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 3,
+    "inclusive": true,
+    "path": [
+     "address"
+    ],
+    "message": "Address is required"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   },
+   {
+    "code": "invalid_value",
+    "values": [
+     "xray",
+     "hysteria",
+     "singbox",
+     "amneziawg",
+     "naive",
+     "mieru",
+     "mtproto"
+    ],
+    "path": [
+     "intendedEngines",
+     0
+    ],
+    "message": "Invalid option: expected one of \"xray\"|\"hysteria\"|\"singbox\"|\"amneziawg\"|\"naive\"|\"mieru\"|\"mtproto\""
+   },
+   {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 2,
+    "inclusive": true,
+    "exact": true,
+    "path": [
+     "countryCode"
+    ],
+    "message": "Too small: expected string to have exactly 2 characters"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[A-Z]{2}$/",
+    "path": [
+     "countryCode"
+    ],
+    "message": "Invalid string: must match pattern /^[A-Z]{2}$/"
+   },
+   {
+    "expected": "array",
+    "code": "invalid_type",
+    "path": [
+     "hardening",
+     "sshAllowlist"
+    ],
+    "message": "Invalid input: expected array, received number"
+   }
+  ]
+ },
+ {
+  "label": "longName",
+  "body": {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@",
+   "address": "node.example"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "too_big",
+    "maximum": 64,
+    "inclusive": true,
+    "path": [
+     "name"
+    ],
+    "message": "Name too long"
+   },
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9._-]+$/",
+    "path": [
+     "name"
+    ],
+    "message": "Name may contain letters, digits, dot, underscore, hyphen"
+   }
+  ]
+ },
+ {
+  "label": "extendedAddress",
+  "body": {
+   "name": "test",
+   "address": "xx:123456"
+  },
+  "issues": [
+   {
+    "origin": "string",
+    "code": "invalid_format",
+    "format": "regex",
+    "pattern": "/^[a-zA-Z0-9.-]+(:\\d{1,5})?$/",
+    "path": [
+     "address"
+    ],
+    "message": "Address must be host or host:port (IPv4 or DNS, no scheme)"
+   },
+   {
+    "code": "custom",
+    "path": [
+     "address"
+    ],
+    "message": "Address port must be between 1 and 65535"
+   }
+  ]
+ }
+]
