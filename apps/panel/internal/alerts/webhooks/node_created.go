@@ -34,11 +34,15 @@ type nodeCreatedWorker struct {
 
 func (w *nodeCreatedWorker) Work(ctx context.Context, j *river.Job[nodeCreatedDelivery]) error {
 	a := j.Args
-	if !w.hooks.Ready(a.Recipient, a.SignatureRequired) {
+	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, nodeCreatedEvent, a.nodeCreatedData)
+}
+
+func sendCreated(ctx context.Context, hooks *webhook.Sender, recipient string, signed bool, event string, data any) error {
+	if !hooks.Ready(recipient, signed) {
 		return fmt.Errorf("waiting for notification configuration: %w", river.JobSnooze(30*time.Second))
 	}
-	if err := w.hooks.Send(ctx, a.Recipient, nodeCreatedEvent, time.Now(), a.nodeCreatedData); err != nil {
-		return fmt.Errorf("deliver node creation webhook: %w", err)
+	if err := hooks.Send(ctx, recipient, event, time.Now(), data); err != nil {
+		return fmt.Errorf("deliver %s webhook: %w", event, err)
 	}
 	return nil
 }

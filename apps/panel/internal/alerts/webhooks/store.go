@@ -99,6 +99,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
+	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{queueName: {MaxWorkers: 4}},
 	})
@@ -129,20 +130,29 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg settings.Notifications, lo
 // EnqueueNodeCreated writes a separate notification for each configured webhook
 // in the node creation transaction. Node creation has no Telegram notification.
 func (q *Queue) EnqueueNodeCreated(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, nodeName string) error {
+	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
+		return nodeCreatedDelivery{nodeCreatedData: nodeCreatedData{NodeID: nodeID, NodeName: nodeName}, Recipient: id, SignatureRequired: q.signatureRequired}
+	})
+}
+
+// EnqueueProfileCreated only accepts the ID that the Fastify event exposes.
+func (q *Queue) EnqueueProfileCreated(ctx context.Context, tx pgx.Tx, profileID uuid.UUID) error {
+	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
+		return profileCreatedDelivery{profileCreatedData: profileCreatedData{ProfileID: profileID}, Recipient: id, SignatureRequired: q.signatureRequired}
+	})
+}
+
+func (q *Queue) enqueueHooks(ctx context.Context, tx pgx.Tx, build func(string) river.JobArgs) error {
 	if len(q.hooks) == 0 {
 		return nil
 	}
 	opts := river.InsertOpts{Queue: queueName}
 	jobs := make([]river.InsertManyParams, 0, len(q.hooks))
 	for _, id := range q.hooks {
-		args := nodeCreatedDelivery{
-			nodeCreatedData: nodeCreatedData{NodeID: nodeID, NodeName: nodeName},
-			Recipient:       id, SignatureRequired: q.signatureRequired,
-		}
-		jobs = append(jobs, river.InsertManyParams{Args: args, InsertOpts: &opts})
+		jobs = append(jobs, river.InsertManyParams{Args: build(id), InsertOpts: &opts})
 	}
 	if _, err := q.client.InsertManyTx(ctx, tx, jobs); err != nil {
-		return fmt.Errorf("enqueue node creation notifications: %w", err)
+		return fmt.Errorf("enqueue webhook deliveries: %w", err)
 	}
 	return nil
 }

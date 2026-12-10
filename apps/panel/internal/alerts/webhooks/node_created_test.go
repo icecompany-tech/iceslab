@@ -51,13 +51,14 @@ func TestNodeNotificationConfiguration(t *testing.T) {
 	}
 }
 
-func TestNodeCreationRiverDelivery(t *testing.T) {
-	dsn := os.Getenv("NODE_NOTIFICATION_TEST_DATABASE_URL")
+func notificationDB(t *testing.T, env, name string) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv(env)
 	if dsn == "" {
-		t.Skip("requires a dedicated loopback node notification database")
+		t.Skipf("requires dedicated loopback %s", name)
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/iceslab_node_notification_test" {
+	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/"+name {
 		t.Fatal("expected dedicated loopback database")
 	}
 	ctx := t.Context()
@@ -65,15 +66,22 @@ func TestNodeCreationRiverDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal("open node notification test database")
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 	var fresh bool
-	if err = db.QueryRow(ctx, "SELECT current_database()='iceslab_node_notification_test' AND to_regnamespace('panel') IS NULL").Scan(&fresh); err != nil || !fresh {
+	if err = db.QueryRow(ctx, "SELECT current_database()=$1 AND to_regnamespace('panel') IS NULL", name).Scan(&fresh); err != nil || !fresh {
 		t.Fatal("expected empty test database")
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err = schema.UpMemberships(ctx, db, logger); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestNodeCreationRiverDelivery(t *testing.T) {
+	db := notificationDB(t, "NODE_NOTIFICATION_TEST_DATABASE_URL", "iceslab_node_notification_test")
+	ctx := t.Context()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var sink receivers
 	srv := httptest.NewServer(&sink)
 	defer srv.Close()
