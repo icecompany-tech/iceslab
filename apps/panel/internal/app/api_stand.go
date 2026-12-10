@@ -14,11 +14,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilehistory"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/recipes"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/templates"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/journal/audit"
@@ -35,6 +37,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/nodepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/dashboard"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/torrents"
 )
@@ -89,6 +92,13 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		})
 		tokens.Register(authenticatedGroup(api, p.Auth, nil, tokenManagementSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, tokenManagementSession), tokens.New(pool, recordTokenChange(p)))
 		preview.Register(operations, public, pagePreview)
+		recipeStore := recipes.NewStore(pool)
+		recipes.RegisterWrites(operations, recipeStore)
+		coreCatalog := corereleases.New(pool)
+		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)
+		corereleases.RegisterWrites(authenticatedGroup(api, p.Auth, httpjson.ParseBody, coreReleaseAdmin), coreCatalog)
+		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
+		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
 		templateStore := templates.New(pool)
 		templates.RegisterSamples(operations, templateStore)
 		profileArchive := profilehistory.New(pool)
@@ -115,7 +125,10 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
-		registerCreateHost(operations, hostcreate.NewWriter(pool, hostDependencies{writers: writers}))
+		hostWriter := hostcreate.NewWriter(pool, hostDependencies{writers: writers})
+		registerCreateHost(operations, hostWriter)
+		registerDeleteHost(operations, hostWriter)
+		registerUpdateHost(operations, hostWriter)
 		registerProfileKeypair(operations)
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)

@@ -1,0 +1,40 @@
+// Package recipes contains the operator-owned recipe persistence slice.
+package recipes
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/recipes/sqlcgen"
+)
+
+type Recipe struct { ID string; Body json.RawMessage; SourceURL *string; CreatedAt, UpdatedAt time.Time }
+type Store struct{ db *pgxpool.Pool }
+
+func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db} }
+
+func (s *Store) ListMine(ctx context.Context) ([]Recipe, error) {
+	rows, err := sqlcgen.New(s.db).ListMine(ctx)
+	if err != nil { return nil, fmt.Errorf("list operator recipes: %w", err) }
+	out := make([]Recipe, 0, len(rows)); for _, r := range rows { out=append(out, Recipe{ID:r.ID,Body:r.Recipe,SourceURL:r.SourceUrl,CreatedAt:r.CreatedAt,UpdatedAt:r.UpdatedAt}) }; return out, nil
+}
+
+func (s *Store) DeleteMine(ctx context.Context, id string) (bool, error) {
+	r, err := sqlcgen.New(s.db).DeleteMine(ctx, id); return r == 1, err
+}
+
+func (s *Store) Hidden(ctx context.Context) ([]string, error) {
+	return sqlcgen.New(s.db).Hidden(ctx)
+}
+
+func (s *Store) SetHidden(ctx context.Context, ids []string) error {
+	return pgx.BeginTxFunc(ctx,s.db,pgx.TxOptions{},func(tx pgx.Tx) error {
+		q:=sqlcgen.New(tx); if err:=q.ClearHidden(ctx); err!=nil{return err}
+		for _,id:=range ids { if err:=q.InsertHidden(ctx,id); err!=nil{return err} }
+		return nil
+	})
+}
