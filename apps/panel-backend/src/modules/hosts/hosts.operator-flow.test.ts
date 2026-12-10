@@ -84,6 +84,26 @@ async function base() {
 const listHosts = () => api<{ hosts: { id: string; bindingId: string; priority: number }[] }>('GET', hostApi, 200);
 const reorder = (hostIds: string[]) => api<{ hosts: { id: string; priority: number }[] }>('PUT', hostApi + '/reorder', 200, { hostIds });
 
+it('reorders UUIDs regardless of case and reports the first genuinely missing host', async () => {
+  const ctx = await base();
+  const first = await api('POST', hostApi, 201, { ...ctx, port: 18001, remark: 'First' });
+  const id = 'ab123456-1234-4abc-8abc-123456789abc';
+  await prisma.host.create({ data: { id, bindingId: first.bindingId, remark: 'Second', priority: 9 } });
+  const { hosts } = await reorder([id.toUpperCase(), first.id]);
+  expect(hosts.map(({ id, priority }) => [id, priority])).toEqual([[id, 0], [first.id, 1]]);
+
+  const before = await prisma.host.findUniqueOrThrow({ where: { id } });
+  const missing = 'ff123456-1234-4abc-8abc-123456789abc'.toUpperCase();
+  for (const [hostIds, expected] of [
+    [[id, id.toUpperCase()], '?'],
+    [[id.toUpperCase(), missing], missing],
+  ] as const) {
+    const reply = await api<{ error: string; message: string }>('PUT', hostApi + '/reorder', 404, { hostIds });
+    expect(reply).toEqual({ error: 'NOT_FOUND', message: `Host ${expected} not found` });
+    expect(await prisma.host.findUniqueOrThrow({ where: { id } })).toEqual(before);
+  }
+});
+
 it('checks create, overrides, grants, visibility and delete on a shared binding', async () => {
   const ctx = await base();
   const p = 18001;

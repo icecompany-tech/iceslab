@@ -91,13 +91,13 @@ func (s *HostOrder) reorder(ctx context.Context, ids []uuid.UUID, raw []string) 
 		return nil, fmt.Errorf("lock host order: %w", err)
 	}
 	if len(found) != len(ids) {
-		seen := make(map[string]bool, len(found))
+		seen := make(map[uuid.UUID]bool, len(found))
 		for _, id := range found {
-			seen[id.String()] = true
+			seen[id] = true
 		}
-		for _, id := range raw {
+		for i, id := range ids {
 			if !seen[id] {
-				return nil, &missingHost{id}
+				return nil, &missingHost{raw[i]}
 			}
 		}
 		return nil, &missingHost{"?"}
@@ -118,13 +118,6 @@ func (s *HostOrder) reorder(ctx context.Context, ids []uuid.UUID, raw []string) 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit host order: %w", err)
-	}
-	// Fastify commits before its case-sensitive response lookup. A valid mixed-case
-	// UUID consequently changes priority, then yields the ordinary internal error.
-	for i, id := range ids {
-		if raw[i] != id.String() {
-			return nil, errors.New("host response lookup failed")
-		}
 	}
 	return out, nil
 }

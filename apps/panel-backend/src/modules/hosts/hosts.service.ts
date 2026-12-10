@@ -676,25 +676,21 @@ export async function reorderHosts(input: ReorderHostsInput): Promise<PublicHost
   });
   if (found.length !== input.hostIds.length) {
     const seen = new Set(found.map((h) => h.id));
-    const missing = input.hostIds.find((id) => !seen.has(id));
+    const missing = input.hostIds.find((id) => !seen.has(id.toLowerCase()));
     throw new HostNotFoundError(missing ?? '?');
   }
 
-  await prisma.$transaction(
+  const updated = await prisma.$transaction(
     input.hostIds.map((id, i) =>
       prisma.host.update({ where: { id }, data: { priority: i } }),
     ),
   );
 
-  // Return all touched hosts in the new order.
-  const refreshed = await prisma.host.findMany({
-    where: { id: { in: input.hostIds } },
-  });
-  const byId = new Map(refreshed.map((h) => [h.id, h]));
   // Priority decides which endpoint a client tries first, so a reorder changes
   // the subscription even though no field the user typed did.
   eventBus.emit('host.changed', {});
-  return input.hostIds.map((id) => mapHost(byId.get(id)!));
+  // Prisma returns the update results in input order, with canonical UUIDs.
+  return updated.map((host) => mapHost(host));
 }
 
 /**

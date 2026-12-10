@@ -141,12 +141,13 @@ func TestHostReorderFastifyParity(t *testing.T) {
 	if pr, updated, unchanged := state(c); pr != 14 || !updated.Equal(unchanged) || !link.Equal(unchanged) {
 		t.Fatal("changed untouched host or link timestamp")
 	}
-	missing := uuid.NewString()
+	missing := "Bbbbbbbb-bbbb-4BBB-8bbb-bbbbbbbbbbbb"
+	mixed := "Aaaaaaaa-aaaa-4AAA-8aaa-aaaaaaaaaaaa"
 	for _, x := range []struct {
 		ids  any
 		code int
 		msg  string
-	}{{[]string{a.String(), a.String()}, 404, "Host ? not found"}, {[]string{a.String(), missing}, 404, "Host " + missing + " not found"}, {[]string{}, 400, "Invalid input"}, {make([]string, 65), 400, "Invalid input"}, {[]any{false, "bad"}, 400, "Invalid input"}} {
+	}{{[]string{a.String(), a.String()}, 404, "Host ? not found"}, {[]string{mixed, a.String()}, 404, "Host ? not found"}, {[]string{mixed, missing, uuid.NewString()}, 404, "Host " + missing + " not found"}, {[]string{}, 400, "Invalid input"}, {make([]string, 65), 400, "Invalid input"}, {[]any{false, "bad"}, 400, "Invalid input"}} {
 		code, body = put(x.ids)
 		if code != x.code || body["message"] != x.msg {
 			t.Fatalf("refusal %d %v", code, body)
@@ -155,8 +156,12 @@ func TestHostReorderFastifyParity(t *testing.T) {
 	if pr, when, _ := state(a); pr != 1 || !stamp.Equal(when) {
 		t.Fatal("refusal changed row")
 	}
-	if code, body = put([]string{strings.ToUpper(a.String())}); code != 500 || body["error"] != "INTERNAL_ERROR" {
-		t.Fatal("mixed-case legacy result")
+	if code, body = put([]string{strings.ToUpper(a.String()), z.String()}); code != 200 {
+		t.Fatalf("uppercase UUID response %d %v", code, body)
+	}
+	resultRows := body["hosts"].([]any)
+	if len(resultRows) != 2 || resultRows[0].(map[string]any)["id"] != a.String() || resultRows[1].(map[string]any)["id"] != z.String() {
+		t.Fatal("response lost canonical UUID or request order")
 	}
 	if pr, _, _ := state(a); pr != 0 {
 		t.Fatal("mixed-case write was not committed")
