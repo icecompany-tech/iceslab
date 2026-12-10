@@ -16,7 +16,7 @@ func TestMergeRegistryDefaultsRegionToGlobal(t *testing.T) {
 }
 
 func TestValidateRegistryRecipeSchemaRules(t *testing.T) {
-	valid := RegistryRecipe{"schemaVersion":float64(2),"id":"x","protocol":"xray","subprotocol":"vless","name":"X","apply":map[string]any{}}
+	valid := RegistryRecipe{"schemaVersion":float64(2),"id":"x","protocol":"xray","subprotocol":"vless","engine":"native","emoji":"x","name":"X","description":"d","details":"details","dpiResistance":float64(3),"speed":float64(3),"apply":map[string]any{}}
 	if err := validateRegistryRecipe(valid); err != nil { t.Fatal(err) }
 	for _, bad := range []RegistryRecipe{{"schemaVersion":float64(2),"id":"x","protocol":"xray","name":"X","apply":map[string]any{}},{"schemaVersion":float64(2),"id":"x","protocol":"awg","name":"X","subprotocol":"vless","apply":map[string]any{}}} {
 		if err := validateRegistryRecipe(bad); err == nil { t.Fatalf("accepted invalid recipe %#v", bad) }
