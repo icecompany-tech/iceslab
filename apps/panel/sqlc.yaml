@@ -346,3 +346,12 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/delivery/templates/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/profilecreate/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/profilecreate/sqlcgen
