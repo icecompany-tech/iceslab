@@ -26,4 +26,10 @@ func (s *Store) Registry(ctx context.Context, protocol, region string) (Registry
 	return Registry{FetchedAt:fetched,Source:sourceName,Recipes:recipes,Stale:stale,Sources:statuses,Hidden:visible},nil
 }
 
-func validateRegistryRecipe(r RegistryRecipe) error { v,_:=r["schemaVersion"].(float64); id,_:=r["id"].(string); p,_:=r["protocol"].(string); if v != 2 || id=="" || p=="" {return fmt.Errorf("invalid recipe schema")}; return nil }
+func validateRegistryRecipe(r RegistryRecipe) error {
+	v, _ := r["schemaVersion"].(float64); id, _ := r["id"].(string); protocol, _ := r["protocol"].(string); name, _ := r["name"].(string)
+	if v != 2 || id == "" || protocol == "" || name == "" { return fmt.Errorf("invalid recipe schema") }
+	if _, ok := r["apply"].(map[string]any); !ok { return fmt.Errorf("recipe %q has invalid apply", id) }
+	if protocol == "xray" { if sub, ok := r["subprotocol"].(string); !ok || sub == "" { return fmt.Errorf("recipe %q requires xray subprotocol", id) } } else if _, ok := r["subprotocol"]; ok { return fmt.Errorf("recipe %q has unexpected subprotocol", id) }
+	return nil
+}

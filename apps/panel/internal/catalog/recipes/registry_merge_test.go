@@ -14,3 +14,11 @@ func TestMergeRegistryDefaultsRegionToGlobal(t *testing.T) {
 	got, _ := mergeRegistryRecipes(nil, nil, []RegistryRecipe{{"id":"g", "protocol":"awg"}}, "awg", "GLOBAL")
 	if len(got) != 1 { t.Fatalf("global recipe filtered: %#v", got) }
 }
+
+func TestValidateRegistryRecipeSchemaRules(t *testing.T) {
+	valid := RegistryRecipe{"schemaVersion":float64(2),"id":"x","protocol":"xray","subprotocol":"vless","name":"X","apply":map[string]any{}}
+	if err := validateRegistryRecipe(valid); err != nil { t.Fatal(err) }
+	for _, bad := range []RegistryRecipe{{"schemaVersion":float64(2),"id":"x","protocol":"xray","name":"X","apply":map[string]any{}},{"schemaVersion":float64(2),"id":"x","protocol":"awg","name":"X","subprotocol":"vless","apply":map[string]any{}}} {
+		if err := validateRegistryRecipe(bad); err == nil { t.Fatalf("accepted invalid recipe %#v", bad) }
+	}
+}
