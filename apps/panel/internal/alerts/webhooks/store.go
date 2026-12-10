@@ -98,6 +98,7 @@ func (q *Queue) EnqueueUserUpdate(ctx context.Context, tx pgx.Tx, update UserUpd
 func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
+	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{queueName: {MaxWorkers: 4}},
 	})
@@ -121,6 +122,27 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg settings.Notifications, lo
 	defer cancel()
 	if err := client.StopAndCancel(stop); err != nil {
 		return fmt.Errorf("stop notification worker: %w", err)
+	}
+	return nil
+}
+
+// EnqueueNodeCreated writes a separate notification for each configured webhook
+// in the node creation transaction. Node creation has no Telegram notification.
+func (q *Queue) EnqueueNodeCreated(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, nodeName string) error {
+	if len(q.hooks) == 0 {
+		return nil
+	}
+	opts := river.InsertOpts{Queue: queueName}
+	jobs := make([]river.InsertManyParams, 0, len(q.hooks))
+	for _, id := range q.hooks {
+		args := nodeCreatedDelivery{
+			nodeCreatedData: nodeCreatedData{NodeID: nodeID, NodeName: nodeName},
+			Recipient:       id, SignatureRequired: q.signatureRequired,
+		}
+		jobs = append(jobs, river.InsertManyParams{Args: args, InsertOpts: &opts})
+	}
+	if _, err := q.client.InsertManyTx(ctx, tx, jobs); err != nil {
+		return fmt.Errorf("enqueue node creation notifications: %w", err)
 	}
 	return nil
 }
