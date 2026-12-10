@@ -22,11 +22,12 @@ type sourceCache struct {
 	mu      sync.Mutex
 	entries map[string]sourceCacheEntry
 	now     func() time.Time
+	fetch   func(context.Context, string) ([]RegistryRecipe, error)
 }
 
 func newSourceCache(now func() time.Time) *sourceCache {
 	if now == nil { now = time.Now }
-	return &sourceCache{entries: make(map[string]sourceCacheEntry), now: now}
+	return &sourceCache{entries: make(map[string]sourceCacheEntry), now: now, fetch: fetchRecipeSource}
 }
 
 func cloneRecipes(in []RegistryRecipe) []RegistryRecipe {
@@ -44,7 +45,7 @@ func (c *sourceCache) get(ctx context.Context, source string) sourceCacheEntry {
 		entry.recipes = cloneRecipes(entry.recipes)
 		return entry
 	}
-	recipes, err := fetchRecipeSource(ctx, source)
+	recipes, err := c.fetch(ctx, source)
 	if err == nil {
 		entry = sourceCacheEntry{recipes: cloneRecipes(recipes), fetched: now, problems: nil}
 		c.mu.Lock(); c.entries[source] = entry; c.mu.Unlock()
