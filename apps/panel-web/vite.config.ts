@@ -1,3 +1,4 @@
+import { gzipAsync } from '@gfx/zopfli'
 import optimizeLocales from '@react-aria/optimize-locales-plugin'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
@@ -40,6 +41,22 @@ export default defineConfig(({ mode }) => ({
         // Specialize React Aria's factory for the same locales as its translated strings.
         if (id === '@internationalized/date' && importer && /[/\\](?:react-aria-components|react-aria|react-stately|@react-aria|@react-stately)[/\\]/.test(importer))
           return resolve(here, 'src/ui/DateTimeField/panelCalendar.ts')
+      },
+    },
+    {
+      name: 'precompress-panel-assets',
+      apply: 'build',
+      enforce: 'post',
+      generateBundle: {
+        order: 'post',
+        async handler(_, bundle) {
+          for (const asset of Object.values(bundle)) {
+            if (!/\.(?:js|css)$/.test(asset.fileName)) continue
+            const bytes = asset.type === 'chunk' ? asset.code : asset.source
+            const source = await gzipAsync(bytes, { numiterations: 15 })
+            this.emitFile({ type: 'asset', fileName: asset.fileName + '.gz', source })
+          }
+        },
       },
     },
     react({ jsxImportSource: mode === 'production' ? '@/lib' : 'react' }),

@@ -344,6 +344,8 @@ server {
     # ───── Static assets ─────
     # Vite emits content-hashed filenames, so we can cache them aggressively.
     location ~* \.(?:js|css|woff2?|ttf|eot|svg|ico|png|jpg|jpeg|gif|webp)$ {
+        gzip_static on;
+        gzip_proxied any;
         expires 1y;
         add_header Cache-Control "public, immutable";
         # Re-stated: this location's own add_header drops the server-level ones.
