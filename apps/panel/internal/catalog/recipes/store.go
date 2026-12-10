@@ -23,6 +23,14 @@ func (s *Store) ListMine(ctx context.Context) ([]Recipe, error) {
 	out := make([]Recipe, 0, len(rows)); for _, r := range rows { out=append(out, Recipe{ID:r.ID,Body:r.Recipe,SourceURL:r.SourceUrl,CreatedAt:r.CreatedAt,UpdatedAt:r.UpdatedAt}) }; return out, nil
 }
 
+func (s *Store) SaveMine(ctx context.Context, recipe RegistryRecipe, sourceURL *string) (Recipe, error) {
+	id, ok := recipe["id"].(string); if !ok || id == "" { return Recipe{}, fmt.Errorf("recipe id is required") }
+	body, err := json.Marshal(recipe); if err != nil { return Recipe{}, fmt.Errorf("encode recipe: %w", err) }
+	var out Recipe
+	err = s.db.QueryRow(ctx, `INSERT INTO operator_recipes(id,recipe,source_url,created_at,updated_at) VALUES($1,$2::jsonb,$3,now(),now()) RETURNING id,recipe,source_url,created_at,updated_at`, id, body, sourceURL).Scan(&out.ID,&out.Body,&out.SourceURL,&out.CreatedAt,&out.UpdatedAt)
+	if err != nil { return Recipe{}, fmt.Errorf("save operator recipe: %w", err) }; return out,nil
+}
+
 func (s *Store) DeleteMine(ctx context.Context, id string) (bool, error) {
 	r, err := sqlcgen.New(s.db).DeleteMine(ctx, id); return r == 1, err
 }

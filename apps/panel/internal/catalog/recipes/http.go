@@ -2,8 +2,10 @@ package recipes
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -14,6 +16,8 @@ type hiddenOutput struct { Body struct{ Hidden []string `json:"hidden"` } }
 type sourceCreateInput struct { Body struct { Name string `json:"name"`; URL string `json:"url"`; Enabled *bool `json:"enabled,omitempty"` } }
 type sourcePatchInput struct { Path struct { ID string `path:"id"` }; Body struct { Name *string `json:"name,omitempty"`; URL *string `json:"url,omitempty"`; Enabled *bool `json:"enabled,omitempty"` } }
 type sourcesOutput struct { Body struct { Sources []Source `json:"sources"` } }
+type importInput struct { Body struct { URL string `json:"url,omitempty"`; JSON string `json:"json,omitempty"`; Save bool `json:"save,omitempty"` } }
+type importOutput struct { Body struct { Recipes []RegistryRecipe `json:"recipes"`; Saved *Recipe `json:"saved"` } }
 
 type registryInput struct { Query struct { Protocol string `query:"protocol"`; Region string `query:"region"` } }
 type registryOutput struct { Body Registry }
@@ -26,6 +30,12 @@ func RegisterReads(api huma.API, s *Store) {
 // RegisterWrites adds the two persistence mutations. Authentication and the
 // recipes scope are supplied by the enclosing API middleware.
 func RegisterWrites(api huma.API, s *Store) {
+	huma.Register(api, huma.Operation{OperationID:"importRecipes", Method:http.MethodPost, Path:"/api/recipes/import"}, func(ctx context.Context, in *importInput) (*importOutput,error) {
+		var rows []RegistryRecipe; var sourceURL *string
+		if strings.TrimSpace(in.Body.URL) != "" { u:=strings.TrimSpace(in.Body.URL); fetched,err:=fetchRecipeSource(ctx,u); if err!=nil{return nil,huma.Error400BadRequest(err.Error())}; rows=fetched; sourceURL=&u
+		} else if strings.TrimSpace(in.Body.JSON) != "" { var payload any; if err:=json.Unmarshal([]byte(in.Body.JSON),&payload);err!=nil{return nil,huma.Error400BadRequest("the pasted text is not JSON")}; rows=recipePayload(payload); if len(rows)==0{return nil,huma.Error400BadRequest("the JSON is neither a recipe nor a recipe registry")} } else { return nil,huma.Error400BadRequest("Provide a url or json to import") }
+		valid:=make([]RegistryRecipe,0,len(rows)); for _,r:=range rows {if validateRegistryRecipe(r)==nil {valid=append(valid,r)}}; if len(valid)==0{return nil,huma.Error400BadRequest("the registry holds no valid recipes")}; if !in.Body.Save{return &importOutput{Body:struct{Recipes []RegistryRecipe `json:"recipes"`; Saved *Recipe `json:"saved"`}{Recipes:valid}},nil}; if len(valid)!=1{return nil,huma.Error400BadRequest("save keeps one recipe")}; saved,err:=s.SaveMine(ctx,valid[0],sourceURL);if err!=nil{return nil,huma.Error500InternalServerError("Internal server error")};return &importOutput{Body:struct{Recipes []RegistryRecipe `json:"recipes"`; Saved *Recipe `json:"saved"`}{Recipes:valid,Saved:&saved}},nil
+	})
 	huma.Register(api, huma.Operation{OperationID:"addRecipeSource", Method:http.MethodPost, Path:"/api/recipes/sources", DefaultStatus:http.StatusCreated}, func(ctx context.Context, in *sourceCreateInput) (*Source,error) { enabled:=true;if in.Body.Enabled!=nil{enabled=*in.Body.Enabled}; row,err:=s.AddSource(ctx,in.Body.Name,in.Body.URL,enabled);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};return &row,nil })
 	huma.Register(api, huma.Operation{OperationID:"updateRecipeSource", Method:http.MethodPatch, Path:"/api/recipes/sources/{id}"}, func(ctx context.Context, in *sourcePatchInput) (*Source,error) { row,ok,err:=s.UpdateSource(ctx,in.Path.ID,in.Body.Name,in.Body.URL,in.Body.Enabled);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};if !ok{return nil,huma.Error404NotFound("NOT_FOUND")};return &row,nil })
 	huma.Register(api, huma.Operation{OperationID:"deleteRecipeSource", Method:http.MethodDelete, Path:"/api/recipes/sources/{id}", DefaultStatus:http.StatusNoContent}, func(ctx context.Context, in *deleteInput) (*struct{},error) {ok,err:=s.DeleteSource(ctx,in.ID);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};if !ok{return nil,huma.Error404NotFound("NOT_FOUND")};return &struct{}{},nil })
@@ -40,3 +50,5 @@ func RegisterWrites(api huma.API, s *Store) {
 		return &hiddenOutput{Body:struct{Hidden []string `json:"hidden"`}{Hidden:ids}},nil
 	})
 }
+
+func recipePayload(payload any) []RegistryRecipe { switch v:=payload.(type) { case []any: out:=make([]RegistryRecipe,0,len(v)); for _,item:=range v {if r,ok:=item.(map[string]any);ok {out=append(out,r)}}; return out; case map[string]any: if items,ok:=v["recipes"].([]any);ok{return recipePayload(items)}; return []RegistryRecipe{v}; default:return nil } }
