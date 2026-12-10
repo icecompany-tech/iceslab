@@ -90,9 +90,24 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 	totals := map[key]pair{}
 	byUser := map[uuid.UUID]amounts{}
 	olds := map[uuid.UUID]bool{}
+	// The per-user snapshots have no foreign key. Lock all reported parents
+	// before reading any baseline, including the first cumulative observation
+	// that bills nothing. Physical erasure takes the conflicting row lock.
+	reported := make(map[uuid.UUID]bool, len(s.Users))
 	tagged := false
 	for _, u := range s.Users {
+		reported[u.UserID] = false
 		tagged = tagged || u.Cumulative != nil
+	}
+	if len(reported) > 0 {
+		ids := slices.SortedFunc(maps.Keys(reported), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		existing, e := q.LockTrafficParents(ctx, ids)
+		if e != nil {
+			return errors.New("lock traffic users failed")
+		}
+		for _, id := range existing {
+			reported[id] = true
+		}
 	}
 	var raw pair
 	bill := func(id uuid.UUID, v pair) error {
@@ -100,6 +115,16 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 			return errors.New("negative adapter counter")
 		}
 		if v.in > 1<<40 || v.out > 1<<40 || v == (pair{}) {
+			return nil
+		}
+		// Older delta-only agents derive their node totals from the user
+		// rows. A missing local parent still contributes to that aggregate.
+		if len(s.Cores) == 0 && !s.Cumulative {
+			if e := add(&raw, v); e != nil {
+				return e
+			}
+		}
+		if !reported[id] {
 			return nil
 		}
 		scale := func(n int64) int64 { return (n*int64(s.MultiplierTenths) + 5) / 10 }
@@ -113,14 +138,14 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 			return e
 		}
 		byUser[id] = a
-		if len(s.Cores) == 0 && !s.Cumulative {
-			return add(&raw, v)
-		}
 		return nil
 	}
 	for _, u := range s.Users {
 		v := pair{u.BytesIn, u.BytesOut}
 		if s.Cumulative && (!tagged || (u.Cumulative != nil && *u.Cumulative)) {
+			if !reported[u.UserID] {
+				continue
+			}
 			a := adapter{}
 			if u.Engine != "" {
 				a = adapter{u.Protocol, u.Engine}
@@ -153,11 +178,6 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 	}
 	at := s.At.UTC().Truncate(time.Millisecond)
 	ids := slices.SortedFunc(maps.Keys(byUser), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-	if len(ids) > 0 {
-		if _, e := q.LockTrafficParents(ctx, ids); e != nil {
-			return errors.New("lock traffic users failed")
-		}
-	}
 	for _, id := range ids {
 		a := byUser[id]
 		if e := q.AddTraffic(ctx, sqlcgen.AddTrafficParams{UserID: id, NodeID: &c.NodeID, At: &at, Bytes: a.used}); e != nil {
