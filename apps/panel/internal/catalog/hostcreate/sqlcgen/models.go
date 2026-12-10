@@ -3,3 +3,33 @@
 //   sqlc v1.31.1
 
 package sqlcgen
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Host struct {
+	SourceID            *string
+	ID                  uuid.UUID
+	BindingID           uuid.UUID
+	Remark              string
+	Priority            int32
+	Enabled             bool
+	AddressOverride     *string
+	PortOverride        *int32
+	SniOverride         *string
+	HostHeaderOverride  *string
+	PathOverride        *string
+	FingerprintOverride *string
+	Alpn                []string
+	AllowInsecure       bool
+	SecurityLayer       string
+	DisableForFormats   []string
+	ServerDescription   *string
+	IsHidden            bool
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	LinkChangedAt       time.Time
+}

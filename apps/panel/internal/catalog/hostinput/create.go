@@ -206,26 +206,47 @@ func description(s string) string {
 	}
 	return ""
 }
-func Parse(body []byte) (Create, error) {
+
+type Update struct {
+	Create
+	Present           map[string]bool
+	PortMove          string
+	ConfirmSharedPort bool
+}
+
+func Parse(body []byte) (Create, error)       { v, e := parseFields(body, false); return v.Create, e }
+func ParseUpdate(body []byte) (Update, error) { return parseFields(body, true) }
+func parseFields(body []byte, update bool) (Update, error) {
 	var raw any
 	c := new(validator)
 	if err := json.Unmarshal(body, &raw); err != nil {
 		c.add([]any{}, "invalid_format", "Invalid JSON", nil)
-		return Create{}, &c.ValidationError
+		return Update{}, &c.ValidationError
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
 		c.wrong([]any{}, "object", raw)
-		return Create{}, &c.ValidationError
+		return Update{}, &c.ValidationError
 	}
-	out := Create{Remark: "Default", Enabled: true, SecurityLayer: "default", ALPN: []string{}, DisableForFormats: []string{}}
-	for _, k := range strings.Fields("bindingId profileId nodeId port remark priority enabled addressOverride portOverride sniOverride hostHeaderOverride pathOverride fingerprintOverride alpn allowInsecure securityLayer disableForFormats serverDescription isHidden") {
+	out := Update{Create: Create{Remark: "Default", Enabled: true, SecurityLayer: "default", ALPN: []string{}, DisableForFormats: []string{}}, Present: map[string]bool{}}
+	fields := "bindingId profileId nodeId port remark priority enabled"
+	if update {
+		fields = "remark priority enabled port portMove confirmSharedPort"
+	}
+	for _, k := range strings.Fields(fields + " addressOverride portOverride sniOverride hostHeaderOverride pathOverride fingerprintOverride alpn allowInsecure securityLayer disableForFormats serverDescription isHidden") {
 		v, has := m[k]
 		if !has {
 			continue
 		}
+		out.Present[k] = true
 		p := []any{k}
 		switch k {
+		case "portMove":
+			if x := c.enum(p, v, "host binding"); x != nil {
+				out.PortMove = *x
+			}
+		case "confirmSharedPort":
+			out.ConfirmSharedPort = c.boolean(p, v)
 		case "bindingId":
 			out.BindingID = c.uuid(p, v)
 		case "profileId":
@@ -280,7 +301,7 @@ func Parse(body []byte) (Create, error) {
 			}
 		}
 	}
-	if !c.abort && (out.BindingID == nil || *out.BindingID == "") {
+	if !update && !c.abort && (out.BindingID == nil || *out.BindingID == "") {
 		for _, k := range []string{"profileId", "nodeId", "port"} {
 			if _, ok := m[k]; !ok {
 				c.add([]any{k}, "custom", k+" is required when bindingId is omitted", nil)
@@ -288,7 +309,7 @@ func Parse(body []byte) (Create, error) {
 		}
 	}
 	if len(c.Issues) > 0 {
-		return Create{}, &c.ValidationError
+		return Update{}, &c.ValidationError
 	}
 	return out, nil
 }

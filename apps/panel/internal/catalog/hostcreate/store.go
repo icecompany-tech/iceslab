@@ -2,8 +2,12 @@ package hostcreate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"maps"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
@@ -55,6 +59,19 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 		id, err := parsed(in.BindingID)
 		if err != nil {
 			return b, err
+		}
+		scope, err := q.BindingEditScope(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return b, missing("Binding", *in.BindingID)
+		}
+		if err != nil {
+			return b, fmt.Errorf("read existing binding scope: %w", err)
+		}
+		if _, err = q.HostProfile(ctx, scope.ProfileID); err != nil {
+			return b, fmt.Errorf("lock existing binding profile: %w", err)
+		}
+		if _, err = q.LockHostScopeNode(ctx, scope.NodeID); err != nil {
+			return b, fmt.Errorf("lock existing binding node: %w", err)
 		}
 		row, err := q.HostBinding(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -212,4 +229,322 @@ func (w *Writer) Create(ctx context.Context, in hostinput.Create) (Host, error) 
 		return zero, errors.New("commit host creation failed")
 	}
 	return Host{ID: h.ID, BindingID: b.id, Remark: in.Remark, Priority: in.Priority, Enabled: in.Enabled, AddressOverride: in.AddressOverride, PortOverride: po, SNIOverride: in.SNIOverride, HostHeaderOverride: in.HostHeaderOverride, PathOverride: in.PathOverride, FingerprintOverride: in.FingerprintOverride, ALPN: alpn, AllowInsecure: in.AllowInsecure, SecurityLayer: in.SecurityLayer, DisableForFormats: formats, ServerDescription: in.ServerDescription, IsHidden: in.IsHidden, CreatedAt: httpjson.ISO(h.CreatedAt), UpdatedAt: httpjson.ISO(h.UpdatedAt), HiddenByCascade: hidden}, nil
+}
+
+type moveGate interface {
+	CheckHostMovePort(context.Context, pgx.Tx, uuid.UUID, string, int32, string) error
+}
+
+func toHost(v sqlcgen.Host) Host {
+	out := Host{ID: v.ID, BindingID: v.BindingID, Remark: v.Remark, Priority: int(v.Priority), Enabled: v.Enabled, AddressOverride: v.AddressOverride, SNIOverride: v.SniOverride, HostHeaderOverride: v.HostHeaderOverride, PathOverride: v.PathOverride, FingerprintOverride: v.FingerprintOverride, ALPN: v.Alpn, AllowInsecure: v.AllowInsecure, SecurityLayer: v.SecurityLayer, DisableForFormats: v.DisableForFormats, ServerDescription: v.ServerDescription, IsHidden: v.IsHidden, CreatedAt: httpjson.ISO(v.CreatedAt), UpdatedAt: httpjson.ISO(v.UpdatedAt)}
+	if v.PortOverride != nil {
+		x := int(*v.PortOverride)
+		out.PortOverride = &x
+	}
+	if out.ALPN == nil {
+		out.ALPN = []string{}
+	}
+	if out.DisableForFormats == nil {
+		out.DisableForFormats = []string{}
+	}
+	return out
+}
+func applyHostFields(h *Host, v hostinput.Update) bool {
+	touched := false
+	for key := range v.Present {
+		switch key {
+		case "remark":
+			h.Remark = v.Remark
+		case "priority":
+			h.Priority = v.Priority
+		case "enabled":
+			h.Enabled = v.Enabled
+		case "addressOverride":
+			h.AddressOverride = v.AddressOverride
+		case "portOverride":
+			h.PortOverride = v.PortOverride
+		case "sniOverride":
+			h.SNIOverride = v.SNIOverride
+		case "hostHeaderOverride":
+			h.HostHeaderOverride = v.HostHeaderOverride
+		case "pathOverride":
+			h.PathOverride = v.PathOverride
+		case "fingerprintOverride":
+			h.FingerprintOverride = v.FingerprintOverride
+		case "alpn":
+			h.ALPN = v.ALPN
+		case "allowInsecure":
+			h.AllowInsecure = v.AllowInsecure
+		case "securityLayer":
+			h.SecurityLayer = v.SecurityLayer
+		case "disableForFormats":
+			h.DisableForFormats = v.DisableForFormats
+		case "serverDescription":
+			h.ServerDescription = v.ServerDescription
+		case "isHidden":
+			h.IsHidden = v.IsHidden
+		default:
+			continue
+		}
+		touched = true
+	}
+	return touched
+}
+
+// lockHostScope orders host edits, removals and creates by profile, then node,
+// before taking any binding/host row locks. A fresh statement sees a completed
+// move of this host by a concurrent operator.
+func lockHostScope(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, raw string) (sqlcgen.HostProfileRow, string, error) {
+	scope, err := q.HostEditScope(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlcgen.HostProfileRow{}, "", missing("Host", raw)
+	}
+	if err != nil {
+		return sqlcgen.HostProfileRow{}, "", fmt.Errorf("read host scope: %w", err)
+	}
+	p, err := q.HostProfile(ctx, scope.ProfileID)
+	if err != nil {
+		return p, "", fmt.Errorf("lock host profile: %w", err)
+	}
+	name, err := q.LockHostScopeNode(ctx, scope.NodeID)
+	if err != nil {
+		return p, "", fmt.Errorf("lock host node: %w", err)
+	}
+	return p, name, nil
+}
+func (w *Writer) Update(ctx context.Context, id uuid.UUID, raw string, in hostinput.Update) (Host, error) {
+	var result Host
+	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
+		p, node, err := lockHostScope(ctx, q, id, raw)
+		if err != nil {
+			return err
+		}
+		row, err := q.EditableHost(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return missing("Host", raw)
+		}
+		if err != nil {
+			return fmt.Errorf("lock host edit: %w", err)
+		}
+		before := toHost(row.Host)
+		out := before
+		touched := applyHostFields(&out, in)
+		cfg, err := readConfig(p.Config)
+		if err != nil {
+			return err
+		}
+		if err = checkSNI(p.Protocol, p.Engine, cfg, out.SNIOverride, out.SecurityLayer); err != nil {
+			return err
+		}
+		public := row.PublicPort
+		listen := row.Port
+		moving := in.Port != nil && int(row.Port) != *in.Port
+		if moving {
+			listen = int32(*in.Port)
+			mode := in.PortMove
+			if mode == "" && in.ConfirmSharedPort {
+				mode = "binding"
+			}
+			target, port, err := w.move(ctx, tx, p, row, node, listen, mode)
+			if err != nil {
+				return err
+			}
+			public = port
+			out.BindingID = target
+		}
+		if public != nil {
+			listen = *public
+		}
+		if (moving || in.Present["portOverride"]) && out.PortOverride != nil && *out.PortOverride == int(listen) {
+			out.PortOverride = nil
+			touched = true
+		}
+		// The operator's priority changes ordering only. Every other displayed field
+		// is included in HOST_LINK_FIELDS or identifies the binding used by the link.
+		before.Priority = out.Priority
+		changed := !reflect.DeepEqual(before, out)
+		var override *int32
+		if out.PortOverride != nil {
+			n := int32(*out.PortOverride)
+			override = &n
+		}
+		updated, err := q.EditHost(ctx, sqlcgen.EditHostParams{ID: id, BindingID: out.BindingID, Remark: out.Remark, Priority: int32(out.Priority), Enabled: out.Enabled, AddressOverride: out.AddressOverride, PortOverride: override, SniOverride: out.SNIOverride, HostHeaderOverride: out.HostHeaderOverride, PathOverride: out.PathOverride, FingerprintOverride: out.FingerprintOverride, Alpn: out.ALPN, AllowInsecure: out.AllowInsecure, SecurityLayer: out.SecurityLayer, DisableForFormats: out.DisableForFormats, ServerDescription: out.ServerDescription, IsHidden: out.IsHidden, Touched: touched || changed, Changed: changed})
+		if err != nil {
+			return fmt.Errorf("store host edit: %w", err)
+		}
+		if out.BindingID != row.Host.BindingID {
+			if err = q.RemoveEmptyHostBinding(ctx, row.Host.BindingID); err != nil {
+				return fmt.Errorf("remove old empty binding: %w", err)
+			}
+		}
+		out.UpdatedAt = httpjson.ISO(updated)
+		out.HiddenByCascade, err = w.deps.HiddenByNode(ctx, tx, row.NodeID)
+		if err != nil {
+			return fmt.Errorf("read edited host visibility: %w", err)
+		}
+		if err = w.deps.EnqueueInboundSync(ctx, tx, row.NodeID); err != nil {
+			return fmt.Errorf("schedule edited host: %w", err)
+		}
+		result = out
+		return nil
+	})
+	if err != nil {
+		return Host{}, fmt.Errorf("update host: %w", err)
+	}
+	return result, nil
+}
+func (w *Writer) move(ctx context.Context, tx pgx.Tx, p sqlcgen.HostProfileRow, row sqlcgen.EditableHostRow, node string, port int32, mode string) (uuid.UUID, *int32, error) {
+	q := sqlcgen.New(tx)
+	split := false
+	if mode != "binding" {
+		dest, err := q.BindingAtPort(ctx, sqlcgen.BindingAtPortParams{ProfileID: row.ProfileID, NodeID: row.NodeID, Port: port})
+		if err == nil {
+			return dest.ID, dest.PublicPort, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, nil, fmt.Errorf("read move target: %w", err)
+		}
+		n, err := q.CountBindingHosts(ctx, row.Host.BindingID)
+		if err != nil {
+			return uuid.Nil, nil, fmt.Errorf("count hosts at source: %w", err)
+		}
+		split = n > 1
+	}
+	var cfg, over map[string]any
+	if err := json.Unmarshal(p.Config, &cfg); err != nil {
+		return uuid.Nil, nil, errors.New("invalid stored host profile")
+	}
+	if len(row.Overrides) > 0 {
+		if err := json.Unmarshal(row.Overrides, &over); err != nil {
+			return uuid.Nil, nil, errors.New("invalid binding overrides")
+		}
+	}
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	merged := maps.Clone(cfg)
+	maps.Copy(merged, over)
+	singboxGate := func() error {
+		if p.Protocol == "xray" && p.Engine != nil && *p.Engine == "singbox" {
+			if f := fieldRefused(merged); f != "" {
+				source := "config"
+				if _, ok := over[f]; ok {
+					source = "overrides"
+				}
+				return &Refusal{400, map[string]any{"error": "SINGBOX_XRAY_FAMILY", "message": "sing-box serves the xray family only as REALITY over raw with one server name; use the xray engine for TLS, none, self-steal, several server names, other transports and socket options", "path": []string{source, f}}}
+			}
+		}
+		return nil
+	}
+	if !split {
+		if err := singboxGate(); err != nil {
+			return uuid.Nil, nil, err
+		}
+	}
+	network, _ := merged["network"].(string)
+	tr := transport(p.Protocol, network)
+	socket := sqlcgen.BindingSocketOwnerParams{NodeID: row.NodeID, Port: port, Transport: tr}
+	owner, err := q.BindingSocketOwner(ctx, socket)
+	if err == nil {
+		return uuid.Nil, nil, socketConflict(port, tr, node, owner)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil, fmt.Errorf("look up move socket: %w", err)
+	}
+	conflict := func() error {
+		owner, e := q.BindingSocketOwner(ctx, socket)
+		if e == nil {
+			return socketConflict(port, tr, node, owner)
+		}
+		return socketConflict(port, tr, node, row.ProfileName)
+	}
+	if split {
+		c := CoreProfile{Protocol: p.Protocol, Engine: p.Engine}
+		if p.AwgProtocol != nil {
+			v := int(*p.AwgProtocol)
+			c.AWGProtocol = &v
+		}
+		if err := w.deps.CheckNewBinding(ctx, tx, row.NodeID, node, c, port, tr); err != nil {
+			return uuid.Nil, nil, fmt.Errorf("check split listener: %w", err)
+		}
+		if err := singboxGate(); err != nil {
+			return uuid.Nil, nil, err
+		}
+		held, err := q.OccupiedAdapters(ctx, sqlcgen.OccupiedAdaptersParams{NodeID: row.NodeID, Protocol: p.Protocol})
+		if err != nil {
+			return uuid.Nil, nil, fmt.Errorf("read split adapter slots: %w", err)
+		}
+		checked := p
+		if p.Protocol == "mieru" || p.Protocol == "xray" {
+			checked.Config, err = json.Marshal(merged)
+			if err != nil {
+				return uuid.Nil, nil, errors.New("invalid merged binding config")
+			}
+		}
+		if err := catalogGates(node, row.ProfileID, checked, held); err != nil {
+			return uuid.Nil, nil, err
+		}
+		target, err := q.SplitHostBinding(ctx, sqlcgen.SplitHostBindingParams{Source: row.Host.BindingID, Port: port, Transport: tr})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, nil, conflict()
+		}
+		if err != nil {
+			return uuid.Nil, nil, fmt.Errorf("split host listener: %w", err)
+		}
+		return target, nil, nil
+	}
+	gate, ok := w.deps.(moveGate)
+	if !ok {
+		return uuid.Nil, nil, errors.New("port ownership check missing")
+	}
+	if err := gate.CheckHostMovePort(ctx, tx, row.NodeID, node, port, tr); err != nil {
+		return uuid.Nil, nil, fmt.Errorf("check destination port: %w", err)
+	}
+	err = pgx.BeginFunc(ctx, tx, func(sub pgx.Tx) error {
+		return sqlcgen.New(sub).MoveHostBinding(ctx, sqlcgen.MoveHostBindingParams{ID: row.Host.BindingID, Port: port, Transport: tr})
+	})
+	if err != nil {
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "profile_node_bindings_node_id_port_transport_key" {
+			return uuid.Nil, nil, conflict()
+		}
+		return uuid.Nil, nil, fmt.Errorf("move binding port: %w", err)
+	}
+	pub := row.PublicPort
+	if pub != nil && *pub == row.Port {
+		pub = nil
+	}
+	return row.Host.BindingID, pub, nil
+}
+
+// Delete removes the listener binding only when no other host uses it.
+func (w *Writer) Delete(ctx context.Context, id uuid.UUID, raw string) error {
+	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
+		if _, _, scopeErr := lockHostScope(ctx, q, id, raw); scopeErr != nil {
+			return scopeErr
+		}
+		row, err := q.LockHostForRemoval(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return missing("Host", raw)
+		}
+		if err != nil {
+			return fmt.Errorf("lock host for removal: %w", err)
+		}
+		if err = q.RemoveHost(ctx, id); err != nil {
+			return fmt.Errorf("remove host: %w", err)
+		}
+		if err = q.RemoveEmptyHostBinding(ctx, row.BindingID); err != nil {
+			return fmt.Errorf("remove unused binding: %w", err)
+		}
+		if err = w.deps.EnqueueInboundSync(ctx, tx, row.NodeID); err != nil {
+			return fmt.Errorf("schedule host removal: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("delete host: %w", err)
+	}
+	return nil
 }

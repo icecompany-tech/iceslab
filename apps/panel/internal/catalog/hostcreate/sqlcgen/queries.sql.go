@@ -36,6 +36,22 @@ func (q *Queries) BindingAtPort(ctx context.Context, arg BindingAtPortParams) (B
 	return i, err
 }
 
+const bindingEditScope = `-- name: BindingEditScope :one
+SELECT profile_id,node_id FROM profile_node_bindings WHERE id= $1
+`
+
+type BindingEditScopeRow struct {
+	ProfileID uuid.UUID
+	NodeID    uuid.UUID
+}
+
+func (q *Queries) BindingEditScope(ctx context.Context, id uuid.UUID) (BindingEditScopeRow, error) {
+	row := q.db.QueryRow(ctx, bindingEditScope, id)
+	var i BindingEditScopeRow
+	err := row.Scan(&i.ProfileID, &i.NodeID)
+	return i, err
+}
+
 const bindingSocketOwner = `-- name: BindingSocketOwner :one
 SELECT p.name FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
 WHERE b.node_id = $1 AND b.port = $2 AND b.transport = $3 FOR SHARE OF b,p
@@ -52,6 +68,127 @@ func (q *Queries) BindingSocketOwner(ctx context.Context, arg BindingSocketOwner
 	var name string
 	err := row.Scan(&name)
 	return name, err
+}
+
+const countBindingHosts = `-- name: CountBindingHosts :one
+SELECT count(*)::int FROM hosts WHERE binding_id= $1
+`
+
+func (q *Queries) CountBindingHosts(ctx context.Context, id uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countBindingHosts, id)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const editHost = `-- name: EditHost :one
+UPDATE hosts SET binding_id= $1,remark= $2,priority= $3,enabled= $4,address_override=$5,
+ port_override=$6,sni_override=$7,host_header_override=$8,
+ path_override=$9,fingerprint_override=$10,alpn= $11::text[],
+ allow_insecure= $12,security_layer= $13,disable_for_formats= $14::text[],server_description=$15,
+ is_hidden= $16,updated_at=CASE WHEN $17::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE updated_at END,
+ link_changed_at=CASE WHEN $18::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE link_changed_at END
+WHERE id= $19 RETURNING updated_at
+`
+
+type EditHostParams struct {
+	BindingID           uuid.UUID
+	Remark              string
+	Priority            int32
+	Enabled             bool
+	AddressOverride     *string
+	PortOverride        *int32
+	SniOverride         *string
+	HostHeaderOverride  *string
+	PathOverride        *string
+	FingerprintOverride *string
+	Alpn                []string
+	AllowInsecure       bool
+	SecurityLayer       string
+	DisableForFormats   []string
+	ServerDescription   *string
+	IsHidden            bool
+	Touched             bool
+	Changed             bool
+	ID                  uuid.UUID
+}
+
+func (q *Queries) EditHost(ctx context.Context, arg EditHostParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, editHost,
+		arg.BindingID,
+		arg.Remark,
+		arg.Priority,
+		arg.Enabled,
+		arg.AddressOverride,
+		arg.PortOverride,
+		arg.SniOverride,
+		arg.HostHeaderOverride,
+		arg.PathOverride,
+		arg.FingerprintOverride,
+		arg.Alpn,
+		arg.AllowInsecure,
+		arg.SecurityLayer,
+		arg.DisableForFormats,
+		arg.ServerDescription,
+		arg.IsHidden,
+		arg.Touched,
+		arg.Changed,
+		arg.ID,
+	)
+	var updated_at time.Time
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}
+
+const editableHost = `-- name: EditableHost :one
+SELECT h.source_id, h.id, h.binding_id, h.remark, h.priority, h.enabled, h.address_override, h.port_override, h.sni_override, h.host_header_override, h.path_override, h.fingerprint_override, h.alpn, h.allow_insecure, h.security_layer, h.disable_for_formats, h.server_description, h.is_hidden, h.created_at, h.updated_at, h.link_changed_at,b.profile_id,b.node_id,b.port,b.public_port,b.overrides,p.name AS profile_name FROM hosts h
+JOIN profile_node_bindings b ON b.id=h.binding_id JOIN profiles p ON p.id=b.profile_id
+WHERE h.id= $1 FOR UPDATE OF b,h
+`
+
+type EditableHostRow struct {
+	Host        Host
+	ProfileID   uuid.UUID
+	NodeID      uuid.UUID
+	Port        int32
+	PublicPort  *int32
+	Overrides   []byte
+	ProfileName string
+}
+
+func (q *Queries) EditableHost(ctx context.Context, id uuid.UUID) (EditableHostRow, error) {
+	row := q.db.QueryRow(ctx, editableHost, id)
+	var i EditableHostRow
+	err := row.Scan(
+		&i.Host.SourceID,
+		&i.Host.ID,
+		&i.Host.BindingID,
+		&i.Host.Remark,
+		&i.Host.Priority,
+		&i.Host.Enabled,
+		&i.Host.AddressOverride,
+		&i.Host.PortOverride,
+		&i.Host.SniOverride,
+		&i.Host.HostHeaderOverride,
+		&i.Host.PathOverride,
+		&i.Host.FingerprintOverride,
+		&i.Host.Alpn,
+		&i.Host.AllowInsecure,
+		&i.Host.SecurityLayer,
+		&i.Host.DisableForFormats,
+		&i.Host.ServerDescription,
+		&i.Host.IsHidden,
+		&i.Host.CreatedAt,
+		&i.Host.UpdatedAt,
+		&i.Host.LinkChangedAt,
+		&i.ProfileID,
+		&i.NodeID,
+		&i.Port,
+		&i.PublicPort,
+		&i.Overrides,
+		&i.ProfileName,
+	)
+	return i, err
 }
 
 const hostBinding = `-- name: HostBinding :one
@@ -82,6 +219,22 @@ func (q *Queries) HostBinding(ctx context.Context, id uuid.UUID) (HostBindingRow
 		&i.Config,
 		&i.Engine,
 	)
+	return i, err
+}
+
+const hostEditScope = `-- name: HostEditScope :one
+SELECT b.profile_id,b.node_id FROM hosts h JOIN profile_node_bindings b ON b.id=h.binding_id WHERE h.id= $1
+`
+
+type HostEditScopeRow struct {
+	ProfileID uuid.UUID
+	NodeID    uuid.UUID
+}
+
+func (q *Queries) HostEditScope(ctx context.Context, id uuid.UUID) (HostEditScopeRow, error) {
+	row := q.db.QueryRow(ctx, hostEditScope, id)
+	var i HostEditScopeRow
+	err := row.Scan(&i.ProfileID, &i.NodeID)
 	return i, err
 }
 
@@ -210,6 +363,35 @@ func (q *Queries) LockHostForRemoval(ctx context.Context, id uuid.UUID) (LockHos
 	return i, err
 }
 
+const lockHostScopeNode = `-- name: LockHostScopeNode :one
+SELECT name FROM nodes WHERE id= $1 FOR UPDATE
+`
+
+func (q *Queries) LockHostScopeNode(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockHostScopeNode, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const moveHostBinding = `-- name: MoveHostBinding :exec
+UPDATE profile_node_bindings SET port= $1::int,transport= $2::text,
+ public_port=CASE WHEN public_port=port THEN NULL ELSE public_port END,
+ updated_at=date_trunc('milliseconds',clock_timestamp()),link_changed_at=date_trunc('milliseconds',clock_timestamp())
+WHERE id= $3
+`
+
+type MoveHostBindingParams struct {
+	Port      int32
+	Transport string
+	ID        uuid.UUID
+}
+
+func (q *Queries) MoveHostBinding(ctx context.Context, arg MoveHostBindingParams) error {
+	_, err := q.db.Exec(ctx, moveHostBinding, arg.Port, arg.Transport, arg.ID)
+	return err
+}
+
 const occupiedAdapters = `-- name: OccupiedAdapters :many
 SELECT b.id AS binding_id,p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
 
@@ -283,4 +465,24 @@ DELETE FROM hosts WHERE id=$1
 func (q *Queries) RemoveHost(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, removeHost, id)
 	return err
+}
+
+const splitHostBinding = `-- name: SplitHostBinding :one
+INSERT INTO profile_node_bindings(profile_id,node_id,port,transport,enabled,public_host,public_port,overrides)
+SELECT profile_id,node_id,$1::int,$2::text,enabled,public_host,NULL,COALESCE(overrides,'null'::jsonb)
+FROM profile_node_bindings AS source WHERE source.id = $3
+ON CONFLICT (node_id,port,transport) DO NOTHING RETURNING id
+`
+
+type SplitHostBindingParams struct {
+	Port      int32
+	Transport string
+	Source    uuid.UUID
+}
+
+func (q *Queries) SplitHostBinding(ctx context.Context, arg SplitHostBindingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, splitHostBinding, arg.Port, arg.Transport, arg.Source)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

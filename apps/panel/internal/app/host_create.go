@@ -37,30 +37,13 @@ func (hostDependencies) CheckCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, 
 	return nil
 }
 func (d hostDependencies) CheckNewBinding(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string, p hostcreate.CoreProfile, port int32, transport string) error {
-	cascades, e := topology.NewReader(tx).ReceivingPortCascades(ctx, id, port, transport)
-	if e != nil {
-		return fmt.Errorf("read cascade sockets: %w", e)
-	}
-	if len(cascades) > 0 {
-		msg := fmt.Sprintf("Port %d/TCP on node \"%s\" is the inter-hop link port of cascade \"%s\". Cascade link ports are assigned automatically from 24000 up; pick a port outside that range for this profile.", port, name, cascades[0])
-		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CASCADE", "message": msg, "conflicts": []map[string]any{{"kind": "cascade", "name": cascades[0], "port": port, "transport": "tcp"}}}}
-	}
-	owners, e := fleet.ReservedPortOwners(ctx, tx, id, int(port), transport)
-	if e != nil {
-		return fmt.Errorf("read service sockets: %w", e)
-	}
-	if len(owners) > 0 {
-		conflicts := make([]map[string]any, 0, len(owners))
-		for _, owner := range owners {
-			conflicts = append(conflicts, map[string]any{"kind": "core-service", "ownerKey": owner, "port": port, "transport": transport})
-		}
-		msg := fmt.Sprintf("Port %d/%s on node \"%s\" is held by a core service (%s). That one cannot be moved: pick a different port for this profile.", port, strings.ToUpper(transport), name, owners[0])
-		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CORE_SERVICE", "message": msg, "conflicts": conflicts}}
-	}
-	if e = d.CheckCore(ctx, tx, id, p); e != nil {
+	if e := d.CheckHostMovePort(ctx, tx, id, name, port, transport); e != nil {
 		return e
 	}
-	if e = fleet.CheckRenderableCore(ctx, tx, id, p.Protocol, p.Engine); e != nil {
+	if e := d.CheckCore(ctx, tx, id, p); e != nil {
+		return e
+	}
+	if e := fleet.CheckRenderableCore(ctx, tx, id, p.Protocol, p.Engine); e != nil {
 		return fmt.Errorf("check node render engine: %w", e)
 	}
 	return nil
@@ -125,4 +108,48 @@ func registerCreateHost(api huma.API, w hostCreator) {
 		}
 		return &hostCreateReply{Body: row}, nil
 	})
+}
+
+func registerDeleteHost(api huma.API, w *hostcreate.Writer) {
+	type idInput struct {
+		ID string `path:"id"`
+	}
+	huma.Register(api, huma.Operation{OperationID: "deleteHost", Method: http.MethodDelete, Path: "/api/hosts/{id}", DefaultStatus: http.StatusNoContent, Summary: "Delete a host", Tags: []string{"hosts"}}, func(ctx context.Context, in *idInput) (*struct{}, error) {
+		id, r := httpjson.ParseUUID("id", in.ID)
+		if r != nil {
+			return nil, httpjson.Refused(400, r)
+		}
+		if err := w.Delete(ctx, id, in.ID); err != nil {
+			var refused *hostcreate.Refusal
+			if errors.As(err, &refused) {
+				return nil, &httpjson.Answer{Status: refused.Status, Body: refused.Body}
+			}
+			return nil, createAnswer(500, "INTERNAL_ERROR", "Internal server error")
+		}
+		return nil, nil
+	})
+}
+
+func (d hostDependencies) CheckHostMovePort(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string, port int32, transport string) error {
+	cascades, e := topology.NewReader(tx).ReceivingPortCascades(ctx, id, port, transport)
+	if e != nil {
+		return fmt.Errorf("read cascade sockets: %w", e)
+	}
+	if len(cascades) > 0 {
+		msg := fmt.Sprintf("Port %d/TCP on node \"%s\" is the inter-hop link port of cascade \"%s\". Cascade link ports are assigned automatically from 24000 up; pick a port outside that range for this profile.", port, name, cascades[0])
+		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CASCADE", "message": msg, "conflicts": []map[string]any{{"kind": "cascade", "name": cascades[0], "port": port, "transport": "tcp"}}}}
+	}
+	owners, e := fleet.ReservedPortOwners(ctx, tx, id, int(port), transport)
+	if e != nil {
+		return fmt.Errorf("read service sockets: %w", e)
+	}
+	if len(owners) > 0 {
+		conflicts := make([]map[string]any, 0, len(owners))
+		for _, owner := range owners {
+			conflicts = append(conflicts, map[string]any{"kind": "core-service", "ownerKey": owner, "port": port, "transport": transport})
+		}
+		msg := fmt.Sprintf("Port %d/%s on node \"%s\" is held by a core service (%s). That one cannot be moved: pick a different port for this profile.", port, strings.ToUpper(transport), name, owners[0])
+		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CORE_SERVICE", "message": msg, "conflicts": conflicts}}
+	}
+	return nil
 }

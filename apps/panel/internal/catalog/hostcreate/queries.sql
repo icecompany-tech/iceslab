@@ -48,3 +48,41 @@ DELETE FROM hosts WHERE id=$1;
 -- name: RemoveEmptyHostBinding :exec
 DELETE FROM profile_node_bindings b WHERE b.id=$1
 AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.binding_id=b.id);
+
+-- name: HostEditScope :one
+SELECT b.profile_id,b.node_id FROM hosts h JOIN profile_node_bindings b ON b.id=h.binding_id WHERE h.id= @id;
+
+-- name: BindingEditScope :one
+SELECT profile_id,node_id FROM profile_node_bindings WHERE id= @id;
+
+-- name: LockHostScopeNode :one
+SELECT name FROM nodes WHERE id= @id FOR UPDATE;
+
+-- name: EditableHost :one
+SELECT sqlc.embed(h),b.profile_id,b.node_id,b.port,b.public_port,b.overrides,p.name AS profile_name FROM hosts h
+JOIN profile_node_bindings b ON b.id=h.binding_id JOIN profiles p ON p.id=b.profile_id
+WHERE h.id= @id FOR UPDATE OF b,h;
+
+-- name: CountBindingHosts :one
+SELECT count(*)::int FROM hosts WHERE binding_id= @id;
+
+-- name: SplitHostBinding :one
+INSERT INTO profile_node_bindings(profile_id,node_id,port,transport,enabled,public_host,public_port,overrides)
+SELECT profile_id,node_id,@port::int,@transport::text,enabled,public_host,NULL,COALESCE(overrides,'null'::jsonb)
+FROM profile_node_bindings AS source WHERE source.id = @source
+ON CONFLICT (node_id,port,transport) DO NOTHING RETURNING id;
+
+-- name: MoveHostBinding :exec
+UPDATE profile_node_bindings SET port= @port::int,transport= @transport::text,
+ public_port=CASE WHEN public_port=port THEN NULL ELSE public_port END,
+ updated_at=date_trunc('milliseconds',clock_timestamp()),link_changed_at=date_trunc('milliseconds',clock_timestamp())
+WHERE id= @id;
+
+-- name: EditHost :one
+UPDATE hosts SET binding_id= @binding_id,remark= @remark,priority= @priority,enabled= @enabled,address_override=sqlc.narg(address_override),
+ port_override=sqlc.narg(port_override),sni_override=sqlc.narg(sni_override),host_header_override=sqlc.narg(host_header_override),
+ path_override=sqlc.narg(path_override),fingerprint_override=sqlc.narg(fingerprint_override),alpn= @alpn::text[],
+ allow_insecure= @allow_insecure,security_layer= @security_layer,disable_for_formats= @disable_for_formats::text[],server_description=sqlc.narg(server_description),
+ is_hidden= @is_hidden,updated_at=CASE WHEN @touched::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE updated_at END,
+ link_changed_at=CASE WHEN @changed::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE link_changed_at END
+WHERE id= @id RETURNING updated_at;
