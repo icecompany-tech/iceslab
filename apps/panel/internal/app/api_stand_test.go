@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -129,6 +132,30 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 		if got := call("GET", path, "", true, 403); !strings.Contains(got, "TEMPLATE_HISTORY_ADMIN_ONLY") {
 			t.Fatal("unexpected template history refusal")
 		}
+	}
+	call("POST", "/api/profiles/generate-keypair", "", false, 401)
+	for _, query := range []string{"", "?protocol=amneziawg", "?protocol=xray"} {
+		body := call("POST", "/api/profiles/generate-keypair"+query, "", true, 200)
+		var pair struct {
+			Private string `json:"privateKey"`
+			Public  string `json:"publicKey"`
+		}
+		enc := base64.StdEncoding
+		if query == "?protocol=xray" {
+			enc = base64.RawURLEncoding
+		}
+		if json.Unmarshal([]byte(body), &pair) != nil {
+			t.Fatal("invalid key pair envelope")
+		}
+		priv, err1 := enc.DecodeString(pair.Private)
+		pub, err2 := enc.DecodeString(pair.Public)
+		key, err3 := ecdh.X25519().NewPrivateKey(priv)
+		if err1 != nil || err2 != nil || err3 != nil || !bytes.Equal(key.PublicKey().Bytes(), pub) {
+			t.Fatal("invalid profile key pair")
+		}
+	}
+	for _, q := range []string{"?protocol=", "?protocol=other", "?protocol=xray&protocol=xray"} {
+		call("POST", "/api/profiles/generate-keypair"+q, "", true, 400)
 	}
 	call("POST", "/api/profiles", "{}", false, 401)
 	if got := call("POST", "/api/profiles", "{}", true, 400); !strings.Contains(got, "VALIDATION_ERROR") {

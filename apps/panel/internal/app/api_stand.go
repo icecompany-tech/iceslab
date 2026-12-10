@@ -106,6 +106,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
+		registerProfileKeypair(operations)
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
