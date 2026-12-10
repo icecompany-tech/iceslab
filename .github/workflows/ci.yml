@@ -1586,6 +1586,24 @@ jobs:
           expect_backend http://127.0.0.1:8082/sub/tok-123 /sub/tok-123
           expect_spa http://127.0.0.1:8082/s2/tok-123
 
+      - name: Panel assets negotiate the gzip representation verified by the budget
+        if: matrix.image.name == 'iceslab-panel-web'
+        run: |
+          set -euo pipefail
+          root=/usr/share/nginx/html
+          gz=$(docker exec fe-default find "$root/assets" -name 'index-*.js.gz')
+          test -n "$gz"
+          asset=${gz%.gz}
+          url="http://127.0.0.1:8082${asset#"$root"}"
+          tmp=$(mktemp -d)
+          docker cp "fe-default:$gz" "$tmp/built.gz"
+          curl -fsS -D "$tmp/headers" -H 'Accept-Encoding: gzip' -H 'Via: 1.1 edge' "$url" -o "$tmp/wire.gz"
+          grep -iq '^Content-Encoding: gzip' "$tmp/headers"
+          grep -iq '^Vary: .*Accept-Encoding' "$tmp/headers"
+          cmp "$tmp/built.gz" "$tmp/wire.gz"
+          curl -fsS -H 'Accept-Encoding: identity' "$url" -o "$tmp/identity.js"
+          gzip -dc "$tmp/wire.gz" | cmp - "$tmp/identity.js"
+
       - name: Subscription files and page data through the Go HTTPS origin
         run: |
           set -euo pipefail

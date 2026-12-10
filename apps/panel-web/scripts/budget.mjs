@@ -4,7 +4,7 @@
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync } from 'node:zlib'
 
 // totalJsKb was 350 in 01-target.md. v0.4.0 carries 16 screens on one bundle, Cascades passed it
 // at 363 with 7 screens to go; the sum is lazy chunks only, what a first load fetches stays
@@ -23,7 +23,12 @@ const walk = (dir) =>
     e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
   )
 
-const gzipKb = (file) => gzipSync(readFileSync(file), { level: 9 }).length / 1024
+// Measure the bytes shipped in the image. A stale or missing representation must fail CI.
+function gzipKb(file) {
+  const compressed = readFileSync(file + '.gz')
+  if (!gunzipSync(compressed).equals(readFileSync(file))) throw new Error(file + '.gz does not match its asset')
+  return compressed.length / 1024
+}
 
 /** What the first page load has to fetch: the module script and its modulepreloads. */
 export function entryFiles(html) {
@@ -99,7 +104,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1)
   }
   const login = m.loginKb === null ? 'n/a' : m.loginKb.toFixed(1)
-  const line = `entry ${m.entryKb.toFixed(1)}/${LIMITS.entryKb} KB, js ${m.totalJsKb.toFixed(1)}/${LIMITS.totalJsKb} KB, login ${login}/${LIMITS.loginKb} KB, css ${m.cssKb.toFixed(1)} KB, fonts ${m.fonts.length} (gzip -9)`
+  const line = `entry ${m.entryKb.toFixed(1)}/${LIMITS.entryKb} KB, js ${m.totalJsKb.toFixed(1)}/${LIMITS.totalJsKb} KB, login ${login}/${LIMITS.loginKb} KB, css ${m.cssKb.toFixed(1)} KB, fonts ${m.fonts.length} (shipped gzip)`
   console.log(line)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- budget: ${line}\n`)
   const refused = refusals(m)

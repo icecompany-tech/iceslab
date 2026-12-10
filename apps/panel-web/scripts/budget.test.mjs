@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { closure, entryFiles, loginFiles, LOGIN_SCREEN, measure, refusals } from './budget.mjs'
@@ -11,7 +12,12 @@ let dist
 const manifest = (body) => writeFileSync(join(dist, '.vite', 'manifest.json'), JSON.stringify(body))
 const html = (body) => writeFileSync(join(dist, 'index.html'), body)
 // Random bytes do not compress, so the size in an assertion is the size written.
-const asset = (name, kb) => writeFileSync(join(dist, 'assets', name), randomBytes(kb * 1024))
+const asset = (name, kb) => {
+  const file = join(dist, 'assets', name)
+  const bytes = randomBytes(kb * 1024)
+  writeFileSync(file, bytes)
+  if (/\.(css|js)$/.test(name)) writeFileSync(file + '.gz', gzipSync(bytes))
+}
 
 beforeEach(() => {
   dist = mkdtempSync(join(tmpdir(), 'budget-'))
@@ -47,6 +53,16 @@ test('a build without a manifest is an error: the login budget could not be read
   asset('index.js', 1)
   rmSync(join(dist, '.vite', 'manifest.json'))
   assert.throws(() => measure(dist), /build\.manifest is off/)
+})
+
+test('a missing or stale compressed asset fails the build', () => {
+  html('<script type="module" src="/assets/index.js"></script>')
+  asset('index.js', 1)
+  const gz = join(dist, 'assets/index.js.gz')
+  rmSync(gz)
+  assert.throws(() => measure(dist), /ENOENT/)
+  writeFileSync(gz, gzipSync('different javascript'))
+  assert.throws(() => measure(dist), /does not match/)
 })
 
 test('a lazy chunk counts for the total and not for the entry', () => {
