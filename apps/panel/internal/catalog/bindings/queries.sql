@@ -16,6 +16,11 @@ WHERE b.id = $1;
 
 -- name: PortsOnNode :many
 SELECT port FROM profile_node_bindings WHERE node_id = $1;
+
+-- name: DeleteBinding :one
+DELETE FROM profile_node_bindings
+WHERE id = $1
+RETURNING id, profile_id, node_id;
 -- name: LockReorderHosts :many
 SELECT id FROM hosts WHERE id = ANY(@ids::uuid[]) ORDER BY id FOR UPDATE;
 

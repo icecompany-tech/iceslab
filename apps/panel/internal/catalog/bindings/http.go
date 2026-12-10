@@ -99,6 +99,15 @@ func Register(api huma.API, s *Service) {
 	})
 }
 
+func RegisterDelete(api huma.API, w *DeleteWriter) {
+	huma.Register(api, huma.Operation{OperationID: "deleteBinding", Method: http.MethodDelete, Path: "/api/bindings/{id}", DefaultStatus: http.StatusNoContent, Tags: []string{"bindings"}}, func(ctx context.Context, in *oneInput) (*struct{}, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil { return nil, httpjson.Refused(http.StatusBadRequest, refusal) }
+		if err := w.Delete(ctx, id); errors.Is(err, ErrNoRow) { return nil, httpjson.MissingID("Binding", in.ID) } else if err != nil { return nil, httpjson.Answer{Status: 500, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}} }
+		return nil, nil
+	})
+}
+
 // RegisterHostReorder uses the API's usual authentication and body parser.
 func RegisterHostReorder(api huma.API, s *HostOrder) {
 	ids := &huma.Schema{Type: "array", MinItems: new(1), MaxItems: new(64), Items: &huma.Schema{Type: "string", Format: "uuid"}}

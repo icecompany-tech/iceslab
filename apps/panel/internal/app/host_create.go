@@ -65,6 +65,10 @@ func (d hostDependencies) EnqueueInboundSync(ctx context.Context, tx pgx.Tx, id 
 	return nil
 }
 
+func (d hostDependencies) EnqueueBindingDeleted(ctx context.Context, tx pgx.Tx, _ uuid.UUID, _ uuid.UUID, nodeID uuid.UUID) error {
+	return d.EnqueueInboundSync(ctx, tx, nodeID)
+}
+
 type hostCreator interface {
 	Create(context.Context, hostinput.Create) (hostcreate.Host, error)
 }
