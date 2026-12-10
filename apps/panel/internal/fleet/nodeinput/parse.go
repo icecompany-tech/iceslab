@@ -10,6 +10,7 @@ import (
 
 	"strconv"
 	"strings"
+
 	"unicode/utf16"
 )
 
@@ -59,7 +60,11 @@ func (i Issue) MarshalJSON() ([]byte, error) {
 	for k, v := range i.Details {
 		m[k] = v
 	}
-	return json.Marshal(m)
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("marshal validation issue: %w", err)
+	}
+	return b, nil
 }
 
 type ValidationError struct{ Issues []Issue }
@@ -118,9 +123,9 @@ func obj(fields map[string]rule, required string, strict bool) rule {
 			return nil
 		}
 		out := object{}
-		order := orders[field(p)]
+		order := fieldOrder(field(p))
 		if len(p) == 0 {
-			order = orders["root"]
+			order = fieldOrder("root")
 		}
 		if field(p) == "coreVersions" {
 			order = m.keys
@@ -162,7 +167,9 @@ func obj(fields map[string]rule, required string, strict bool) rule {
 	}
 }
 
-var orders = map[string][]string{"root": strings.Fields("name address protocol intendedEngines countryCode consumptionMultiplier regionId maxUsers domain hardening singboxEngine dns coreVersions coreRecipes"), "hardening": strings.Fields("ufwLockdown fail2ban realisticFallback sshAllowlist"), "dns": strings.Fields("servers queryStrategy disableCache"), "": strings.Fields("address domains expectIps skipFallback"), "coreRecipes": strings.Fields("naive amneziawg tproxy-server"), "naive": strings.Fields("engine caddy xcaddy forwardproxy"), "amneziawg": strings.Fields("engine moduleTag moduleCommit toolsTag toolsCommit"), "tproxy-server": strings.Fields("engine commit")}
+func fieldOrder(key string) []string {
+	return map[string][]string{"root": strings.Fields("name address protocol intendedEngines countryCode consumptionMultiplier regionId maxUsers domain hardening singboxEngine dns coreVersions coreRecipes"), "hardening": strings.Fields("ufwLockdown fail2ban realisticFallback sshAllowlist"), "dns": strings.Fields("servers queryStrategy disableCache"), "": strings.Fields("address domains expectIps skipFallback"), "coreRecipes": strings.Fields("naive amneziawg tproxy-server"), "naive": strings.Fields("engine caddy xcaddy forwardproxy"), "amneziawg": strings.Fields("engine moduleTag moduleCommit toolsTag toolsCommit"), "tproxy-server": strings.Fields("engine commit")}[key]
+}
 
 func nullable(r rule) rule {
 	return func(c *check, p []any, v any) any {
@@ -187,9 +194,10 @@ func (c *check) bound(p []any, origin string, n int, small, exact, inclusive boo
 	}
 	if msg == "" {
 		verb, unit := "to be ", ""
-		if origin == "string" {
+		switch origin {
+		case "string":
 			verb, unit = "to have ", " characters"
-		} else if origin == "array" {
+		case "array":
 			verb, unit = "to have ", " items"
 		}
 		msg = fmt.Sprintf("Too %s: expected %s %s%s%d%s", side, origin, verb, op, n, unit)
@@ -385,8 +393,6 @@ func rules() rule {
 	return obj(map[string]rule{"name": str(1, 64, "^[a-zA-Z0-9._-]+$"), "address": addr, "protocol": one("xray hysteria amneziawg naive shadowsocks mtproto mieru tuic anytls shadowtls"), "intendedEngines": eng, "singboxEngine": boolean, "countryCode": nullable(str(2, 2, "^[A-Z]{2}$")), "regionId": nullable(str(0, 0, "^(?:00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|(?i:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))$")), "maxUsers": nullable(number(100000, true)), "consumptionMultiplier": number(100, false), "domain": nullable(str(0, 255, "^[a-zA-Z0-9.-]+$")), "dns": nullable(dns), "hardening": nullable(hard), "coreVersions": obj(versions, "", true), "coreRecipes": recipes()}, "name address", false)
 }
 
-var createRule = rules()
-
 func Parse(body []byte) (Create, error) {
 	c := new(check)
 	raw, parseErr := readBody(body)
@@ -394,7 +400,7 @@ func Parse(body []byte) (Create, error) {
 		c.bad([]any{}, "invalid_format", "Invalid JSON")
 		return Create{}, &c.ValidationError
 	}
-	out := createRule(c, []any{}, raw)
+	out := rules()(c, []any{}, raw)
 	if len(c.Issues) > 0 {
 		return Create{}, &c.ValidationError
 	}

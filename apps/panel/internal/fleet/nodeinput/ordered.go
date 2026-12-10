@@ -30,7 +30,7 @@ func readBody(b []byte) (any, error) {
 func readValue(d *json.Decoder) (any, error) {
 	v, e := d.Token()
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("read JSON token: %w", e)
 	}
 	switch v {
 	case json.Delim('{'):
@@ -38,12 +38,12 @@ func readValue(d *json.Decoder) (any, error) {
 		for d.More() {
 			t, e := d.Token()
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("read JSON token: %w", e)
 			}
 			k := t.(string)
 			x, e := readValue(d)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("read JSON token: %w", e)
 			}
 			if _, found := m.values[k]; !found {
 				m.keys = append(m.keys, k)
@@ -52,18 +52,24 @@ func readValue(d *json.Decoder) (any, error) {
 		}
 		sort.SliceStable(m.keys, func(i, j int) bool { return jsIndex(m.keys[i]) < jsIndex(m.keys[j]) })
 		_, e = d.Token()
-		return m, e
+		if e != nil {
+			return nil, fmt.Errorf("end object: %w", e)
+		}
+		return m, nil
 	case json.Delim('['):
 		a := []any{}
 		for d.More() {
 			x, e := readValue(d)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("read JSON token: %w", e)
 			}
 			a = append(a, x)
 		}
 		_, e = d.Token()
-		return a, e
+		if e != nil {
+			return nil, fmt.Errorf("end array: %w", e)
+		}
+		return a, nil
 	}
 	return v, nil
 }
