@@ -203,7 +203,8 @@ SELECT u.id, u.username,
        (t.user_id IS NOT NULL AND u.traffic_limit_bytes IS NOT NULL AND t.used_traffic_bytes >= u.traffic_limit_bytes)::boolean AS traffic
 FROM users u LEFT JOIN user_traffic t ON t.user_id=u.id
 WHERE u.deleted_at IS NULL AND u.status='active'
-  AND (u.expire_at < $1::timestamptz OR t.used_traffic_bytes >= u.traffic_limit_bytes)
+  AND ((u.expire_at IS NOT NULL AND u.expire_at < $1::timestamptz)
+    OR (t.user_id IS NOT NULL AND u.traffic_limit_bytes IS NOT NULL AND t.used_traffic_bytes >= u.traffic_limit_bytes))
 ORDER BY u.id
 `
 

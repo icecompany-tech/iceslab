@@ -12,25 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const deleteBinding = `-- name: DeleteBinding :one
-DELETE FROM profile_node_bindings
-WHERE id = $1
-RETURNING id, profile_id, node_id
-`
-
-type DeleteBindingRow struct {
-	ID        uuid.UUID
-	ProfileID uuid.UUID
-	NodeID    uuid.UUID
-}
-
-func (q *Queries) DeleteBinding(ctx context.Context, id uuid.UUID) (DeleteBindingRow, error) {
-	row := q.db.QueryRow(ctx, deleteBinding, id)
-	var out DeleteBindingRow
-	err := row.Scan(&out.ID, &out.ProfileID, &out.NodeID)
-	return out, err
-}
-
 const bindingByID = `-- name: BindingByID :one
 SELECT b.id, b.profile_id, b.node_id, b.port, b.transport, b.public_host, b.public_port, b.overrides, b.enabled,
        b.created_at, b.updated_at, p.protocol, p.engine
@@ -139,6 +120,25 @@ func (q *Queries) Bindings(ctx context.Context, arg BindingsParams) ([]BindingsR
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteBinding = `-- name: DeleteBinding :one
+DELETE FROM profile_node_bindings
+WHERE id = $1
+RETURNING id, profile_id, node_id
+`
+
+type DeleteBindingRow struct {
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+	NodeID    uuid.UUID
+}
+
+func (q *Queries) DeleteBinding(ctx context.Context, id uuid.UUID) (DeleteBindingRow, error) {
+	row := q.db.QueryRow(ctx, deleteBinding, id)
+	var i DeleteBindingRow
+	err := row.Scan(&i.ID, &i.ProfileID, &i.NodeID)
+	return i, err
 }
 
 const lockReorderHosts = `-- name: LockReorderHosts :many
