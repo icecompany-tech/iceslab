@@ -154,7 +154,7 @@ func (q *Queries) Baseline(ctx context.Context, arg BaselineParams) (BaselineRow
 const claimPoll = `-- name: ClaimPoll :one
 INSERT INTO node_stats_poll_cursors AS c (node_id,lease_token,lease_until)
 VALUES ($1,$2,clock_timestamp()+interval '60 seconds')
-ON CONFLICT (node_id) DO UPDATE SET lease_token=EXCLUDED.lease_token, lease_until=EXCLUDED.lease_until
+ON CONFLICT (node_id) DO UPDATE SET (lease_token, lease_until) = (EXCLUDED.lease_token, EXCLUDED.lease_until)
 WHERE (c.lease_until IS NULL OR c.lease_until <= clock_timestamp())
  AND ($3::timestamptz IS NULL OR c.scheduled_at IS NULL OR c.scheduled_at < $3::timestamptz)
 RETURNING observation_id
