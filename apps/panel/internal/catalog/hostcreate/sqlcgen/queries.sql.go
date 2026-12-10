@@ -193,6 +193,23 @@ func (q *Queries) InsertHostBinding(ctx context.Context, arg InsertHostBindingPa
 	return id, err
 }
 
+const lockHostForRemoval = `-- name: LockHostForRemoval :one
+SELECT b.id AS binding_id, b.node_id FROM profile_node_bindings b
+JOIN hosts h ON h.binding_id=b.id WHERE h.id=$1 FOR UPDATE OF b,h
+`
+
+type LockHostForRemovalRow struct {
+	BindingID uuid.UUID
+	NodeID    uuid.UUID
+}
+
+func (q *Queries) LockHostForRemoval(ctx context.Context, id uuid.UUID) (LockHostForRemovalRow, error) {
+	row := q.db.QueryRow(ctx, lockHostForRemoval, id)
+	var i LockHostForRemovalRow
+	err := row.Scan(&i.BindingID, &i.NodeID)
+	return i, err
+}
+
 const occupiedAdapters = `-- name: OccupiedAdapters :many
 SELECT b.id AS binding_id,p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
 
@@ -247,4 +264,23 @@ func (q *Queries) OccupiedAdapters(ctx context.Context, arg OccupiedAdaptersPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const removeEmptyHostBinding = `-- name: RemoveEmptyHostBinding :exec
+DELETE FROM profile_node_bindings b WHERE b.id=$1
+AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.binding_id=b.id)
+`
+
+func (q *Queries) RemoveEmptyHostBinding(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeEmptyHostBinding, id)
+	return err
+}
+
+const removeHost = `-- name: RemoveHost :exec
+DELETE FROM hosts WHERE id=$1
+`
+
+func (q *Queries) RemoveHost(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeHost, id)
+	return err
 }

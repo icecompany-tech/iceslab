@@ -37,3 +37,14 @@ jsonb_build_object('mtu', p.config -> 'mtu', 'subnet', p.config -> 'subnet') AS 
 jsonb_build_object('mtu', b.overrides -> 'mtu', 'hasMtu', COALESCE(b.overrides ? 'mtu', false)) AS overrides,
 COALESCE((SELECT h.remark FROM hosts h WHERE h.binding_id = b.id ORDER BY h.priority ASC LIMIT 1),p.name)::text AS held_by
 FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id WHERE b.node_id = @node_id AND p.protocol = @protocol;
+
+-- name: LockHostForRemoval :one
+SELECT b.id AS binding_id, b.node_id FROM profile_node_bindings b
+JOIN hosts h ON h.binding_id=b.id WHERE h.id=$1 FOR UPDATE OF b,h;
+
+-- name: RemoveHost :exec
+DELETE FROM hosts WHERE id=$1;
+
+-- name: RemoveEmptyHostBinding :exec
+DELETE FROM profile_node_bindings b WHERE b.id=$1
+AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.binding_id=b.id);
