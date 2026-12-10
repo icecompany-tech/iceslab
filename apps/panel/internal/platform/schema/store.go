@@ -136,7 +136,7 @@ func BootstrapStand(ctx context.Context, dsn string, src fs.FS, logger *slog.Log
 	if err := UpMemberships(ctx, pool, logger); err != nil {
 		return fmt.Errorf("initialize workers: %w", err)
 	}
-	return nil
+	return bootstrapScheduler(ctx, pool, logger)
 }
 
 func standHistory(ctx context.Context, conn *sql.Conn, files []standMigration) (int, error) {
@@ -251,6 +251,25 @@ func UpMemberships(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger)
 	}
 	if _, err = conn.Exec(ctx, entryRosterMigration); err != nil {
 		return fmt.Errorf("create entry roster checkpoints: %w", err)
+	}
+	return nil
+}
+
+// StandSchedulerSchema keeps its River leader independent of the membership
+// and notification workers. Each rescuer must know every kind in its schema.
+const StandSchedulerSchema = "panel_scheduler"
+
+// bootstrapScheduler is invoked under the stand's existing migration lock.
+func bootstrapScheduler(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS panel_scheduler"); err != nil {
+		return fmt.Errorf("create stand scheduler schema: %w", err)
+	}
+	migrator, err := rivermigrate.New(riverpgxv5.New(pool), &rivermigrate.Config{Schema: StandSchedulerSchema, Logger: logger})
+	if err != nil {
+		return fmt.Errorf("initialize stand scheduler migrations: %w", err)
+	}
+	if _, err = migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
+		return fmt.Errorf("migrate stand scheduler: %w", err)
 	}
 	return nil
 }
