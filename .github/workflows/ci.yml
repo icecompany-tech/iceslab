@@ -1591,18 +1591,21 @@ jobs:
         run: |
           set -euo pipefail
           root=/usr/share/nginx/html
-          gz=$(docker exec fe-default find "$root/assets" -name 'index-*.js.gz')
-          test -n "$gz"
-          asset=${gz%.gz}
-          url="http://127.0.0.1:8082${asset#"$root"}"
           tmp=$(mktemp -d)
-          docker cp "fe-default:$gz" "$tmp/built.gz"
-          curl -fsS -D "$tmp/headers" -H 'Accept-Encoding: gzip' -H 'Via: 1.1 edge' "$url" -o "$tmp/wire.gz"
-          grep -iq '^Content-Encoding: gzip' "$tmp/headers"
-          grep -iq '^Vary: .*Accept-Encoding' "$tmp/headers"
-          cmp "$tmp/built.gz" "$tmp/wire.gz"
-          curl -fsS -H 'Accept-Encoding: identity' "$url" -o "$tmp/identity.js"
-          gzip -dc "$tmp/wire.gz" | cmp - "$tmp/identity.js"
+          # Enumerate identity files so a missing gzip copy cannot disappear from the test.
+          docker exec fe-default find "$root/assets" -type f \( -name '*.js' -o -name '*.css' \) > "$tmp/assets"
+          grep -q '\.js$' "$tmp/assets"
+          grep -q '\.css$' "$tmp/assets"
+          while IFS= read -r asset; do
+            url="http://127.0.0.1:8082${asset#"$root"}"
+            docker cp "fe-default:$asset.gz" "$tmp/built.gz"
+            curl -fsS -D "$tmp/headers" -H 'Accept-Encoding: gzip' -H 'Via: 1.1 edge' "$url" -o "$tmp/wire.gz"
+            grep -iq '^Content-Encoding: gzip' "$tmp/headers"
+            grep -iq '^Vary: .*Accept-Encoding' "$tmp/headers"
+            cmp "$tmp/built.gz" "$tmp/wire.gz"
+            curl -fsS -H 'Accept-Encoding: identity' "$url" -o "$tmp/identity"
+            gzip -dc "$tmp/wire.gz" | cmp - "$tmp/identity"
+          done < "$tmp/assets"
 
       - name: Subscription files and page data through the Go HTTPS origin
         run: |
