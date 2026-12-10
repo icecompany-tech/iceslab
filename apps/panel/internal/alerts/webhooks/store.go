@@ -100,7 +100,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
-	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat})
+	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat, chatID: w.chatID})
 	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
 	river.AddWorker(workers, &profileUpdatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
@@ -141,7 +141,7 @@ func (q *Queue) EnqueueNodeCreated(ctx context.Context, tx pgx.Tx, nodeID uuid.U
 // EnqueueNodeStatusChanged writes only the transition and no health payload.
 func (q *Queue) EnqueueNodeStatusChanged(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, from, to string) error {
 	if from == to || len(q.hooks) == 0 {
-		if from == to || q.chatID == "" {
+		if from == to || q.chatID == "" || from == "unknown" {
 			return nil
 		}
 	}
@@ -151,10 +151,22 @@ func (q *Queue) EnqueueNodeStatusChanged(ctx context.Context, tx pgx.Tx, nodeID 
 		return err
 	}
 	if q.chatID != "" {
-		_, err := q.client.InsertTx(ctx, tx, nodeStatusDelivery{nodeStatusData: nodeStatusData{NodeID: nodeID, From: from, To: to}, Telegram: true}, &river.InsertOpts{Queue: queueName})
+		_, err := q.client.InsertTx(ctx, tx, nodeStatusDelivery{nodeStatusData: nodeStatusData{NodeID: nodeID, From: from, To: to}, Recipient: q.chatID, Telegram: true}, &river.InsertOpts{Queue: queueName})
 		if err != nil {
 			return fmt.Errorf("enqueue node telegram notification: %w", err)
 		}
+	}
+	return nil
+}
+
+// EnqueueNodeRestartAlert persists the Telegram recipient with the job.
+func (q *Queue) EnqueueNodeRestartAlert(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, core string, total int64) error {
+	if q.chatID == "" {
+		return nil
+	}
+	_, err := q.client.InsertTx(ctx, tx, nodeStatusDelivery{nodeStatusData: nodeStatusData{NodeID: nodeID, From: core, To: fmt.Sprintf("restarts=%d", total)}, Recipient: q.chatID, Telegram: true}, &river.InsertOpts{Queue: queueName})
+	if err != nil {
+		return fmt.Errorf("enqueue node restart notification: %w", err)
 	}
 	return nil
 }

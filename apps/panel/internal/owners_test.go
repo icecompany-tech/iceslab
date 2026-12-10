@@ -101,7 +101,7 @@ func ownerOf(table, column string) string {
 	if table == "panel.subscription_journal_streams" {
 		return "delivery"
 	}
-	if table == "panel.traffic_reset_windows" {
+	if table == "panel.traffic_reset_windows" || table == "panel.orphan_reconcile_receipts" {
 		return "subscribers"
 	}
 	if table == "panel.entry_roster_epochs" {

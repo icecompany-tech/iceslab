@@ -44,6 +44,13 @@ func (r *standScheduleRuntime) recordHealth(ctx context.Context, n contract.Poll
 		}
 	}
 	if h != nil {
+		if core, total, increased := n.RestartIncreased(*h); increased {
+			if err := r.writers.notifications.EnqueueNodeRestartAlert(ctx, tx, n.ID, core, total); err != nil {
+				return fmt.Errorf("queue node restart notification: %w", err)
+			}
+		}
+	}
+	if h != nil {
 		switch {
 		case n.DesiredRevision > n.AppliedRevision:
 			err = r.writers.nodes.EnqueueExistingInboundSync(ctx, tx, n.ID, n.DesiredRevision)

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,10 +102,23 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	var active, peak, expired atomic.Int32
+	var active, peak, expired, started atomic.Int32
+	latch := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(latch) }) }
 	full := make(chan struct{}, 1)
 
-	first := newClient(func(ctx context.Context, _ uuid.UUID) error {
+	mine := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		mine[id] = true
+	}
+	first := newClient(func(ctx context.Context, id uuid.UUID) error {
+		if !mine[id] {
+			return nil
+		}
+		if started.Add(1) > scheduledNodeHealthConcurrency {
+			<-latch
+		}
 		count := active.Add(1)
 		defer active.Add(-1)
 		for {
@@ -123,12 +137,16 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 		expired.Add(1)
 		return fmt.Errorf("synthetic slow node: %w", ctx.Err())
 	}, 300*time.Millisecond)
-	if err := first.Start(ctx); err != nil {
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
+	if err := first.Start(firstCtx); err != nil {
 		t.Fatal(err)
 	}
 	firstStopped := false
 	defer func() {
 		if !firstStopped {
+			cancelFirst()
+			release()
 			stop(first)
 		}
 	}()
@@ -155,7 +173,11 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 			}
 		}
 	}
-	wait(func() bool { return expired.Load() >= scheduledNodeHealthConcurrency })
+	wait(func() bool {
+		return expired.Load() >= scheduledNodeHealthConcurrency
+	})
+	cancelFirst()
+	release()
 	stop(first)
 	firstStopped = true
 	var attempted, untouched int
@@ -205,4 +227,11 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM panel_scheduler.river_job WHERE kind='scheduled_node_health' AND args->>'nodeId'=$1`, labels[size-1]).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("completed observation blocked the next poll %d: %v", count, err)
 	}
+	wait(func() bool {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM panel_scheduler.river_job WHERE kind='scheduled_node_health' AND args->>'nodeId'=$1 AND state='completed'`, labels[size-1]).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 2
+	})
 }

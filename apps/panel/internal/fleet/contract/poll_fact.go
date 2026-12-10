@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+// RestartIncreased reports a new core restart tally against the snapshot used
+// by the CAS health update. The first observation is a baseline.
+func (n PollNode) RestartIncreased(h PollHealth) (string, int64, bool) {
+	r := h.restart()
+	if r == nil {
+		return "", 0, false
+	}
+	old := objectOf(n.oldRestarts)
+	if old == nil {
+		return r.Core, r.Total, false
+	}
+	previous, ok := old["total"].(json.Number)
+	if !ok {
+		return r.Core, r.Total, false
+	}
+	value, err := previous.Int64()
+	if err != nil || r.Total <= value {
+		return r.Core, r.Total, false
+	}
+	return r.Core, r.Total, true
+}
+
 // Polled documents use a separate observedAt. Ignore the timestamp when comparing content.
 func objectOf(raw []byte) map[string]any {
 	var out map[string]any

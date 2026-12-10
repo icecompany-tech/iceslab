@@ -23,6 +23,7 @@ import (
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/orphan"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/resetwindow"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/sqlcgen"
 )
@@ -1140,4 +1141,25 @@ func (w *UserWriter) ApplyLimitCandidate(ctx context.Context, c LimitCandidate, 
 		return false, fmt.Errorf("commit subscriber limit: %w", err)
 	}
 	return changed, nil
+}
+
+// ReconcileOrphanUsers schedules current desired membership for recently
+// disabled, limited, expired, or deleted users. It emits no lifecycle event.
+func (w *UserWriter) ReconcileOrphanUsers(ctx context.Context, scheduledAt time.Time) (int, error) {
+	if scheduledAt.IsZero() {
+		return 0, errors.New("missing orphan reconciliation slot")
+	}
+	if w.effects == nil {
+		return 0, ErrUserUpdateEffectsMissing
+	}
+	n, err := orphan.Run(ctx, w.db, w.clock.Now().UTC(), func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+		if err := w.effects.EnqueueUserUpdate(ctx, tx, UserUpdateEvent{UserID: id, ReconcileMembership: true}); err != nil {
+			return fmt.Errorf("schedule orphan check: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return n, fmt.Errorf("reconcile orphan users: %w", err)
+	}
+	return n, nil
 }

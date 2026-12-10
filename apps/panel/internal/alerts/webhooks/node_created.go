@@ -49,17 +49,21 @@ func (nodeStatusDelivery) Kind() string { return "node_status_notification" }
 
 type nodeStatusWorker struct {
 	river.WorkerDefaults[nodeStatusDelivery]
-	hooks *webhook.Sender
-	chat  *telegram.Sender
+	hooks  *webhook.Sender
+	chat   *telegram.Sender
+	chatID string
 }
 
 func (w *nodeStatusWorker) Work(ctx context.Context, j *river.Job[nodeStatusDelivery]) error {
 	a := j.Args
 	if a.Telegram {
-		if a.From == "unknown" {
+		if a.From == "unknown" || a.Recipient == "" || a.Recipient != w.chatID {
 			return nil
 		}
-		return w.chat.Send(ctx, fmt.Sprintf("Node status %s → %s (%s)", a.From, a.To, a.NodeID))
+		if err := w.chat.Send(ctx, fmt.Sprintf("Node status %s → %s (%s)", a.From, a.To, a.NodeID)); err != nil {
+			return fmt.Errorf("deliver node status alert: %w", err)
+		}
+		return nil
 	}
 	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, "node.status-changed", a.nodeStatusData)
 }

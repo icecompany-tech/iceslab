@@ -62,6 +62,34 @@ func TestPollHTTPFacts(t *testing.T) {
 		t.Fatalf("deadline: %v", e)
 	}
 }
+
+func TestRestartIncreasedBaselineGrowthRepeatAndRollback(t *testing.T) {
+	h := PollHealth{Cores: []PollAdapter{{Name: "xray", Restarts: &PollRestarts{Crash: 5, Memory: 4}}}}
+
+	// The first observation establishes a baseline and must not notify.
+	n := PollNode{}
+	if _, _, ok := n.RestartIncreased(h); ok {
+		t.Fatal("baseline reported as a restart")
+	}
+
+	// A failed transaction leaves the old snapshot untouched, so a retry still
+	// observes the same increase. The caller updates oldRestarts only after CAS.
+	n.oldRestarts = document(PollRestarts{Core: "xray", Total: 8})
+	if core, total, ok := n.RestartIncreased(h); !ok || core != "xray" || total != 9 {
+		t.Fatalf("growth = %q/%d/%v", core, total, ok)
+	}
+	if core, total, ok := n.RestartIncreased(h); !ok || core != "xray" || total != 9 {
+		t.Fatalf("rollback retry = %q/%d/%v", core, total, ok)
+	}
+
+	// After a successful CAS the stored observation advances, so repeating the
+	// same health response is not a second notification.
+	n.oldRestarts = document(PollRestarts{Core: "xray", Total: 9})
+	if _, _, ok := n.RestartIncreased(h); ok {
+		t.Fatal("unchanged restart tally reported")
+	}
+}
+
 func TestPollHealthCommit(t *testing.T) {
 	ctx := t.Context()
 	c := coreGateConn(t)
