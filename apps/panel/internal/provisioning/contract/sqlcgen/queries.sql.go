@@ -113,6 +113,26 @@ func (q *Queries) LimitPeerPreparationWait(ctx context.Context) error {
 	return err
 }
 
+const moveGeoPin = `-- name: MoveGeoPin :execrows
+INSERT INTO node_geo_pins(node_id,geo_set_id,version_id,updated_at) VALUES($1,$2,$3,now())
+ON CONFLICT(node_id,geo_set_id) DO UPDATE SET version_id=EXCLUDED.version_id,updated_at=now()
+WHERE node_geo_pins.version_id <> EXCLUDED.version_id
+`
+
+type MoveGeoPinParams struct {
+	NodeID    uuid.UUID
+	SetID     uuid.UUID
+	VersionID uuid.UUID
+}
+
+func (q *Queries) MoveGeoPin(ctx context.Context, arg MoveGeoPinParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveGeoPin, arg.NodeID, arg.SetID, arg.VersionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const nextMembershipRevision = `-- name: NextMembershipRevision :one
 SELECT nextval('panel.membership_delivery_fence')::bigint
 `

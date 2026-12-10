@@ -87,3 +87,12 @@ func InboundRequest(ctx context.Context, tx pgx.Tx, node uuid.UUID, at time.Time
 	}
 	return req, nil
 }
+
+// MoveGeoPin moves a node to one verified version and reports whether its intent changed.
+func MoveGeoPin(ctx context.Context, tx pgx.Tx, node, set, version uuid.UUID) (bool, error) {
+	n, e := sqlcgen.New(tx).MoveGeoPin(ctx, sqlcgen.MoveGeoPinParams{NodeID: node, SetID: set, VersionID: version})
+	if e != nil {
+		return false, fmt.Errorf("move geo pin: %w", e)
+	}
+	return n != 0, nil
+}

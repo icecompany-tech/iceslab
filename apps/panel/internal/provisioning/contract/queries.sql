@@ -51,3 +51,8 @@ WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL AND status <> 'disable
 UPDATE nodes SET last_inbound_sync_error = sqlc.arg(problem)::jsonb
 WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL AND status <> 'disabled'
   AND desired_revision = sqlc.arg(revision)::bigint AND applied_revision < sqlc.arg(revision)::bigint;
+
+-- name: MoveGeoPin :execrows
+INSERT INTO node_geo_pins(node_id,geo_set_id,version_id,updated_at) VALUES(sqlc.arg(node_id),sqlc.arg(set_id),sqlc.arg(version_id),now())
+ON CONFLICT(node_id,geo_set_id) DO UPDATE SET version_id=EXCLUDED.version_id,updated_at=now()
+WHERE node_geo_pins.version_id <> EXCLUDED.version_id;
