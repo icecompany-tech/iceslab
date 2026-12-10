@@ -1,0 +1,98 @@
+[
+  [
+    "xray",
+    {
+      "security": "none",
+      "subprotocol": "vless",
+      "network": "raw",
+      "tcpUserTimeout": 4700
+    },
+    {
+      "security": "none",
+      "subprotocol": "vless",
+      "network": "ws",
+      "path": "/fixture"
+    }
+  ],
+  [
+    "hysteria",
+    {
+      "masqueradeUrl": "https://a.example/"
+    },
+    {
+      "masqueradeUrl": "https://b.example/"
+    }
+  ],
+  [
+    "shadowsocks",
+    {
+      "method": "2022-blake3-aes-256-gcm"
+    },
+    {
+      "method": "2022-blake3-chacha20-poly1305"
+    }
+  ],
+  [
+    "amneziawg",
+    {
+      "subnet": "10.124.0.0/24",
+      "obfuscation": {}
+    },
+    {
+      "subnet": "10.125.0.0/24",
+      "obfuscation": {
+        "jc": 5
+      }
+    }
+  ],
+  [
+    "mieru",
+    {
+      "mtu": 1400
+    },
+    {
+      "mtu": 1300
+    }
+  ],
+  [
+    "tuic",
+    {
+      "serverName": "a.example"
+    },
+    {
+      "serverName": "a.example",
+      "congestionControl": "cubic"
+    }
+  ],
+  [
+    "anytls",
+    {
+      "serverName": "a.example"
+    },
+    {
+      "serverName": "b.example"
+    }
+  ],
+  [
+    "shadowtls",
+    {
+      "handshake": "a.example"
+    },
+    {
+      "handshake": "b.example"
+    }
+  ],
+  [
+    "naive",
+    {
+      "hostname": "a.example",
+      "tlsEmail": "synthetic@example.test",
+      "masqueradeRoot": "/a"
+    },
+    {
+      "hostname": "a.example",
+      "tlsEmail": "synthetic@example.test",
+      "masqueradeRoot": "/b"
+    }
+  ]
+]

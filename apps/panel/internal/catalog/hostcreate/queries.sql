@@ -31,7 +31,7 @@ sqlc.narg(sni_override),sqlc.narg(host_header_override),sqlc.narg(path_override)
 RETURNING id,created_at,updated_at;
 
 -- name: OccupiedAdapters :many
-SELECT p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
+SELECT b.id AS binding_id,p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
 
 jsonb_build_object('mtu', p.config -> 'mtu', 'subnet', p.config -> 'subnet') AS config,
 jsonb_build_object('mtu', b.overrides -> 'mtu', 'hasMtu', COALESCE(b.overrides ? 'mtu', false)) AS overrides,

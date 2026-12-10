@@ -69,29 +69,7 @@ func Parse(body []byte) (Create, error) {
 	if !ok {
 		input = absent{}
 	}
-	if obj, ok := input.(map[string]any); ok && protocol == "xray" && obj["subprotocol"] == "vmess" {
-		if _, ok := obj["security"]; !ok {
-			obj["security"] = "none"
-		}
-	}
-	start := len(c.issues)
-	cfg, _ := r(c, []any{"config"}, input).(map[string]any)
-	local := c.issues[start:]
-	if cfg != nil && !blocked(local) {
-		switch protocol {
-		case "amneziawg":
-			checkObfuscation(c, cfg)
-		case "xray":
-			if plain(cfg) {
-				for _, f := range []struct{ k, want string }{{"security", "none"}, {"network", "raw"}} {
-					if cfg[f.k] != f.want {
-						c.add([]any{"config", f.k}, "custom", fmt.Sprintf("subprotocol %s takes %s %q only (got %q)", cfg["subprotocol"], f.k, f.want, cfg[f.k]), nil)
-					}
-				}
-				cfg = map[string]any{"subprotocol": cfg["subprotocol"], "security": "none", "network": "raw"}
-			}
-		}
-	}
+	cfg := parseConfig(c, protocol, r, input)
 	b := base.(map[string]any)
 	engine := ptr(b["engine"])
 	if !blocked(c.issues) {
@@ -183,4 +161,31 @@ func engineChecks(c *ctx, p string, engine *string, cfg map[string]any) {
 	if field != "" {
 		c.add([]any{"config", field}, "custom", "sing-box serves the xray family only as REALITY over raw with one server name; use the xray engine for TLS, none, self-steal, several server names, other transports and socket options", Issue{"params": Issue{"code": "SINGBOX_XRAY_FAMILY"}})
 	}
+}
+
+func parseConfig(c *ctx, protocol string, r rule, input any) map[string]any {
+	if obj, ok := input.(map[string]any); ok && protocol == "xray" && obj["subprotocol"] == "vmess" {
+		if _, ok := obj["security"]; !ok {
+			obj["security"] = "none"
+		}
+	}
+	start := len(c.issues)
+	cfg, _ := r(c, []any{"config"}, input).(map[string]any)
+	local := c.issues[start:]
+	if cfg != nil && !blocked(local) {
+		switch protocol {
+		case "amneziawg":
+			checkObfuscation(c, cfg)
+		case "xray":
+			if plain(cfg) {
+				for _, f := range []struct{ k, want string }{{"security", "none"}, {"network", "raw"}} {
+					if cfg[f.k] != f.want {
+						c.add([]any{"config", f.k}, "custom", fmt.Sprintf("subprotocol %s takes %s %q only (got %q)", cfg["subprotocol"], f.k, f.want, cfg[f.k]), nil)
+					}
+				}
+				cfg = map[string]any{"subprotocol": cfg["subprotocol"], "security": "none", "network": "raw"}
+			}
+		}
+	}
+	return cfg
 }

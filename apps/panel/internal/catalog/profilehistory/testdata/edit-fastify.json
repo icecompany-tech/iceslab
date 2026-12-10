@@ -1,0 +1,795 @@
+[
+  {
+    "protocol": "xray",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-xray",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-xray",
+          "config": {
+            "flow": "xtls-rprx-vision",
+            "network": "raw",
+            "security": "none",
+            "fingerprint": "chrome",
+            "realityDest": "",
+            "realityMode": "steal-others",
+            "realityXver": 0,
+            "subprotocol": "vless",
+            "tcpUserTimeout": 4700,
+            "realityMaxTimeDiff": 0,
+            "realityServerNames": [],
+            "tlsRejectUnknownSni": false,
+            "realityFallbackUpstream": "",
+            "realityLimitFallbackUploadBytesPerSec": 0,
+            "realityLimitFallbackDownloadBytesPerSec": 0
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-xray",
+          "config": {
+            "flow": "xtls-rprx-vision",
+            "path": "/fixture",
+            "network": "ws",
+            "security": "none",
+            "fingerprint": "chrome",
+            "realityDest": "",
+            "realityMode": "steal-others",
+            "realityXver": 0,
+            "subprotocol": "vless",
+            "tcpUserTimeout": 4700,
+            "realityMaxTimeDiff": 0,
+            "realityServerNames": [],
+            "tlsRejectUnknownSni": false,
+            "realityFallbackUpstream": "",
+            "realityLimitFallbackUploadBytesPerSec": 0,
+            "realityLimitFallbackDownloadBytesPerSec": 0
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 2,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-xray",
+          "config": {
+            "flow": "xtls-rprx-vision",
+            "network": "raw",
+            "security": "none",
+            "fingerprint": "chrome",
+            "realityDest": "",
+            "realityMode": "steal-others",
+            "realityXver": 0,
+            "subprotocol": "vless",
+            "tcpUserTimeout": 4700,
+            "realityMaxTimeDiff": 0,
+            "realityServerNames": [],
+            "tlsRejectUnknownSni": false,
+            "realityFallbackUpstream": "",
+            "realityLimitFallbackUploadBytesPerSec": 0,
+            "realityLimitFallbackDownloadBytesPerSec": 0
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "hysteria",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-hysteria",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-hysteria",
+          "config": {
+            "masqueradeUrl": "https://a.example/"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-hysteria",
+          "config": {
+            "masqueradeUrl": "https://b.example/"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-hysteria",
+          "config": {
+            "masqueradeUrl": "https://a.example/"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "shadowsocks",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowsocks",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowsocks",
+          "config": {
+            "method": "2022-blake3-aes-256-gcm"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowsocks",
+          "config": {
+            "method": "2022-blake3-chacha20-poly1305"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 2,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-shadowsocks",
+          "config": {
+            "method": "2022-blake3-aes-256-gcm"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "amneziawg",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-amneziawg",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-amneziawg",
+          "config": {
+            "subnet": "10.124.0.0/24",
+            "obfuscation": {
+              "h1": 100,
+              "h2": 200,
+              "h3": 300,
+              "h4": 400,
+              "i1": "",
+              "i2": "",
+              "i3": "",
+              "i4": "",
+              "i5": "",
+              "jc": 4,
+              "s1": 32,
+              "s2": 56,
+              "s3": 32,
+              "s4": 16,
+              "jmax": 128,
+              "jmin": 64
+            }
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-amneziawg",
+          "config": {
+            "subnet": "10.125.0.0/24",
+            "obfuscation": {
+              "h1": 100,
+              "h2": 200,
+              "h3": 300,
+              "h4": 400,
+              "i1": "",
+              "i2": "",
+              "i3": "",
+              "i4": "",
+              "i5": "",
+              "jc": 5,
+              "s1": 32,
+              "s2": 56,
+              "s3": 32,
+              "s4": 16,
+              "jmax": 128,
+              "jmin": 64
+            }
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 2,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-amneziawg",
+          "config": {
+            "subnet": "10.124.0.0/24",
+            "obfuscation": {
+              "h1": 100,
+              "h2": 200,
+              "h3": 300,
+              "h4": 400,
+              "i1": "",
+              "i2": "",
+              "i3": "",
+              "i4": "",
+              "i5": "",
+              "jc": 4,
+              "s1": 32,
+              "s2": 56,
+              "s3": 32,
+              "s4": 16,
+              "jmax": 128,
+              "jmin": 64
+            }
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "mieru",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-mieru",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-mieru",
+          "config": {
+            "mtu": 1400
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-mieru",
+          "config": {
+            "mtu": 1300
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-mieru",
+          "config": {
+            "mtu": 1400
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "tuic",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-tuic",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-tuic",
+          "config": {
+            "serverName": "a.example",
+            "congestionControl": "bbr"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-tuic",
+          "config": {
+            "serverName": "a.example",
+            "congestionControl": "cubic"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-tuic",
+          "config": {
+            "serverName": "a.example",
+            "congestionControl": "bbr"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "anytls",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-anytls",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-anytls",
+          "config": {
+            "serverName": "a.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-anytls",
+          "config": {
+            "serverName": "b.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-anytls",
+          "config": {
+            "serverName": "a.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "shadowtls",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowtls",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowtls",
+          "config": {
+            "ssMethod": "2022-blake3-aes-128-gcm",
+            "handshake": "a.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 2,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-shadowtls",
+          "config": {
+            "ssMethod": "2022-blake3-aes-128-gcm",
+            "handshake": "b.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 2,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-shadowtls",
+          "config": {
+            "ssMethod": "2022-blake3-aes-128-gcm",
+            "handshake": "a.example"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  },
+  {
+    "protocol": "naive",
+    "restored": {
+      "currentRevision": 4,
+      "restoredFrom": 2
+    },
+    "protectedPreserved": true,
+    "history": [
+      {
+        "revision": 1,
+        "kind": "baseline",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-naive",
+          "config": {},
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 2,
+        "kind": "updated",
+        "source": "form",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-naive",
+          "config": {
+            "hostname": "a.example",
+            "tlsEmail": "synthetic@example.test",
+            "masqueradeRoot": "/a"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 3,
+        "kind": "updated",
+        "source": "console",
+        "protectedVersion": 1,
+        "restoredFrom": null,
+        "document": {
+          "name": "oracle-edit-naive",
+          "config": {
+            "hostname": "a.example",
+            "tlsEmail": "synthetic@example.test",
+            "masqueradeRoot": "/b"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      },
+      {
+        "revision": 4,
+        "kind": "restored",
+        "source": null,
+        "protectedVersion": 1,
+        "restoredFrom": 2,
+        "document": {
+          "name": "oracle-edit-naive",
+          "config": {
+            "hostname": "a.example",
+            "tlsEmail": "synthetic@example.test",
+            "masqueradeRoot": "/a"
+          },
+          "engine": null,
+          "enabled": true,
+          "awgProtocol": null,
+          "description": null
+        }
+      }
+    ]
+  }
+]

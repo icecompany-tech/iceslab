@@ -194,7 +194,7 @@ func (q *Queries) InsertHostBinding(ctx context.Context, arg InsertHostBindingPa
 }
 
 const occupiedAdapters = `-- name: OccupiedAdapters :many
-SELECT p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
+SELECT b.id AS binding_id,p.id AS profile_id,p.name,p.protocol,p.engine,p.awg_protocol,
 
 jsonb_build_object('mtu', p.config -> 'mtu', 'subnet', p.config -> 'subnet') AS config,
 jsonb_build_object('mtu', b.overrides -> 'mtu', 'hasMtu', COALESCE(b.overrides ? 'mtu', false)) AS overrides,
@@ -208,6 +208,7 @@ type OccupiedAdaptersParams struct {
 }
 
 type OccupiedAdaptersRow struct {
+	BindingID   uuid.UUID
 	ProfileID   uuid.UUID
 	Name        string
 	Protocol    string
@@ -228,6 +229,7 @@ func (q *Queries) OccupiedAdapters(ctx context.Context, arg OccupiedAdaptersPara
 	for rows.Next() {
 		var i OccupiedAdaptersRow
 		if err := rows.Scan(
+			&i.BindingID,
 			&i.ProfileID,
 			&i.Name,
 			&i.Protocol,
