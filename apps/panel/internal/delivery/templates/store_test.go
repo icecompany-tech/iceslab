@@ -41,6 +41,10 @@ func fixture(t *testing.T) (*Store, *pgxpool.Pool) {
 			t.Fatal(e)
 		}
 	}
+	// LIKE generates a new name for the copied unique index. Production migrations name it explicitly.
+	if _, e = master.Exec(ctx, "ALTER INDEX "+quoted+".subscription_templates_type_name_idx RENAME TO subscription_templates_type_name_key"); e != nil {
+		t.Fatal(e)
+	}
 	cfg, e := pgxpool.ParseConfig(dsn)
 	if e != nil {
 		t.Fatal("parse fixture config")

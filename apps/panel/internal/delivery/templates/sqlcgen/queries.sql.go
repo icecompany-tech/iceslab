@@ -12,6 +12,99 @@ import (
 	"github.com/google/uuid"
 )
 
+const addTemplateRevision = `-- name: AddTemplateRevision :exec
+INSERT INTO subscription_template_revisions(template_id,revision,created_at,kind,actor_type,actor_name,restored_from,name,body,is_built_in)
+VALUES($1,$2,COALESCE($3::timestamptz,CURRENT_TIMESTAMP),$4,
+$5,$6,$7,$8,$9,$10)
+`
+
+type AddTemplateRevisionParams struct {
+	TemplateID   uuid.UUID
+	Revision     int32
+	Stamp        *time.Time
+	Kind         string
+	ActorType    *string
+	ActorName    *string
+	RestoredFrom *int32
+	Name         string
+	Body         string
+	IsBuiltIn    bool
+}
+
+func (q *Queries) AddTemplateRevision(ctx context.Context, arg AddTemplateRevisionParams) error {
+	_, err := q.db.Exec(ctx, addTemplateRevision,
+		arg.TemplateID,
+		arg.Revision,
+		arg.Stamp,
+		arg.Kind,
+		arg.ActorType,
+		arg.ActorName,
+		arg.RestoredFrom,
+		arg.Name,
+		arg.Body,
+		arg.IsBuiltIn,
+	)
+	return err
+}
+
+const changeTemplate = `-- name: ChangeTemplate :one
+UPDATE subscription_templates SET name=$2,body=$3,updated_at=date_trunc('milliseconds',statement_timestamp()) WHERE id=$1 RETURNING updated_at
+`
+
+type ChangeTemplateParams struct {
+	ID   uuid.UUID
+	Name string
+	Body string
+}
+
+func (q *Queries) ChangeTemplate(ctx context.Context, arg ChangeTemplateParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, changeTemplate, arg.ID, arg.Name, arg.Body)
+	var updated_at time.Time
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}
+
+const dropActiveTemplate = `-- name: DropActiveTemplate :exec
+DELETE FROM subscription_templates WHERE id=$1
+`
+
+func (q *Queries) DropActiveTemplate(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, dropActiveTemplate, id)
+	return err
+}
+
+const dropTemplateHistory = `-- name: DropTemplateHistory :exec
+DELETE FROM subscription_template_revisions WHERE template_id=$1
+`
+
+func (q *Queries) DropTemplateHistory(ctx context.Context, templateID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, dropTemplateHistory, templateID)
+	return err
+}
+
+const insertTemplate = `-- name: InsertTemplate :one
+INSERT INTO subscription_templates(id,type,name,body,updated_at) VALUES($1,$2,$3,$4,date_trunc('milliseconds',statement_timestamp())) RETURNING updated_at
+`
+
+type InsertTemplateParams struct {
+	ID   uuid.UUID
+	Type string
+	Name string
+	Body string
+}
+
+func (q *Queries) InsertTemplate(ctx context.Context, arg InsertTemplateParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, insertTemplate,
+		arg.ID,
+		arg.Type,
+		arg.Name,
+		arg.Body,
+	)
+	var updated_at time.Time
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}
+
 const latestTemplateRevision = `-- name: LatestTemplateRevision :one
 SELECT template_id, revision, created_at, kind, actor_type, actor_name, restored_from, name, body, is_built_in FROM subscription_template_revisions WHERE template_id=$1 ORDER BY revision DESC LIMIT 1
 `
@@ -141,6 +234,24 @@ func (q *Queries) ListTemplateRows(ctx context.Context) ([]ListTemplateRowsRow, 
 	return items, nil
 }
 
+const lockTemplate = `-- name: LockTemplate :exec
+SELECT pg_advisory_xact_lock(hashtextextended('subscription-template:' || $1::text, 0))
+`
+
+func (q *Queries) LockTemplate(ctx context.Context, templateKey string) error {
+	_, err := q.db.Exec(ctx, lockTemplate, templateKey)
+	return err
+}
+
+const lockTemplateChecks = `-- name: LockTemplateChecks :exec
+SELECT pg_advisory_xact_lock(hashtextextended('subscription-template-check:' || $1::text,0))
+`
+
+func (q *Queries) LockTemplateChecks(ctx context.Context, kind string) error {
+	_, err := q.db.Exec(ctx, lockTemplateChecks, kind)
+	return err
+}
+
 const pageTemplateRevisions = `-- name: PageTemplateRevisions :many
 SELECT revision,created_at,kind,actor_type,actor_name,restored_from,is_built_in
 FROM subscription_template_revisions
@@ -189,6 +300,51 @@ func (q *Queries) PageTemplateRevisions(ctx context.Context, arg PageTemplateRev
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneTemplateChecks = `-- name: PruneTemplateChecks :exec
+WITH active_hashes AS MATERIALIZED (
+ SELECT encode(sha256(convert_to(body,'UTF8')),'hex') AS digest FROM subscription_templates WHERE type=$1
+), expired AS (
+ SELECT c.body_hash FROM subscription_template_checks c WHERE c.type=$1 AND c.body_hash<>$2
+ AND NOT EXISTS(SELECT 1 FROM active_hashes a WHERE a.digest=c.body_hash)
+ ORDER BY c.checked_at DESC,c.body_hash OFFSET 64
+)
+DELETE FROM subscription_template_checks c USING expired e WHERE c.type=$1 AND c.body_hash=e.body_hash
+`
+
+type PruneTemplateChecksParams struct {
+	Kind          string
+	BuiltinDigest string
+}
+
+func (q *Queries) PruneTemplateChecks(ctx context.Context, arg PruneTemplateChecksParams) error {
+	_, err := q.db.Exec(ctx, pruneTemplateChecks, arg.Kind, arg.BuiltinDigest)
+	return err
+}
+
+const putTemplateCheck = `-- name: PutTemplateCheck :exec
+INSERT INTO subscription_template_checks(type,body_hash,ok,checked_at)
+VALUES($1,$2,$3::boolean,$4)
+ON CONFLICT(type,body_hash) DO UPDATE SET ok=EXCLUDED.ok,checked_at=EXCLUDED.checked_at
+WHERE subscription_template_checks.checked_at <= EXCLUDED.checked_at
+`
+
+type PutTemplateCheckParams struct {
+	Kind   string
+	Digest string
+	Result *bool
+	Stamp  time.Time
+}
+
+func (q *Queries) PutTemplateCheck(ctx context.Context, arg PutTemplateCheckParams) error {
+	_, err := q.db.Exec(ctx, putTemplateCheck,
+		arg.Kind,
+		arg.Digest,
+		arg.Result,
+		arg.Stamp,
+	)
+	return err
 }
 
 const readTemplateRow = `-- name: ReadTemplateRow :one

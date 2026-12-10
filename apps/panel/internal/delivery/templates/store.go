@@ -11,6 +11,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/templates/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -103,9 +104,10 @@ func (s *Store) List(ctx context.Context) ([]Template, error) {
 }
 
 type state struct {
-	doc     Document
-	current int64
-	pending *Revision
+	template Template
+	doc      Document
+	current  int64
+	pending  *Revision
 }
 
 func active(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) (state, error) {
@@ -114,7 +116,7 @@ func active(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) (state, error
 	row, e := q.ReadTemplateRow(ctx, id)
 	switch {
 	case e == nil:
-		current = Template{Name: row.Name, Body: row.Body, UpdatedAt: httpjson.ISO(row.UpdatedAt)}
+		current = Template{ID: row.ID.String(), Type: row.Type, IsDefault: row.Name == "Default", Name: row.Name, Body: row.Body, UpdatedAt: httpjson.ISO(row.UpdatedAt)}
 		found = true
 	case errors.Is(e, pgx.ErrNoRows):
 		for _, b := range defaults() {
@@ -135,7 +137,7 @@ func active(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) (state, error
 		return state{}, fmt.Errorf("read latest template revision: %w", e)
 	}
 	d := document(current)
-	st := state{doc: d, current: revNumber(head.Revision, d, revisionDoc(head))}
+	st := state{template: current, doc: d, current: revNumber(head.Revision, d, revisionDoc(head))}
 	if head.Revision == 0 || st.current != int64(head.Revision) {
 		kind := "updated"
 		if head.Revision == 0 {
@@ -197,3 +199,17 @@ func (s *Store) Diff(ctx context.Context, id uuid.UUID, rev int32) (Diff, error)
 		return out, nil
 	})
 }
+func write[T any](ctx context.Context, s *Store, fn func(*sqlcgen.Queries) (T, error)) (T, error) {
+	var out T
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error { v, e := fn(sqlcgen.New(tx)); out = v; return e })
+	if err != nil {
+		var zero T
+		return zero, fmt.Errorf("write template: %w", err)
+	}
+	return out, nil
+}
+func nameClash(err error) bool {
+	var e *pgconn.PgError
+	return errors.As(err, &e) && e.Code == "23505" && e.ConstraintName == "subscription_templates_type_name_key"
+}
+func absent(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
