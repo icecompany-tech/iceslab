@@ -1,0 +1,29 @@
+package recipes
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type Registry struct { FetchedAt string `json:"fetchedAt"`; Source string `json:"source"`; Recipes []RegistryRecipe `json:"recipes"`; Stale bool `json:"stale"`; Sources []RegistrySource `json:"sources"`; Hidden []string `json:"hidden"` }
+type RegistrySource struct { ID string `json:"id"`; Name string `json:"name"`; OK bool `json:"ok"`; Problems []string `json:"problems,omitempty"` }
+
+func (s *Store) Registry(ctx context.Context, protocol, region string) (Registry, error) {
+	builtin, err := builtinRegistryRecipes(); if err != nil { return Registry{}, err }
+	mine, err := s.ListMine(ctx); if err != nil { return Registry{}, err }
+	operator := make([]RegistryRecipe, 0, len(mine)); for _, row := range mine { var r RegistryRecipe; if err := json.Unmarshal(row.Body, &r); err != nil { continue }; r["id"] = row.ID; operator = append(operator, r) }
+	sources, err := s.Sources(ctx); if err != nil { return Registry{}, err }
+	results := make([]registrySourceResult, 0, len(sources)); statuses := make([]RegistrySource, 0, len(sources)); stale := false; latest := time.Time{}
+	for _, source := range sources {
+		if !source.Enabled { continue }
+		if source.Trusted { results = append(results, registrySourceResult{ID:source.ID,Name:source.Name,Trusted:true,Recipes:builtin}); statuses=append(statuses,RegistrySource{ID:source.ID,Name:source.Name,OK:true}); continue }
+		entry := s.cache.get(ctx, source.URL); stale = stale || entry.failed; statuses = append(statuses, RegistrySource{ID:source.ID,Name:source.Name,OK:!entry.failed,Problems:entry.problems}); results=append(results,registrySourceResult{ID:source.ID,Name:source.Name,Trusted:source.Trusted,Recipes:entry.recipes,Failed:entry.failed,Problems:entry.problems}); if entry.fetched.After(latest){latest=entry.fetched}
+	}
+	recipes, live := mergeRegistryRecipes(operator, results, builtin, protocol, region); hidden, err := s.Hidden(ctx); if err != nil { return Registry{}, err }; liveSet:=map[string]struct{}{}; for _, id:=range live {liveSet[id]=struct{}{}}; visible:=make([]string,0,len(hidden)); for _,id:=range hidden {if _,ok:=liveSet[id];ok {visible=append(visible,id)}}
+	fetched := ""; if !latest.IsZero(){fetched=latest.UTC().Format(time.RFC3339Nano)}; sourceName := "none"; if len(statuses)>0 {sourceName=statuses[0].Name}
+	return Registry{FetchedAt:fetched,Source:sourceName,Recipes:recipes,Stale:stale,Sources:statuses,Hidden:visible},nil
+}
+
+func validateRegistryRecipe(r RegistryRecipe) error { v,_:=r["schemaVersion"].(float64); id,_:=r["id"].(string); p,_:=r["protocol"].(string); if v != 2 || id=="" || p=="" {return fmt.Errorf("invalid recipe schema")}; return nil }

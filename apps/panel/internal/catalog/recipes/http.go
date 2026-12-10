@@ -12,6 +12,13 @@ type deleteInput struct { ID string `path:"id"` }
 type hiddenInput struct { Body struct{ IDs []string `json:"ids"` } }
 type hiddenOutput struct { Body struct{ Hidden []string `json:"hidden"` } }
 
+type registryInput struct { Query struct { Protocol string `query:"protocol"`; Region string `query:"region"` } }
+type registryOutput struct { Body Registry }
+
+func RegisterReads(api huma.API, s *Store) {
+	huma.Register(api, huma.Operation{OperationID:"getRecipeRegistry", Method:http.MethodGet, Path:"/api/recipes/registry"}, func(ctx context.Context, in *registryInput) (*registryOutput,error) { r,err:=s.Registry(ctx,in.Query.Protocol,in.Query.Region); if err!=nil{return nil,huma.Error500InternalServerError("Internal server error")}; return &registryOutput{Body:r},nil })
+}
+
 // RegisterWrites adds the two persistence mutations. Authentication and the
 // recipes scope are supplied by the enclosing API middleware.
 func RegisterWrites(api huma.API, s *Store) {

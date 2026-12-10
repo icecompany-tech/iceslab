@@ -13,9 +13,9 @@ import (
 )
 
 type Recipe struct { ID string; Body json.RawMessage; SourceURL *string; CreatedAt, UpdatedAt time.Time }
-type Store struct{ db *pgxpool.Pool }
+type Store struct{ db *pgxpool.Pool; cache *sourceCache }
 
-func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db} }
+func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db, cache: newSourceCache(nil)} }
 
 func (s *Store) ListMine(ctx context.Context) ([]Recipe, error) {
 	rows, err := sqlcgen.New(s.db).ListMine(ctx)
