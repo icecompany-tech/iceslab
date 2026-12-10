@@ -747,7 +747,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      PANEL_TEST_DATABASE_URL: postgres://ice:ice@localhost:5432/iceslab_panel_test
+      PANEL_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_panel_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
