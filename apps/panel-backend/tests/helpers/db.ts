@@ -86,6 +86,7 @@ export const TABLES = [
   'geo_blobs',
   'xray_catalog_versions',
   'xray_catalog_policies',
+  'node_core_installations',
   'core_release_sources',
   'core_catalog_entries',
   'catalog_releases',
