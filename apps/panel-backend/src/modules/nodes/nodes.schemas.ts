@@ -39,7 +39,7 @@ const DomainSchema = z
 // .strict() rejects unknown keys so a typo'd flag fails loud (400) instead of
 // silently persisting a no-op key.
 const SshAllowEntrySchema = z.union(
-  [z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()],
+  [z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6().pipe(z.string().refine((value) => Number.isInteger(Number(value.split('/')[1])), 'Invalid IPv6 range'))],
   { error: 'Must be an IP or CIDR' },
 );
 
