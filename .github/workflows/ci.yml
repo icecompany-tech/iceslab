@@ -800,6 +800,9 @@ jobs:
 
       - name: Test the Go panel on the migrated database
         working-directory: apps/panel
+        env:
+          NODE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+          PROFILE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
         run: go test -p 1 -count=1 ./...
 
       - name: Build the panel image

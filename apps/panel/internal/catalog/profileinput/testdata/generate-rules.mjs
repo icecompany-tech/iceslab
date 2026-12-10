@@ -25,4 +25,3 @@ function emit(x,path){
  if(checks.some(c=>c.startsWith('format("url",')))r='urlText()';return checks.length?'checked('+r+','+checks.join(',')+')':r
 }
 let s='// Code generated from PROTOCOL_CONFIG_SCHEMAS. DO NOT EDIT.\npackage profileinput\nfunc configRule(protocol string) rule {switch protocol {\n';for(const [p,d] of Object.entries(defs))s+='case '+q(p)+':return '+emit(d,p)+'\n';s+='};return nil}\n';fs.writeFileSync('../panel/internal/catalog/profileinput/config_gen.go',s)
-
