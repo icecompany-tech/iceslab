@@ -188,11 +188,12 @@ func shellQuoteAll(lines []string) string {
 }
 
 func TestCatalogArtifactMatchesArchitecture(t *testing.T) {
-	url := "https://panel.example.test/api/internal/core-files/" + xraySha + "/" + strings.Repeat("a", 64)
+	const file = "linux-amd64.zip"
+	url := "https://github.com/example/core/releases/download/v1/" + file
 	for component, version := range map[string]string{"hysteria": "2.12.4", "xray": "26.7.28"} {
 		t.Run(component, func(t *testing.T) {
 			prefix := componentEnv[component]
-			releases := map[string]CoreRelease{component: {Catalog: true, Version: version, Assets: map[string]CoreAsset{"amd64": {Sha256: xraySha, URL: url}}}}
+			releases := map[string]CoreRelease{component: {Catalog: true, Version: version, Assets: map[string]CoreAsset{"amd64": {Sha256: xraySha, URL: url, File: file}}}}
 			lines, _ := CoreEnv(releases, "amd64")
 			want := []string{prefix + "_CATALOG_URL=" + url, prefix + "_VERSION=" + version, prefix + "_SHA256=" + xraySha}
 			if !reflect.DeepEqual(lines, want) {
