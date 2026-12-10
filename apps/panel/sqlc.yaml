@@ -373,3 +373,14 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/metering/contract/statspoll/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/subscribers/00001_traffic_reset_windows.sql
+    queries: internal/subscribers/users/resetwindow/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/users/resetwindow/sqlcgen

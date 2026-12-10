@@ -34,6 +34,9 @@ var entryRosterMigration string
 //go:embed migrations/delivery/*.sql
 var deliveryMigrations embed.FS
 
+//go:embed migrations/subscribers/*.sql
+var subscriberMigrations embed.FS
+
 // moduleMigrations names each module's migrations and its version table.
 func moduleMigrations() (map[string]fs.FS, error) {
 	platform, err := fs.Sub(platformMigrations, "migrations/platform")
@@ -44,7 +47,11 @@ func moduleMigrations() (map[string]fs.FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("delivery migrations: %w", err)
 	}
-	return map[string]fs.FS{"platform": platform, "delivery": delivery}, nil
+	subscribers, err := fs.Sub(subscriberMigrations, "migrations/subscribers")
+	if err != nil {
+		return nil, fmt.Errorf("subscriber migrations: %w", err)
+	}
+	return map[string]fs.FS{"platform": platform, "delivery": delivery, "subscribers": subscribers}, nil
 }
 
 // Up brings every module to its newest version, under an advisory lock so two

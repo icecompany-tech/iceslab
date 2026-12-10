@@ -23,6 +23,7 @@ import (
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/resetwindow"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/sqlcgen"
 )
 
@@ -1027,4 +1028,27 @@ func (w *UserWriter) resetTraffic(ctx context.Context, tx pgx.Tx, userID uuid.UU
 		return User{}, fmt.Errorf("enqueue traffic reset effects: %w", err)
 	}
 	return result, nil
+}
+
+// ResetTrafficForSchedule processes one configured UTC slot. The count excludes
+// users committed by another invocation or for an older pending window.
+func (w *UserWriter) ResetTrafficForSchedule(ctx context.Context, strategy string, slot time.Time) (int, error) {
+	if w.effects == nil {
+		return 0, ErrUserUpdateEffectsMissing
+	}
+	count, err := resetwindow.Run(ctx, w.db, w.clock, strategy, slot, func(ctx context.Context, tx pgx.Tx, id uuid.UUID, username string, previous int64, resumed bool) error {
+		event := UserUpdateEvent{UserID: id, Username: username, TrafficResetPreviousBytes: &previous}
+		if resumed {
+			event.StatusChange = &UserStatusChange{From: "limited", To: "active"}
+			event.ReconcileMembership = true
+		}
+		if err := w.effects.EnqueueUserUpdate(ctx, tx, event); err != nil {
+			return fmt.Errorf("queue scheduled reset: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return count, fmt.Errorf("reset subscriber traffic schedule: %w", err)
+	}
+	return count, nil
 }
