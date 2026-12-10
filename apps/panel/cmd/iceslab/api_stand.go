@@ -7,15 +7,35 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
 
 func runAPIStand(ctx context.Context, args []string, logger *slog.Logger) error {
+	notify := settings.NotificationsFromEnv(func(key string) (string, bool) {
+		return os.LookupEnv("ICESLAB_STAND_" + key)
+	})
+	if len(args) == 2 && args[0] == "worker" && args[1] == "scheduler" {
+		cfg, err := settings.StandWorkerStores(os.LookupEnv)
+		if err != nil {
+			return fmt.Errorf("stand scheduler stores: %w", err)
+		}
+		pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return errors.New("invalid stand scheduler database configuration")
+		}
+		defer pool.Close()
+		if err = app.RunStandScheduler(ctx, pool, notify, logger, cfg.RedisURL); err != nil {
+			return fmt.Errorf("run stand scheduler: %w", err)
+		}
+		return nil
+	}
 	if len(args) != 0 {
 		if args[0] != "migrate" || len(args) > 2 {
-			return errors.New("usage: iceslab api-stand [migrate [migration-directory]]")
+			return errors.New("usage: iceslab api-stand [migrate [migration-directory] | worker scheduler]")
 		}
 		dsn, err := settings.UserUpdateStandDatabase(os.LookupEnv)
 		if err != nil {
@@ -34,9 +54,7 @@ func runAPIStand(ctx context.Context, args []string, logger *slog.Logger) error 
 	if err != nil {
 		return fmt.Errorf("api stand: %w", err)
 	}
-	notify := settings.NotificationsFromEnv(func(key string) (string, bool) {
-		return os.LookupEnv("ICESLAB_STAND_" + key)
-	})
+
 	if err := app.RunAPIStand(ctx, cfg, notify, version, logger); err != nil {
 		return fmt.Errorf("serve api stand: %w", err)
 	}

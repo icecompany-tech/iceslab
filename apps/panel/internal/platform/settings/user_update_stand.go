@@ -82,26 +82,10 @@ func UserUpdateStandFromEnv(lookup func(string) (string, bool)) (Settings, error
 		s.Listen = bind.String()
 	}
 
-	s.RedisURL, _ = lookup("ICESLAB_STAND_REDIS_URL")
-	target, err := url.Parse(s.RedisURL)
-	if err != nil || target.Hostname() == "" || (target.Scheme != "redis" && target.Scheme != "rediss") {
-		return Settings{}, errors.New("ICESLAB_STAND_REDIS_URL requires a Redis URL with an explicit host")
-	}
-	standRedis, err := redis.ParseURL(s.RedisURL)
+	s.RedisURL, err = standWorkerRedis(lookup)
 	if err != nil {
-		return Settings{}, errors.New("invalid ICESLAB_STAND_REDIS_URL")
+		return Settings{}, err
 	}
-	if api, ok := lookup("REDIS_URL"); ok {
-		other, err := redis.ParseURL(api)
-		if err == nil && other.DB == standRedis.DB && other.Network == standRedis.Network {
-			h1, p1, _ := net.SplitHostPort(other.Addr)
-			h2, p2, _ := net.SplitHostPort(standRedis.Addr)
-			if sameStandPort(p1, p2) && sameStandHost(h1, h2) {
-				return Settings{}, errors.New("ICESLAB_STAND_REDIS_URL must use a database separate from REDIS_URL")
-			}
-		}
-	}
-
 	secret, _ := lookup("ICESLAB_STAND_JWT_SECRET")
 	if len(secret) < minSecretLength || strings.TrimSpace(secret) == "" {
 		return Settings{}, fmt.Errorf("ICESLAB_STAND_JWT_SECRET must be at least %d characters", minSecretLength)
@@ -114,4 +98,40 @@ func UserUpdateStandFromEnv(lookup func(string) (string, bool)) (Settings, error
 		}
 	}
 	return s, nil
+}
+
+// StandWorkerStores validates the two isolated stores without loading unrelated HTTP credentials.
+func StandWorkerStores(lookup func(string) (string, bool)) (Settings, error) {
+	db, err := UserUpdateStandDatabase(lookup)
+	if err != nil {
+		return Settings{}, err
+	}
+	redisURL, err := standWorkerRedis(lookup)
+	if err != nil {
+		return Settings{}, err
+	}
+	return Settings{DatabaseURL: db, RedisURL: redisURL}, nil
+}
+
+func standWorkerRedis(lookup func(string) (string, bool)) (string, error) {
+	redisURL, _ := lookup("ICESLAB_STAND_REDIS_URL")
+	target, err := url.Parse(redisURL)
+	if err != nil || target.Hostname() == "" || (target.Scheme != "redis" && target.Scheme != "rediss") {
+		return "", errors.New("ICESLAB_STAND_REDIS_URL requires a Redis URL with an explicit host")
+	}
+	standRedis, err := redis.ParseURL(redisURL)
+	if err != nil {
+		return "", errors.New("invalid ICESLAB_STAND_REDIS_URL")
+	}
+	if api, ok := lookup("REDIS_URL"); ok {
+		other, err := redis.ParseURL(api)
+		if err == nil && other.DB == standRedis.DB && other.Network == standRedis.Network {
+			h1, p1, _ := net.SplitHostPort(other.Addr)
+			h2, p2, _ := net.SplitHostPort(standRedis.Addr)
+			if sameStandPort(p1, p2) && sameStandHost(h1, h2) {
+				return "", errors.New("ICESLAB_STAND_REDIS_URL must use a database separate from REDIS_URL")
+			}
+		}
+	}
+	return redisURL, nil
 }
