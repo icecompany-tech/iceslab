@@ -87,7 +87,9 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		})
 		tokens.Register(authenticatedGroup(api, p.Auth, nil, tokenManagementSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, tokenManagementSession), tokens.New(pool, recordTokenChange(p)))
 		preview.Register(operations, public, pagePreview)
-		templates.RegisterReads(operations, authenticatedGroup(api, p.Auth, nil, templateHistorySession), templates.New(pool))
+		templateStore := templates.New(pool)
+		templates.RegisterReads(operations, authenticatedGroup(api, p.Auth, nil, templateHistorySession), templateStore)
+		templates.RegisterWrites(operations, authenticatedGroup(api, p.Auth, httpjson.ParseBody, templateHistorySession), templateStore)
 		panelsettings.RegisterEdit(operations, func(ctx context.Context, edits []appsettings.Edit) error {
 			return appsettings.Save(ctx, pool, edits, recordSettings(p))
 		})
