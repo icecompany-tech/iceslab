@@ -53,7 +53,11 @@ func hostOrderIDs(value any) ([]uuid.UUID, []string, *httpjson.Answer) {
 		c.Issue(httpjson.BodyTypeIssue("array", []any{"hostIds"}, v))
 		return nil, nil, httpjson.Refused(400, c.Refusal())
 	}
-	ids := make([]uuid.UUID, 0, min(len(list), 64))
+	if len(list) > 64 {
+		c.Issue(map[string]any{"origin": "array", "code": "too_big", "maximum": 64, "inclusive": true, "path": []string{"hostIds"}, "message": "Too big: expected array to have <=64 items"})
+		return nil, nil, httpjson.Refused(400, c.Refusal())
+	}
+	ids := make([]uuid.UUID, 0, len(list))
 	raw := make([]string, 0, cap(ids))
 	for i, v := range list {
 		path := []any{"hostIds", i}
@@ -69,16 +73,11 @@ func hostOrderIDs(value any) ([]uuid.UUID, []string, *httpjson.Answer) {
 			c.Issue(issue)
 			continue
 		}
-		if len(list) <= 64 {
-			ids = append(ids, id)
-			raw = append(raw, s)
-		}
+		ids = append(ids, id)
+		raw = append(raw, s)
 	}
 	if len(list) == 0 {
 		c.Issue(map[string]any{"origin": "array", "code": "too_small", "minimum": 1, "inclusive": true, "path": []string{"hostIds"}, "message": "Too small: expected array to have >=1 items"})
-	}
-	if len(list) > 64 {
-		c.Issue(map[string]any{"origin": "array", "code": "too_big", "maximum": 64, "inclusive": true, "path": []string{"hostIds"}, "message": "Too big: expected array to have <=64 items"})
 	}
 	if r := c.Refusal(); r != nil {
 		return nil, nil, httpjson.Refused(400, r)
