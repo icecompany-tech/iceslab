@@ -39,6 +39,15 @@ func (q *Queries) EnsureTrafficRow(ctx context.Context, userID uuid.UUID) error 
 	return err
 }
 
+const forgetErasedUserSnapshots = `-- name: ForgetErasedUserSnapshots :exec
+DELETE FROM node_user_traffic_snapshot WHERE user_id = ANY($1::uuid[])
+`
+
+func (q *Queries) ForgetErasedUserSnapshots(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetErasedUserSnapshots, ids)
+	return err
+}
+
 const lockTrafficUsedBytes = `-- name: LockTrafficUsedBytes :one
 SELECT used_traffic_bytes
 FROM user_traffic
@@ -51,6 +60,42 @@ func (q *Queries) LockTrafficUsedBytes(ctx context.Context, userID uuid.UUID) (i
 	var used_traffic_bytes int64
 	err := row.Scan(&used_traffic_bytes)
 	return used_traffic_bytes, err
+}
+
+const pruneMinuteTraffic = `-- name: PruneMinuteTraffic :execrows
+DELETE FROM node_minute_traffic WHERE minute < $1::timestamptz
+`
+
+func (q *Queries) PruneMinuteTraffic(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneMinuteTraffic, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneNodeUsage = `-- name: PruneNodeUsage :execrows
+DELETE FROM node_usage_history WHERE hour < $1::timestamptz
+`
+
+func (q *Queries) PruneNodeUsage(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneNodeUsage, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneNodeUserUsage = `-- name: PruneNodeUserUsage :execrows
+DELETE FROM node_user_usage_history WHERE date < ($1::timestamptz AT TIME ZONE 'UTC')::date
+`
+
+func (q *Queries) PruneNodeUserUsage(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneNodeUserUsage, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const trafficOf = `-- name: TrafficOf :many

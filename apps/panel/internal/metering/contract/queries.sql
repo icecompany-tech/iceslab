@@ -25,3 +25,15 @@ FOR NO KEY UPDATE;
 UPDATE user_traffic
 SET used_traffic_bytes = 0, last_traffic_reset_at = sqlc.arg(reset_at)::timestamptz
 WHERE user_id = sqlc.arg(user_id)::uuid;
+
+-- name: PruneMinuteTraffic :execrows
+DELETE FROM node_minute_traffic WHERE minute < sqlc.arg(cutoff)::timestamptz;
+
+-- name: PruneNodeUserUsage :execrows
+DELETE FROM node_user_usage_history WHERE date < (sqlc.arg(cutoff)::timestamptz AT TIME ZONE 'UTC')::date;
+
+-- name: PruneNodeUsage :execrows
+DELETE FROM node_usage_history WHERE hour < sqlc.arg(cutoff)::timestamptz;
+
+-- name: ForgetErasedUserSnapshots :exec
+DELETE FROM node_user_traffic_snapshot WHERE user_id = ANY(@ids::uuid[]);

@@ -75,3 +75,45 @@ func ResetTraffic(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time
 	}
 	return previous, nil
 }
+
+// PruneMinuteTraffic applies the scheduled retention window to node_minute_traffic.
+func PruneMinuteTraffic(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-1 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneMinuteTraffic(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune node_minute_traffic: %w", err)
+	}
+	return n, nil
+}
+
+// PruneNodeUserUsage applies the scheduled retention window to node_user_usage_history.
+func PruneNodeUserUsage(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-180 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneNodeUserUsage(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune node_user_usage_history: %w", err)
+	}
+	return n, nil
+}
+
+// PruneNodeUsage applies the scheduled retention window to node_usage_history.
+func PruneNodeUsage(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-800 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneNodeUsage(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune node_usage_history: %w", err)
+	}
+	return n, nil
+}
+
+// ForgetErasedUserSnapshots removes counters without a user foreign key. The caller
+// holds the selected user rows for deletion in this same transaction.
+func ForgetErasedUserSnapshots(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := sqlcgen.New(tx).ForgetErasedUserSnapshots(ctx, ids); err != nil {
+		return fmt.Errorf("erase traffic snapshots: %w", err)
+	}
+	return nil
+}
