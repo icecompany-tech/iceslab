@@ -723,3 +723,15 @@ func (t *UserTransport) pollRead(ctx context.Context, id uuid.UUID, path string,
 	}
 	return res.TLS.PeerCertificates[0].NotAfter, nil
 }
+
+// PollMetrics reads host counters over the registered mTLS connection. A slow
+// metrics endpoint has its own three-second budget independent of /stats and /healthz.
+func (t *UserTransport) PollMetrics(ctx context.Context, nodeID uuid.UUID) (HostMetrics, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var wire metricsWire
+	if _, e := t.pollRead(ctx, nodeID, "/metrics", 64<<10, &wire); e != nil {
+		return HostMetrics{}, e
+	}
+	return HostMetrics(wire), nil
+}

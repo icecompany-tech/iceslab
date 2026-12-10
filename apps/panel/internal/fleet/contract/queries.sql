@@ -189,3 +189,16 @@ WHERE n.id = @id AND n.address = @address AND n.xmin::text = @row_version::text 
 
 -- name: PruneBootstrapTokens :execrows
 DELETE FROM node_bootstrap_tokens WHERE expires_at < sqlc.arg(cutoff)::timestamptz OR consumed_at IS NOT NULL;
+
+-- name: ListMetricsTargets :many
+SELECT id,address FROM nodes
+WHERE deleted_at IS NULL AND status NOT IN ('disabled','unreachable') ORDER BY id;
+
+-- name: GetPollNode :one
+SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
+ n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,
+ n.protocol,n.singbox_engine,n.intended_engines,n.core_restarts,n.cores,n.policy_drawn,n.geo,n.chain_status,n.core_version,n.cert_not_after,n.cert_from_handshake
+FROM nodes AS n WHERE n.deleted_at IS NULL AND n.status <> 'disabled' AND n.id = @id;
+
+-- name: ListPollNodeIDs :many
+SELECT id FROM nodes WHERE deleted_at IS NULL AND status <> 'disabled' ORDER BY id;

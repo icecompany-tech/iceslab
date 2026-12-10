@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -375,7 +376,7 @@ func (n *Nodes) PollNodes(ctx context.Context) ([]PollNode, error) {
 	}
 	out := make([]PollNode, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, PollNode{ID: r.ID, Address: r.Address, Status: r.Status, ChainExpected: r.ChainExpected, ConsumptionMultiplierTenths: r.ConsumptionMultiplierTenths, AppliedRevision: r.AppliedRevision, DesiredRevision: r.DesiredRevision, version: r.RowVersion, protocol: r.Protocol, singbox: r.SingboxEngine, intended: r.IntendedEngines, oldRestarts: r.CoreRestarts, oldCores: r.Cores, oldPolicy: r.PolicyDrawn, oldGeo: r.Geo, oldChain: r.ChainStatus, coreVersion: r.CoreVersion, certEnd: r.CertNotAfter, certFromHandshake: r.CertFromHandshake})
+		out = append(out, mapPollNode(r))
 	}
 	return out, nil
 }
@@ -448,4 +449,61 @@ func PruneBootstrapTokens(ctx context.Context, db sqlcgen.DBTX, now time.Time) (
 		return 0, fmt.Errorf("prune node_bootstrap_tokens: %w", err)
 	}
 	return n, nil
+}
+
+// MetricsTargets includes unknown and degraded nodes so fresh installations and
+// reachable nodes with a failed core still report their host load.
+func (n *Nodes) MetricsTargets(ctx context.Context) ([]MetricsTarget, error) {
+	rows, e := n.store.queries.ListMetricsTargets(ctx)
+	if e != nil {
+		return nil, fmt.Errorf("list node metrics targets: %w", e)
+	}
+	out := make([]MetricsTarget, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, MetricsTarget{ID: r.ID, Address: r.Address})
+	}
+	return out, nil
+}
+
+// CacheNodeMetrics writes a single Redis value with the same expiry read by dashboard Overview.
+func CacheNodeMetrics(ctx context.Context, cache *redis.Client, id uuid.UUID, metrics HostMetrics) error {
+	if cache == nil || id == uuid.Nil || !metrics.valid() {
+		return errors.New("invalid node metrics sample or cache")
+	}
+	// Bound the Redis write as well if the scheduler does not supply a nearer deadline.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	data, e := json.Marshal(metrics)
+	if e != nil {
+		return errors.New("encode host metrics failed")
+	}
+	if e = cache.Set(ctx, "node:metrics:"+id.String(), data, time.Minute).Err(); e != nil {
+		return errors.New("store node metrics failed")
+	}
+	return nil
+}
+
+func mapPollNode(r sqlcgen.ListPollNodesRow) PollNode {
+	return PollNode{ID: r.ID, Address: r.Address, Status: r.Status, ChainExpected: r.ChainExpected, ConsumptionMultiplierTenths: r.ConsumptionMultiplierTenths, AppliedRevision: r.AppliedRevision, DesiredRevision: r.DesiredRevision, version: r.RowVersion, protocol: r.Protocol, singbox: r.SingboxEngine, intended: r.IntendedEngines, oldRestarts: r.CoreRestarts, oldCores: r.Cores, oldPolicy: r.PolicyDrawn, oldGeo: r.Geo, oldChain: r.ChainStatus, coreVersion: r.CoreVersion, certEnd: r.CertNotAfter, certFromHandshake: r.CertFromHandshake}
+}
+
+// PollNodeIDs returns only identifiers for health fan-out, including unreachable nodes.
+func (n *Nodes) PollNodeIDs(ctx context.Context) ([]uuid.UUID, error) {
+	ids, err := n.store.queries.ListPollNodeIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list health poll targets: %w", err)
+	}
+	return ids, nil
+}
+
+// PollNode reads and fences one health observation. Disabled and deleted nodes are ineligible.
+func (n *Nodes) PollNode(ctx context.Context, id uuid.UUID) (PollNode, bool, error) {
+	r, err := n.store.queries.GetPollNode(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PollNode{}, false, nil
+	}
+	if err != nil {
+		return PollNode{}, false, fmt.Errorf("read health poll target: %w", err)
+	}
+	return mapPollNode(sqlcgen.ListPollNodesRow(r)), true, nil
 }

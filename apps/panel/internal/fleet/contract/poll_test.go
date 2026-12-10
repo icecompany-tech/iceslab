@@ -194,6 +194,10 @@ func TestPollSynthAgent(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	id := uuid.NewString()
+	metrics, err := tr.PollMetrics(ctx, db.id)
+	if err != nil || !metrics.valid() {
+		t.Fatalf("synth host metrics: %v", err)
+	}
 	// The legacy bulk endpoint on this agent uses every adapter for an unscoped user.
 	if e = tr.AddInboundRoster(ctx, db.id, []wire.AddUserRequest{{UserID: id, Username: "poll-fixture"}}, nil); e != nil {
 		t.Fatal("synth roster", e)

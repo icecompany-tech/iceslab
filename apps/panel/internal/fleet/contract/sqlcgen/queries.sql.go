@@ -152,6 +152,62 @@ func (q *Queries) DeleteRegion(ctx context.Context, id uuid.UUID) (uuid.UUID, er
 	return id_2, err
 }
 
+const getPollNode = `-- name: GetPollNode :one
+SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
+ n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,
+ n.protocol,n.singbox_engine,n.intended_engines,n.core_restarts,n.cores,n.policy_drawn,n.geo,n.chain_status,n.core_version,n.cert_not_after,n.cert_from_handshake
+FROM nodes AS n WHERE n.deleted_at IS NULL AND n.status <> 'disabled' AND n.id = $1
+`
+
+type GetPollNodeRow struct {
+	ID                          uuid.UUID
+	Address                     string
+	Status                      string
+	ChainExpected               bool
+	ConsumptionMultiplierTenths int32
+	AppliedRevision             int64
+	DesiredRevision             int64
+	RowVersion                  string
+	Protocol                    string
+	SingboxEngine               bool
+	IntendedEngines             []string
+	CoreRestarts                []byte
+	Cores                       []byte
+	PolicyDrawn                 []byte
+	Geo                         []byte
+	ChainStatus                 []byte
+	CoreVersion                 *string
+	CertNotAfter                *time.Time
+	CertFromHandshake           bool
+}
+
+func (q *Queries) GetPollNode(ctx context.Context, id uuid.UUID) (GetPollNodeRow, error) {
+	row := q.db.QueryRow(ctx, getPollNode, id)
+	var i GetPollNodeRow
+	err := row.Scan(
+		&i.ID,
+		&i.Address,
+		&i.Status,
+		&i.ChainExpected,
+		&i.ConsumptionMultiplierTenths,
+		&i.AppliedRevision,
+		&i.DesiredRevision,
+		&i.RowVersion,
+		&i.Protocol,
+		&i.SingboxEngine,
+		&i.IntendedEngines,
+		&i.CoreRestarts,
+		&i.Cores,
+		&i.PolicyDrawn,
+		&i.Geo,
+		&i.ChainStatus,
+		&i.CoreVersion,
+		&i.CertNotAfter,
+		&i.CertFromHandshake,
+	)
+	return i, err
+}
+
 const getRegion = `-- name: GetRegion :one
 SELECT id, name, code, created_at, updated_at FROM regions WHERE id = $1
 `
@@ -247,6 +303,60 @@ func (q *Queries) HostCreationReservedOwners(ctx context.Context, arg HostCreati
 			return nil, err
 		}
 		items = append(items, owner)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMetricsTargets = `-- name: ListMetricsTargets :many
+SELECT id,address FROM nodes
+WHERE deleted_at IS NULL AND status NOT IN ('disabled','unreachable') ORDER BY id
+`
+
+type ListMetricsTargetsRow struct {
+	ID      uuid.UUID
+	Address string
+}
+
+func (q *Queries) ListMetricsTargets(ctx context.Context) ([]ListMetricsTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listMetricsTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMetricsTargetsRow
+	for rows.Next() {
+		var i ListMetricsTargetsRow
+		if err := rows.Scan(&i.ID, &i.Address); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPollNodeIDs = `-- name: ListPollNodeIDs :many
+SELECT id FROM nodes WHERE deleted_at IS NULL AND status <> 'disabled' ORDER BY id
+`
+
+func (q *Queries) ListPollNodeIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listPollNodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
