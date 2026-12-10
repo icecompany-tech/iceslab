@@ -217,7 +217,7 @@ func metadataHTTP() fetchMeta {
 		if e != nil {
 			return nil, deny(502, "SOURCE_UNAVAILABLE")
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode == 404 && code404 != "" {
 			return nil, deny(404, code404)
 		}
