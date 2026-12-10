@@ -149,6 +149,27 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 	if got := call("GET", "/api/audit?offset=wrong", "", true, 403); !strings.Contains(got, "AUDIT_ADMIN_ONLY") {
 		t.Fatal("audit session guard failed")
 	}
+	// The static reorder route must reach Catalog locally, with its own HTTP
+	// method, scope and selectable operation. A generic 404 cannot prove this.
+	const reorder = "/api/hosts/reorder"
+	missing := `{"hostIds":["` + id.String() + `"]}`
+	call(http.MethodPut, reorder, missing, false, http.StatusUnauthorized)
+	for _, tc := range []struct {
+		scopes, operations string
+		status             int
+	}{
+		{`["hosts:read"]`, `["PUT /api/hosts/reorder"]`, http.StatusForbidden},
+		{`["hosts:write"]`, `["GET /api/hosts/:id/freshness"]`, http.StatusForbidden},
+		{`["hosts:write"]`, `["PUT /api/hosts/reorder"]`, http.StatusNotFound},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE api_tokens SET scopes=$2::jsonb, operations=$3::jsonb WHERE id=$1`, id, tc.scopes, tc.operations); err != nil {
+			t.Fatal(err)
+		}
+		got := call(http.MethodPut, reorder, missing, true, tc.status)
+		if tc.status == http.StatusNotFound && !strings.Contains(got, "Host "+id.String()+" not found") {
+			t.Fatal("expected the host writer's missing-ID response")
+		}
+	}
 	redisServer.Close()
 	if got := call("GET", "/health", "", false, 503); !strings.Contains(got, `"redis":"down"`) || !strings.Contains(got, `"db":"ok"`) {
 		t.Fatalf("unexpected dependency state %s", got)

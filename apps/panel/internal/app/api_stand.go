@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
@@ -98,6 +99,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		registerUserWrites(operations, writers.UserWriter)
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
+		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		routingpresets.RegisterWrites(operations, routingpresets.NewWriter(pool, subscribers.PresetReferences{}))
