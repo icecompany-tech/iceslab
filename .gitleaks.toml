@@ -31,6 +31,9 @@ paths = [
 ]
 
 regexes = [
+  # SQL identifier in the historical poll lease UPSERT and its sqlc output.
+  # PostgreSQL EXCLUDED refers to the proposed row; no credential is stored here.
+  '''^lease_until=EXCLUDED\.lease_until$''',
   # CI placeholders. They are deliberately long enough to satisfy the config
   # validator's minimum length, which is exactly what makes them look like keys.
   '''ci-jwt-secret-must-be-at-least-32-chars-long''',
