@@ -93,7 +93,6 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		tokens.Register(authenticatedGroup(api, p.Auth, nil, tokenManagementSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, tokenManagementSession), tokens.New(pool, recordTokenChange(p)))
 		preview.Register(operations, public, pagePreview)
 		recipeStore := recipes.NewStore(pool)
-		recipes.RegisterReads(operations, recipeStore)
 		recipes.RegisterWrites(operations, recipeStore)
 		coreCatalog := corereleases.New(pool)
 		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)

@@ -12,25 +12,6 @@ type deleteInput struct { ID string `path:"id"` }
 type hiddenInput struct { Body struct{ IDs []string `json:"ids"` } }
 type hiddenOutput struct { Body struct{ Hidden []string `json:"hidden"` } }
 
-type mineOutput struct { Body struct{ Recipes []Recipe `json:"recipes"` } }
-type hiddenReadOutput struct { Body struct{ Hidden []string `json:"hidden"` } }
-
-// RegisterReads exposes the operator-owned recipe projection. The registry
-// itself is static plus the operator rows; mutation filtering is shared by
-// Store.SetHidden so reads and writes cannot drift.
-func RegisterReads(api huma.API, s *Store) {
-	huma.Register(api, huma.Operation{OperationID: "listMineRecipes", Method: http.MethodGet, Path: "/api/recipes/mine"}, func(ctx context.Context, _ *struct{}) (*mineOutput, error) {
-		r, err := s.ListMine(ctx)
-		if err != nil { return nil, huma.Error500InternalServerError("Internal server error") }
-		return &mineOutput{Body: struct{ Recipes []Recipe `json:"recipes"` }{Recipes: r}}, nil
-	})
-	huma.Register(api, huma.Operation{OperationID: "listHiddenRecipes", Method: http.MethodGet, Path: "/api/recipes/hidden"}, func(ctx context.Context, _ *struct{}) (*hiddenReadOutput, error) {
-		h, err := s.Hidden(ctx)
-		if err != nil { return nil, huma.Error500InternalServerError("Internal server error") }
-		return &hiddenReadOutput{Body: struct{ Hidden []string `json:"hidden"` }{Hidden: h}}, nil
-	})
-}
-
 // RegisterWrites adds the two persistence mutations. Authentication and the
 // recipes scope are supplied by the enclosing API middleware.
 func RegisterWrites(api huma.API, s *Store) {
