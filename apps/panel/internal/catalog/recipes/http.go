@@ -11,17 +11,24 @@ import (
 type deleteInput struct { ID string `path:"id"` }
 type hiddenInput struct { Body struct{ IDs []string `json:"ids"` } }
 type hiddenOutput struct { Body struct{ Hidden []string `json:"hidden"` } }
+type sourceCreateInput struct { Body struct { Name string `json:"name"`; URL string `json:"url"`; Enabled *bool `json:"enabled,omitempty"` } }
+type sourcePatchInput struct { Path struct { ID string `path:"id"` }; Body struct { Name *string `json:"name,omitempty"`; URL *string `json:"url,omitempty"`; Enabled *bool `json:"enabled,omitempty"` } }
+type sourcesOutput struct { Body struct { Sources []Source `json:"sources"` } }
 
 type registryInput struct { Query struct { Protocol string `query:"protocol"`; Region string `query:"region"` } }
 type registryOutput struct { Body Registry }
 
 func RegisterReads(api huma.API, s *Store) {
 	huma.Register(api, huma.Operation{OperationID:"getRecipeRegistry", Method:http.MethodGet, Path:"/api/recipes/registry"}, func(ctx context.Context, in *registryInput) (*registryOutput,error) { r,err:=s.Registry(ctx,in.Query.Protocol,in.Query.Region); if err!=nil{return nil,huma.Error500InternalServerError("Internal server error")}; return &registryOutput{Body:r},nil })
+	huma.Register(api, huma.Operation{OperationID:"listRecipeSources", Method:http.MethodGet, Path:"/api/recipes/sources"}, func(ctx context.Context, _ *struct{}) (*sourcesOutput,error) { rows,err:=s.Sources(ctx);if err!=nil{return nil,huma.Error500InternalServerError("Internal server error")};return &sourcesOutput{Body:struct{Sources []Source `json:"sources"`}{Sources:rows}},nil })
 }
 
 // RegisterWrites adds the two persistence mutations. Authentication and the
 // recipes scope are supplied by the enclosing API middleware.
 func RegisterWrites(api huma.API, s *Store) {
+	huma.Register(api, huma.Operation{OperationID:"addRecipeSource", Method:http.MethodPost, Path:"/api/recipes/sources", DefaultStatus:http.StatusCreated}, func(ctx context.Context, in *sourceCreateInput) (*Source,error) { enabled:=true;if in.Body.Enabled!=nil{enabled=*in.Body.Enabled}; row,err:=s.AddSource(ctx,in.Body.Name,in.Body.URL,enabled);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};return &row,nil })
+	huma.Register(api, huma.Operation{OperationID:"updateRecipeSource", Method:http.MethodPatch, Path:"/api/recipes/sources/{id}"}, func(ctx context.Context, in *sourcePatchInput) (*Source,error) { row,ok,err:=s.UpdateSource(ctx,in.Path.ID,in.Body.Name,in.Body.URL,in.Body.Enabled);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};if !ok{return nil,huma.Error404NotFound("NOT_FOUND")};return &row,nil })
+	huma.Register(api, huma.Operation{OperationID:"deleteRecipeSource", Method:http.MethodDelete, Path:"/api/recipes/sources/{id}", DefaultStatus:http.StatusNoContent}, func(ctx context.Context, in *deleteInput) (*struct{},error) {ok,err:=s.DeleteSource(ctx,in.ID);if err!=nil{return nil,huma.Error400BadRequest(err.Error())};if !ok{return nil,huma.Error404NotFound("NOT_FOUND")};return &struct{}{},nil })
 	 huma.Register(api, huma.Operation{OperationID:"deleteMineRecipe", Method:http.MethodDelete, Path:"/api/recipes/mine/{id}", DefaultStatus:http.StatusNoContent}, func(ctx context.Context, in *deleteInput) (*struct{}, error) {
 		id := in.ID; if id == "" || len(id) > 64 { return nil, huma.Error400BadRequest("invalid recipe id") }
 		ok, err := s.DeleteMine(ctx,id); if err != nil { return nil, huma.Error500InternalServerError("Internal server error") }; if !ok { return nil, huma.Error404NotFound("RECIPE_NOT_FOUND") }; return &struct{}{}, nil
