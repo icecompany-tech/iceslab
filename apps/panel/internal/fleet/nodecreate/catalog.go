@@ -65,7 +65,7 @@ type catalog struct {
 }
 
 var catalogUUID = regexp.MustCompile(`(?i)^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$`)
-var hysteriaVersion = regexp.MustCompile(`^2\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+var hysteriaVersion = regexp.MustCompile(`^2\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
 var numericVersion = regexp.MustCompile(`^v?([0-9]+(?:\.[0-9]+)*)(?:-([0-9A-Za-z.]+))?$`)
 var managedVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[a-zA-Z0-9.]+)?$`)
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
@@ -277,7 +277,7 @@ func visible(r choice, rows map[string]choice, rec string) bool {
 }
 func (c catalog) hyRelease(b builtin) (release, error) {
 	h := c.Hy
-	if h == nil || !hysteriaVersion.MatchString(h.Version) || (numericVersion.MatchString(h.Version) && !b.allowed(h.Version)) {
+	if h == nil || len(h.Version) > 64 || !hysteriaVersion.MatchString(h.Version) || (numericVersion.MatchString(h.Version) && !b.allowed(h.Version)) {
 		return release{}, unavailable("RELEASE_UNAVAILABLE")
 	}
 	tag := h.Label
@@ -400,7 +400,7 @@ func (c catalog) resolve(m manifest, pins map[string]string, engines func() ([]s
 		if id == "" {
 			return nil, nil, unavailable("INVALID_CATALOG_SELECTION")
 		}
-		if v == "" {
+		if pin == "" {
 			if rec := c.Policies[id]; rec != nil {
 				v = *rec
 			} else if p := m[k].Pinned; p != nil {

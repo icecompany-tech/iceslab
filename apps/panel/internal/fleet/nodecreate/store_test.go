@@ -241,6 +241,11 @@ func TestRedeemCurrentNodeAndCatalog(t *testing.T) {
 		defer tx.Rollback(ctx)
 		return RedeemMaterial(ctx, tx, id, "https://localhost")
 	}
+	f.exec("UPDATE xray_catalog_policies SET recommended=$2 WHERE catalog_id=$1", idstr, version)
+	f.exec("UPDATE nodes SET core_versions=jsonb_build_object('singbox',$2::text) WHERE id=$1", out.Node.ID, idstr+"@")
+	_, err := redeem(out.Node.ID)
+	mustReason(t, err, "CORE_VERSION_NOT_LISTED", "")
+	f.exec("UPDATE nodes SET core_versions=jsonb_build_object('singbox',$2::text) WHERE id=$1", out.Node.ID, pin)
 	f.exec("UPDATE xray_catalog_versions SET visibility='hidden' WHERE catalog_id=$1", idstr)
 	fresh := f.input("-new")
 	fresh.CoreVersions = in.CoreVersions
@@ -386,7 +391,7 @@ func TestCatalogSelectionAndHysteriaAssetsOnCreateAndRedeem(t *testing.T) {
 	}
 	key := uuid.New()
 	label := f.prefix + "-release"
-	version := "2.6.3+build.1"
+	version := "2.6.3+build..1"
 	f.exec(`INSERT INTO catalog_releases(id,engine,label,version,origin,tag,repository,published,manifest)
  VALUES($1,'hysteria',$2,$3,'github',NULL,'test/release',true,jsonb_build_array(jsonb_build_object('arch','amd64','file','fixture','sha256',$4::text,'verified',true)))`, key, label, version, strings.Repeat("d", 64))
 	t.Cleanup(func() {
