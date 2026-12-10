@@ -174,6 +174,22 @@ func (q *Queries) ActiveMemberships(ctx context.Context) ([]ActiveMembershipsRow
 	return items, nil
 }
 
+const attachProfileToSquad = `-- name: AttachProfileToSquad :exec
+INSERT INTO group_profiles (group_id, profile_id)
+VALUES ($1::uuid, $2::uuid)
+ON CONFLICT (group_id, profile_id) DO NOTHING
+`
+
+type AttachProfileToSquadParams struct {
+	SquadID   uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) AttachProfileToSquad(ctx context.Context, arg AttachProfileToSquadParams) error {
+	_, err := q.db.Exec(ctx, attachProfileToSquad, arg.SquadID, arg.ProfileID)
+	return err
+}
+
 const cascadesOffOfSquads = `-- name: CascadesOffOfSquads :many
 SELECT group_id, cascade_id
 FROM group_cascades_off
@@ -225,6 +241,21 @@ func (q *Queries) CountActiveSubscriptions(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const ensureAllSquad = `-- name: EnsureAllSquad :exec
+INSERT INTO groups (id, name, description, updated_at)
+SELECT $1::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
+    THEN 'All (system)' ELSE 'All' END,
+    'Default group containing every inbound. Auto-membership for new users.', clock_timestamp()
+WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = $1::uuid)
+ON CONFLICT (id) DO NOTHING
+`
+
+// Match the seed and repair only the system row, including a name collision.
+func (q *Queries) EnsureAllSquad(ctx context.Context, squadID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, ensureAllSquad, squadID)
+	return err
 }
 
 const exitRowsOfSquads = `-- name: ExitRowsOfSquads :many

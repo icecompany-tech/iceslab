@@ -45,21 +45,6 @@ func (q *Queries) CountMembershipSquads(ctx context.Context, squadIds []uuid.UUI
 	return count, err
 }
 
-const ensureMembershipAll = `-- name: EnsureMembershipAll :exec
-INSERT INTO groups (id, name, description, updated_at)
-SELECT $1::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
-    THEN 'All (system)' ELSE 'All' END,
-    'Default group containing every inbound. Auto-membership for new users.', clock_timestamp()
-WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = $1::uuid)
-ON CONFLICT (id) DO NOTHING
-`
-
-// Match the seed and repair only the system row, including a name collision.
-func (q *Queries) EnsureMembershipAll(ctx context.Context, squadID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, ensureMembershipAll, squadID)
-	return err
-}
-
 const groupsOfUsers = `-- name: GroupsOfUsers :many
 SELECT user_id, group_id
 FROM group_members

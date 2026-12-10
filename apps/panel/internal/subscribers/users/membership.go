@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 )
 
 var (
@@ -15,7 +16,7 @@ var (
 	ErrMembershipQueueMissing  = errors.New("membership queue unavailable")
 )
 
-const allMembershipSquad = "00000000-0000-0000-0000-000000000001"
+const allMembershipSquad = contract.AllSquadID
 
 func normaliseMembership(squadIDs []uuid.UUID) ([]uuid.UUID, error) {
 	if len(squadIDs) == 0 {

@@ -237,3 +237,17 @@ WHERE custom_routing_preset_id = @id::uuid ORDER BY name LIMIT 50;
 -- name: ClearDeletedPresetUsers :exec
 UPDATE users SET custom_routing_preset_id = NULL, updated_at = date_trunc('milliseconds',statement_timestamp())
 WHERE custom_routing_preset_id = @id::uuid AND deleted_at IS NOT NULL;
+
+-- name: EnsureAllSquad :exec
+-- Match the seed and repair only the system row, including a name collision.
+INSERT INTO groups (id, name, description, updated_at)
+SELECT sqlc.arg(squad_id)::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
+    THEN 'All (system)' ELSE 'All' END,
+    'Default group containing every inbound. Auto-membership for new users.', clock_timestamp()
+WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = sqlc.arg(squad_id)::uuid)
+ON CONFLICT (id) DO NOTHING;
+
+-- name: AttachProfileToSquad :exec
+INSERT INTO group_profiles (group_id, profile_id)
+VALUES (sqlc.arg(squad_id)::uuid, sqlc.arg(profile_id)::uuid)
+ON CONFLICT (group_id, profile_id) DO NOTHING;

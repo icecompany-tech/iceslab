@@ -23,6 +23,31 @@ import (
 
 type store struct{ queries *sqlcgen.Queries }
 
+// AllSquadID is the stable identifier seeded by the system squad migration.
+const AllSquadID = "00000000-0000-0000-0000-000000000001"
+
+// EnsureAllSquad repairs the system row without changing any user's membership.
+func EnsureAllSquad(ctx context.Context, tx pgx.Tx) error {
+	if err := sqlcgen.New(tx).EnsureAllSquad(ctx, uuid.MustParse(AllSquadID)); err != nil {
+		return fmt.Errorf("repair the system All squad: %w", err)
+	}
+	return nil
+}
+
+// AttachToAll gives the system squad access to one profile in the caller's
+// transaction. A repeated attach preserves the original grant timestamp.
+func AttachToAll(ctx context.Context, tx pgx.Tx, profileID uuid.UUID) error {
+	if err := EnsureAllSquad(ctx, tx); err != nil {
+		return err
+	}
+	if err := sqlcgen.New(tx).AttachProfileToSquad(ctx, sqlcgen.AttachProfileToSquadParams{
+		SquadID: uuid.MustParse(AllSquadID), ProfileID: profileID,
+	}); err != nil {
+		return fmt.Errorf("attach profile to system All squad: %w", err)
+	}
+	return nil
+}
+
 // LockJournalSubjects resolves the still-live recipients of a deferred batch.
 // A concurrent hard delete waits for its dependent history inserts to commit.
 func LockJournalSubjects(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]uuid.UUID, error) {

@@ -154,7 +154,7 @@ func (w *UserWriter) CreateUser(ctx context.Context, in CreateUserInput) (User, 
 		if len(assigned) != 0 {
 			ids = assigned
 		}
-		if err := replaceLockedMembership(ctx, q, id, ids, len(assigned) == 0); err != nil {
+		if err := replaceLockedMembership(ctx, tx, id, ids, len(assigned) == 0); err != nil {
 			return err
 		}
 		if err := w.lifecycleEvent(ctx, tx, UserUpdateEvent{UserID: id, Lifecycle: "user.created", Username: in.Username, ReconcileMembership: true}); err != nil {
@@ -509,7 +509,7 @@ func (w *MembershipWriter) ReplaceMembership(ctx context.Context, userID uuid.UU
 		if err := contract.LockMembership(ctx, tx, userID); err != nil {
 			return fmt.Errorf("serialize membership replacement: %w", err)
 		}
-		if err := replaceMembership(ctx, sqlcgen.New(tx), userID, ids, len(squadIDs) == 0); err != nil {
+		if err := replaceMembership(ctx, tx, userID, ids, len(squadIDs) == 0); err != nil {
 			return err
 		}
 		if err := w.queue.EnqueueMembership(ctx, tx, userID); err != nil {
@@ -528,11 +528,11 @@ func (w *MembershipWriter) ReplaceMembership(ctx context.Context, userID uuid.UU
 	return ids, nil
 }
 
-func replaceMembership(ctx context.Context, q *sqlcgen.Queries, userID uuid.UUID, squadIDs []uuid.UUID, fallback bool) error {
-	if err := lockMembershipUser(ctx, q, userID); err != nil {
+func replaceMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID, squadIDs []uuid.UUID, fallback bool) error {
+	if err := lockMembershipUser(ctx, sqlcgen.New(tx), userID); err != nil {
 		return err
 	}
-	return replaceLockedMembership(ctx, q, userID, squadIDs, fallback)
+	return replaceLockedMembership(ctx, tx, userID, squadIDs, fallback)
 }
 
 func lockMembershipUser(ctx context.Context, q *sqlcgen.Queries, userID uuid.UUID) error {
@@ -546,12 +546,13 @@ func lockMembershipUser(ctx context.Context, q *sqlcgen.Queries, userID uuid.UUI
 	return nil
 }
 
-func replaceLockedMembership(ctx context.Context, q *sqlcgen.Queries, userID uuid.UUID, squadIDs []uuid.UUID, fallback bool) error {
+func replaceLockedMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID, squadIDs []uuid.UUID, fallback bool) error {
 	if fallback {
-		if err := q.EnsureMembershipAll(ctx, squadIDs[0]); err != nil {
-			return fmt.Errorf("repair the system All squad: %w", err)
+		if err := contract.EnsureAllSquad(ctx, tx); err != nil {
+			return fmt.Errorf("restore fallback membership: %w", err)
 		}
 	}
+	q := sqlcgen.New(tx)
 	found, err := q.CountMembershipSquads(ctx, squadIDs)
 	if err != nil {
 		return fmt.Errorf("validate membership squads: %w", err)
@@ -784,7 +785,7 @@ func (w *UserWriter) updateUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID
 	if err != nil {
 		return User{}, err
 	}
-	if err := persistUserEdit(ctx, q, row, in, event, now); err != nil {
+	if err := persistUserEdit(ctx, tx, row, in, event, now); err != nil {
 		return User{}, err
 	}
 
@@ -811,14 +812,14 @@ func userUpdateTraffic(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (*meter
 	return &traffic, nil
 }
 
-func persistUserEdit(ctx context.Context, q *sqlcgen.Queries, row Row, in UpdateUserInput, event UserUpdateEvent, now time.Time) error {
+func persistUserEdit(ctx context.Context, tx pgx.Tx, row Row, in UpdateUserInput, event UserUpdateEvent, now time.Time) error {
 	// Prisma leaves updated_at alone for a nested-only membership write.
 	scalarCount := len(event.Changes)
 	if in.GroupIDs != nil {
 		scalarCount--
 	}
 	if scalarCount > 0 {
-		err := q.UpdateUserFields(ctx, sqlcgen.UpdateUserFieldsParams{
+		err := sqlcgen.New(tx).UpdateUserFields(ctx, sqlcgen.UpdateUserFieldsParams{
 			UserID: row.ID, Status: row.Status, TrafficLimitBytes: row.TrafficLimitBytes,
 			TrafficLimitStrategy: row.TrafficLimitStrategy, ExpireAt: row.ExpireAt,
 			HwidDeviceLimit: row.HwidDeviceLimit, RoutingPreset: row.RoutingPreset,
@@ -845,7 +846,7 @@ func persistUserEdit(ctx context.Context, q *sqlcgen.Queries, row Row, in Update
 			// All fallback while retaining that order on this entry point.
 			ids = requested
 		}
-		return replaceLockedMembership(ctx, q, row.ID, ids, len(requested) == 0)
+		return replaceLockedMembership(ctx, tx, row.ID, ids, len(requested) == 0)
 	}
 	return nil
 }

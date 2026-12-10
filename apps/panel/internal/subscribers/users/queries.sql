@@ -190,15 +190,6 @@ ORDER BY tag;
 -- Keep updated_at unchanged, as Fastify does for a membership-only edit.
 SELECT id FROM users WHERE id = sqlc.arg(user_id) AND deleted_at IS NULL FOR NO KEY UPDATE;
 
--- name: EnsureMembershipAll :exec
--- Match the seed and repair only the system row, including a name collision.
-INSERT INTO groups (id, name, description, updated_at)
-SELECT sqlc.arg(squad_id)::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
-    THEN 'All (system)' ELSE 'All' END,
-    'Default group containing every inbound. Auto-membership for new users.', clock_timestamp()
-WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = sqlc.arg(squad_id)::uuid)
-ON CONFLICT (id) DO NOTHING;
-
 -- name: CountMembershipSquads :one
 SELECT count(*) FROM (
     SELECT id FROM groups WHERE id = ANY(sqlc.arg(squad_ids)::uuid[]) ORDER BY id FOR KEY SHARE
