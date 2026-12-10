@@ -22,23 +22,52 @@ type scheduleRuntime interface {
 }
 
 type scheduleSpec struct {
-	name string
-	step int
+	name         string
+	step         int
+	calendar     string
+	minute, hour int
+}
+
+func pollSchedules() []scheduleSpec {
+	return []scheduleSpec{
+		{name: "node-healthcheck-poll", step: 30},
+		{name: "node-stats-poll", step: 30},
+		{name: "review-find-expired", step: 30},
+		{name: "review-find-exceeded-traffic", step: 45},
+	}
 }
 
 func standSchedules() []scheduleSpec {
-	return []scheduleSpec{
-		{"node-healthcheck-poll", 30},
-		{"node-stats-poll", 30},
-		{"review-find-expired", 30},
-		{"review-find-exceeded-traffic", 45},
-	}
+	return append(pollSchedules(),
+		scheduleSpec{name: "reset-traffic-daily", calendar: "day", minute: 5},
+		scheduleSpec{name: "reset-traffic-monthly-rolling", calendar: "day", minute: 10},
+		scheduleSpec{name: "reset-traffic-weekly", calendar: "monday", minute: 15},
+		scheduleSpec{name: "reset-traffic-monthly", calendar: "first", minute: 20},
+		scheduleSpec{name: "prune-node-minute-traffic", calendar: "hour", minute: 5},
+		scheduleSpec{name: "prune-history", calendar: "day", hour: 3, minute: 30},
+	)
 }
 
 // next implements the seconds field of */N in each UTC minute. In particular,
 // */45 means :00, :45, :00, not a series separated by 45 seconds.
 func (s scheduleSpec) next(after time.Time) time.Time {
-	minute := after.UTC().Truncate(time.Minute)
+	after = after.UTC()
+	if s.calendar == "hour" {
+		at := after.Truncate(time.Hour).Add(time.Duration(s.minute) * time.Minute)
+		if !at.After(after) {
+			at = at.Add(time.Hour)
+		}
+		return at
+	}
+	if s.calendar != "" {
+		y, m, d := after.Date()
+		at := time.Date(y, m, d, s.hour, s.minute, 0, 0, time.UTC)
+		for !at.After(after) || (s.calendar == "monday" && at.Weekday() != time.Monday) || (s.calendar == "first" && at.Day() != 1) {
+			at = at.AddDate(0, 0, 1)
+		}
+		return at
+	}
+	minute := after.Truncate(time.Minute)
 	for second := 0; second < 60; second += s.step {
 		at := minute.Add(time.Duration(second) * time.Second)
 		if at.After(after) {

@@ -80,6 +80,14 @@ func runScheduledItems[T any](ctx context.Context, items []T, perform func(conte
 
 func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.Time) error {
 	switch name {
+	case "reset-traffic-daily", "reset-traffic-monthly-rolling", "reset-traffic-weekly", "reset-traffic-monthly":
+		strategy := map[string]string{"reset-traffic-daily": "day", "reset-traffic-monthly-rolling": "rolling", "reset-traffic-weekly": "week", "reset-traffic-monthly": "month"}[name]
+		if _, err := r.writers.ResetTrafficForSchedule(ctx, strategy, slot); err != nil {
+			return fmt.Errorf("scheduled traffic reset: %w", err)
+		}
+		return nil
+	case "prune-node-minute-traffic", "prune-history":
+		return r.runRetention(ctx, name, slot)
 	case "review-find-expired", "review-find-exceeded-traffic":
 		at := time.Now().UTC()
 		list, err := r.writers.ListLimitCandidates(ctx, at)

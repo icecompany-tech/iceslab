@@ -193,7 +193,7 @@ func TestStandSchedulerRiver(t *testing.T) {
 
 	seen := make(map[string]bool)
 	attempts := 0
-	for len(seen) < len(standSchedules()) || attempts < 2 {
+	for len(seen) < len(pollSchedules()) || attempts < 2 {
 		select {
 		case a := <-runtime.calls:
 			if a.ScheduledAt.Equal(target) {
@@ -211,7 +211,11 @@ func TestStandSchedulerRiver(t *testing.T) {
 				if !valid {
 					t.Fatalf("unexpected calendar job: %v", a)
 				}
-				seen[a.Name] = true
+				for _, spec := range pollSchedules() {
+					if a.Name == spec.name {
+						seen[a.Name] = true
+					}
+				}
 			}
 		case <-ctx.Done():
 			t.Fatalf("timed out with %v and %d attempts", seen, attempts)
