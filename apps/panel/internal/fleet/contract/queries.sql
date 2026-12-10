@@ -132,3 +132,32 @@ WHERE n.id = @node_id AND n.deleted_at IS NULL AND n.status <> 'disabled'
 -- name: RecordInboundChain :exec
 UPDATE nodes SET chain_sent_at = sqlc.narg(sent_at)::timestamptz
 WHERE id = sqlc.arg(node_id)::uuid;
+
+-- name: LockHostCreationNode :one
+SELECT name FROM nodes WHERE id = @id AND deleted_at IS NULL FOR UPDATE;
+
+-- name: HostCreationNodeFacts :one
+SELECT name, protocol, singbox_engine, intended_engines, cores, core_versions
+FROM nodes WHERE id = @id AND deleted_at IS NULL;
+
+-- name: HostCreationCoreRecommendation :one
+SELECT COALESCE(
+ (SELECT recommended FROM core_release_sources WHERE engine = @engine::text AND engine = 'hysteria'),
+ (SELECT recommended FROM xray_catalog_policies WHERE catalog_id = @engine::text AND catalog_id <> 'hysteria'), ''
+)::text AS recommended;
+
+-- name: HostCreationReservedOwners :many
+SELECT (q.entry ->> 'owner')::text AS owner
+FROM nodes n
+CROSS JOIN LATERAL (
+ SELECT c.ord AS core_index, p.ord AS port_index, p.entry FROM
+ jsonb_array_elements(NULLIF(n.cores -> 'cores', 'null'::jsonb)) WITH ORDINALITY AS c(entry,ord)
+ CROSS JOIN LATERAL jsonb_array_elements(NULLIF(c.entry -> 'reservedPorts', 'null'::jsonb)) WITH ORDINALITY AS p(entry,ord)
+ UNION ALL
+ SELECT 9223372036854775807::bigint, p.ord, p.entry FROM
+ jsonb_array_elements(NULLIF(n.chain_status -> 'reservedPorts', 'null'::jsonb)) WITH ORDINALITY AS p(entry,ord)
+) AS q
+WHERE n.id = @node_id AND n.deleted_at IS NULL
+ AND q.entry -> 'port' = to_jsonb(@port::integer)
+ AND q.entry ->> 'transport' = @transport::text
+ORDER BY q.core_index, q.port_index;

@@ -312,3 +312,57 @@ func (n *Nodes) RecordInboundChain(ctx context.Context, node uuid.UUID, at *time
 	}
 	return nil
 }
+
+// NodeName locks the live node for the host editor before looking up or building a binding.
+func NodeName(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error) {
+	name, err := sqlcgen.New(tx).LockHostCreationNode(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("lock host node: %w", err)
+	}
+	return name, nil
+}
+
+func hostCreationFacts(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) (coreFacts, error) {
+	r, err := q.HostCreationNodeFacts(ctx, id)
+	if err != nil {
+		return coreFacts{}, fmt.Errorf("read host node facts: %w", err)
+	}
+	return readFacts(r.Name, r.Protocol, r.SingboxEngine, r.IntendedEngines, r.Cores, r.CoreVersions)
+}
+
+// CheckCore checks the core report when reusing or creating a binding identified by its triple.
+func CheckCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, protocol string, engine *string, awgProtocol *int) error {
+	q := sqlcgen.New(tx)
+	f, err := hostCreationFacts(ctx, q, id)
+	if err != nil {
+		return err
+	}
+	return f.checkCore(protocol, effectiveHostEngine(protocol, engine), awgProtocol, func(engine string) (string, error) {
+		s, e := q.HostCreationCoreRecommendation(ctx, engine)
+		if e != nil {
+			return "", fmt.Errorf("read node core recommendation: %w", e)
+		}
+		return s, nil
+	})
+}
+
+// CheckRenderableCore checks the reported adapter set when creating a new binding.
+func CheckRenderableCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, protocol string, engine *string) error {
+	f, err := hostCreationFacts(ctx, sqlcgen.New(tx), id)
+	if err != nil {
+		return err
+	}
+	return f.checkRenderable(effectiveHostEngine(protocol, engine))
+}
+
+// ReservedPortOwners returns reported core service owners, followed by chain service owners.
+func ReservedPortOwners(ctx context.Context, tx pgx.Tx, id uuid.UUID, port int, transport string) ([]string, error) {
+	if port < 1 || port > 65535 {
+		return nil, errors.New("invalid service port")
+	}
+	owners, err := sqlcgen.New(tx).HostCreationReservedOwners(ctx, sqlcgen.HostCreationReservedOwnersParams{NodeID: id, Port: int32(port), Transport: transport})
+	if err != nil {
+		return nil, fmt.Errorf("read node service port owners: %w", err)
+	}
+	return owners, nil
+}

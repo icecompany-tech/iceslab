@@ -95,6 +95,91 @@ func (q *Queries) GetRegion(ctx context.Context, id uuid.UUID) (Region, error) {
 	return i, err
 }
 
+const hostCreationCoreRecommendation = `-- name: HostCreationCoreRecommendation :one
+SELECT COALESCE(
+ (SELECT recommended FROM core_release_sources WHERE engine = $1::text AND engine = 'hysteria'),
+ (SELECT recommended FROM xray_catalog_policies WHERE catalog_id = $1::text AND catalog_id <> 'hysteria'), ''
+)::text AS recommended
+`
+
+func (q *Queries) HostCreationCoreRecommendation(ctx context.Context, engine string) (string, error) {
+	row := q.db.QueryRow(ctx, hostCreationCoreRecommendation, engine)
+	var recommended string
+	err := row.Scan(&recommended)
+	return recommended, err
+}
+
+const hostCreationNodeFacts = `-- name: HostCreationNodeFacts :one
+SELECT name, protocol, singbox_engine, intended_engines, cores, core_versions
+FROM nodes WHERE id = $1 AND deleted_at IS NULL
+`
+
+type HostCreationNodeFactsRow struct {
+	Name            string
+	Protocol        string
+	SingboxEngine   bool
+	IntendedEngines []string
+	Cores           []byte
+	CoreVersions    []byte
+}
+
+func (q *Queries) HostCreationNodeFacts(ctx context.Context, id uuid.UUID) (HostCreationNodeFactsRow, error) {
+	row := q.db.QueryRow(ctx, hostCreationNodeFacts, id)
+	var i HostCreationNodeFactsRow
+	err := row.Scan(
+		&i.Name,
+		&i.Protocol,
+		&i.SingboxEngine,
+		&i.IntendedEngines,
+		&i.Cores,
+		&i.CoreVersions,
+	)
+	return i, err
+}
+
+const hostCreationReservedOwners = `-- name: HostCreationReservedOwners :many
+SELECT (q.entry ->> 'owner')::text AS owner
+FROM nodes n
+CROSS JOIN LATERAL (
+ SELECT c.ord AS core_index, p.ord AS port_index, p.entry FROM
+ jsonb_array_elements(NULLIF(n.cores -> 'cores', 'null'::jsonb)) WITH ORDINALITY AS c(entry,ord)
+ CROSS JOIN LATERAL jsonb_array_elements(NULLIF(c.entry -> 'reservedPorts', 'null'::jsonb)) WITH ORDINALITY AS p(entry,ord)
+ UNION ALL
+ SELECT 9223372036854775807::bigint, p.ord, p.entry FROM
+ jsonb_array_elements(NULLIF(n.chain_status -> 'reservedPorts', 'null'::jsonb)) WITH ORDINALITY AS p(entry,ord)
+) AS q
+WHERE n.id = $1 AND n.deleted_at IS NULL
+ AND q.entry -> 'port' = to_jsonb($2::integer)
+ AND q.entry ->> 'transport' = $3::text
+ORDER BY q.core_index, q.port_index
+`
+
+type HostCreationReservedOwnersParams struct {
+	NodeID    uuid.UUID
+	Port      int32
+	Transport string
+}
+
+func (q *Queries) HostCreationReservedOwners(ctx context.Context, arg HostCreationReservedOwnersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, hostCreationReservedOwners, arg.NodeID, arg.Port, arg.Transport)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			return nil, err
+		}
+		items = append(items, owner)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRegions = `-- name: ListRegions :many
 SELECT r.id, r.name, r.code, r.created_at, r.updated_at,
        (SELECT count(*) FROM nodes AS n WHERE n.region_id = r.id)::bigint AS node_count
@@ -321,6 +406,17 @@ func (q *Queries) LiveNodes(ctx context.Context) ([]LiveNodesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockHostCreationNode = `-- name: LockHostCreationNode :one
+SELECT name FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+func (q *Queries) LockHostCreationNode(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockHostCreationNode, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
 }
 
 const membershipNodes = `-- name: MembershipNodes :many
