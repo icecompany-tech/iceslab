@@ -1,12 +1,15 @@
 package profileinput
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	whatwg "github.com/nlnwa/whatwg-url/url"
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -41,6 +44,11 @@ func kind(v any) string {
 	case string:
 		return "string"
 	case float64:
+		if f := v.(float64); math.IsInf(f, 1) {
+			return "Infinity"
+		} else if math.IsInf(f, -1) {
+			return "-Infinity"
+		}
 		return "number"
 	case bool:
 		return "boolean"
@@ -67,8 +75,16 @@ func primitive(t string) rule {
 		return v
 	}
 }
-func text() rule    { return primitive("string") }
-func numeric() rule { return primitive("number") }
+func text() rule { return primitive("string") }
+func numeric() rule {
+	return func(c *ctx, p []any, v any) any {
+		if f, ok := v.(float64); ok && math.IsInf(f, 0) {
+			c.add(p, "invalid_type", "Invalid input: expected number, received "+kind(v), Issue{"expected": "number", "received": kind(v)})
+			return nil
+		}
+		return primitive("number")(c, p, v)
+	}
+}
 func boolean() rule { return primitive("boolean") }
 func fields(fs ...field) rule {
 	return func(c *ctx, p []any, v any) any {
@@ -330,15 +346,38 @@ func networkRule() rule {
 }
 func decode(body []byte) (any, error) {
 	var raw any
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if !json.Valid(body) {
+		return nil, errors.New("invalid profile JSON")
+	}
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	if err := d.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("decode create profile: %w", err)
 	}
-	return raw, nil
+	return jsNumbers(raw), nil
+}
+
+// JavaScript parses overflowing exponents before the schema drops unknown fields.
+func jsNumbers(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		f, _ := x.Float64()
+		return f
+	case map[string]any:
+		for k, a := range x {
+			x[k] = jsNumbers(a)
+		}
+	case []any:
+		for i, a := range x {
+			x[i] = jsNumbers(a)
+		}
+	}
+	return v
 }
 func urlText() rule {
 	return func(c *ctx, p []any, v any) any {
 		if s, ok := v.(string); ok {
-			return strings.TrimSpace(s)
+			return strings.TrimFunc(s, func(r rune) bool { return r == 0xfeff || (r != 0x85 && unicode.IsSpace(r)) })
 		}
 		return text()(c, p, v)
 	}
