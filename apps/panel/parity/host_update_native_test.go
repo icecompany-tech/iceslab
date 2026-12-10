@@ -19,7 +19,7 @@ func TestNativeHostUpdate(t *testing.T) {
 		}()
 		f.exec(`insert into profiles(id,name,protocol,config) values($1,$2,'xray','{"network":"raw","security":"none","subprotocol":"vless"}')`, p, p.String())
 		f.exec("insert into profile_node_bindings(id,profile_id,node_id,port,transport) values($1,$2,$3,6101,'tcp')", b, p, n)
-		f.exec("insert into hosts(id,binding_id,remark) values($1,$3,'control'),($2,$3,'sibling')", h, peer, b)
+		f.exec("insert into hosts(id,binding_id,remark,updated_at) values($1,$3,'control',now()),($2,$3,'sibling',now())", h, peer, b)
 		reader := f.token(`["hosts:read"]`, nil)
 		writer := f.token(`["hosts:write"]`, nil)
 		path := "/api/hosts/" + h.String()
