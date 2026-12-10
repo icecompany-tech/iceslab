@@ -46,8 +46,8 @@ func RegisterWrites(api huma.API, s *Store) {
 	huma.Register(api, huma.Operation{OperationID:"replaceHiddenRecipes", Method:"PUT", Path:"/api/recipes/hidden"}, func(ctx context.Context, in *hiddenInput) (*hiddenOutput, error) {
 		if len(in.Body.IDs)>1000 { return nil, huma.Error400BadRequest("invalid hidden recipe ids") }
 		seen:=map[string]bool{}; ids:=make([]string,0,len(in.Body.IDs)); for _, raw:=range in.Body.IDs { id:=raw; if id==""||len(id)>64||seen[id] { return nil, huma.Error400BadRequest("invalid hidden recipe ids") }; seen[id]=true; ids=append(ids,id) }
-		if err:=s.SetHidden(ctx,ids); err!=nil { return nil, huma.Error500InternalServerError(fmt.Sprintf("hidden recipes: %v",err)) }
-		return &hiddenOutput{Body:struct{Hidden []string `json:"hidden"`}{Hidden:ids}},nil
+		filtered, err:=s.SetHidden(ctx,ids); if err!=nil { return nil, huma.Error500InternalServerError(fmt.Sprintf("hidden recipes: %v",err)) }
+		return &hiddenOutput{Body:struct{Hidden []string `json:"hidden"`}{Hidden:filtered}},nil
 	})
 }
 

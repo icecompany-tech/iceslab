@@ -39,8 +39,9 @@ func (s *Store) Hidden(ctx context.Context) ([]string, error) {
 	return sqlcgen.New(s.db).Hidden(ctx)
 }
 
-func (s *Store) SetHidden(ctx context.Context, ids []string) error {
-	return pgx.BeginTxFunc(ctx,s.db,pgx.TxOptions{},func(tx pgx.Tx) error {
+func (s *Store) SetHidden(ctx context.Context, ids []string) ([]string, error) {
+	filtered := make([]string, 0, len(ids))
+	err := pgx.BeginTxFunc(ctx,s.db,pgx.TxOptions{},func(tx pgx.Tx) error {
 		q:=sqlcgen.New(tx)
 		known := make(map[string]struct{}, len(pinnedRecipeIDs)+len(ids))
 		for id := range pinnedRecipeIDs { known[id] = struct{}{} }
@@ -48,7 +49,8 @@ func (s *Store) SetHidden(ctx context.Context, ids []string) error {
 		if err != nil { return fmt.Errorf("read operator recipe ids: %w", err) }
 		for _, row := range rows { known[row.ID] = struct{}{} }
 		if err:=q.ClearHidden(ctx); err!=nil{return err}
-		for _,id:=range ids { if _, ok := known[id]; !ok { continue }; if err:=q.InsertHidden(ctx,id); err!=nil{return err} }
+		for _,id:=range ids { if _, ok := known[id]; !ok { continue }; if err:=q.InsertHidden(ctx,id); err!=nil{return err}; filtered=append(filtered,id) }
 		return nil
 	})
+	return filtered, err
 }
