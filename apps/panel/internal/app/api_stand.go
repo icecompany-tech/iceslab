@@ -11,9 +11,11 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/templates"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
@@ -85,6 +87,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		})
 		tokens.Register(authenticatedGroup(api, p.Auth, nil, tokenManagementSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, tokenManagementSession), tokens.New(pool, recordTokenChange(p)))
 		preview.Register(operations, public, pagePreview)
+		templates.RegisterReads(operations, authenticatedGroup(api, p.Auth, nil, templateHistorySession), templates.New(pool))
 		panelsettings.RegisterEdit(operations, func(ctx context.Context, edits []appsettings.Edit) error {
 			return appsettings.Save(ctx, pool, edits, recordSettings(p))
 		})
@@ -103,6 +106,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
+		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))

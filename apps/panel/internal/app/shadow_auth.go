@@ -36,6 +36,7 @@ const (
 	deviceInventorySession
 	auditLogSession
 	observationSession
+	templateHistorySession
 	tokenManagementSession
 )
 
@@ -60,10 +61,14 @@ func authenticatedGroup(api huma.API, caller verifier, parseBody func(huma.Conte
 			httpjson.Write(w, 403, map[string]string{"error": "FORBIDDEN", "message": "API tokens cannot manage other API tokens, log in as admin"})
 			return
 		}
-		if policy == observationSession {
+		if policy == observationSession || policy == templateHistorySession {
 			w.Header().Set("Cache-Control", "no-store")
 			if principal.Token != nil {
-				httpjson.Write(w, 403, map[string]string{"error": "OPERATOR_SESSION_REQUIRED"})
+				code := "OPERATOR_SESSION_REQUIRED"
+				if policy == templateHistorySession {
+					code = "TEMPLATE_HISTORY_ADMIN_ONLY"
+				}
+				httpjson.Write(w, 403, map[string]string{"error": code})
 				return
 			}
 		}

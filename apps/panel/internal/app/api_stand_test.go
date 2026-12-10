@@ -123,6 +123,17 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 		t.Fatal("missing configured subscription origin")
 	}
 	call("GET", "/api/auth/me", "", false, 401)
+	call("GET", "/api/subscription-templates", "", false, 401)
+	for _, path := range []string{"/api/subscription-templates/missing/revisions", "/api/subscription-templates/missing/revisions/1/diff"} {
+		call("GET", path, "", false, 401)
+		if got := call("GET", path, "", true, 403); !strings.Contains(got, "TEMPLATE_HISTORY_ADMIN_ONLY") {
+			t.Fatal("unexpected template history refusal")
+		}
+	}
+	call("POST", "/api/profiles", "{}", false, 401)
+	if got := call("POST", "/api/profiles", "{}", true, 400); !strings.Contains(got, "VALIDATION_ERROR") {
+		t.Fatal("unexpected profile validation refusal")
+	}
 	call("GET", "/api/regions", "", false, 401)
 	call("POST", "/api/nodes", "{}", false, 401)
 	call("POST", "/api/nodes", "{}", true, 400)
