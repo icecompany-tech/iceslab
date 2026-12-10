@@ -1,0 +1,189 @@
+// Package statspoll coordinates the accounting of one node observation.
+package statspoll
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll/sqlcgen"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"maps"
+	"math"
+	"slices"
+	"time"
+)
+
+type Writer struct{ pool *pgxpool.Pool }
+
+func NewWriter(pool *pgxpool.Pool) *Writer { return &Writer{pool} }
+
+type Claim struct {
+	NodeID, Token uuid.UUID
+	Previous      *uuid.UUID
+	ScheduledAt   *time.Time
+}
+
+// Claim takes a bounded lease before a possibly destructive RPC. A nil result skips the RPC.
+func (w *Writer) Claim(ctx context.Context, nodeID uuid.UUID, scheduledAt *time.Time) (*Claim, error) {
+	c := Claim{NodeID: nodeID, Token: uuid.New()}
+	if scheduledAt != nil {
+		v := scheduledAt.UTC().Truncate(time.Millisecond)
+		c.ScheduledAt = &v
+	}
+	prev, e := sqlcgen.New(w.pool).ClaimPoll(ctx, sqlcgen.ClaimPollParams{NodeID: nodeID, Token: &c.Token, Scheduled: c.ScheduledAt})
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, errors.New("claim node poll failed")
+	}
+	c.Previous = prev
+	return &c, nil
+}
+func (w *Writer) Release(ctx context.Context, c Claim) error {
+	if e := sqlcgen.New(w.pool).ReleasePoll(ctx, sqlcgen.ReleasePollParams{NodeID: c.NodeID, Token: &c.Token}); e != nil {
+		return errors.New("release node poll failed")
+	}
+	return nil
+}
+
+// account runs only under the cursor lock; its writes and the receipt share the caller's commit.
+func account(ctx context.Context, tx pgx.Tx, c Claim, write func() error) (bool, error) {
+	q := sqlcgen.New(tx)
+	_, e := q.OwnPoll(ctx, sqlcgen.OwnPollParams{NodeID: c.NodeID, Token: &c.Token})
+	if errors.Is(e, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if e != nil {
+		return false, errors.New("lock node poll failed")
+	}
+	if e = write(); e != nil {
+		return false, e
+	}
+	n, e := q.FinishPoll(ctx, sqlcgen.FinishPollParams{NodeID: c.NodeID, Token: &c.Token, Scheduled: c.ScheduledAt})
+	if e != nil || n != 1 {
+		return false, errors.New("store node poll receipt failed")
+	}
+	return true, nil
+}
+
+type amounts struct {
+	used int64
+	day  pair
+}
+
+func (w *Writer) Apply(ctx context.Context, tx pgx.Tx, c Claim, s Sample, previous *State) (*State, error) {
+	prev, next := nextState(c, s, previous)
+	ok, e := account(ctx, tx, c, func() error { return applySample(ctx, sqlcgen.New(tx), c, s, prev, next) })
+	if !ok || e != nil {
+		return nil, e
+	}
+	return next, nil
+}
+func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, prev, next *State) error {
+	if s.At.IsZero() || s.MultiplierTenths < 0 || s.MultiplierTenths > 1000 {
+		return errors.New("invalid poll settings")
+	}
+	totals := map[key]pair{}
+	byUser := map[uuid.UUID]amounts{}
+	olds := map[uuid.UUID]bool{}
+	tagged := false
+	for _, u := range s.Users {
+		tagged = tagged || u.Cumulative != nil
+	}
+	var raw pair
+	bill := func(id uuid.UUID, v pair) error {
+		if v.in < 0 || v.out < 0 {
+			return errors.New("negative adapter counter")
+		}
+		if v.in > 1<<40 || v.out > 1<<40 || v == (pair{}) {
+			return nil
+		}
+		scale := func(n int64) int64 { return (n*int64(s.MultiplierTenths) + 5) / 10 }
+		a := byUser[id]
+		used := scale(v.in + v.out)
+		if a.used > math.MaxInt64-used {
+			return errors.New("billing overflow")
+		}
+		a.used += used
+		if e := add(&a.day, pair{scale(v.in), scale(v.out)}); e != nil {
+			return e
+		}
+		byUser[id] = a
+		if len(s.Cores) == 0 && !s.Cumulative {
+			return add(&raw, v)
+		}
+		return nil
+	}
+	for _, u := range s.Users {
+		v := pair{u.BytesIn, u.BytesOut}
+		if s.Cumulative && (!tagged || (u.Cumulative != nil && *u.Cumulative)) {
+			a := adapter{}
+			if u.Engine != "" {
+				a = adapter{u.Protocol, u.Engine}
+				olds[u.UserID] = true
+			}
+			if e := group(totals, key{u.UserID, a}, v); e != nil {
+				return e
+			}
+		} else if e := bill(u.UserID, v); e != nil {
+			return e
+		}
+	}
+	for k, v := range totals {
+		b, e := q.Baseline(ctx, sqlcgen.BaselineParams{NodeID: c.NodeID, UserID: k.user, Protocol: k.protocol, Engine: k.engine})
+		if e == nil {
+			if e = bill(k.user, delta(v, pair{b.CumIn, b.CumOut})); e != nil {
+				return e
+			}
+		} else if !errors.Is(e, pgx.ErrNoRows) {
+			return errors.New("read adapter baseline failed")
+		}
+		if e = q.SaveBaseline(ctx, sqlcgen.SaveBaselineParams{NodeID: c.NodeID, UserID: k.user, Protocol: k.protocol, Engine: k.engine, CumIn: v.in, CumOut: v.out}); e != nil {
+			return errors.New("write adapter baseline failed")
+		}
+	}
+	for id := range olds {
+		if e := q.ForgetLegacy(ctx, sqlcgen.ForgetLegacyParams{NodeID: c.NodeID, UserID: id}); e != nil {
+			return errors.New("clear legacy baseline failed")
+		}
+	}
+	at := s.At.UTC().Truncate(time.Millisecond)
+	ids := slices.SortedFunc(maps.Keys(byUser), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if len(ids) > 0 {
+		if _, e := q.LockTrafficParents(ctx, ids); e != nil {
+			return errors.New("lock traffic users failed")
+		}
+	}
+	for _, id := range ids {
+		a := byUser[id]
+		if e := q.AddTraffic(ctx, sqlcgen.AddTrafficParams{UserID: id, NodeID: &c.NodeID, At: &at, Bytes: a.used}); e != nil {
+			return errors.New("add user traffic failed")
+		}
+		if e := q.AddDaily(ctx, sqlcgen.AddDailyParams{NodeID: c.NodeID, UserID: id, Day: pgtype.Date{Time: at, Valid: true}, BytesIn: a.day.in, BytesOut: a.day.out}); e != nil {
+			return errors.New("add daily traffic failed")
+		}
+	}
+	n, e := s.node(prev, next, raw)
+	if e != nil {
+		return e
+	}
+	if n != (pair{}) {
+		if e = q.AddHourly(ctx, sqlcgen.AddHourlyParams{NodeID: c.NodeID, Hour: at.Truncate(time.Hour), Upload: n.in, Download: n.out}); e != nil {
+			return errors.New("add hourly traffic failed")
+		}
+	}
+	m, seen, e := s.minutes(prev, next)
+	if e != nil {
+		return e
+	}
+	if seen {
+		if e = q.AddMinute(ctx, sqlcgen.AddMinuteParams{NodeID: c.NodeID, Minute: s.FinishedAt.UTC().Truncate(time.Minute), Bytes: m}); e != nil {
+			return errors.New("add minute traffic failed")
+		}
+	}
+	return nil
+}

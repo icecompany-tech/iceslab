@@ -364,3 +364,12 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/catalog/hostcreate/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/statspoll/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/statspoll/sqlcgen

@@ -1,0 +1,177 @@
+package statspoll
+
+import (
+	"errors"
+	"github.com/google/uuid"
+	meter "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestCommittedPollAndReset(t *testing.T) {
+	d := os.Getenv("STATSPOLL_TEST_DATABASE_URL")
+	if d == "" {
+		t.Skip("requires isolated migrated PostgreSQL")
+	}
+	ctx := t.Context()
+	db, e := pgxpool.New(ctx, d)
+	if e != nil {
+		t.Fatal("open isolated postgres")
+	}
+	defer db.Close()
+	id, n := uuid.New(), uuid.New()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, q, args...); err != nil {
+			t.Fatal("fixture SQL", err)
+		}
+	}
+	exec("insert into nodes(id,name,address,heartbeat_secret,updated_at) values($1,$2,$3,$4,now())", n, n.String(), n.String()+".invalid", []byte("test"))
+	defer func() {
+		for _, tab := range []string{"node_user_usage_history", "node_user_traffic_snapshot", "node_usage_history", "node_minute_traffic"} {
+			exec("delete from "+tab+" where node_id=$1", n)
+		}
+		exec("delete from users where id=$1", id)
+		exec("delete from nodes where id=$1", n)
+	}()
+	exec("insert into users(id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at) values($1,$2,$3,$3,$3,$3,$3,$3,$1,now())", id, id.String()[:16], id.String())
+	w := NewWriter(db)
+	at := time.Date(2026, 1, 1, 23, 59, 45, 0, time.UTC)
+	yes, no := true, false
+	s := Sample{At: at, StartedAt: at, FinishedAt: at, Uptime: 100, MultiplierTenths: 5, Cumulative: true, Users: []User{{id, "xray", "xray", 100, 100, &yes}}, Cores: []Core{{"xray", "xray", 200, 200, true, false}}}
+	claim := func() Claim {
+		t.Helper()
+		c, e := w.Claim(ctx, n, &s.At)
+		if c == nil || e != nil {
+			t.Fatal("claim", e)
+		}
+		return *c
+	}
+	var prev *State
+	apply := func(c Claim, rollback bool) *State {
+		t.Helper()
+		tx, e := db.Begin(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback(ctx)
+		st, e := w.Apply(ctx, tx, c, s, prev)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !rollback {
+			if e = tx.Commit(ctx); e != nil {
+				t.Fatal(e)
+			}
+		}
+		return st
+	}
+	c := claim()
+	if dup, e := w.Claim(ctx, n, &s.At); dup != nil || e != nil {
+		t.Fatal("concurrent lease")
+	}
+	prev = apply(c, false)
+	s.At = s.At.Add(30 * time.Second)
+	s.StartedAt = s.At
+	s.FinishedAt = s.At
+	s.Uptime += 30
+	s.Users[0].BytesIn++
+	s.Users[0].BytesOut++
+	s.Users = append(s.Users, User{id, "hysteria", "hysteria", 1, 0, &no})
+	s.Cores[0].BytesIn += 8
+	s.Cores[0].BytesOut += 9
+	c = claim()
+	_ = apply(c, true)
+	var count int
+	if e = db.QueryRow(ctx, "select count(*) from user_traffic where user_id=$1", id).Scan(&count); e != nil || count != 0 {
+		t.Fatal("rolled back bytes")
+	}
+	prev = apply(c, false)
+	if apply(c, false) != nil {
+		t.Fatal("replayed receipt")
+	}
+	check := func(q string, arg any, want int64) {
+		t.Helper()
+		var got int64
+		if err := db.QueryRow(ctx, q, arg).Scan(&got); err != nil || got != want {
+			t.Fatalf("got %d want %d (%v)", got, want, err)
+		}
+	}
+	check("select used_traffic_bytes from user_traffic where user_id=$1", id, 2)
+	check("select bytes_in+bytes_out from node_user_usage_history where user_id=$1 and date='2026-01-02'", id, 3)
+	check("select upload_bytes+download_bytes from node_usage_history where node_id=$1", n, 17)
+	check("select bytes from node_minute_traffic where node_id=$1", n, 2)
+	if dup, e := w.Claim(ctx, n, &s.At); dup != nil || e != nil {
+		t.Fatal("duplicate schedule")
+	}
+	s.At = s.At.Add(time.Minute)
+	s.Users = []User{{id, "xray", "xray", 0, 102, &yes}}
+	s.Cores = nil
+	c = claim()
+	tx, e := db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback(ctx)
+	prior, e := meter.ResetTraffic(ctx, tx, id, s.At)
+	if e != nil || prior != 2 {
+		t.Fatal("reset prior", prior, e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginFunc(ctx, db, func(t2 pgx.Tx) error {
+			v, err := w.Apply(ctx, t2, c, s, prev)
+			if v == nil && err == nil {
+				return errors.New("lost receipt")
+			}
+			return err
+		})
+	}()
+	select {
+	case <-done:
+		t.Fatal("poll bypassed reset row lock")
+	case <-time.After(75 * time.Millisecond):
+	}
+	if e = tx.Commit(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+	check("select used_traffic_bytes from user_traffic where user_id=$1", id, 1)
+	check("select lifetime_traffic_bytes from user_traffic where user_id=$1", id, 3)
+	s.At = s.At.Add(time.Minute)
+	stale := claim()
+	exec("update node_stats_poll_cursors set lease_until=now()-interval '1 second' where node_id=$1", n)
+	fresh := claim()
+	if apply(stale, false) != nil {
+		t.Fatal("stale lease")
+	}
+	if e = w.Release(ctx, stale); e != nil {
+		t.Fatal(e)
+	}
+	if apply(fresh, false) == nil {
+		t.Fatal("new lease lost")
+	}
+	// Raw counters at a free node still record activity but never add billable usage.
+	s.At = s.At.Add(time.Minute)
+	s.Cumulative = false
+	s.MultiplierTenths = 0
+	s.Users = []User{{id, "", "", 8, 9, nil}, {id, "", "", 1<<40 + 1, 0, nil}}
+	c = claim()
+	prev = apply(c, false)
+	check("select used_traffic_bytes from user_traffic where user_id=$1", id, 1)
+	check("select sum(upload_bytes+download_bytes) from node_usage_history where node_id=$1", n, 34)
+	// With no local state, the durable user baseline still prevents a lifetime spike.
+	s.At = s.At.Add(time.Minute)
+	s.Cumulative = true
+	s.MultiplierTenths = 10
+	s.Users = []User{{id, "xray", "xray", 4, 103, nil}}
+	c = claim()
+	prev = nil
+	prev = apply(c, false)
+	check("select used_traffic_bytes from user_traffic where user_id=$1", id, 6)
+}
