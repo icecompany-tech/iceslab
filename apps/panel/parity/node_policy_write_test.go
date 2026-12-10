@@ -222,7 +222,7 @@ func TestNodePolicyWriteHTTP(t *testing.T) {
 	}
 	close(start)
 	one, two := <-results, <-results
-	if !(one == 201 && two == 409 || one == 409 && two == 201) {
+	if min(one, two) != 201 || max(one, two) != 409 {
 		t.Fatalf("racing create: %d %d", one, two)
 	}
 	if scalar("SELECT count(*) FROM node_policies WHERE name=$1", raceName) != 1 {

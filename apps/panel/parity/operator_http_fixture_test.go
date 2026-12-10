@@ -24,12 +24,13 @@ import (
 )
 
 type nativeOperator struct {
-	ctx   context.Context
-	pool  *pgxpool.Pool
-	admin uuid.UUID
-	token func(string, any) string
-	exec  func(string, ...any)
-	call  func(string, string, string, string) (int, map[string]any)
+	cleanup func(func())
+	ctx     context.Context
+	pool    *pgxpool.Pool
+	admin   uuid.UUID
+	token   func(string, any) string
+	exec    func(string, ...any)
+	call    func(string, string, string, string) (int, map[string]any)
 }
 
 func withNativeOperator(t *testing.T, run func(nativeOperator)) {
@@ -129,5 +130,11 @@ func withNativeOperator(t *testing.T, run func(nativeOperator)) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	run(nativeOperator{ctx: ctx, pool: pool, admin: admin, token: token, exec: exec, call: call})
+	var clean []func()
+	defer func() {
+		for i := len(clean) - 1; i >= 0; i-- {
+			clean[i]()
+		}
+	}()
+	run(nativeOperator{cleanup: func(fn func()) { clean = append(clean, fn) }, ctx: ctx, pool: pool, admin: admin, token: token, exec: exec, call: call})
 }
