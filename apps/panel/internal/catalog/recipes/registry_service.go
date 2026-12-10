@@ -40,5 +40,6 @@ func validateRegistryRecipe(r RegistryRecipe) error {
 	if region, ok := r["region"].(string); ok && region!="GLOBAL"&&region!="RU"&&region!="IR"&&region!="CN"&&region!="BY"&&region!="OTHER" {return fmt.Errorf("recipe %q has invalid region",id)}
 	if version, ok := r["minPanelVersion"].(string); ok {if !regexp.MustCompile(`^\d+\.\d+\.\d+`).MatchString(version){return fmt.Errorf("recipe %q has invalid minPanelVersion",id)}}
 	if protocol == "xray" { if sub, ok := r["subprotocol"].(string); !ok || sub == "" { return fmt.Errorf("recipe %q requires xray subprotocol", id) } } else if _, ok := r["subprotocol"]; ok { return fmt.Errorf("recipe %q has unexpected subprotocol", id) }
+	if apply, ok := r["apply"].(map[string]any); ok && protocol == "xray" { if sub, ok := r["subprotocol"].(string); ok { if applied, ok := apply["xraySubprotocol"].(string); ok && applied != sub { return fmt.Errorf("recipe %q xraySubprotocol contradicts subprotocol", id) }; if sub == "vmess" { if security, ok := apply["xraySecurity"].(string); ok && security == "reality" { return fmt.Errorf("recipe %q vmess cannot use reality", id) } } } }
 	return nil
 }
