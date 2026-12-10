@@ -781,6 +781,12 @@ jobs:
           node --experimental-strip-types generate.mjs
           git diff --exit-code -- builtins.json
 
+      - name: Check the shared core admission manifest
+        working-directory: apps/panel/internal/fleet/contract
+        run: |
+          node --experimental-strip-types generate_core_gate.mjs
+          git diff --exit-code -- core_gate_manifest.json
+
       - name: The sqlc snapshot matches Prisma's schema
         working-directory: apps/panel-backend
         env:
@@ -803,6 +809,8 @@ jobs:
         env:
           NODE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
           PROFILE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+          HOST_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+          STATSPOLL_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
         run: go test -p 1 -count=1 ./...
 
       - name: Build the panel image
