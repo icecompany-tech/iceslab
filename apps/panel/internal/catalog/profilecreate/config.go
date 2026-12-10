@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
+	whatwg "github.com/nlnwa/whatwg-url/url"
 	"strings"
 )
 
@@ -113,11 +113,11 @@ func visible(key string, value any) bool {
 		}
 	case string:
 		if key == "masqueradeUrl" || key == "realityFallbackUpstream" {
-			u, err := url.Parse(v)
-			if err != nil || !u.IsAbs() || u.Host == "" || strings.Contains(v, "\\") {
+			u, err := whatwg.Parse(v)
+			if err != nil {
 				return !strings.ContainsAny(v, "@?#")
 			}
-			return u.User == nil && u.RawQuery == "" && u.Fragment == ""
+			return u.Username() == "" && u.Password() == "" && u.Search() == "" && u.Hash() == ""
 		}
 	}
 	return true
