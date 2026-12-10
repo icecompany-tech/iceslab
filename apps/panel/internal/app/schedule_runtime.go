@@ -108,21 +108,24 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 			}
 			return nil
 		})
-	case "node-healthcheck-poll", "node-stats-poll":
-		if name == "node-stats-poll" {
-			select {
-			case r.statsGate <- struct{}{}:
-				defer func() { <-r.statsGate }()
-			case <-ctx.Done():
-				return fmt.Errorf("wait for statistics poll: %w", ctx.Err())
-			}
+	case "node-metrics-poll":
+		return r.enqueueMetrics(ctx)
+	case "node-healthcheck-poll":
+		ids, err := r.nodes.PollNodeIDs(ctx)
+		if err != nil {
+			return fmt.Errorf("list active node IDs: %w", err)
+		}
+		return enqueueScheduledNodeHealth(ctx, ids)
+	case "node-stats-poll":
+		select {
+		case r.statsGate <- struct{}{}:
+			defer func() { <-r.statsGate }()
+		case <-ctx.Done():
+			return fmt.Errorf("wait for statistics poll: %w", ctx.Err())
 		}
 		list, err := r.nodes.PollNodes(ctx)
 		if err != nil {
 			return fmt.Errorf("list scheduled nodes: %w", err)
-		}
-		if name == "node-healthcheck-poll" {
-			return runScheduledItems(ctx, list, r.pollHealth)
 		}
 		live := make(map[uuid.UUID]bool, len(list))
 		for _, n := range list {
@@ -145,4 +148,16 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 	default:
 		return errors.New("unknown scheduled operation")
 	}
+}
+
+// RunNodeHealth reads a new row version at execution, after any queue delay.
+func (r *standScheduleRuntime) RunNodeHealth(ctx context.Context, id uuid.UUID) error {
+	n, found, err := r.nodes.PollNode(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read scheduled health target: %w", err)
+	}
+	if !found {
+		return nil
+	}
+	return r.pollHealth(ctx, n)
 }

@@ -21,18 +21,18 @@ import (
 
 func TestStandScheduleCalendar(t *testing.T) {
 	base := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
-	all := []string{"node-healthcheck-poll", "node-stats-poll", "review-find-expired", "review-find-exceeded-traffic"}
+	all := []string{"node-healthcheck-poll", "node-stats-poll", "review-find-expired", "review-find-exceeded-traffic", "node-metrics-poll"}
 	for _, tc := range []struct {
 		after, at time.Duration
 		want      []string
 	}{
 		{-time.Nanosecond, 0, all},
-		{0, 30 * time.Second, all[:3]},
-		{30*time.Second - time.Nanosecond, 30 * time.Second, all[:3]},
+		{0, 15 * time.Second, all[4:]},
+		{30*time.Second - time.Nanosecond, 30 * time.Second, append(append([]string{}, all[:3]...), all[4:]...)},
 		{30 * time.Second, 45 * time.Second, all[3:]},
 		{45*time.Second - time.Nanosecond, 45 * time.Second, all[3:]},
 		{45 * time.Second, 60 * time.Second, all},
-		{time.Minute, time.Minute + 30*time.Second, all[:3]},
+		{time.Minute, time.Minute + 15*time.Second, all[4:]},
 	} {
 		at, batch := nextScheduleBatch(base.Add(tc.after).In(time.FixedZone("offset", 9*3600)))
 		var got []string

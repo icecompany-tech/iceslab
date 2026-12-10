@@ -39,6 +39,7 @@ func pollSchedules() []scheduleSpec {
 
 func standSchedules() []scheduleSpec {
 	return append(pollSchedules(),
+		scheduleSpec{name: "node-metrics-poll", step: 15},
 		scheduleSpec{name: "reset-traffic-daily", calendar: "day", minute: 5},
 		scheduleSpec{name: "reset-traffic-monthly-rolling", calendar: "day", minute: 10},
 		scheduleSpec{name: "reset-traffic-weekly", calendar: "monday", minute: 15},
@@ -127,7 +128,16 @@ func scheduleClient(pool *pgxpool.Pool, logger *slog.Logger, runtime scheduleRun
 	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &scheduleWorker{runtime: runtime})
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema.StandSchedulerSchema, Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{scheduleQueue: {MaxWorkers: 1}}})
+	queues := map[string]river.QueueConfig{scheduleQueue: {MaxWorkers: 1}}
+	if runner, ok := runtime.(scheduledNodeHealthRuntime); ok {
+		addScheduledNodeHealthWorker(workers, runner)
+		queues[scheduledNodeHealthQueue] = river.QueueConfig{MaxWorkers: scheduledNodeHealthConcurrency}
+	}
+	if runner, ok := runtime.(metricRuntime); ok {
+		river.AddWorker(workers, &metricWorker{r: runner})
+		queues[metricsPollQueue] = river.QueueConfig{MaxWorkers: 8}
+	}
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema.StandSchedulerSchema, Logger: logger, Workers: workers, Queues: queues})
 	if err != nil {
 		return nil, fmt.Errorf("initialize stand scheduler: %w", err)
 	}
