@@ -262,3 +262,25 @@ UPDATE users SET xray_uuid = @xray_uuid,hysteria_password = @hysteria_password,n
  amneziawg_private_key = @amneziawg_private_key,amneziawg_public_key = @amneziawg_public_key,
  subscription_token = @subscription_token,sub_revoked_at=NULL,updated_at = @updated_at
 WHERE id = @id AND subscription_token <> @subscription_token;
+
+-- The expiry rule does not require a traffic row. A quota only applies when one exists.
+-- name: LimitCandidates :many
+SELECT u.id, u.username,
+       (u.expire_at IS NOT NULL AND u.expire_at < @at::timestamptz)::boolean AS expired,
+       (t.user_id IS NOT NULL AND u.traffic_limit_bytes IS NOT NULL AND t.used_traffic_bytes >= u.traffic_limit_bytes)::boolean AS traffic
+FROM users u LEFT JOIN user_traffic t ON t.user_id=u.id
+WHERE u.deleted_at IS NULL AND u.status='active'
+  AND ((u.expire_at IS NOT NULL AND u.expire_at < @at::timestamptz)
+    OR (t.user_id IS NOT NULL AND u.traffic_limit_bytes IS NOT NULL AND t.used_traffic_bytes >= u.traffic_limit_bytes))
+ORDER BY u.id;
+
+-- name: LockLimitUser :one
+SELECT username, status, expire_at, traffic_limit_bytes FROM users
+WHERE id = @id AND deleted_at IS NULL FOR UPDATE;
+
+-- name: LockLimitTraffic :one
+SELECT used_traffic_bytes FROM user_traffic WHERE user_id = @id FOR UPDATE;
+
+-- name: ApplyLimitStatus :execrows
+UPDATE users SET status = @status, updated_at = @at::timestamptz
+WHERE id = @id AND status='active' AND deleted_at IS NULL;

@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const applyLimitStatus = `-- name: ApplyLimitStatus :execrows
+UPDATE users SET status = $1, updated_at = $2::timestamptz
+WHERE id = $3 AND status='active' AND deleted_at IS NULL
+`
+
+type ApplyLimitStatusParams struct {
+	Status string
+	At     time.Time
+	ID     uuid.UUID
+}
+
+func (q *Queries) ApplyLimitStatus(ctx context.Context, arg ApplyLimitStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyLimitStatus, arg.Status, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const clearMembership = `-- name: ClearMembership :exec
 DELETE FROM group_members WHERE user_id = $1
 `
@@ -178,6 +197,49 @@ func (q *Queries) InsertOperatorUser(ctx context.Context, arg InsertOperatorUser
 	return err
 }
 
+const limitCandidates = `-- name: LimitCandidates :many
+SELECT u.id, u.username,
+       (u.expire_at IS NOT NULL AND u.expire_at < $1::timestamptz)::boolean AS expired,
+       (t.user_id IS NOT NULL AND u.traffic_limit_bytes IS NOT NULL AND t.used_traffic_bytes >= u.traffic_limit_bytes)::boolean AS traffic
+FROM users u LEFT JOIN user_traffic t ON t.user_id=u.id
+WHERE u.deleted_at IS NULL AND u.status='active'
+  AND (u.expire_at < $1::timestamptz OR t.used_traffic_bytes >= u.traffic_limit_bytes)
+ORDER BY u.id
+`
+
+type LimitCandidatesRow struct {
+	ID       uuid.UUID
+	Username string
+	Expired  bool
+	Traffic  bool
+}
+
+// The expiry rule does not require a traffic row. A quota only applies when one exists.
+func (q *Queries) LimitCandidates(ctx context.Context, at time.Time) ([]LimitCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, limitCandidates, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LimitCandidatesRow
+	for rows.Next() {
+		var i LimitCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Expired,
+			&i.Traffic,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const liveUsers = `-- name: LiveUsers :many
 SELECT id, short_id, username, subscription_token, status, expire_at, sub_revoked_at,
        COALESCE((SELECT ut.used_traffic_bytes FROM user_traffic ut WHERE ut.user_id=users.id), 0)::bigint AS traffic_used_bytes,
@@ -292,6 +354,41 @@ func (q *Queries) LockHWIDSubject(ctx context.Context, arg LockHWIDSubjectParams
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockLimitTraffic = `-- name: LockLimitTraffic :one
+SELECT used_traffic_bytes FROM user_traffic WHERE user_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockLimitTraffic(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, lockLimitTraffic, id)
+	var used_traffic_bytes int64
+	err := row.Scan(&used_traffic_bytes)
+	return used_traffic_bytes, err
+}
+
+const lockLimitUser = `-- name: LockLimitUser :one
+SELECT username, status, expire_at, traffic_limit_bytes FROM users
+WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+type LockLimitUserRow struct {
+	Username          string
+	Status            string
+	ExpireAt          *time.Time
+	TrafficLimitBytes *int64
+}
+
+func (q *Queries) LockLimitUser(ctx context.Context, id uuid.UUID) (LockLimitUserRow, error) {
+	row := q.db.QueryRow(ctx, lockLimitUser, id)
+	var i LockLimitUserRow
+	err := row.Scan(
+		&i.Username,
+		&i.Status,
+		&i.ExpireAt,
+		&i.TrafficLimitBytes,
+	)
+	return i, err
 }
 
 const lockMembershipUser = `-- name: LockMembershipUser :one
