@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,6 +87,26 @@ func TestTheStoreReadsTheOldTables(t *testing.T) {
 	}
 	if len(row.Scopes) != 1 || row.Scopes[0] != "users:read" {
 		t.Fatalf("scopes %v", row.Scopes)
+	}
+	if row.Operations != nil {
+		t.Fatalf("SQL NULL selection: got %#v", row.Operations)
+	}
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{`[]`, []string{}},
+		{`["GET /api/regions"]`, []string{"GET /api/regions"}},
+		{`["GET /api/regions", null]`, []string{}},
+		{`["GET /api/regions", 1]`, []string{}},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE api_tokens SET operations = $2::jsonb WHERE id = $1`, token, tc.value); err != nil {
+			t.Fatal(err)
+		}
+		actual, found, err := s.TokenByHash(ctx, hash)
+		if err != nil || !found || actual.Operations == nil || !slices.Equal(actual.Operations, tc.want) {
+			t.Fatalf("selection %s: got %#v, found=%v, err=%v", tc.value, actual.Operations, found, err)
+		}
 	}
 	if _, found, err := s.TokenByHash(ctx, "nothing"); err != nil || found {
 		t.Fatalf("unknown token: %v %v", found, err)

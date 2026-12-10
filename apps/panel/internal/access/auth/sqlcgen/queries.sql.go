@@ -12,7 +12,7 @@ import (
 )
 
 const aPITokenByHash = `-- name: APITokenByHash :one
-SELECT id, name, scopes, last_used_at, created_by_admin_id
+SELECT id, name, scopes, operations, last_used_at, created_by_admin_id
 FROM api_tokens
 WHERE token_hash = $1
 `
@@ -21,6 +21,7 @@ type APITokenByHashRow struct {
 	ID               pgtype.UUID
 	Name             string
 	Scopes           []byte
+	Operations       []byte
 	LastUsedAt       pgtype.Timestamptz
 	CreatedByAdminID pgtype.UUID
 }
@@ -32,6 +33,7 @@ func (q *Queries) APITokenByHash(ctx context.Context, tokenHash string) (APIToke
 		&i.ID,
 		&i.Name,
 		&i.Scopes,
+		&i.Operations,
 		&i.LastUsedAt,
 		&i.CreatedByAdminID,
 	)
@@ -39,13 +41,14 @@ func (q *Queries) APITokenByHash(ctx context.Context, tokenHash string) (APIToke
 }
 
 const adminByID = `-- name: AdminByID :one
-SELECT id, role, deleted_at
+SELECT id, username, role, deleted_at
 FROM admin_users
 WHERE id = $1
 `
 
 type AdminByIDRow struct {
 	ID        pgtype.UUID
+	Username  string
 	Role      string
 	DeletedAt pgtype.Timestamptz
 }
@@ -53,8 +56,325 @@ type AdminByIDRow struct {
 func (q *Queries) AdminByID(ctx context.Context, id pgtype.UUID) (AdminByIDRow, error) {
 	row := q.db.QueryRow(ctx, adminByID, id)
 	var i AdminByIDRow
-	err := row.Scan(&i.ID, &i.Role, &i.DeletedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Role,
+		&i.DeletedAt,
+	)
 	return i, err
+}
+
+const changeOperatorPassword = `-- name: ChangeOperatorPassword :execrows
+UPDATE admin_users
+SET password_hash = $1::text, updated_at = $2::timestamptz,
+    totp_last_used_step = CASE WHEN totp_enabled THEN $3::integer ELSE totp_last_used_step END
+WHERE id = $4::uuid AND deleted_at IS NULL
+  AND password_hash = $5::text AND totp_enabled = $6::boolean
+  AND (NOT totp_enabled OR (totp_secret = $7::text
+       AND (totp_last_used_step IS NULL OR totp_last_used_step < $3::integer)))
+`
+
+type ChangeOperatorPasswordParams struct {
+	NewHash     string
+	UpdatedAt   pgtype.Timestamptz
+	Step        int32
+	ID          pgtype.UUID
+	OldHash     string
+	TotpEnabled bool
+	Secret      string
+}
+
+func (q *Queries) ChangeOperatorPassword(ctx context.Context, arg ChangeOperatorPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, changeOperatorPassword,
+		arg.NewHash,
+		arg.UpdatedAt,
+		arg.Step,
+		arg.ID,
+		arg.OldHash,
+		arg.TotpEnabled,
+		arg.Secret,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const consumeOperatorTOTP = `-- name: ConsumeOperatorTOTP :execrows
+UPDATE admin_users
+SET totp_last_used_step = $1::integer, updated_at = $2::timestamptz
+WHERE id = $3::uuid AND deleted_at IS NULL AND totp_enabled
+  AND totp_secret = $4::text AND password_hash = $5::text
+  AND role = $6::text
+  AND (totp_last_used_step IS NULL OR totp_last_used_step < $1::integer)
+`
+
+type ConsumeOperatorTOTPParams struct {
+	Step         int32
+	UpdatedAt    pgtype.Timestamptz
+	ID           pgtype.UUID
+	Secret       string
+	PasswordHash string
+	Role         string
+}
+
+func (q *Queries) ConsumeOperatorTOTP(ctx context.Context, arg ConsumeOperatorTOTPParams) (int64, error) {
+	result, err := q.db.Exec(ctx, consumeOperatorTOTP,
+		arg.Step,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Secret,
+		arg.PasswordHash,
+		arg.Role,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const createBootstrapOperator = `-- name: CreateBootstrapOperator :one
+INSERT INTO admin_users (id, username, password_hash, role, created_at, updated_at)
+VALUES ($1, $2, $3, 'admin', $4, $4)
+RETURNING id, username, role, created_at, updated_at
+`
+
+type CreateBootstrapOperatorParams struct {
+	ID           pgtype.UUID
+	Username     string
+	PasswordHash string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type CreateBootstrapOperatorRow struct {
+	ID        pgtype.UUID
+	Username  string
+	Role      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateBootstrapOperator(ctx context.Context, arg CreateBootstrapOperatorParams) (CreateBootstrapOperatorRow, error) {
+	row := q.db.QueryRow(ctx, createBootstrapOperator,
+		arg.ID,
+		arg.Username,
+		arg.PasswordHash,
+		arg.CreatedAt,
+	)
+	var i CreateBootstrapOperatorRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Role,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockOperatorBootstrap = `-- name: LockOperatorBootstrap :exec
+SELECT pg_advisory_xact_lock(91823746::bigint)
+`
+
+func (q *Queries) LockOperatorBootstrap(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockOperatorBootstrap)
+	return err
+}
+
+const operatorCredentials = `-- name: OperatorCredentials :one
+SELECT id, username, role, password_hash, totp_secret, totp_enabled, totp_last_used_step, created_at, updated_at
+FROM admin_users
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+type OperatorCredentialsRow struct {
+	ID               pgtype.UUID
+	Username         string
+	Role             string
+	PasswordHash     string
+	TotpSecret       pgtype.Text
+	TotpEnabled      bool
+	TotpLastUsedStep pgtype.Int4
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) OperatorCredentials(ctx context.Context, id pgtype.UUID) (OperatorCredentialsRow, error) {
+	row := q.db.QueryRow(ctx, operatorCredentials, id)
+	var i OperatorCredentialsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Role,
+		&i.PasswordHash,
+		&i.TotpSecret,
+		&i.TotpEnabled,
+		&i.TotpLastUsedStep,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const operatorForLogin = `-- name: OperatorForLogin :one
+SELECT id, username, role, password_hash, totp_secret, totp_enabled, totp_last_used_step, created_at, updated_at
+FROM admin_users
+WHERE username = $1 AND deleted_at IS NULL
+`
+
+type OperatorForLoginRow struct {
+	ID               pgtype.UUID
+	Username         string
+	Role             string
+	PasswordHash     string
+	TotpSecret       pgtype.Text
+	TotpEnabled      bool
+	TotpLastUsedStep pgtype.Int4
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) OperatorForLogin(ctx context.Context, username string) (OperatorForLoginRow, error) {
+	row := q.db.QueryRow(ctx, operatorForLogin, username)
+	var i OperatorForLoginRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Role,
+		&i.PasswordHash,
+		&i.TotpSecret,
+		&i.TotpEnabled,
+		&i.TotpLastUsedStep,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const operatorPasswordStillCurrent = `-- name: OperatorPasswordStillCurrent :one
+SELECT EXISTS (
+    SELECT FROM admin_users
+    WHERE id = $1::uuid AND deleted_at IS NULL AND NOT totp_enabled
+      AND password_hash = $2::text AND role = $3::text
+    FOR UPDATE
+)
+`
+
+type OperatorPasswordStillCurrentParams struct {
+	ID           pgtype.UUID
+	PasswordHash string
+	Role         string
+}
+
+func (q *Queries) OperatorPasswordStillCurrent(ctx context.Context, arg OperatorPasswordStillCurrentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, operatorPasswordStillCurrent, arg.ID, arg.PasswordHash, arg.Role)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const operatorProfile = `-- name: OperatorProfile :one
+SELECT id, username, role, created_at, updated_at
+FROM admin_users
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+type OperatorProfileRow struct {
+	ID        pgtype.UUID
+	Username  string
+	Role      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) OperatorProfile(ctx context.Context, id pgtype.UUID) (OperatorProfileRow, error) {
+	row := q.db.QueryRow(ctx, operatorProfile, id)
+	var i OperatorProfileRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Role,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const operatorRegistrationOpen = `-- name: OperatorRegistrationOpen :one
+SELECT NOT EXISTS (SELECT FROM admin_users WHERE deleted_at IS NULL)
+`
+
+func (q *Queries) OperatorRegistrationOpen(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, operatorRegistrationOpen)
+	var not_exists bool
+	err := row.Scan(&not_exists)
+	return not_exists, err
+}
+
+const setOperatorTOTP = `-- name: SetOperatorTOTP :execrows
+UPDATE admin_users
+SET totp_enabled = $1::boolean,
+    totp_secret = CASE WHEN $1::boolean THEN totp_secret ELSE NULL END,
+    totp_last_used_step = $2::integer, updated_at = $3::timestamptz
+WHERE id = $4::uuid AND deleted_at IS NULL
+  AND totp_enabled <> $1::boolean AND totp_secret = $5::text
+  AND password_hash = $6::text
+  AND (totp_last_used_step IS NULL OR totp_last_used_step < $2::integer)
+`
+
+type SetOperatorTOTPParams struct {
+	Enabled      bool
+	Step         int32
+	UpdatedAt    pgtype.Timestamptz
+	ID           pgtype.UUID
+	Secret       string
+	PasswordHash string
+}
+
+func (q *Queries) SetOperatorTOTP(ctx context.Context, arg SetOperatorTOTPParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setOperatorTOTP,
+		arg.Enabled,
+		arg.Step,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.Secret,
+		arg.PasswordHash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setPendingOperatorTOTP = `-- name: SetPendingOperatorTOTP :execrows
+UPDATE admin_users
+SET totp_secret = $1::text, updated_at = $2::timestamptz
+WHERE id = $3::uuid AND deleted_at IS NULL AND NOT totp_enabled
+  AND password_hash = $4::text
+  AND COALESCE(totp_secret, '') = $5::text
+`
+
+type SetPendingOperatorTOTPParams struct {
+	Secret       string
+	UpdatedAt    pgtype.Timestamptz
+	ID           pgtype.UUID
+	PasswordHash string
+	PriorSecret  string
+}
+
+func (q *Queries) SetPendingOperatorTOTP(ctx context.Context, arg SetPendingOperatorTOTPParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPendingOperatorTOTP,
+		arg.Secret,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.PasswordHash,
+		arg.PriorSecret,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchAPIToken = `-- name: TouchAPIToken :exec

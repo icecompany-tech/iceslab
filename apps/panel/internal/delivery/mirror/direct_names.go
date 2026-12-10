@@ -93,7 +93,7 @@ func directNames(hosts []*indexedHost, bindingCounts map[string]int) []string {
 
 var protocolLabels = map[string]string{
 	"socks": "SOCKS5", "http": "HTTP", "tuic": "TUIC", "anytls": "AnyTLS",
-	"naive": "NaiveProxy", "mieru": "Mieru", "mtproto": "MTProto", "shadowtls": "ShadowTLS", "amneziawg": "AmneziaWG",
+	"naive": "NaiveProxy", "mieru": "Mieru", "mtproto": "MTProto", "shadowtls": "ShadowTLS", "amneziawg": "AmneziaWG", "awg-pending": "AmneziaWG",
 }
 
 var transportLabels = map[string]string{

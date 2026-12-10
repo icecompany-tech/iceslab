@@ -3,26 +3,43 @@ import { z } from 'zod';
 import { prisma } from '../../prisma.js';
 import { fetchPublicHttps } from '../rule-sets/rule-sets.source.js';
 import { readBoundedBytes } from '../../lib/util/guarded-fetch.js';
-import { allowed, Asset, CatalogError, Digest, ENGINE, ensure, keepBytes, MAX_FILE, native, source, Version, verifyBytes, type AssetMeta } from './catalog.js';
+import { allowed, CatalogError, Digest, ENGINE, ensure, native, source, Version, type AssetMeta, Asset } from './catalog.js';
+
+import { githubAssetUrl } from './artifact-url.js';
 
 const Item = z.object({
   id: z.number().int(), tag_name: z.string(), draft: z.boolean(), prerelease: z.boolean(),
-  assets: z.array(z.object({ name: z.string(), browser_download_url: z.string(), digest: z.string().nullish() })),
+  assets: z.array(z.object({ name: z.string(), digest: z.string().nullish() })),
 });
 const archFiles = native.releases[0]!.assets!;
-export async function fetchBytes(url: string, limit = MAX_FILE, signal = AbortSignal.timeout(60_000)) {
+function checkMetadataEndpoint(raw: string) {
+  const url = new URL(raw);
+  // GitHub can redirect a renamed repository to its numeric API path.
+  const path = /^\/(?:repos\/[a-z0-9-]+\/[a-z0-9._-]+|repositories\/\d+)\/releases(?:\/(?:latest|\d+|tags\/[^/]+))?$/i;
+  if (url.origin !== 'https://api.github.com' || url.username || url.password || !path.test(url.pathname))
+    throw new CatalogError(400, 'INVALID_RELEASE_SOURCE');
+}
+
+export async function readGithubJson(
+  url: string, limit: number, signal = AbortSignal.timeout(60_000), notFoundCode?: string,
+): Promise<unknown> {
+  checkMetadataEndpoint(url);
   try {
-    const res = await fetchPublicHttps(url, { signal });
+    const res = await fetchPublicHttps(url, { signal, headers: { Accept: 'application/vnd.github+json' } }, checkMetadataEndpoint);
     if (!res.ok) {
       await res.body?.cancel();
-      throw new Error('HTTP ' + res.status);
+      if (res.status === 404 && notFoundCode) throw new CatalogError(404, notFoundCode);
+      throw new CatalogError(502, 'SOURCE_UNAVAILABLE');
     }
-    return await readBoundedBytes(res, limit);
-  } catch { throw new CatalogError(502, 'SOURCE_UNAVAILABLE'); }
+    return JSON.parse(new TextDecoder().decode(await readBoundedBytes(res, limit)));
+  } catch (error) {
+    if (error instanceof CatalogError) throw error;
+    throw new CatalogError(502, 'SOURCE_UNAVAILABLE');
+  }
 }
 async function* releasesToCheck(settings: Awaited<ReturnType<typeof source>>) {
   const endpoint = 'https://api.github.com/repos/' + settings.repository + '/releases';
-  const read = async (url: string) => JSON.parse(new TextDecoder().decode(await fetchBytes(url, 4 * 1024 * 1024)));
+  const read = async (url: string) => readGithubJson(url, 4 * 1024 * 1024);
   const eligible = (row: z.infer<typeof Item>) => !row.draft && (!row.prerelease || settings.prereleases)
     && Version.safeParse(row.tag_name.replace(/^(?:app\/)?v/, '')).success;
   const tracked = await prisma.catalogRelease.findMany({
@@ -69,13 +86,12 @@ export async function scan(force: boolean) {
       const sourceKey = settings.repository.toLowerCase() + '/' + row.id;
       const old = await prisma.catalogRelease.findUnique({ where: { sourceKey } });
       const meta: AssetMeta[] = [];
-      const urls: string[] = [];
       for (const [arch, pattern] of Object.entries(archFiles)) {
         const found = row.assets.find(a => a.name === pattern.file);
         if (!found) continue;
         const sum = Digest.safeParse(found.digest?.replace(/^sha256:/, ''));
-        meta.push(Asset.parse({ arch, file: found.name, sha256: sum.success ? sum.data : null, verified: false }));
-        urls.push(found.browser_download_url);
+        meta.push(Asset.parse({ arch, file: found.name, sha256: sum.success ? sum.data : null, verified: sum.success,
+          url: githubAssetUrl(settings.repository, row.tag_name, found.name) }));
       }
       const previous = old ? Asset.array().parse(old.manifest) : [];
       const sameFiles = old && old.version === version && meta.length === previous.length &&
@@ -84,23 +100,12 @@ export async function scan(force: boolean) {
         const issue = sameFiles ? null : 'UPSTREAM_CHANGED';
         if (old.issue !== issue) await prisma.catalogRelease.update({ where: { id: old.id }, data: { issue } });
       } else if (!native.releases.some(r => r.version === version)) {
-        let issue = !allowed(version) ? 'VERSION_BLOCKED' : !meta.length ? 'NO_FILES' : null;
-        const blobs = new Map<string, Uint8Array>();
-        for (const [i, asset] of meta.entries()) {
-          if (!asset.sha256) { issue ??= 'MISSING_CHECKSUM'; continue; }
-          if (previous.some(a => a.arch === asset.arch && a.sha256 === asset.sha256 && a.verified)) { asset.verified = true; continue; }
-          try {
-            const bytes = await fetchBytes(urls[i]!);
-            verifyBytes(bytes, asset.sha256, asset.arch);
-            blobs.set(asset.sha256, bytes);
-            asset.verified = true;
-          } catch (err) { issue ??= err instanceof CatalogError ? err.message : 'SOURCE_UNAVAILABLE'; }
-        }
-        if (old && sameFiles && old.issue === issue && !blobs.size && !(settings.autoPublish && !issue)) continue;
+        const issue = !allowed(version) ? 'VERSION_BLOCKED' : !meta.length ? 'NO_FILES' :
+          meta.some(asset => !asset.sha256) ? 'MISSING_CHECKSUM' : null;
+        if (old && sameFiles && old.issue === issue && !(settings.autoPublish && !issue)) continue;
         await prisma.$transaction(async tx => {
           const held = await tx.coreReleaseSource.updateMany({ where: { engine: ENGINE, scanId }, data: { leaseUntil: new Date(Date.now() + 600000) } });
           ensure(held.count, 'SOURCE_CHANGED', 409);
-          for (const [sha, bytes] of blobs) await keepBytes(tx, sha, bytes);
           const data = { manifest: meta, issue, published: settings.autoPublish && !issue };
           if (old) {
             await tx.catalogRelease.updateMany({ where: { id: old.id, revision: old.revision, published: false }, data: { ...data, revision: { increment: 1 } } });

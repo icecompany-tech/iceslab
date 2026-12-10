@@ -1,6 +1,8 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import type {
   AddUserRequest,
+  AddUsersRequest,
+  AddUsersResponse,
   ApplyInboundsRequest,
   DnsCfg,
   InboundDto,
@@ -11,7 +13,7 @@ import { redis } from '../../lib/infra/redis.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
 import { mtprotoSecret } from '../../core-adapters/mtproto/index.js';
-import { NodeTransport, NodeRequestError } from '../nodes/nodes.transport.js';
+import { type ConfirmedRosterScope, NodeTransport, NodeRequestError } from '../nodes/nodes.transport.js';
 import { inboundSyncJobs } from '../../lib/infra/metrics.js';
 import { allocateAwgAddresses } from '../amneziawg/awg-addresses.js';
 import { reachOfUsers } from '../users/user-reach.js';
@@ -547,6 +549,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
   let inbounds: InboundDto[] = [];
   // A-275: the agent's ADAPTER_FAILED, held until the roster has gone out.
   let partial: NodeRequestError | null = null;
+  let confirmedScope: ConfirmedRosterScope | undefined;
   // Whether the push being tried carries a chain block (E46, see the catch).
   let sentChain = false;
   const transport = new NodeTransport(node);
@@ -571,7 +574,10 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     );
 
     sentChain = req.chain !== undefined;
-    const res = await transport.applyInbounds(req);
+    const res = await transport.applyInbounds(req).catch((err: unknown) => {
+      confirmedScope = confirmedRosterScope(err, inbounds);
+      throw err;
+    });
     if (res.skipped > 0) {
       // The agent answers 200 even for an inbound whose (protocol, engine) pair
       // matches no adapter it has: the config is persisted for a later restart
@@ -706,16 +712,45 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     if (err instanceof NodeRequestError && err.status === 500 && err.body?.error === 'ADAPTER_FAILED') {
       partial = err;
     } else {
+      if (confirmedScope) {
+        try {
+          await deliverRoster(transport, node, inbounds, confirmedScope);
+        } catch (deliveryError) {
+          const status = deliveryError instanceof NodeRequestError ? deliveryError.status : 'unavailable';
+          getLogger().info(`[worker:inbound-sync] confirmed roster to ${node.name} failed: ${status}`);
+        }
+      }
       throw err;
     }
   }
 
-  // Push all active users so protocol servers (xray, hysteria, etc.) have
-  // an up-to-date client list. addUser is idempotent on the node side.
-  if (inbounds.length === 0) {
-    if (partial) throw partial;
+  if (inbounds.length > 0) await deliverRoster(transport, node, inbounds, undefined, partial !== null);
+  if (partial) throw partial;
+}
+
+function confirmedRosterScope(err: unknown, inbounds: InboundDto[]): ConfirmedRosterScope | undefined {
+  if (!(err instanceof NodeRequestError) || err.status !== 503 || err.body?.error !== 'AWG_RETIREMENT_PENDING') {
     return;
   }
+  const { confirmedInboundIds, rosterReceipt } = err.body;
+  if (!Array.isArray(confirmedInboundIds) || confirmedInboundIds.length === 0 ||
+      typeof rosterReceipt !== 'string' || rosterReceipt.trim().length === 0) return;
+
+  const eligible = new Set(inbounds.filter((i) => i.protocol !== 'amneziawg').map((i) => i.id));
+  if (new Set(confirmedInboundIds).size !== confirmedInboundIds.length ||
+      !confirmedInboundIds.every((id): id is string => typeof id === 'string' && eligible.has(id))) return;
+
+  return { onlyInboundIds: confirmedInboundIds, rosterReceipt };
+}
+
+async function deliverRoster(
+  transport: NodeTransport,
+  node: Pick<NodeRow, 'id' | 'name'>,
+  inbounds: InboundDto[],
+  scope?: ConfirmedRosterScope,
+  adapterFailed = false,
+): Promise<void> {
+  const nodeId = node.id;
 
   // Find the AmneziaWG profile bound to this node (at most one, single
   // awg-quick interface per host). When present, every active user with
@@ -734,8 +769,8 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
   // each (amneziawgAllowedIp and amneziawgAllowedIp3). The agent keeps the
   // last AWG inbound of a generation it is pushed, in port order; so does this.
   const is3 = (i: InboundDto) => (i.config as { awgProtocol?: number }).awgProtocol === 3;
-  const awgBinding = inbounds.filter((i) => i.protocol === 'amneziawg' && !is3(i)).at(-1);
-  const awg3Binding = inbounds.filter((i) => i.protocol === 'amneziawg' && is3(i)).at(-1);
+  const awgBinding = scope ? undefined : inbounds.filter((i) => i.protocol === 'amneziawg' && !is3(i)).at(-1);
+  const awg3Binding = scope ? undefined : inbounds.filter((i) => i.protocol === 'amneziawg' && is3(i)).at(-1);
 
   const users = await fetchActiveUsers();
   getLogger().info(
@@ -749,7 +784,11 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
   // Every active user, as a filter (users holds the same set; a list of ids
   // would run past Postgres's bind-parameter cap on a large roster).
   const reach = await reachOfUsers(null, { nodeId });
-  const inboundIdsOf = (userId: string): string[] => reach.get(userId)?.get(nodeId) ?? [];
+  const confirmedIds = scope ? new Set(scope.onlyInboundIds) : undefined;
+  const inboundIdsOf = (userId: string): string[] => {
+    const ids = reach.get(userId)?.get(nodeId) ?? [];
+    return confirmedIds ? ids.filter((id) => confirmedIds.has(id)) : ids;
+  };
   // A-164: an address only for the users who reach that AmneziaWG inbound.
   const awgIpByUser = await allocateAwgAddresses(
     awgBinding?.id,
@@ -768,7 +807,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     credentials: {
       xrayUuid: u.xrayUuid,
       hysteriaPassword: u.hysteriaPassword,
-      amneziawgPublicKey: u.amneziawgPublicKey,
+      amneziawgPublicKey: scope ? undefined : u.amneziawgPublicKey,
       amneziawgAllowedIp: awgIpByUser.get(u.id),
       amneziawgAllowedIp3: awg3IpByUser.get(u.id),
       naivePassword: u.naivePassword,
@@ -778,12 +817,14 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
       shadowtlsPassword: deriveShadowtlsPassword(u.xrayUuid),
     },
   }));
-  const failed = await sendRoster(transport, node.name, requests);
+  const sendConfirmed = scope
+    ? (batch: AddUsersRequest) => transport.addConfirmedUsers({ ...batch, ...scope })
+    : undefined;
+  const failed = await sendRoster(transport, node.name, requests, sendConfirmed);
   getLogger().info(
     `[worker:inbound-sync] user sync to ${node.name} done (${users.length - failed}/${users.length} ok)` +
-      (partial ? ', after a push some cores refused' : ''),
+      (scope ? ', confirmed inbounds only' : adapterFailed ? ', after a push some cores refused' : ''),
   );
-  if (partial) throw partial;
 }
 
 /**
@@ -807,13 +848,14 @@ export async function sendRoster(
   transport: Pick<NodeTransport, 'addUser' | 'addUsers'>,
   nodeName: string,
   requests: AddUserRequest[],
+  sendConfirmed?: (batch: AddUsersRequest) => Promise<AddUsersResponse>,
 ): Promise<number> {
   let failed = 0;
   let i = 0;
   for (; i < requests.length; i += ADD_USERS_BATCH) {
     const batch = requests.slice(i, i + ADD_USERS_BATCH);
     try {
-      const res = await transport.addUsers({ users: batch });
+      const res = await (sendConfirmed ? sendConfirmed({ users: batch }) : transport.addUsers({ users: batch }));
       for (const r of res.results) {
         if (r.ok) continue;
         failed++;
@@ -822,6 +864,8 @@ export async function sendRoster(
       // An entry the agent did not answer for did not land either.
       failed += Math.max(0, batch.length - res.results.length);
     } catch (err) {
+      // The ordinary roster replaces scope across all adapters.
+      if (sendConfirmed) throw err;
       if (err instanceof NodeRequestError && err.status === 404) break;
       failed += batch.length;
       const detail = err instanceof Error ? err.message : String(err);

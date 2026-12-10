@@ -46,7 +46,7 @@ describe('operator core catalogue', () => {
       name: 'fixture-catalog', tokenHash: createHash('sha256').update(secret).digest('hex'), scopes: ['*'],
     } });
     const apiAuth = { authorization: 'Bearer ' + secret };
-    for (const path of [url, url + '/hysteria/choices', url + '/xray/choices']) {
+    for (const path of [url, url + '/hysteria/choices', url + '/xray/choices', url + '/singbox/choices']) {
       expect((await app.inject({ url: path, headers })).statusCode).toBe(200);
       expect((await app.inject({ url: path, headers: apiAuth })).statusCode).toBe(403);
     }
@@ -64,7 +64,7 @@ describe('operator core catalogue', () => {
     const saved = await add('custom', {});
     expect(saved.statusCode).toBe(201);
     expect(saved.json()).toMatchObject({ sources: [], capabilities: { upload: true, github: false } });
-    expect((await app.inject({ method: 'POST', url: url + '/' + saved.json().id + '/custom', headers, payload: {} })).statusCode).toBe(415);
+    expect((await app.inject({ method: 'POST', url: url + '/' + saved.json().id + '/custom', headers, payload: {} })).statusCode).toBe(400);
     expect((await app.inject({ method: 'POST', url: url + '/xray/custom', headers, payload: {} })).statusCode).toBe(409);
   });
 });

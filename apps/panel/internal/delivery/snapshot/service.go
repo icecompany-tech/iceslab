@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
@@ -27,36 +28,66 @@ type Built struct {
 
 // Publisher keeps the latest build and wakes those waiting for a newer one.
 type Publisher struct {
-	source  Source
-	buildMu sync.Mutex
-	clock   kernel.Clock
+	source   Source
+	building chan struct{}
+	started  atomic.Uint64 // serial number assigned before each source read
+	clock    kernel.Clock
 
-	mu      sync.Mutex
-	current *Built
-	changed chan struct{}
+	mu        sync.Mutex
+	current   *Built
+	confirmed uint64    // successful read that confirmed current, guarded by mu
+	checkedAt time.Time // last successful database read of current.Fingerprint
+	changed   chan struct{}
 }
 
 // NewPublisher builds from the sources.
 func NewPublisher(source Source, clock kernel.Clock) *Publisher {
-	return &Publisher{source: source, clock: clock, changed: make(chan struct{})}
+	return &Publisher{source: source, clock: clock, building: make(chan struct{}, 1), changed: make(chan struct{})}
 }
 
 // Rebuild reads the sources and replaces the build when the content changed. It says
 // whether it did.
 func (p *Publisher) Rebuild(ctx context.Context) (bool, error) {
-	p.buildMu.Lock()
-	defer p.buildMu.Unlock()
+	if err := p.lockBuild(ctx); err != nil {
+		return false, err
+	}
+	defer p.unlockBuild()
+	return p.rebuild(ctx)
+}
+
+func (p *Publisher) lockBuild(ctx context.Context) error {
+	select {
+	case p.building <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (p *Publisher) unlockBuild() { <-p.building }
+
+// rebuild runs with the build lock held so each successful read supersedes the previous one.
+func (p *Publisher) rebuild(ctx context.Context) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	readID := p.started.Add(1)
+	readAt := p.clock.Now()
 	s, err := p.source(ctx)
 	if err != nil {
 		return false, fmt.Errorf("snapshot records: %w", err)
 	}
-	s.Format, s.BuiltAt = FormatVersion, p.clock.Now()
+	s.Format, s.BuiltAt = FormatVersion, readAt
 	fp, err := Fingerprint(s)
 	if err != nil {
 		return false, err
 	}
 	p.mu.Lock()
 	same := p.current != nil && p.current.Fingerprint == fp
+	if same {
+		p.confirmed = readID
+		p.checkedAt = s.BuiltAt
+	}
 	p.mu.Unlock()
 	if same {
 		return false, nil
@@ -68,10 +99,41 @@ func (p *Publisher) Rebuild(ctx context.Context) (bool, error) {
 	built := &Built{Fingerprint: fp, BuiltAt: s.BuiltAt, Users: len(s.Users), Squads: len(s.Squads), Body: body}
 	p.mu.Lock()
 	p.current = built
+	p.confirmed = readID
+	p.checkedAt = s.BuiltAt
 	close(p.changed)
 	p.changed = make(chan struct{})
 	p.mu.Unlock()
 	return true, nil
+}
+
+// readAfter returns a build confirmed by a source read that began after the
+// request arrived. Concurrent pollers share the same successful read.
+func (p *Publisher) readAfter(ctx context.Context, barrier uint64) (*Built, time.Time, error) {
+	if built, at := p.confirmedAfter(barrier); built != nil {
+		return built, at, nil
+	}
+	if err := p.lockBuild(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	defer p.unlockBuild()
+	if built, at := p.confirmedAfter(barrier); built != nil {
+		return built, at, nil
+	}
+	if _, err := p.rebuild(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	built, at := p.confirmedAfter(barrier)
+	return built, at, nil
+}
+
+func (p *Publisher) confirmedAfter(barrier uint64) (*Built, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.confirmed <= barrier {
+		return nil, time.Time{}
+	}
+	return p.current, p.checkedAt
 }
 
 // Current is the latest build, nil before the first.
@@ -79,6 +141,16 @@ func (p *Publisher) Current() *Built {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.current
+}
+
+// confirmation pairs a fingerprint with the last successful source read.
+func (p *Publisher) confirmation(fp string) (time.Time, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.current == nil || p.current.Fingerprint != fp {
+		return time.Time{}, false
+	}
+	return p.checkedAt, true
 }
 
 // Await gives the latest build once its fingerprint differs from have, waiting for

@@ -12,6 +12,18 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/pgconv"
 )
 
+// PresetListFailure records a public reason without any list data.
+type PresetListFailure string
+
+const (
+	PresetListMissing  PresetListFailure = "missing"
+	PresetListTooLarge PresetListFailure = "too-large"
+)
+
+func (f PresetListFailure) valid() bool {
+	return f == PresetListMissing || f == PresetListTooLarge
+}
+
 var deviceListRef = regexp.MustCompile(`^ext(?:-ip)?:(rs-[a-f0-9]{26}):list$`)
 
 type deviceListBudget struct{ entries, chars int }
@@ -24,12 +36,13 @@ func (b *deviceListBudget) add(s string) bool {
 	return b.entries <= 65536 && b.chars <= 4<<20
 }
 
-func readDevicePresets(ctx context.Context, q *sqlcgen.Queries) (map[string][]render.DeviceRouteRule, error) {
+func readDevicePresets(ctx context.Context, q *sqlcgen.Queries) (map[string][]render.DeviceRouteRule, map[string]PresetListFailure, error) {
 	rows, err := q.FullConfigPresets(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("assigned device presets: %w", err)
+		return nil, nil, fmt.Errorf("assigned device presets: %w", err)
 	}
 	out := make(map[string][]render.DeviceRouteRule, len(rows))
+	failures := make(map[string]PresetListFailure)
 	for _, r := range rows {
 		var rules []render.DeviceRouteRule
 		if json.Unmarshal(r.Rules, &rules) != nil {
@@ -39,24 +52,25 @@ func readDevicePresets(ctx context.Context, q *sqlcgen.Queries) (map[string][]re
 		if !valid {
 			continue
 		}
+		id := pgconv.UUID(r.ID)
 		if len(slugs) > 0 {
-			lists, ok, err := readPresetLists(ctx, q, slugs)
+			lists, failure, err := readPresetLists(ctx, q, slugs)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			if !ok {
-				continue
+			if failure == "" {
+				rules, failure = expandPresetLists(rules, lists)
 			}
-			rules, ok = expandPresetLists(rules, lists)
-			if !ok {
+			if failure != "" {
+				failures[id] = failure
 				continue
 			}
 		}
 		if configFits(rules, maxPresetPayload) {
-			out[pgconv.UUID(r.ID)] = rules
+			out[id] = rules
 		}
 	}
-	return out, nil
+	return out, failures, nil
 }
 
 func presetListSlugs(rules []render.DeviceRouteRule) ([]string, bool) {
@@ -78,24 +92,29 @@ func presetListSlugs(rules []render.DeviceRouteRule) ([]string, bool) {
 
 // Blackhole charges even duplicate list entries against the input budget,
 // then charges the distinct expanded matchers within each rule against the output budget.
-func readPresetLists(ctx context.Context, q *sqlcgen.Queries, slugs []string) (map[string][]string, bool, error) {
+func readPresetLists(ctx context.Context, q *sqlcgen.Queries, slugs []string) (map[string][]string, PresetListFailure, error) {
 	out := make(map[string][]string, len(slugs))
 	var budget deviceListBudget
 	for len(slugs) > 0 {
 		n := min(4, len(slugs))
 		rows, err := q.FullConfigDeviceLists(ctx, slugs[:n])
 		if err != nil {
-			return nil, false, fmt.Errorf("device rule lists: %w", err)
+			return nil, "", fmt.Errorf("device rule lists: %w", err)
 		}
 		slugs = slugs[n:]
 		for _, row := range rows {
+			// Assigned rows have a non-null rule_entries column. SQL elides
+			// the value when it is too large to transfer to the snapshot builder.
+			if len(row.Entries) == 0 {
+				return nil, PresetListTooLarge, nil
+			}
 			var entries []string
 			if json.Unmarshal(row.Entries, &entries) != nil || entries == nil {
-				return nil, false, nil
+				return nil, PresetListMissing, nil
 			}
 			for _, entry := range entries {
 				if !budget.add(entry) {
-					return nil, false, nil
+					return nil, PresetListTooLarge, nil
 				}
 			}
 			prefix := "ext:"
@@ -105,10 +124,10 @@ func readPresetLists(ctx context.Context, q *sqlcgen.Queries, slugs []string) (m
 			out[prefix+row.Name+":list"] = entries
 		}
 	}
-	return out, true, nil
+	return out, "", nil
 }
 
-func expandPresetLists(rules []render.DeviceRouteRule, lists map[string][]string) ([]render.DeviceRouteRule, bool) {
+func expandPresetLists(rules []render.DeviceRouteRule, lists map[string][]string) ([]render.DeviceRouteRule, PresetListFailure) {
 	out := make([]render.DeviceRouteRule, 0, len(rules))
 	var budget deviceListBudget
 	for _, r := range rules {
@@ -125,7 +144,7 @@ func expandPresetLists(rules []render.DeviceRouteRule, lists map[string][]string
 				var ok bool
 				items, ok = lists[m]
 				if !ok {
-					return nil, false
+					return nil, PresetListMissing
 				}
 			}
 			for _, item := range items {
@@ -133,7 +152,7 @@ func expandPresetLists(rules []render.DeviceRouteRule, lists map[string][]string
 					continue
 				}
 				if !budget.add(item) {
-					return nil, false
+					return nil, PresetListTooLarge
 				}
 				seen[item] = true
 				match = append(match, item)
@@ -144,5 +163,5 @@ func expandPresetLists(rules []render.DeviceRouteRule, lists map[string][]string
 			out = append(out, r)
 		}
 	}
-	return out, true
+	return out, ""
 }

@@ -158,6 +158,10 @@ type Adapter struct {
 
 	// policyDrawn (A-232): the policy report of the last render in force.
 	policyDrawn *dto.PolicyDrawn
+	// The inputs and router of the last successful application to this process.
+	appliedEntry       *CascadeFragments
+	appliedEntryPolicy []dto.NodePolicyRule
+	appliedRouter      [32]byte
 
 	// restartMu serializes regenerateAndRestart so concurrent config changes
 	// can't race the subprocess swap. Never held together with mu across IO.
@@ -1644,10 +1648,16 @@ func isRefused(err error) bool {
 func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.regenerateLocked(ctx)
+}
 
+func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 	// A-232: the policy report of THIS render, kept only once the render is in
 	// force (accepted by xray and applied); a refused one leaves the last.
 	var report *dto.PolicyDrawn
+	var appliedEntry *CascadeFragments
+	var appliedPolicy []dto.NodePolicyRule
+	var router [32]byte
 	defer func() {
 		if retErr != nil || report == nil {
 			return
@@ -1655,6 +1665,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		report.RenderedAt = time.Now().UTC().Format(time.RFC3339)
 		a.mu.Lock()
 		a.policyDrawn = report
+		a.appliedEntry, a.appliedEntryPolicy, a.appliedRouter = appliedEntry, appliedPolicy, router
 		a.mu.Unlock()
 	}()
 
@@ -1716,6 +1727,14 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		a.logger.Error("xray refused the new config, keeping the running one",
 			"err", err, "inbounds", len(pushed), "users", len(clients))
 		return &refusedError{fmt.Errorf("validate xray config: %w", err)}
+	}
+
+	if cascade != nil {
+		appliedEntry, appliedPolicy = cascade, policy
+		router, err = entryRouterHash(blob)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Only the routing changed (a policy rule, a cascade's entry rules): handed
@@ -1887,4 +1906,12 @@ func (a *Adapter) ReservedPorts() []core.ReservedPort {
 		apiPort = 8080
 	}
 	return []core.ReservedPort{{Owner: "xray-api", Port: apiPort}}
+}
+
+// SyncUserState reapplies the roster after a revision whose outcome was uncertain.
+func (a *Adapter) SyncUserState(_ string) error {
+	if !a.Provisioned() {
+		return nil
+	}
+	return a.regenerateAndRestart(context.Background())
 }

@@ -60,6 +60,7 @@ func (a *alerts) Alert(text string) {
 type standOptions struct {
 	probe     bool
 	countries []string
+	upstream  http.HandlerFunc
 }
 
 type stand struct {
@@ -91,6 +92,10 @@ func newStand(t *testing.T, o standOptions) *stand {
 		s.backend.calls++
 		s.backend.xff = r.Header.Values("X-Forwarded-For")
 		s.backend.mu.Unlock()
+		if o.upstream != nil {
+			o.upstream.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Set("X-From", "old-backend")
 		_, _ = io.WriteString(w, r.RequestURI)
 	}))
@@ -146,7 +151,7 @@ func body(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 func TestEverythingGoesToTheOldBackendWithOneAddress(t *testing.T) {
 	s := newStand(t, standOptions{})
 	for _, target := range []string{
-		"/api/users?page=2", "/sub/abc", "/health", "/admin/queues/", "/api/nodes/bootstrap/x",
+		"/api/users?page=2", "/api/regions", "/sub/abc", "/health", "/admin/queues/", "/api/nodes/bootstrap/x",
 		"/api/internal/geo-sets/upload", probePath,
 	} {
 		w := s.do(http.MethodGet, target, nil)
@@ -156,6 +161,52 @@ func TestEverythingGoesToTheOldBackendWithOneAddress(t *testing.T) {
 		if len(s.backend.xff) != 1 || s.backend.xff[0] != client {
 			t.Errorf("%s: the old backend got X-Forwarded-For %v", target, s.backend.xff)
 		}
+	}
+}
+
+// The operator's list of client links still comes from the TS subscription
+// generator. Exercise the public edge and check that its caller and response
+// survive the hop, including refusals from the backend.
+func TestUserEndpointsThroughLegacy(t *testing.T) {
+	const target = "/api/users/00000000-0000-4000-8000-000000000001/endpoints?hint=%2B&hint="
+	const ok = `{"endpoints":[{"protocol":"amneziawg","engine":"amneziawg","label":"Fixture","nodeId":"00000000-0000-4000-8000-000000000002","host":"fixture.invalid","port":51820,"uri":"https://fixture.invalid/sub/fixture?format=wgconf&node=fixture"}]}`
+	for _, tc := range []struct {
+		name, authorization, cookie string
+		status                      int
+		payload                     string
+	}{
+		{"operator session", "", "iceslab_auth=fixture-session", 200, ok},
+		{"permitted token", "Bearer fixture-sub-read", "", 200, ok},
+		{"anonymous", "", "", 401, `{"error":"UNAUTHORIZED","message":"Missing or invalid token"}`},
+		{"denied token", "Bearer fixture-users-read", "", 403, `{"error":"FORBIDDEN","message":"API token is missing the required scope (sub:read) for this route"}`},
+		{"missing user", "Bearer fixture-sub-read", "", 404, `{"error":"NOT_FOUND","message":"user not found"}`},
+		{"revoked subscription", "Bearer fixture-sub-read", "", 403, `{"error":"FORBIDDEN","message":"Subscription is REVOKED"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			legacy := func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.RequestURI != target {
+					t.Error("the endpoint request changed before it reached the backend")
+				}
+				if r.Header.Get("Authorization") != tc.authorization || r.Header.Get("Cookie") != tc.cookie {
+					t.Error("the backend received different credentials")
+				}
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.payload)
+			}
+			s := newStand(t, standOptions{probe: true, upstream: legacy})
+			headers := map[string]string{}
+			if tc.authorization != "" {
+				headers["Authorization"] = tc.authorization
+			}
+			if tc.cookie != "" {
+				headers["Cookie"] = tc.cookie
+			}
+			w := s.do(http.MethodGet, target, headers)
+			if w.Code != tc.status || w.Header().Get("Content-Type") != "application/json; charset=utf-8" || w.Body.String() != tc.payload {
+				t.Fatalf("backend response changed at the edge (status %d, want %d)", w.Code, tc.status)
+			}
+		})
 	}
 }
 

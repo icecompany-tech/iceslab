@@ -129,11 +129,21 @@ export async function closeNodeTransport(): Promise<void> {
   }
 }
 
+interface NodeFailureBody extends NodeErrorResponse {
+  confirmedInboundIds?: unknown;
+  rosterReceipt?: unknown;
+}
+
+export interface ConfirmedRosterScope {
+  onlyInboundIds: string[];
+  rosterReceipt: string;
+}
+
 export class NodeRequestError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    public readonly body: NodeErrorResponse | null,
+    public readonly body: NodeFailureBody | null,
   ) {
     super(message);
     this.name = 'NodeRequestError';
@@ -147,6 +157,7 @@ export interface NodeTransportTarget {
 
 interface RequestOptions {
   timeoutMs?: number;
+  noRedirect?: boolean;
 }
 
 /**
@@ -183,7 +194,7 @@ export class NodeTransport {
   }
 
   private async request<TRes>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body?: unknown,
     opts: RequestOptions = {},
@@ -202,10 +213,11 @@ export class NodeTransport {
         body: body !== undefined ? JSON.stringify(body) : undefined,
         dispatcher: agent,
         signal: controller.signal,
+        redirect: opts.noRedirect ? 'error' : 'follow',
       });
 
       if (!res.ok) {
-        const errBody = (await res.json().catch(() => null)) as NodeErrorResponse | null;
+        const errBody = (await res.json().catch(() => null)) as NodeFailureBody | null;
         throw new NodeRequestError(
           `Node ${this.node.address} returned ${res.status}: ${errBody?.message ?? res.statusText}`,
           res.status,
@@ -324,6 +336,13 @@ export class NodeTransport {
     return this.request<AddUsersResponse>('POST', '/addUsers', req, { timeoutMs: ADD_USERS_TIMEOUT_MS });
   }
 
+  async addConfirmedUsers(req: AddUsersRequest & ConfirmedRosterScope): Promise<AddUsersResponse> {
+    return this.request<AddUsersResponse>('POST', '/v2/addConfirmedUsers', req, {
+      timeoutMs: ADD_USERS_TIMEOUT_MS,
+      noRedirect: true,
+    });
+  }
+
   async removeUser(req: RemoveUserRequest): Promise<void> {
     await this.request<void>('POST', '/removeUser', req);
   }
@@ -334,6 +353,16 @@ export class NodeTransport {
 
   async healthcheck(): Promise<HealthcheckResponse> {
     return this.request<HealthcheckResponse>('GET', '/healthz');
+  }
+
+  coreInstallHealth() {
+    return this.request<unknown>('GET', '/healthz', undefined, { noRedirect: true, timeoutMs: 5000 });
+  }
+  coreInstallation(id: string) {
+    return this.request<unknown>('GET', '/core-installations/' + id, undefined, { noRedirect: true, timeoutMs: 5000 });
+  }
+  submitCoreInstallation(id: string, envelope: { ticket: string; signature: string; certificate: string }) {
+    return this.request<unknown>('PUT', '/core-installations/' + id, envelope, { noRedirect: true, timeoutMs: 10000 });
   }
 
   async getMetrics(): Promise<HostMetricsResponse> {

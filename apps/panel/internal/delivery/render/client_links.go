@@ -2,9 +2,10 @@ package render
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"strconv"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 // TUICOptions and AnyTLSOptions hold the merged profile/binding settings used in client links.
@@ -26,8 +27,7 @@ func subscriptionSNI(name string) string {
 
 // The node receives this same protocol-specific password, derived from the subscriber UUID.
 func DerivedPassword(uuid, protocol string) string {
-	sum := sha256.Sum256([]byte(uuid + ":" + protocol))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return kernel.DerivedProtocolPassword(uuid, protocol)
 }
 
 func optionalFragment(name string) string {
@@ -54,13 +54,16 @@ func (o AnyTLSOptions) URI(host string, port int, xrayUUID, name string) string 
 }
 
 type MieruOptions struct {
-	MTU int `json:"mtu,omitempty"`
+	MTU     int    `json:"mtu,omitempty"`
+	MTUText string `json:"mtuText,omitempty"`
 }
 
 // URI emits the Mieru pseudo-link used in raw and plain subscriptions.
 func (o MieruOptions) URI(host string, port int, username, xrayUUID, name string) string {
 	p := newParams()
-	if o.MTU != 0 {
+	if o.MTUText != "" {
+		p.set("mtu", o.MTUText)
+	} else if o.MTU != 0 {
 		p.set("mtu", strconv.Itoa(o.MTU))
 	}
 	p.set("user", username)

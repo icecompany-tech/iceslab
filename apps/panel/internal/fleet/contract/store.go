@@ -1,0 +1,314 @@
+package contract
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/sqlcgen"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+)
+
+type store struct{ queries *sqlcgen.Queries }
+
+// NewNodes reads Fleet's table.
+func NewNodes(db sqlcgen.DBTX) *Nodes { return &Nodes{store: &store{queries: sqlcgen.New(db)}} }
+
+func (n *Nodes) operatorIdentity(ctx context.Context, address string) (panelClientMaterial, error) {
+	row, err := n.store.queries.OperatorNodeIdentity(ctx, address)
+	if err != nil || row.PanelClientCertPem == nil || row.PanelClientKeyPem == nil {
+		return panelClientMaterial{}, ErrAgentUnavailable
+	}
+	return panelClientMaterial{ca: row.CertPem, cert: *row.PanelClientCertPem, key: *row.PanelClientKeyPem}, nil
+}
+
+// Regions reads the region directory.
+type Regions struct{ queries *sqlcgen.Queries }
+
+// NewRegions reads from Fleet's tables.
+func NewRegions(pool *pgxpool.Pool) *Regions { return &Regions{queries: sqlcgen.New(pool)} }
+
+// List follows the database's name order and counts every node with the region ID.
+func (s *Regions) List(ctx context.Context) ([]Region, error) {
+	rows, err := s.queries.ListRegions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list regions: %w", err)
+	}
+	out := make([]Region, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Region{
+			ID: row.ID, Name: row.Name, Code: row.Code,
+			CreatedAt: httpjson.ISO(row.CreatedAt), UpdatedAt: httpjson.ISO(row.UpdatedAt),
+			NodeCount: row.NodeCount,
+		})
+	}
+	return out, nil
+}
+
+func regionResult(row sqlcgen.Region, err error) (SavedRegion, error) {
+	if err != nil {
+		return SavedRegion{}, regionError(err)
+	}
+	return SavedRegion{
+		ID: row.ID, Name: row.Name, Code: row.Code,
+		CreatedAt: httpjson.ISO(row.CreatedAt), UpdatedAt: httpjson.ISO(row.UpdatedAt),
+	}, nil
+}
+
+func regionError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRegionMissing
+	}
+	var constraint *pgconn.PgError
+	if errors.As(err, &constraint) && constraint.Code == "23505" {
+		switch constraint.ConstraintName {
+		case "regions_name_key":
+			return ErrRegionNameTaken
+		case "regions_code_key":
+			return ErrRegionCodeTaken
+		}
+	}
+	return fmt.Errorf("save region: %w", err)
+}
+
+func (s *Regions) Create(ctx context.Context, name, code string) (SavedRegion, error) {
+	return regionResult(s.queries.CreateRegion(ctx, sqlcgen.CreateRegionParams{Name: name, Code: code}))
+}
+
+func (s *Regions) Update(ctx context.Context, id uuid.UUID, name, code *string) (SavedRegion, error) {
+	// Like Prisma's empty update, also preserve the previous updated_at.
+	if name == nil && code == nil {
+		return regionResult(s.queries.GetRegion(ctx, id))
+	}
+	return regionResult(s.queries.UpdateRegion(ctx, sqlcgen.UpdateRegionParams{ID: id, Name: name, Code: code}))
+}
+
+func (s *Regions) Delete(ctx context.Context, id uuid.UUID) error {
+	if _, err := s.queries.DeleteRegion(ctx, id); err != nil {
+		return regionError(err)
+	}
+	return nil
+}
+
+func (s *store) names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := s.queries.NodeNames(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("node names: %w", err)
+	}
+	out := make(map[uuid.UUID]string, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.Name
+	}
+	return out, nil
+}
+
+func (s *store) facts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Facts, error) {
+	rows, err := s.queries.NodeFacts(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("node facts: %w", err)
+	}
+	out := make(map[uuid.UUID]Facts, len(rows))
+	for _, r := range rows {
+		out[r.ID] = Facts{Deleted: r.Deleted, Engines: engines(r.Cores)}
+	}
+	return out, nil
+}
+
+func (s *store) linkStamps(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]time.Time, error) {
+	rows, err := s.queries.NodeLinkStamps(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("node link stamps: %w", err)
+	}
+	out := make(map[uuid.UUID]time.Time, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.LinkChangedAt
+	}
+	return out, nil
+}
+
+type presenceStore struct {
+	queries *sqlcgen.Queries
+	redis   *redis.Client
+}
+
+// NewPresence reads the nodes and what they said in Redis.
+func NewPresence(pool *pgxpool.Pool, rdb *redis.Client) *Presence {
+	return &Presence{store: &presenceStore{queries: sqlcgen.New(pool), redis: rdb}}
+}
+
+func (s *presenceStore) liveNodes(ctx context.Context) ([]LiveNode, error) {
+	rows, err := s.queries.LiveNodes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("live nodes: %w", err)
+	}
+	out := make([]LiveNode, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, LiveNode{ID: r.ID, Name: r.Name})
+	}
+	return out, nil
+}
+
+// lingering reads node:lingering:<id> (lingering.ts:26).
+func (s *presenceStore) lingering(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		keys = append(keys, "node:lingering:"+id.String())
+	}
+	vals, err := s.redis.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, fmt.Errorf("lingering: %w", err)
+	}
+	for i, v := range vals {
+		if s, ok := v.(string); ok && s != "" {
+			out[ids[i]] = s
+		}
+	}
+	return out, nil
+}
+
+type resolverRow struct {
+	id   uuid.UUID
+	name string
+	dns  []byte
+}
+
+func (s *store) resolvers(ctx context.Context) ([]resolverRow, error) {
+	rows, err := s.queries.LiveNodeResolvers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("node resolvers: %w", err)
+	}
+	out := make([]resolverRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, resolverRow{id: r.ID, name: r.Name, dns: r.Dns})
+	}
+	return out, nil
+}
+
+func (s *store) geoFacts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]byte, error) {
+	rows, err := s.queries.NodeGeoFacts(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("node geo facts: %w", err)
+	}
+	out := make(map[uuid.UUID][]byte, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.Geo
+	}
+	return out, nil
+}
+
+func (s *store) page(ctx context.Context, f NodeFilter) ([]NodeRow, int, error) {
+	rows, err := s.queries.NodePage(ctx, sqlcgen.NodePageParams{
+		Status: f.Status, RegionID: f.RegionID, PageOffset: httpjson.PrismaPageOffset(f.Page, f.Limit), PageLimit: int32(f.Limit),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("node page: %w", err)
+	}
+	total, err := s.queries.NodeCount(ctx, sqlcgen.NodeCountParams{Status: f.Status, RegionID: f.RegionID})
+	if err != nil {
+		return nil, 0, fmt.Errorf("node count: %w", err)
+	}
+	out := make([]NodeRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, NodeRow{
+			ID: r.ID, Name: r.Name, Address: r.Address, Protocol: r.Protocol, CountryCode: r.CountryCode,
+			Status: r.Status, LastStatusChange: r.LastStatusChange, LastStatusMessage: r.LastStatusMessage,
+			CertNotAfter: r.CertNotAfter, CertFromHandshake: r.CertFromHandshake, CoreRestarts: r.CoreRestarts,
+			CoreVersion: r.CoreVersion, ChainStatus: r.ChainStatus, ChainSentAt: r.ChainSentAt,
+			ConsumptionMultiplierTenths: r.ConsumptionMultiplierTenths, RegionID: r.RegionID, MaxUsers: r.MaxUsers,
+			Domain: r.Domain, Hardening: r.Hardening, WarpEnabled: r.WarpEnabled, SingboxEngine: r.SingboxEngine,
+			IntendedEngines: r.IntendedEngines, DNS: r.Dns, Cores: r.Cores, CoreVersions: r.CoreVersions, Geo: r.Geo,
+			HysteriaTLS: r.HysteriaTls, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		})
+	}
+	return out, int(total), nil
+}
+
+func (s *store) live(ctx context.Context, id uuid.UUID) (NodeRow, bool, error) {
+	rows, err := s.queries.LiveNode(ctx, id)
+	if err != nil {
+		return NodeRow{}, false, fmt.Errorf("node: %w", err)
+	}
+	if len(rows) == 0 {
+		return NodeRow{}, false, nil
+	}
+	r := rows[0]
+	return NodeRow{
+		ID: r.ID, Name: r.Name, Address: r.Address, Protocol: r.Protocol, CountryCode: r.CountryCode,
+		Status: r.Status, LastStatusChange: r.LastStatusChange, LastStatusMessage: r.LastStatusMessage,
+		CertNotAfter: r.CertNotAfter, CertFromHandshake: r.CertFromHandshake, CoreRestarts: r.CoreRestarts,
+		CoreVersion: r.CoreVersion, ChainStatus: r.ChainStatus, ChainSentAt: r.ChainSentAt,
+		ConsumptionMultiplierTenths: r.ConsumptionMultiplierTenths, RegionID: r.RegionID, MaxUsers: r.MaxUsers,
+		Domain: r.Domain, Hardening: r.Hardening, WarpEnabled: r.WarpEnabled, SingboxEngine: r.SingboxEngine,
+		IntendedEngines: r.IntendedEngines, DNS: r.Dns, Cores: r.Cores, CoreVersions: r.CoreVersions, Geo: r.Geo,
+		HysteriaTLS: r.HysteriaTls, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}, true, nil
+}
+
+func (s *store) chainSecret(ctx context.Context, id uuid.UUID) ([]byte, bool, error) {
+	rows, err := s.queries.NodeChainSecret(ctx, id)
+	if err != nil {
+		return nil, false, fmt.Errorf("chain secret: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	return rows[0], true, nil
+}
+
+func (s *store) states(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]NodeState, error) {
+	rows, err := s.queries.NodeStates(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("node states: %w", err)
+	}
+	out := make(map[uuid.UUID]NodeState, len(rows))
+	for _, r := range rows {
+		out[r.ID] = NodeState{Name: r.Name, Status: r.Status, ChainStatus: r.ChainStatus}
+	}
+	return out, nil
+}
+
+func (s *store) renderFacts(ctx context.Context, id uuid.UUID) (RenderFacts, bool, error) {
+	rows, err := s.queries.RenderNode(ctx, id)
+	if err != nil {
+		return RenderFacts{}, false, fmt.Errorf("render node: %w", err)
+	}
+	if len(rows) == 0 {
+		return RenderFacts{}, false, nil
+	}
+	r := rows[0]
+	return RenderFacts{
+		Address: r.Address, Domain: r.Domain, Status: r.Status, Deleted: r.Deleted, DNS: r.Dns,
+		HysteriaTLS: r.HysteriaTls, Awg3Geometry: r.Awg3Geometry, WarpEnabled: r.WarpEnabled, WarpAccount: r.WarpAccount,
+	}, true, nil
+}
+
+func (s *store) liveAddresses(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := s.queries.LiveAddresses(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("live addresses: %w", err)
+	}
+	out := make(map[uuid.UUID]string, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.Address
+	}
+	return out, nil
+}
+
+// RecordInboundChain records whether an acknowledged push carried a chain.
+func (n *Nodes) RecordInboundChain(ctx context.Context, node uuid.UUID, at *time.Time) error {
+	if err := n.store.queries.RecordInboundChain(ctx, sqlcgen.RecordInboundChainParams{NodeID: node, SentAt: at}); err != nil {
+		return fmt.Errorf("record acknowledged inbound chain: %w", err)
+	}
+	return nil
+}

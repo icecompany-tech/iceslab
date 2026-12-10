@@ -2033,6 +2033,8 @@ export interface ChainStatus {
 }
 
 export interface HealthcheckResponse {
+  // WEB is a kit without an inbound adapter. It has its own installation receipt.
+  coreInstallations?: { version: 1; webVersion?: string };
   status: 'ok' | 'degraded';
   cores: CoreStatus[];
   /**
@@ -2161,6 +2163,7 @@ export const RESOLVER_DOWN_REASON = 'system resolver not answering';
  * as a node with no cores.
  */
 export interface NodeCores {
+  coreInstallations?: HealthcheckResponse['coreInstallations'];
   observedAt: string;
   /** See HealthcheckResponse.arch. Inventory like the cores: kept per node. */
   arch?: CoreArch;

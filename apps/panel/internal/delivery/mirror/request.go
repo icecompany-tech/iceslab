@@ -15,10 +15,14 @@ import (
 
 // ClientRequest contains only the request inputs consumed by the operator renderer.
 type ClientRequest struct {
+	Protocols                         []string
 	Format, Client, UserAgent, Accept string
 	Template                          *string // explicit names get a different missing-template result from an SRR
 	Bundle, Routing                   string
-	Fragment                          *bool // nil uses the panel setting
+	Node                              *string // stable endpoint ID, or its display name
+	Fragment                          *bool   // nil uses the panel setting
+	TopN                              int     // zero leaves the pool unchanged
+	ClientCountry                     string  // resolved by the trusted HTTP edge
 }
 
 const formats = "plain raw json clash mihomo stash clash-legacy singbox wgconf amneziavpn xrayjson xrayjson-array xkeen outline surge quantumultx loon"
@@ -31,6 +35,7 @@ func jsSpace(r rune) bool {
 }
 
 func (r *ClientRequest) validate() error {
+	r.Protocols = slices.Clone(r.Protocols)
 	if r.Client != "" {
 		format, ok := clientSlugs[r.Client]
 		if !ok {
@@ -47,6 +52,9 @@ func (r *ClientRequest) validate() error {
 			return kernel.Refuse("VALIDATION_ERROR", "invalid subscription template name")
 		}
 		r.Template = &name
+	}
+	if r.Node != nil && (*r.Node == "" || len(utf16.Encode([]rune(*r.Node))) > 64) {
+		return kernel.Refuse("VALIDATION_ERROR", "invalid subscription node")
 	}
 	switch r.Bundle {
 	case "", "selector", "url-test", "balancer", "flat":

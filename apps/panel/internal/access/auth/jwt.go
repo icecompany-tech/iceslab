@@ -16,6 +16,8 @@ type claims struct {
 	Iat      float64
 	IatMs    float64
 	HasIatMs bool
+	Exp      float64
+	HasExp   bool
 }
 
 // verifyHS256 checks a token the way the old backend's verifier does (fast-jwt
@@ -67,5 +69,6 @@ func verifyHS256(token string, secret []byte, now time.Time) (claims, error) {
 	c.JTI, _ = payload["jti"].(string)
 	c.Iat, _ = payload["iat"].(float64)
 	c.IatMs, c.HasIatMs = payload["iatMs"].(float64)
+	c.Exp, c.HasExp = payload["exp"].(float64)
 	return c, nil
 }

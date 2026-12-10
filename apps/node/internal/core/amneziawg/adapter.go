@@ -19,6 +19,8 @@ import (
 
 const Name = "amneziawg"
 
+const defaultConfigDir = "/etc/amnezia/amneziawg"
+
 const defaultSyncTimeout = 10 * time.Second
 
 // Config is the per-instance settings for an AmneziaWGAdapter.
@@ -55,6 +57,8 @@ type Config struct {
 
 	// runCmd is an injection point for tests. nil → real exec.CommandContext.
 	runCmd func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Optional injection for failures on either side of the atomic state rename.
+	writeStateFile func(string, []byte, os.FileMode) error
 }
 
 // Adapter implements core.CoreAdapter for AmneziaWG.
@@ -109,7 +113,10 @@ type Adapter struct {
 	// by mu. RetainInbounds takes the interface down when a push stops
 	// carrying it. Empty from a panel that sends no id: then nothing is
 	// retired by id, as before.
-	inboundID string
+	inboundID           string
+	inboundUnconfirmed  bool   // a failed reload requires a complete binding apply
+	retiredConfigDigest string // hash of our last bootable render, before discarding its key
+	pendingRetiredPeer  string // a failed state write may already have renamed the file
 }
 
 // V3Interface is the name of the 3.1 interface. Its own name, so awg-quick
@@ -124,10 +131,7 @@ type peerCounters struct {
 
 func New(cfg Config, logger *slog.Logger) *Adapter {
 	if cfg.ConfigPath == "" {
-		cfg.ConfigPath = fmt.Sprintf("/etc/amnezia/amneziawg/%s.conf", cfg.Inbound.Interface)
-		if cfg.Inbound.Interface == "" {
-			cfg.ConfigPath = "/etc/amnezia/amneziawg/awg0.conf"
-		}
+		cfg.ConfigPath = filepath.Join(defaultConfigDir, cfg.Inbound.withDefaults().Interface+".conf")
 	}
 	if cfg.SyncTimeout == 0 {
 		cfg.SyncTimeout = defaultSyncTimeout
@@ -215,6 +219,36 @@ func (a *Adapter) Start(ctx context.Context) error {
 	return nil
 }
 
+// StartWithBindings is used when an interrupted push left a durable withdrawal.
+// An omitted binding must never be brought back up from its private state,
+// even if restoring an unrelated protected entry later fails.
+func (a *Adapter) StartWithBindings(ctx context.Context, keep []string) error {
+	allowed := make(map[string]bool, len(keep))
+	for _, id := range keep {
+		if id != "" {
+			allowed[id] = true
+		}
+	}
+	var startErrors []error
+	for _, x := range a.both() {
+		x.mu.Lock()
+		start := allowed[x.inboundID]
+		x.mu.Unlock()
+		if start {
+			if err := x.startOne(ctx); err != nil {
+				startErrors = append(startErrors, err)
+			}
+			continue
+		}
+		if err := x.idleOne(ctx); err != nil {
+			// The stored withdrawal remains pending. Start the management
+			// server so the panel can retry once the device is available.
+			x.logger.Warn("amneziawg startup withdrawal pending", "err", err)
+		}
+	}
+	return errors.Join(startErrors...)
+}
+
 func (a *Adapter) startOne(ctx context.Context) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
@@ -222,7 +256,17 @@ func (a *Adapter) startOne(ctx context.Context) error {
 	a.mu.Lock()
 	if a.cfg.Inbound.PrivateKey == "" {
 		iface := a.cfg.Inbound.Interface
+		retiring := a.retiredConfigDigest != ""
 		a.mu.Unlock()
+		if retiring {
+			// A previous agent may have stopped between saving the disabled
+			// state and bringing the interface down. Keep the management API
+			// available for a fresh push if the on-disk evidence is ambiguous.
+			if err := a.finishRetirement(ctx); err != nil {
+				a.logger.Warn("amneziawg retirement pending", "interface", iface, "err", err)
+			}
+			return nil
+		}
 		a.logger.Info("amneziawg adapter deferred, awaiting first ApplyInbound from panel",
 			"interface", iface)
 		return nil
@@ -272,12 +316,13 @@ func (a *Adapter) startOne(ctx context.Context) error {
 // tunnel is the chain's, not this adapter's, and is not touched. Both
 // interfaces (t07-6).
 func (a *Adapter) Idle(ctx context.Context) error {
+	var failures []error
 	for _, x := range a.both() {
 		if err := x.idleOne(ctx); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // RetainInbounds implements core.InboundReconciler (t07-6): an interface
@@ -288,6 +333,7 @@ func (a *Adapter) Idle(ctx context.Context) error {
 var _ core.InboundReconciler = (*Adapter)(nil)
 
 func (a *Adapter) RetainInbounds(keep []string) error {
+	var failures []error
 	kept := make(map[string]bool, len(keep))
 	for _, id := range keep {
 		kept[id] = true
@@ -295,42 +341,48 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 	for _, x := range a.both() {
 		x.mu.Lock()
 		id := x.inboundID
-		if id == "" || kept[id] {
+		retired := x.cfg.Inbound.PrivateKey == "" && x.retiredConfigDigest != ""
+		if id == "" && !retired || kept[id] {
 			x.mu.Unlock()
 			continue
 		}
-		x.inboundID = ""
 		x.mu.Unlock()
 		if err := x.idleOne(context.Background()); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (a *Adapter) idleOne(ctx context.Context) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.finishRetirement(ctx)
+}
+
+// finishRetirement runs with restartMu held throughout the disk and device operations.
+func (a *Adapter) finishRetirement(ctx context.Context) error {
 	a.mu.Lock()
-	if a.cfg.Inbound.PrivateKey == "" && !a.started {
+	if a.cfg.Inbound.PrivateKey == "" && !a.started && a.retiredConfigDigest == "" {
 		a.mu.Unlock()
-		return nil
+		return a.reconcileRetiredPeer("", false)
 	}
-	a.cfg.Inbound.PrivateKey = ""
-	a.started = false
+	if err := a.stageRetirementLocked(); err != nil {
+		a.mu.Unlock()
+		return err
+	}
 	managed := a.cfg.AwgQuickBin != ""
 	iface := a.cfg.Inbound.Interface
 	a.mu.Unlock()
-	// Saved without the key, so a restart does not bring back up an interface
-	// the last push took down.
-	a.saveState()
+	if managed && !peerInterfaceAbsent(iface) {
+		if _, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
+			a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", err)
+		}
+	}
+	if err := a.reconcileRetiredPeer("", false); err != nil {
+		return err
+	}
 	a.logger.Info("amneziawg: no inbound in the last push, interface down", "interface", iface)
-	if !managed {
-		return nil
-	}
-	if _, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
-		a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", err)
-	}
 	return nil
 }
 
@@ -423,6 +475,10 @@ func (a *Adapter) addPeer(user core.User) error {
 	if existing, ok := a.peers[user.UserID]; ok && existing == desired {
 		a.mu.Unlock()
 		return nil // no change, no IO
+	}
+	if err := peerConflict(a.peers, user.UserID, desired); err != nil {
+		a.mu.Unlock()
+		return err
 	}
 	a.peers[user.UserID] = desired
 	// A 3.1 interface whose inbound has not arrived (or failed) has no file to
@@ -766,7 +822,7 @@ func (a *Adapter) probeHealth(iface string) bool {
 // Background context for the reload, the inbound HTTP request that triggered
 // this may have a short deadline, but we want the interface to come back up
 // even if the caller times out (matches the xray adapter pattern).
-func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
+func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error) {
 	var wire inboundCfgWire
 	if err := json.Unmarshal(rawCfg, &wire); err != nil {
 		return fmt.Errorf("amneziawg ApplyInbound: parse cfg: %w", err)
@@ -811,25 +867,50 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	// And the hand-off to the chain, which is the push's userCore and not the
 	// inbound's: ApplyCascade set it earlier in this same push.
 	newInbound.Chain = a.cfg.Inbound.Chain
-	if wire.InboundID != "" {
-		a.inboundID = wire.InboundID
+	prior, priorID := a.cfg.Inbound, a.inboundID
+	kind := classifyDiff(prior, newInbound)
+	if kind == diffSubnet && len(a.peers) > 0 && prior.Address != "" {
+		n := len(a.peers)
+		a.mu.Unlock()
+		return fmt.Errorf("amneziawg ApplyInbound: subnet change rejected, %d peer(s) already allocated; drain peers before changing subnet", n)
 	}
-
-	kind := classifyDiff(a.cfg.Inbound, newInbound)
+	wasUnconfirmed := a.inboundUnconfirmed
+	if wasUnconfirmed {
+		kind = diffRestart
+	}
+	a.inboundID = wire.InboundID
+	// A failed reload can already have written its config to disk. Keep its
+	// binding out of local receipts and force a full apply on the next push.
+	defer func() {
+		a.mu.Lock()
+		if applyErr != nil {
+			// Legacy peer pushes may finish bringing up the staged geometry.
+			// Revisioned grants wait for its binding to be accepted explicitly.
+			a.inboundID = priorID
+		}
+		a.inboundUnconfirmed = applyErr != nil
+		a.mu.Unlock()
+		if applyErr != nil || wasUnconfirmed {
+			if err := a.saveState(); err != nil {
+				a.mu.Lock()
+				a.inboundUnconfirmed = true
+				a.mu.Unlock()
+				applyErr = errors.Join(applyErr, err)
+			}
+		}
+	}()
 	switch kind {
 	case diffNone:
 		a.mu.Unlock()
 		a.logger.Info("amneziawg ApplyInbound: config unchanged, skipping")
+		if priorID != wire.InboundID {
+			return a.saveState()
+		}
 		return nil
 	case diffSubnet:
 		// Peers remembered before the interface ever had an address (a 3.1
 		// user pushed ahead of its inbound, t07-6) hold addresses from THIS
 		// subnet: nothing to re-allocate, the first bring-up takes them.
-		if len(a.peers) > 0 && a.cfg.Inbound.Address != "" {
-			n := len(a.peers)
-			a.mu.Unlock()
-			return fmt.Errorf("amneziawg ApplyInbound: subnet change rejected, %d peer(s) already allocated; drain peers before changing subnet", n)
-		}
 		// No peers: subnet change is safe and only needs a full restart to
 		// re-attach the new IP to the interface.
 		a.cfg.Inbound = newInbound
@@ -889,7 +970,9 @@ func (a *Adapter) restartInterfaceFrom(parent context.Context, inbound InboundCo
 		if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 			return err
 		}
-		a.saveState()
+		if err := a.saveState(); err != nil {
+			return err
+		}
 		a.logger.Info("amneziawg restart skipped (config-only mode)")
 		a.setStarted(true)
 		return nil
@@ -905,7 +988,9 @@ func (a *Adapter) restartInterfaceFrom(parent context.Context, inbound InboundCo
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return err
 	}
-	a.saveState()
+	if err := a.saveState(); err != nil {
+		return err
+	}
 	for _, t := range []*ChainTProxy{also, inbound.Chain} {
 		if err := a.sweepChain(ctx, inbound.Interface, t); err != nil {
 			return err
@@ -1360,8 +1445,7 @@ func (a *Adapter) writeConfigSnapshot(inbound InboundConfig, peers []Peer) error
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return err
 	}
-	a.saveState()
-	return nil
+	return a.saveState()
 }
 
 // sortedPeers returns peers in deterministic AllowedIP order so successive

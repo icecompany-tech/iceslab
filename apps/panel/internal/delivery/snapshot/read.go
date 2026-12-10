@@ -34,7 +34,7 @@ type Snapshot struct {
 	Users          []contract.UserRecord
 	Squads         []contract.SquadRecord
 	CascadeRecords []CascadeRecord // nil for producers without cascade projection.
-	AWGPeers       []AWGPeer       // Prepared allocations only, no peer addresses or key material.
+	AWGPeers       []AWGPeer       // Prepared allocations; older producers supply only existence.
 	DirectSettings *DirectSettings // nil for producers predating multi-host selection.
 	DirectHosts    []DirectHost    // nil denotes a producer without direct host records.
 }
@@ -112,26 +112,28 @@ func takeGrant(g contract.SquadHostGrant) (first, rest contract.SquadHostGrant) 
 }
 
 type userLine struct {
-	Kind                  string   `json:"kind"`
-	ID                    string   `json:"id"`
-	ShortID               string   `json:"shortId"`
-	Username              string   `json:"username"`
-	TokenSHA256           string   `json:"tokenSha256"`
-	Status                string   `json:"status"`
-	ExpireAt              string   `json:"expireAt,omitempty"`
-	RevokedAt             string   `json:"revokedAt,omitempty"`
-	TrafficLimitBytes     *int64   `json:"trafficLimitBytes,omitempty"`
-	TrafficLimitStrategy  string   `json:"trafficLimitStrategy"`
-	HwidDeviceLimit       *int32   `json:"hwidDeviceLimit,omitempty"`
-	RoutingPreset         *string  `json:"routingPreset,omitempty"`
-	CustomRoutingPresetID *string  `json:"customRoutingPresetId,omitempty"`
-	EnabledProtocols      []string `json:"enabledProtocols"`
-	SquadIDs              []string `json:"squadIds"`
-	XrayUUID              string   `json:"xrayUuid"`
-	HysteriaPassword      string   `json:"hysteriaPassword"`
-	NaivePassword         string   `json:"naivePassword"`
-	AmneziawgPrivateKey   string   `json:"amneziawgPrivateKey"`
-	AmneziawgPublicKey    string   `json:"amneziawgPublicKey"`
+	Devices               *deviceHeader `json:"devices,omitempty"`
+	Kind                  string        `json:"kind"`
+	ID                    string        `json:"id"`
+	ShortID               string        `json:"shortId"`
+	Username              string        `json:"username"`
+	TokenSHA256           string        `json:"tokenSha256"`
+	Status                string        `json:"status"`
+	ExpireAt              string        `json:"expireAt,omitempty"`
+	RevokedAt             string        `json:"revokedAt,omitempty"`
+	TrafficLimitBytes     *int64        `json:"trafficLimitBytes,omitempty"`
+	TrafficUsedBytes      *int64        `json:"trafficUsedBytes,omitempty"`
+	TrafficLimitStrategy  string        `json:"trafficLimitStrategy"`
+	HwidDeviceLimit       *int32        `json:"hwidDeviceLimit,omitempty"`
+	RoutingPreset         *string       `json:"routingPreset,omitempty"`
+	CustomRoutingPresetID *string       `json:"customRoutingPresetId,omitempty"`
+	EnabledProtocols      []string      `json:"enabledProtocols"`
+	SquadIDs              []string      `json:"squadIds"`
+	XrayUUID              string        `json:"xrayUuid"`
+	HysteriaPassword      string        `json:"hysteriaPassword"`
+	NaivePassword         string        `json:"naivePassword"`
+	AmneziawgPrivateKey   string        `json:"amneziawgPrivateKey"`
+	AmneziawgPublicKey    string        `json:"amneziawgPublicKey"`
 }
 
 // timeLayout is the old backend's toISOString: UTC, milliseconds, Z.
@@ -229,9 +231,9 @@ func content(s Snapshot) ([]byte, error) {
 	}
 	for _, u := range s.Users {
 		if err := enc.Encode(userLine{
-			Kind: "user", ID: u.ID, ShortID: u.ShortID, Username: u.Username, TokenSHA256: u.TokenSHA256,
+			Devices: deviceHeaderFor(u.HWID), Kind: "user", ID: u.ID, ShortID: u.ShortID, Username: u.Username, TokenSHA256: u.TokenSHA256,
 			Status: u.Status, ExpireAt: formatTime(u.ExpireAt), RevokedAt: formatTime(u.RevokedAt),
-			TrafficLimitBytes: u.TrafficLimitBytes, TrafficLimitStrategy: u.TrafficLimitStrategy,
+			TrafficUsedBytes: u.TrafficUsedBytes, TrafficLimitBytes: u.TrafficLimitBytes, TrafficLimitStrategy: u.TrafficLimitStrategy,
 			HwidDeviceLimit: u.HwidDeviceLimit, RoutingPreset: u.RoutingPreset,
 			CustomRoutingPresetID: u.CustomRoutingPresetID, EnabledProtocols: nonNil(u.EnabledProtocols),
 			SquadIDs: nonNil(u.SquadIDs), XrayUUID: u.Credentials.XrayUUID,
@@ -239,6 +241,9 @@ func content(s Snapshot) ([]byte, error) {
 			AmneziawgPrivateKey: u.Credentials.AmneziawgPrivateKey, AmneziawgPublicKey: u.Credentials.AmneziawgPublicKey,
 		}); err != nil {
 			return nil, fmt.Errorf("user %s: %w", u.ID, err)
+		}
+		if err := writeDevices(enc, u); err != nil {
+			return nil, err
 		}
 	}
 	return b.Bytes(), nil
@@ -299,17 +304,29 @@ const maxLine = 1 << 20
 // Decode reads a gzip stream. A format it does not know is ErrUnknownFormat before
 // any record is read; a stream that ends early or does not match its end line is
 // ErrBroken. Either way nothing of it is returned.
-func Decode(r io.Reader) (Snapshot, error) {
+func Decode(r io.Reader) (Snapshot, error) { return decodeStream(r, "") }
+
+// DecodeTagged also checks that the HTTP entity tag names these exact wire records.
+func DecodeTagged(r io.Reader, fingerprint string) (Snapshot, error) {
+	if len(fingerprint) != 2*sha256.Size {
+		return Snapshot{}, fmt.Errorf("%w: invalid entity tag", ErrBroken)
+	}
+	return decodeStream(r, fingerprint)
+}
+
+func decodeStream(r io.Reader, expected string) (Snapshot, error) {
 	zr, err := gzip.NewReader(r)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
 	}
 	defer func() { _ = zr.Close() }()
-	return DecodeLines(zr)
+	return decodeLines(zr, expected)
 }
 
 // DecodeLines reads NDJSON that is not compressed.
-func DecodeLines(r io.Reader) (Snapshot, error) {
+func DecodeLines(r io.Reader) (Snapshot, error) { return decodeLines(r, "") }
+
+func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64<<10), maxLine)
 	if !scan.Scan() {
@@ -331,7 +348,7 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 	var config configRecordReader
 	var policy requestPolicyReader
 	hash := sha256.New()
-	var needParts, receivedParts int
+	var needParts, receivedParts, deviceRemaining int
 	for scan.Scan() {
 		line := scan.Bytes()
 		var kind struct {
@@ -349,7 +366,15 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 		if next := policy.nextKind(); next != "" && kind.Kind != next {
 			return Snapshot{}, fmt.Errorf("%w: incomplete request policy", ErrBroken)
 		}
+		if deviceRemaining > 0 && kind.Kind != "userDevicePart" {
+			return Snapshot{}, fmt.Errorf("%w: missing device part", ErrBroken)
+		}
 		switch kind.Kind {
+		case "userDevicePart":
+			deviceRemaining, err = readDevices(line, out.Users, deviceRemaining)
+			if err != nil {
+				return Snapshot{}, err
+			}
 		case "requestPolicy", "requestRule", "requestTemplate", "requestTemplateName", "requestTemplateExtra", "requestRoutingPart":
 			if out.DirectSettings == nil {
 				return Snapshot{}, fmt.Errorf("%w: missing policy settings", ErrBroken)
@@ -387,6 +412,13 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 			out.DirectSettings = cat.Settings
 			hostCount = cat.Count
 			out.DirectHosts = []DirectHost{}
+		case "presetListFailure":
+			if out.DirectSettings == nil || out.DirectSettings.Full == nil {
+				return Snapshot{}, fmt.Errorf("%w: missing full configuration header", ErrBroken)
+			}
+			if err := readPresetListFailure(line, out.DirectSettings.Full); err != nil {
+				return Snapshot{}, err
+			}
 		case "fullConfigPart":
 			if out.DirectSettings == nil || out.DirectSettings.Full == nil {
 				return Snapshot{}, fmt.Errorf("%w: missing full configuration header", ErrBroken)
@@ -420,7 +452,7 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 			if err := json.Unmarshal(line, &e); err != nil {
 				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
 			}
-			if e.Users != len(out.Users) || e.Squads != len(out.Squads) || e.Content != hex.EncodeToString(hash.Sum(nil)) {
+			if e.Users != len(out.Users) || e.Squads != len(out.Squads) || e.Content != hex.EncodeToString(hash.Sum(nil)) || (expected != "" && e.Content != expected) {
 				return Snapshot{}, fmt.Errorf("%w: the end line does not match the records", ErrBroken)
 			}
 			// Force the gzip reader through its checksum and trailer before applying the build.
@@ -462,9 +494,20 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 			g.HostIDs = append(g.HostIDs, part.HostIDs...)
 			receivedParts++
 		case "user":
-			u, err := userOf(line)
+			var row userLine
+			if err := json.Unmarshal(line, &row); err != nil {
+				return Snapshot{}, fmt.Errorf("%w: %w", ErrBroken, err)
+			}
+			u, err := userOf(row)
 			if err != nil {
 				return Snapshot{}, err
+			}
+			if row.Devices != nil {
+				if row.Devices.Count < 0 {
+					return Snapshot{}, fmt.Errorf("%w: negative device count", ErrBroken)
+				}
+				deviceRemaining = row.Devices.Count
+				u.HWID = &contract.HWIDSnapshot{Limit: row.Devices.Limit, DeviceHashes: []string{}}
 			}
 			out.Users = append(out.Users, u)
 		default:
@@ -480,11 +523,7 @@ func DecodeLines(r io.Reader) (Snapshot, error) {
 	return Snapshot{}, fmt.Errorf("%w: no end line", ErrBroken)
 }
 
-func userOf(line []byte) (contract.UserRecord, error) {
-	var u userLine
-	if err := json.Unmarshal(line, &u); err != nil {
-		return contract.UserRecord{}, fmt.Errorf("%w: %w", ErrBroken, err)
-	}
+func userOf(u userLine) (contract.UserRecord, error) {
 	expire, err := parseTime(u.ExpireAt)
 	if err != nil {
 		return contract.UserRecord{}, fmt.Errorf("%w: %w", ErrBroken, err)
@@ -496,7 +535,7 @@ func userOf(line []byte) (contract.UserRecord, error) {
 	return contract.UserRecord{
 		ID: u.ID, ShortID: u.ShortID, Username: u.Username, TokenSHA256: u.TokenSHA256,
 		Status: u.Status, ExpireAt: expire, RevokedAt: revoked,
-		TrafficLimitBytes: u.TrafficLimitBytes, TrafficLimitStrategy: u.TrafficLimitStrategy,
+		TrafficUsedBytes: u.TrafficUsedBytes, TrafficLimitBytes: u.TrafficLimitBytes, TrafficLimitStrategy: u.TrafficLimitStrategy,
 		HwidDeviceLimit: u.HwidDeviceLimit, RoutingPreset: u.RoutingPreset,
 		CustomRoutingPresetID: u.CustomRoutingPresetID, EnabledProtocols: nonNil(u.EnabledProtocols),
 		SquadIDs: nonNil(u.SquadIDs),
@@ -511,12 +550,13 @@ func (s *Snapshot) validExtendedGates() bool {
 	if s.DirectSettings == nil || s.DirectSettings.Full == nil {
 		return true
 	}
-	p := s.DirectSettings.Full.RequestPolicy
-	if p == nil || !p.ExtendedFrames {
-		return true
-	}
+	f := s.DirectSettings.Full
+	extended := f.RequestPolicy != nil && f.RequestPolicy.ExtendedFrames
 	for _, host := range s.DirectHosts {
-		if host.Full == nil || !host.Full.ExtendedFormats {
+		if extended && (host.Full == nil || !host.Full.ExtendedFormats) {
+			return false
+		}
+		if f.ClientFormats && (host.Full == nil || host.Full.ClientFormatBlocks == nil || *host.Full.ClientFormatBlocks == nil) {
 			return false
 		}
 	}

@@ -15,7 +15,7 @@ import { egressOf } from '@/contours/nodes/lib/nodeEditForm'
 import { isPayloadOnly, savePayload } from '@/contours/nodes/lib/payloadInstall'
 import { policyCoverage } from '@/contours/nodes/lib/policyReach'
 import { useNow } from '@/lib/clock'
-import { choicesQueryKey, getCoreChoices } from '@/lib/domain/coreCatalog'
+import { catalogAdapters, choicesQueryKey, getCoreChoices, isManagedAdapter, missingChoicesApi, type ManagedAdapter } from '@/lib/domain/coreCatalog'
 import { useHysteriaReleases } from '@/contours/nodes/hooks/useHysteriaReleases'
 import { engineLabel, isEngine } from '@/lib/domain/engines'
 import { fmtDate, fmtDateTime, fmtNumber } from '@/lib/format'
@@ -75,6 +75,13 @@ function CoreRow({ core, node, showRemove, catalogueInstall }: { core: NodeCore;
   )
 }
 
+function useCoreDefault(adapter: ManagedAdapter, node: Node, reported: NodeCore[] | null) {
+  const arch = node.cores?.arch
+  return useQuery({ queryKey: [...choicesQueryKey, adapter, arch], retry: false,
+    enabled: !node.coreVersions?.[catalogAdapters[adapter].component] && Boolean(reported?.some(core => coreEngine(core) === adapter)),
+    queryFn: () => getCoreChoices(adapter, arch) })
+}
+
 export function CoresStep({ node, versions, children }: { node: Node; versions: NodeCoreVersions; children: (engine: string) => ReactNode }) {
   const words = useDict(DICT)
   const { locale } = useLocale()
@@ -82,28 +89,32 @@ export function CoresStep({ node, versions, children }: { node: Node; versions: 
   const rotate = useRotateHysteriaTls(node.id)
   const [asking, setAsking] = useState(false)
   const reported = node.cores?.cores ? coreRowsInManifestOrder(node.cores.cores) : null
+  const webRevision = node.cores?.coreInstallations?.webVersion
   const hasNative = reported?.some(isNativeHysteria) ?? false
-  const xrayPin = node.coreVersions?.xray
   const hysteriaPin = node.coreVersions?.hysteria
-  const xray = useQuery({ queryKey: [...choicesQueryKey, 'xray', undefined], retry: false,
-    enabled: !xrayPin && (reported?.some(core => coreEngine(core) === 'xray') ?? false), queryFn: () => getCoreChoices('xray') })
+  const xray = useCoreDefault('xray', node, reported)
+  const singbox = useCoreDefault('singbox', node, reported)
+  const mieru = useCoreDefault('mieru', node, reported)
+  const mtproto = useCoreDefault('mtproto', node, reported)
   const hysteria = useHysteriaReleases(!hysteriaPin && hasNative)
   const needsPayload = (engine: string) => {
-    if (engine !== 'xray' && engine !== 'hysteria') return false
-    const spec = CORE_VERSIONS[engine]
-    const pin = node.coreVersions?.[engine]
+    if (engine !== 'hysteria' && !isManagedAdapter(engine)) return false
+    const component = engine === 'hysteria' ? 'hysteria' : catalogAdapters[engine].component
+    const spec = CORE_VERSIONS[component]
+    const pin = node.coreVersions?.[component]
     if (pin) return !spec.releases.some(release => release.version === pin)
-    const query = engine === 'xray' ? xray : hysteria
-    if (!query.data && isApiError(query.error) && query.error.status === 404) return false
+    const query = { hysteria, singbox, xray, mieru, mtproto }[engine]
+    if (!query.data && missingChoicesApi(query.error, engine)) return false
     return query.isFetching || query.isError || query.data?.recommended !== spec.pinned
   }
   const [install, setInstall] = useState<string | null>(null)
   return (
     <>
       <p className={styles.note}>{words.coresKeep}</p>
-      <CorePicker versions={versions} first={reported?.[0] ? coreEngine(reported[0]) ?? reported[0].name : node.intendedEngines?.[0]}
+      <CorePicker versions={versions} first={reported?.[0] ? coreEngine(reported[0]) ?? reported[0].name : node.intendedEngines?.[0] ?? (webRevision ? 'tproxy-server' : undefined)}
         extra={[...new Set((reported ?? []).filter(core => !coreEngine(core)).map(core => core.name))]}
         state={engine => {
+          if (engine === 'tproxy-server') return webRevision ? 'idle' : undefined
           const rows = reported?.filter(core => (coreEngine(core) ?? core.name) === engine) ?? []
           if (rows.some(core => core.installed === false && coreNeed(core).brokenForHosts)) return 'danger'
           const installed = rows.filter(core => core.installed !== false)
@@ -112,16 +123,21 @@ export function CoresStep({ node, versions, children }: { node: Node; versions: 
         }}>
         {engine => {
           const rows = reported?.filter(core => (coreEngine(core) ?? core.name) === engine) ?? []
+          const packageAvailable = !isManagedAdapter(engine) || !node.cores?.arch || catalogAdapters[engine].arches.some(arch => arch === node.cores?.arch)
           return <>
-            {rows.length ? <ul className={styles.coreList}>{rows.map((core, i) =>
+            {engine === 'tproxy-server' ? <>
+              {webRevision ? <p>{words.webRevision} · <code className={styles.mono}>{webRevision}</code></p>
+                : <p className={styles.note}>{words.webUnconfirmed}</p>}
+              <p className={styles.note}>{words.webSiteSettings}</p>
+            </> : rows.length ? <ul className={styles.coreList}>{rows.map((core, i) =>
               <CoreRow key={core.name} core={core} node={node} showRemove={firstRowOfEngine(rows, i)} catalogueInstall={needsPayload(engine)} />)}</ul>
-              : <p className={styles.note}>{engine === 'tproxy-server' ? words.webUnavailable : (isEngine(engine) && node.intendedEngines?.includes(engine) ? engineLabel(engine) + ', ' : '') + words.coresUnknown}</p>}
+              : <p className={styles.note}>{(isEngine(engine) && node.intendedEngines?.includes(engine) ? engineLabel(engine) + ', ' : '') + words.coresUnknown}</p>}
             {engine === 'amneziawg' && rows.some(core => core.awgGenerations?.length) &&
               <p className={styles.note}>AWG {rows.flatMap(core => core.awgGenerations ?? []).map(value => value === 3 ? '3.1' : '1.x').join(', ')}</p>}
             {children(engine)}
-            {isEngine(engine) && rows.length > 0 && rows.every(core => core.installed === false) &&
+            {packageAvailable && isEngine(engine) && rows.length > 0 && rows.every(core => core.installed === false) &&
               <Button onClick={() => setInstall(install === engine ? null : engine)}>{words.coreHowInstall}</Button>}
-            {isEngine(engine) && install === engine && rows.every(core => core.installed === false) &&
+            {packageAvailable && isEngine(engine) && install === engine && rows.every(core => core.installed === false) &&
               (needsPayload(engine) ? <CatalogueInstall node={node} /> :
                 <Command text={coreInstallCommand(engine, node.coreVersions, node.cores?.arch).command} copyLabel={words.copy} copiedLabel={words.copied} />)}
           </>

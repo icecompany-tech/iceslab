@@ -2,12 +2,14 @@ package mirror
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/render"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 // An incomplete projection must not turn into a plausible default configuration.
@@ -32,33 +34,9 @@ func choosePreset(builtin, custom *string) presetChoice {
 	return presetChoice{}
 }
 
-func (s Subscriber) configOptions(format string, request ClientRequest, frame *render.ConfigFrame) (render.ConfigOptions, error) {
-	var opts render.ConfigOptions
-	if s.settings == nil || s.settings.Full == nil {
-		return opts, ErrConfigUnavailable
-	}
-	f := s.settings.Full
-	if format != "singbox" && frame.UsesDomainLists() {
-		if f.MihomoUnavailable && format != "xrayjson-array" {
-			return opts, ErrConfigUnavailable
-		}
-		opts.Domains = f.DomainLists
-	}
-	if format == "xrayjson" || format == "xrayjson-array" {
-		opts.TLSFragment = f.TLSFragment
-		if request.Fragment != nil {
-			opts.TLSFragment = *request.Fragment
-		}
-		if frame.UsesDomainLists() {
-			if f.XrayRulesUnavailable && format != "xrayjson-array" {
-				return opts, ErrConfigUnavailable
-			}
-			opts.CustomRules = f.CustomRules
-		}
-	}
-	if request.Routing != "" {
-		opts.RoutingPreset = request.Routing
-		return opts, nil
+func (s Subscriber) effectivePreset(override string) presetChoice {
+	if override != "" {
+		return presetChoice{id: override}
 	}
 	selected := choosePreset(s.User.RoutingPreset, s.User.CustomRoutingPresetID)
 	if selected.id == "" {
@@ -74,9 +52,27 @@ func (s Subscriber) configOptions(format string, request ClientRequest, frame *r
 			selected = p
 		}
 	}
+	return selected
+}
+
+func (s Subscriber) configOptions(format string, request ClientRequest, frame *render.ConfigFrame) (render.ConfigOptions, error) {
+	var opts render.ConfigOptions
+	if s.settings == nil || s.settings.Full == nil {
+		return opts, ErrConfigUnavailable
+	}
+	f := s.settings.Full
+	selected := s.effectivePreset(request.Routing)
 	if selected.custom {
 		rules, ok := f.OwnPresets[selected.id]
 		if !ok || rules == nil {
+			if format == "xkeen" {
+				switch f.OwnPresetListFailures[selected.id] {
+				case snapshot.PresetListMissing:
+					return opts, kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "A referenced device rule list is unavailable")
+				case snapshot.PresetListTooLarge:
+					return opts, kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "Device routing rules exceed the client file limit")
+				}
+			}
 			return opts, ErrConfigUnavailable
 		}
 		opts.RoutingPreset, opts.OwnPresetRules = "proxy-all", rules
@@ -85,12 +81,94 @@ func (s Subscriber) configOptions(format string, request ClientRequest, frame *r
 	} else {
 		opts.RoutingPreset = f.RoutingPreset
 	}
+	if format != "singbox" && frame.UsesDomainLists() {
+		if f.MihomoUnavailable && format != "xrayjson-array" {
+			return opts, ErrConfigUnavailable
+		}
+		opts.Domains = f.DomainLists
+	}
+	if format == "xrayjson" || format == "xrayjson-array" || format == "xkeen" {
+		// The public XKeen route passes routing rules but no fragmentation option.
+		if format != "xkeen" {
+			opts.TLSFragment = f.TLSFragment
+			if request.Fragment != nil {
+				opts.TLSFragment = *request.Fragment
+			}
+		}
+		if frame.UsesDomainLists() {
+			if f.XrayRulesUnavailable && format != "xrayjson-array" {
+				return opts, ErrConfigUnavailable
+			}
+			opts.CustomRules = f.CustomRules
+		}
+	}
 	return opts, nil
+}
+
+// PublicSettings returns a copy of the public metadata from the pinned catalog.
+func (s Subscriber) PublicSettings() *snapshot.PublicSettings {
+	if s.settings == nil {
+		return nil
+	}
+	return clonePublicSettings(s.settings.Public)
+}
+
+func clonePublicSettings(settings *snapshot.PublicSettings) *snapshot.PublicSettings {
+	out := clonePtr(settings)
+	if out != nil {
+		out.ProfileTitle = clonePtr(out.ProfileTitle)
+	}
+	return out
+}
+
+// PageSettings reads both public projections from one valid snapshot without
+// doing a subscriber lookup. Older snapshots may omit either projection.
+func (m *Mirror) PageSettings() (*snapshot.PublicSettings, *snapshot.PageSettings, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.fingerprint == "" || m.expiredLocked(m.clock.Now()) {
+		return nil, nil, ErrCatalogUnavailable
+	}
+	if m.settings == nil {
+		return nil, nil, nil
+	}
+	return clonePublicSettings(m.settings.Public), clonePageSettings(m.settings.Page), nil
+}
+
+// PageSettings returns an independent copy from the subscriber's pinned snapshot.
+func (s Subscriber) PageSettings() *snapshot.PageSettings {
+	if s.settings == nil {
+		return nil
+	}
+	return clonePageSettings(s.settings.Page)
+}
+
+func clonePageSettings(settings *snapshot.PageSettings) *snapshot.PageSettings {
+	out := clonePtr(settings)
+	if out == nil {
+		return nil
+	}
+	if out.AppIDs != nil {
+		out.AppIDs = new(slices.Clone(*out.AppIDs))
+	}
+	if out.DeadTexts != nil {
+		out.DeadTexts = &snapshot.PageDeadTexts{
+			Expired:  clonePtr(out.DeadTexts.Expired),
+			Limited:  clonePtr(out.DeadTexts.Limited),
+			Disabled: clonePtr(out.DeadTexts.Disabled),
+		}
+	}
+	return out
 }
 
 func cloneSettings(settings *snapshot.DirectSettings) *snapshot.DirectSettings {
 	cfg := clonePtr(settings)
-	if cfg == nil || cfg.Full == nil {
+	if cfg == nil {
+		return nil
+	}
+	cfg.Public = clonePublicSettings(cfg.Public)
+	cfg.Page = clonePageSettings(cfg.Page)
+	if cfg.Full == nil {
 		return cfg
 	}
 	f := clonePtr(cfg.Full)
@@ -102,6 +180,7 @@ func cloneSettings(settings *snapshot.DirectSettings) *snapshot.DirectSettings {
 	f.DomainLists.Direct = slices.Clone(f.DomainLists.Direct)
 	f.DomainLists.Proxy = slices.Clone(f.DomainLists.Proxy)
 	f.DomainLists.Block = slices.Clone(f.DomainLists.Block)
+	f.OwnPresetListFailures = maps.Clone(f.OwnPresetListFailures)
 	f.OwnPresets = make(map[string][]render.DeviceRouteRule, len(cfg.Full.OwnPresets))
 	for id, rules := range cfg.Full.OwnPresets {
 		copyRules := slices.Clone(rules)
@@ -117,6 +196,10 @@ func cloneSettings(settings *snapshot.DirectSettings) *snapshot.DirectSettings {
 func cloneFullHost(options *snapshot.FullHostOptions) *snapshot.FullHostOptions {
 	f := clonePtr(options)
 	if f != nil {
+		if f.ClientFormatBlocks != nil {
+			blocks := slices.Clone(*f.ClientFormatBlocks)
+			f.ClientFormatBlocks = &blocks
+		}
 		f.ShadowTLS = clonePtr(f.ShadowTLS)
 		f.VMessALPN = slices.Clone(f.VMessALPN)
 		f.HysteriaObfsPassword = slices.Clone(f.HysteriaObfsPassword)
@@ -129,15 +212,7 @@ func cloneFullHost(options *snapshot.FullHostOptions) *snapshot.FullHostOptions 
 // FORMAT_DOORS is applied before the builders' own transport checks. In the
 // YAML family, a skipped transport can still reserve a display name.
 func (h *indexedHost) configDoor(format string) bool {
-	door := strings.TrimPrefix(h.Kind, "cascade-")
-	switch {
-	case h.Extra != nil:
-		door = h.Extra.Kind
-	case h.Hysteria != nil:
-		door = "hysteria"
-	case h.Shadowsocks != nil:
-		door = "shadowsocks"
-	}
+	door := h.endpointKind()
 	switch door {
 	case "socks", "http", "vmess":
 		return true // default VMess security is normalized to none by the service
@@ -162,14 +237,16 @@ func (h *indexedHost) configDoor(format string) bool {
 	return false
 }
 
-func (s Subscriber) buildConfig(rows []subscriptionLine, format string, opts render.ConfigOptions, describe bool) (string, error) {
+func (s Subscriber) buildConfig(rows []subscriptionLine, format string, opts render.ConfigOptions, describe bool, narrowing *ProtocolEmpty) (string, error) {
 	endpoints := make([]render.ConfigEndpoint, 0, len(rows))
 	xray := format == "xrayjson" || format == "xrayjson-array"
+	hasFormatDoor := false
 	for _, row := range rows {
 		h := row.host
 		if !h.servesHost(format, opts.Frame.IncludesHidden()) || !h.configDoor(format) {
 			continue
 		}
+		hasFormatDoor = true
 		f := h.Full
 		if f == nil || extendedFormat(format) && !f.ExtendedFormats {
 			return "", ErrConfigUnavailable
@@ -197,6 +274,10 @@ func (s Subscriber) buildConfig(rows []subscriptionLine, format string, opts ren
 		}
 		endpoints = append(endpoints, e)
 	}
+	// Fastify checks endpointsForFormat before the builder's transport filtering.
+	if narrowing != nil && !hasFormatDoor {
+		return "", narrowing
+	}
 	switch format {
 	case "singbox":
 		return render.BuildSingbox(endpoints, opts)
@@ -223,7 +304,7 @@ func (s Subscriber) configEndpoint(row subscriptionLine) (render.ConfigEndpoint,
 	h := row.host
 	f := h.Full
 	uuid := s.User.Credentials.XrayUUID
-	e := render.ConfigEndpoint{Link: h.Link, Key: h.ID, NodeID: h.NodeID}
+	e := render.ConfigEndpoint{Link: h.Link, Key: h.ID, NodeID: h.NodeID, PathSet: f.PathSet, HostHeaderSet: f.HostHeaderSet, SurgePortRange: f.SurgePortRange}
 	e.Link.Name = row.name
 	switch {
 	case h.Extra != nil:

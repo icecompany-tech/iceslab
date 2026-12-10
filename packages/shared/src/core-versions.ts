@@ -50,7 +50,7 @@ export type CoreComponent = (typeof CORE_COMPONENTS)[number];
 
 /** One downloadable file of a release, with the sha256 upstream published. */
 export interface CoreAsset {
-  /** Immutable verified catalogue artifact, served by the panel. */
+  /** Direct GitHub Release asset URL. The node downloads the file and verifies sha256 before installing it. */
   url?: string;
   file: string;
   sha256: string;
@@ -495,6 +495,7 @@ export function resolveCoreVersions(intent: NodeCoreVersions = {}): BootstrapCor
     out[component] = {
       version: r.version,
       tag: r.tag,
+      ...(r.repo ? { repo: r.repo } : {}),
       ...(r.assets ? { assets: r.assets } : {}),
       ...(r.commit ? { commit: r.commit } : {}),
     };
@@ -547,7 +548,9 @@ export function judgeCoreVersion(
   if (intended === null) {
     return { kind: 'unpinned', reason: entry.unpinnedReason ?? '' };
   }
-  if (compareCoreVersions(v, intended) === 0) {
+  // The agent reports a version number. The catalogue UUID identifies the chosen source.
+  const intendedVersion = intended.replace(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}@/i, '');
+  if (compareCoreVersions(v, intendedVersion) === 0) {
     return { kind: 'intended', isPin: intended === entry.pinned };
   }
   return { kind: 'drift', intended };

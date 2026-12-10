@@ -18,29 +18,41 @@ import (
 // from the same schema, so a table it has and this list does not goes red.
 func owners() map[string]string {
 	o := map[string]string{
-		"app_settings":               "platform",
-		"admin_audit_events":         "journal",
-		"admin_users":                "access",
-		"api_tokens":                 "access",
-		"nodes":                      "fleet",
-		"node_bootstrap_tokens":      "fleet",
-		"regions":                    "fleet",
-		"keygen_ca":                  "fleet",
-		"route_policies":             "routing",
-		"named_outbounds":            "routing",
-		"routing_presets":            "routing",
-		"geo_sets":                   "routing",
-		"geo_set_versions":           "routing",
-		"geo_blobs":                  "routing",
-		"user_traffic":               "metering",
-		"node_user_usage_history":    "metering",
-		"node_usage_history":         "metering",
-		"node_user_traffic_snapshot": "metering",
-		"profiles":                   "catalog",
-		"profile_node_bindings":      "catalog",
-		"hosts":                      "catalog",
-		"operator_recipes":           "catalog",
-		"recipe_hidden":              "catalog",
+		"app_settings":                  "platform",
+		"admin_audit_events":            "journal",
+		"admin_users":                   "access",
+		"api_tokens":                    "access",
+		"nodes":                         "fleet",
+		"node_bootstrap_tokens":         "fleet",
+		"node_core_installations":       "fleet",
+		"regions":                       "fleet",
+		"keygen_ca":                     "fleet",
+		"core_catalog_entries":          "fleet",
+		"core_release_sources":          "fleet",
+		"catalog_releases":              "fleet",
+		"core_release_blobs":            "fleet",
+		"xray_catalog_policies":         "fleet",
+		"xray_catalog_versions":         "fleet",
+		"route_policies":                "routing",
+		"named_outbounds":               "routing",
+		"routing_presets":               "routing",
+		"geo_sets":                      "routing",
+		"geo_set_versions":              "routing",
+		"geo_blobs":                     "routing",
+		"user_traffic":                  "metering",
+		"node_user_usage_history":       "metering",
+		"node_usage_history":            "metering",
+		"node_user_traffic_snapshot":    "metering",
+		"dashboard_client_traffic_days": "metering",
+		"node_minute_traffic":           "metering",
+		"node_stats_poll_cursors":       "metering",
+		"torrent_samples":               "metering",
+		"profiles":                      "catalog",
+		"profile_revisions":             "catalog",
+		"profile_node_bindings":         "catalog",
+		"hosts":                         "catalog",
+		"operator_recipes":              "catalog",
+		"recipe_hidden":                 "catalog",
 		// The A-150 reserve: the two models without @@map.
 		"binding_public_port_a150_backup": "catalog",
 		"host_port_override_a150_backup":  "catalog",
@@ -55,6 +67,8 @@ func owners() map[string]string {
 		"node_geo_pins":                   "provisioning",
 		"subscription_request_history":    "delivery",
 		"subscription_templates":          "delivery",
+		"subscription_template_revisions": "delivery",
+		"subscription_template_checks":    "delivery",
 		"subscription_response_rules":     "delivery",
 		"subscription_events":             "delivery",
 	}
@@ -84,6 +98,12 @@ func nodeColumns() map[string]string {
 
 // ownerOf is who writes a column of a table.
 func ownerOf(table, column string) string {
+	if table == "panel.subscription_journal_streams" {
+		return "delivery"
+	}
+	if table == "panel.entry_roster_epochs" {
+		return "provisioning"
+	}
 	if table == "nodes" {
 		if o, ok := nodeColumns()[column]; ok {
 			return o
@@ -129,14 +149,14 @@ type write struct {
 }
 
 var (
-	insertRe = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+"?(\w+)"?\s*(?:\(([^)]*)\))?`)
-	updateRe = regexp.MustCompile(`(?is)\bUPDATE\s+"?(\w+)"?\s+SET\s+(.*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|;|$)`)
-	deleteRe = regexp.MustCompile(`(?is)\bDELETE\s+FROM\s+(?:ONLY\s+)?"?(\w+)"?`)
+	insertRe = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+((?:"?\w+"?\.)?"?\w+"?)\s*(?:\(([^)]*)\))?`)
+	updateRe = regexp.MustCompile(`(?is)\bUPDATE\s+((?:"?\w+"?\.)?"?\w+"?)\s+SET\s+(.*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|;|$)`)
+	deleteRe = regexp.MustCompile(`(?is)\bDELETE\s+FROM\s+(?:ONLY\s+)?((?:"?\w+"?\.)?"?\w+"?)`)
 	// TRUNCATE names one table or several; MERGE writes its target; COPY ... FROM loads
 	// a table (COPY ... TO only reads).
 	truncateRe = regexp.MustCompile(`(?is)\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?(.+?)(?:\s+(?:RESTART|CONTINUE|CASCADE|RESTRICT)\b|;|$)`)
-	mergeRe    = regexp.MustCompile(`(?is)\bMERGE\s+INTO\s+(?:ONLY\s+)?"?(\w+)"?`)
-	copyRe     = regexp.MustCompile(`(?is)\bCOPY\s+"?(\w+)"?\s*(?:\([^)]*\))?\s*FROM\b`)
+	mergeRe    = regexp.MustCompile(`(?is)\bMERGE\s+INTO\s+(?:ONLY\s+)?((?:"?\w+"?\.)?"?\w+"?)`)
+	copyRe     = regexp.MustCompile(`(?is)\bCOPY\s+((?:"?\w+"?\.)?"?\w+"?)\s*(?:\([^)]*\))?\s*FROM\b`)
 	setColRe   = regexp.MustCompile(`(?i)"?(\w+)"?\s*=`)
 )
 
@@ -144,7 +164,7 @@ var (
 func writesIn(sql string) []write {
 	var out []write
 	for _, m := range insertRe.FindAllStringSubmatch(sql, -1) {
-		w := write{table: m[1]}
+		w := write{table: strings.ReplaceAll(m[1], `"`, "")}
 		for _, c := range strings.Split(m[2], ",") {
 			if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
 				w.columns = append(w.columns, c)
@@ -153,7 +173,7 @@ func writesIn(sql string) []write {
 		out = append(out, w)
 	}
 	for _, m := range updateRe.FindAllStringSubmatch(sql, -1) {
-		w := write{table: m[1]}
+		w := write{table: strings.ReplaceAll(m[1], `"`, "")}
 		for _, c := range setColRe.FindAllStringSubmatch(m[2], -1) {
 			w.columns = append(w.columns, c[1])
 		}
@@ -161,7 +181,7 @@ func writesIn(sql string) []write {
 	}
 	for _, re := range []*regexp.Regexp{deleteRe, mergeRe, copyRe} {
 		for _, m := range re.FindAllStringSubmatch(sql, -1) {
-			out = append(out, write{table: m[1]})
+			out = append(out, write{table: strings.ReplaceAll(m[1], `"`, "")})
 		}
 	}
 	for _, m := range truncateRe.FindAllStringSubmatch(sql, -1) {
@@ -178,13 +198,13 @@ func writesIn(sql string) []write {
 func wrongWrites(ctx, sql string) []string {
 	var bad []string
 	for _, w := range writesIn(sql) {
-		if _, known := owners()[w.table]; !known {
+		if ownerOf(w.table, "") == "" {
 			bad = append(bad, w.table+": no such owned table")
 			continue
 		}
 		if len(w.columns) == 0 {
 			// A delete or an insert without a column list takes the whole row.
-			if o := owners()[w.table]; o != ctx {
+			if o := ownerOf(w.table, ""); o != ctx {
 				bad = append(bad, w.table+" is "+o+"'s")
 			}
 			continue
@@ -213,6 +233,8 @@ func TestTheRegistryCheckItself(t *testing.T) {
 		{"insert into another's", "catalog", `INSERT INTO group_profiles (group_id, profile_id) VALUES ($1, $2);`, true},
 		{"insert into own", "subscribers", `INSERT INTO "group_profiles" ("group_id", "profile_id") VALUES ($1, $2);`, false},
 		{"delete another's", "fleet", `DELETE FROM profile_node_bindings WHERE node_id = $1;`, true},
+		{"own private table", "provisioning", `INSERT INTO "panel"."entry_roster_epochs" (node_id) VALUES ($1);`, false},
+		{"another private table", "fleet", `DELETE FROM panel.entry_roster_epochs WHERE node_id=$1;`, true},
 		{"a table nobody owns", "fleet", `DELETE FROM nowhere;`, true},
 		{"a read", "views", `SELECT * FROM users JOIN nodes ON true;`, false},
 		{"truncate another's", "metering", `TRUNCATE TABLE users CASCADE;`, true},
@@ -257,10 +279,10 @@ func TestEveryWriteIsTheOwners(t *testing.T) {
 
 // foreignKey is one constraint as information_schema has it.
 type foreignKey struct {
-	name, table, column, refTable string
+	name, table, column, refTable, deleteRule string
 }
 
-// keysTakenOffAtStepTwo are the 32 foreign keys between owners the schema has
+// keysTakenOffAtStepTwo are the 36 foreign keys between owners the schema has
 // today (03-domain.md, section 8, refers here). All of them come off at step 2 of
 // C2, each only once its replacement, a refusal in words or an event handler, is
 // in the code and in a scenario. A key not in this list goes red: rule 14 allows no
@@ -291,6 +313,10 @@ func keysTakenOffAtStepTwo() map[string]string {
 		"node_geo_pins_version_id_fkey":                  "provisioning -> routing, NO ACTION",
 		"node_user_usage_history_node_id_fkey":           "metering -> fleet, RESTRICT",
 		"node_usage_history_node_id_fkey":                "metering -> fleet, RESTRICT",
+		"node_minute_traffic_node_id_fkey":               "metering -> fleet, CASCADE",
+		"node_stats_poll_cursors_node_id_fkey":           "metering -> fleet, CASCADE",
+		"torrent_samples_node_id_fkey":                   "metering -> fleet, CASCADE",
+		"torrent_samples_user_id_fkey":                   "metering -> subscribers, CASCADE",
 		"profile_node_bindings_node_id_fkey":             "catalog -> fleet, RESTRICT",
 		"groups_custom_routing_preset_id_fkey":           "subscribers -> routing, RESTRICT",
 		"group_cascade_exits_direction_id_fkey":          "subscribers -> topology, SET NULL",
@@ -318,19 +344,21 @@ func TestNoNewForeignKeyBetweenOwners(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	rows, err := conn.Query(ctx, `
-		SELECT tc.constraint_name, kcu.table_name, kcu.column_name, ccu.table_name
+		SELECT tc.constraint_name, kcu.table_name, kcu.column_name, ccu.table_name, rc.delete_rule
 		FROM information_schema.table_constraints tc
 		JOIN information_schema.key_column_usage kcu
 		  ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
 		JOIN information_schema.constraint_column_usage ccu
 		  ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+        JOIN information_schema.referential_constraints rc
+          ON rc.constraint_name = tc.constraint_name AND rc.constraint_schema = tc.constraint_schema
 		WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (foreignKey, error) {
 		var k foreignKey
-		err := r.Scan(&k.name, &k.table, &k.column, &k.refTable)
+		err := r.Scan(&k.name, &k.table, &k.column, &k.refTable, &k.deleteRule)
 		return k, err
 	})
 	if err != nil {
@@ -339,14 +367,10 @@ func TestNoNewForeignKeyBetweenOwners(t *testing.T) {
 	if len(keys) == 0 {
 		t.Fatal("no foreign keys: the database is not migrated")
 	}
-	listed := map[string]bool{}
-	for name := range keysTakenOffAtStepTwo() {
-		listed[name] = true
-	}
+	listed := keysTakenOffAtStepTwo()
 	present := map[string]bool{}
 	var cross []string
 	for _, k := range keys {
-		present[k.name] = true
 		from, to := ownerOf(k.table, k.column), owners()[k.refTable]
 		if from == "" || to == "" {
 			t.Errorf("%s: %s.%s -> %s has a table with no owner", k.name, k.table, k.column, k.refTable)
@@ -356,13 +380,18 @@ func TestNoNewForeignKeyBetweenOwners(t *testing.T) {
 			continue
 		}
 		cross = append(cross, k.name)
-		if !listed[k.name] {
+		present[k.name] = true
+		signature := from + " -> " + to + ", " + k.deleteRule
+		entry, ok := listed[k.name]
+		if !ok {
 			t.Errorf("%s: a new key between %s (%s.%s) and %s (%s): rule 14", k.name, from, k.table, k.column, to, k.refTable)
+		} else if entry != signature && !strings.HasPrefix(entry, signature+", ") {
+			t.Errorf("%s: actual %q, registered %q", k.name, signature, entry)
 		}
 	}
 	for name := range listed {
 		if !present[name] {
-			t.Errorf("%s is listed and is not in the schema any more: take it off the list", name)
+			t.Errorf("%s is listed but is no longer a foreign key between owners", name)
 		}
 	}
 	sort.Strings(cross)

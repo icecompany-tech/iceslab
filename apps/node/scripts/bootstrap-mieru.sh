@@ -18,7 +18,8 @@
 #
 # Env overrides (both or neither: a version nobody checked has no checksum):
 #   MIERU_VERSION   release to install instead of the pin, e.g. 3.37.0
-#   MIERU_SHA256    sha256 of mita_<version>_<arch>.deb for this machine
+#   MIERU_SHA256    sha256 of the selected Debian package for this machine
+#   MIERU_CATALOG_URL  GitHub release asset URL for a catalogue assignment
 set -euo pipefail
 
 log()  { printf '\033[1;34m[bootstrap]\033[0m %s\n' "$*"; }
@@ -32,28 +33,51 @@ node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
 INSTALL_DIR=/usr/local/bin
+RECEIPT=/usr/local/share/iceslab-node/mita.install-sha256
+exec 9>/run/lock/iceslab-bootstrap-mieru.lock
+flock -x 9
 
 # Where the package put mita, which is not a promise this script makes.
 wire_env() {
   node_env_block mieru \
-    "MITA_BINARY=$(command -v mita 2>/dev/null || echo "$INSTALL_DIR/mita")" \
+    "MITA_BINARY=${PACKAGE_BINARY:-$(command -v mita 2>/dev/null || echo "$INSTALL_DIR/mita")}" \
     "MITA_CONFIG=$(node_env_keep MITA_CONFIG /etc/mita/server.json)"
 }
 
 # mita.service comes with the package. Without a running mita every
 # `mita apply config` the agent makes fails.
+running_package_binary() {
+  local pid
+  pid=$(systemctl show mita.service --property=MainPID --value) || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "/proc/$pid/exe" -ef "$PACKAGE_BINARY" ]]
+}
+
 mita_unit() {
-  if systemctl cat mita.service >/dev/null 2>&1; then
-    systemctl enable --now mita.service >/dev/null 2>&1 || warn "could not start mita.service; check: systemctl status mita"
-  else
-    warn "the mita package installed no mita.service; the agent's mita calls will fail until one runs"
+  local i
+  systemctl cat mita.service >/dev/null || fail "the installed mita package has no mita.service"
+  if systemctl is-active --quiet mita.service && ! running_package_binary; then
+    # dpkg can replace a running executable without restarting its old process.
+    systemctl restart mita.service || fail "could not restart mita.service with the selected package"
   fi
+  if ! systemctl is-enabled --quiet mita.service || ! systemctl is-active --quiet mita.service; then
+    systemctl enable --now mita.service >/dev/null || fail "could not start mita.service"
+  fi
+  for ((i=0; i<10; i++)); do
+    if running_package_binary; then return 0; fi
+    sleep 1
+  done
+  fail "mita.service is not running the executable from the verified package"
 }
 
 finish() {
   mkdir -p /etc/mita
   chmod 0700 /etc/mita
   mita_unit
+  local says
+  says=$(binary_version)
+  if [[ -n "$says" && "$says" != "$MIERU_VERSION" ]]; then
+    fail "the installed mita reports a different version from $MIERU_VERSION"
+  fi
   wire_env
   node_env_done mieru
 }
@@ -80,7 +104,7 @@ remove_core() {
   if dpkg -s mita >/dev/null 2>&1; then
     dpkg -P mita >/dev/null || warn "dpkg -P mita failed; check: dpkg -s mita"
   fi
-  rm -f "$INSTALL_DIR/mita" "$config"
+  rm -f "$INSTALL_DIR/mita" "$config" "$RECEIPT"
   unwire_env
   log "mita removed"
 }
@@ -116,6 +140,8 @@ declare -A MIERU_PINNED_SHA256=(
 )
 # <<< core-pins:mita <<<
 
+node_catalog_selection MIERU "$RECEIPT"
+
 if [[ -n "${MIERU_VERSION:-}" && -z "${MIERU_SHA256:-}" ]] || [[ -z "${MIERU_VERSION:-}" && -n "${MIERU_SHA256:-}" ]]; then
   fail "MIERU_VERSION and MIERU_SHA256 go together: a version without its checksum is not installed"
 fi
@@ -131,7 +157,7 @@ MIERU_VERSION="${MIERU_VERSION#v}"
 # package keeps it, the package database, and `mita version` only confirms.
 
 # Where mita is: wherever the package put it (the agent's env says the same).
-mita_bin() { command -v mita 2>/dev/null || echo "$INSTALL_DIR/mita"; }
+mita_bin() { printf '%s\n' "${PACKAGE_BINARY:-$(command -v mita 2>/dev/null || echo "$INSTALL_DIR/mita")}"; }
 
 # The installed version by dpkg, epoch and Debian revision stripped: "3.37.0".
 # Empty when the package is not installed.
@@ -149,7 +175,7 @@ binary_version() {
   local bin i out
   bin=$(mita_bin)
   for ((i = 0; i < ${MITA_VERSION_WAIT:-10}; i++)); do
-    out=$("$bin" version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+    out=$(timeout -k 1s 2s "$bin" version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z][0-9A-Za-z.+~-]*)?' | head -n 1 || true)
     if [[ -n "$out" ]]; then
       printf '%s' "$out"
       return 0
@@ -159,64 +185,112 @@ binary_version() {
 }
 
 # ───── 1. Already on the wanted version? ─────
-CURRENT=$(installed_version)
-if [[ -n "$CURRENT" ]]; then
-  if [[ "$CURRENT" == "$MIERU_VERSION" ]]; then
-    log "mita $CURRENT is already installed, which is the wanted version"
-    finish
-    exit 0
-  fi
-  log "mita $CURRENT is installed, moving it to $MIERU_VERSION"
-fi
-
-# ───── 2. Detect arch ─────
 ARCH=$(uname -m)
 case "$ARCH" in
-  x86_64)  M_ARCH="amd64" ;;
-  aarch64) M_ARCH="arm64" ;;
+  x86_64|amd64)  M_ARCH="amd64" ;;
+  aarch64|arm64) M_ARCH="arm64" ;;
   *)       fail "Unsupported architecture: $ARCH (upstream ships mita for amd64 and arm64)" ;;
 esac
+[[ "$(dpkg --print-architecture)" == "$M_ARCH" ]] || fail "Mieru requires the native Debian $M_ARCH architecture"
+[[ "$MIERU_VERSION" =~ ^[0-9][0-9A-Za-z.+~-]{0,63}$ ]] || fail "invalid Mieru version"
 log "Detected arch: $ARCH → $M_ARCH"
 WANT_SHA="${MIERU_SHA256:-${MIERU_PINNED_SHA256[$M_ARCH]:-}}"
 [[ -n "$WANT_SHA" ]] || fail "no pinned checksum for mita $MIERU_VERSION on $M_ARCH"
-# The pinned file for this arch, with the version swapped in for an override.
-DEB="${MIERU_PINNED_FILE[$M_ARCH]:-}"
-[[ -n "$DEB" ]] || fail "upstream ships no mita for $M_ARCH"
-DEB="${DEB//"$MIERU_PINNED_VERSION"/$MIERU_VERSION}"
+[[ "$WANT_SHA" =~ ^[a-f0-9]{64}$ ]] || fail "invalid Mieru package SHA-256"
+origin=release
+if [[ -n "${MIERU_CATALOG_URL:-}" ]]; then origin=catalog; fi
 
-# ───── 3. Download and check the .deb (mita ships as a Debian package) ─────
-DOWNLOAD_URL="https://github.com/enfein/mieru/releases/download/${MIERU_PINNED_TAG//"$MIERU_PINNED_VERSION"/$MIERU_VERSION}/${DEB}"
-
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
-
-log "Downloading $DOWNLOAD_URL"
-curl -fsSL --progress-bar "$DOWNLOAD_URL" -o "$TMPDIR/$DEB" || fail "download failed: $DOWNLOAD_URL"
-GOT_SHA=$(sha256sum "$TMPDIR/$DEB" | awk '{print $1}')
-[[ "$GOT_SHA" == "$WANT_SHA" ]] || fail "checksum mismatch for $DEB: got $GOT_SHA, expected $WANT_SHA"
-log "Checksum OK ($GOT_SHA)"
-
-# ───── 4. Install via dpkg ─────
-log "Installing $DEB via dpkg..."
-dpkg -i "$TMPDIR/$DEB" || {
-  warn "dpkg returned non-zero, running apt-get install -f to fix deps"
-  apt-get install -f -y
+# Compare the installed package state, its executable on disk, and the archive
+# receipt. A Debian version can identify more than one custom build.
+matches_install() {
+  local expected_version="$1" expected_sha="$2" metadata
+  case "$PACKAGE_BINARY" in /usr/bin/mita|/usr/local/bin/mita) ;; *) return 1 ;; esac
+  [[ -f "$PACKAGE_BINARY" && ! -L "$PACKAGE_BINARY" && -x "$PACKAGE_BINARY" ]] || return 1
+  metadata=$(dpkg-query -W -f='${db:Status-Status} ${Architecture} ${Version}' mita 2>/dev/null) || return 1
+  [[ "$metadata" == "installed $M_ARCH $expected_version" &&
+     "$(sha256sum <"$PACKAGE_BINARY" | awk '{print $1}')" == "$expected_sha" ]] || return 1
+  dpkg-query -L mita | grep -Fx -- "$PACKAGE_BINARY" >/dev/null
 }
 
-# ───── 5. Smoke-test ─────
-# The package database is the fact; the binary only confirms. A binary that
-# names ANOTHER version is a refusal; one that says nothing in time is a
-# warning, because what dpkg installed is what the node has.
-VERSION=$(installed_version)
-[[ "$VERSION" == "$MIERU_VERSION" ]] || fail "dpkg has mita '${VERSION:-not installed}', expected $MIERU_VERSION"
-SAYS=$(binary_version)
-if [[ -z "$SAYS" ]]; then
-  warn "$(mita_bin) version printed no version within ${MITA_VERSION_WAIT:-10}s; dpkg has mita $VERSION, going on"
-elif [[ "$SAYS" != "$MIERU_VERSION" ]]; then
-  fail "dpkg has mita $VERSION, but $(mita_bin) says $SAYS: another mita is first on PATH"
+if [[ -f "$RECEIPT" ]] &&
+   read -r saved_origin saved_version saved_arch saved_archive saved_binary saved_deb_version PACKAGE_BINARY extra <"$RECEIPT" &&
+   [[ -z "$extra" && "$saved_origin $saved_version $saved_arch $saved_archive" == "$origin $MIERU_VERSION $M_ARCH $WANT_SHA" ]] &&
+   matches_install "$saved_deb_version" "$saved_binary"; then
+  log "verified mita $MIERU_VERSION already installed"
+  finish
+  exit 0
 fi
-log "Smoke-test passed: mita $VERSION"
 
-# ───── 6. /etc/mita (node-agent writes server.json there), unit, agent env ─────
+CURRENT=$(installed_version)
+if [[ -n "$CURRENT" ]]; then
+  log "mita $CURRENT is installed; verifying the requested $MIERU_VERSION package"
+fi
+DEB="${MIERU_PINNED_FILE[$M_ARCH]}"
+DEB="${DEB//"$MIERU_PINNED_VERSION"/$MIERU_VERSION}"
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+package="$stage/package.deb"
+if [[ "$origin" == catalog ]]; then
+  node_catalog_file fetch mieru "$MIERU_CATALOG_URL" "$WANT_SHA" "$stage" || fail "could not download the selected Mieru release"
+else
+  tag="${MIERU_PINNED_TAG//"$MIERU_PINNED_VERSION"/$MIERU_VERSION}"
+  url="https://github.com/enfein/mieru/releases/download/$tag/$DEB"
+  curl -q --proto '=https' --proto-redir '=https' -fsSL "$url" -o "$package" || fail "could not download $DEB"
+fi
+[[ "$(sha256sum <"$package" | awk '{print $1}')" == "$WANT_SHA" ]] || fail "Mieru package checksum mismatch"
+
+# Read the authenticated package before dpkg may run any maintainer script.
+deb_version=$(dpkg-deb -f "$package" Version)
+[[ "$(dpkg-deb -f "$package" Package)" == mita ]] || fail "selected Debian package is not mita"
+[[ "$(dpkg-deb -f "$package" Architecture)" == "$M_ARCH" ]] || fail "Mieru package does not match $M_ARCH"
+# The catalogue selects an upstream version. Debian may add an epoch and a
+# packaging revision (e.g. 1:3.37.0-1ubuntu2). Preserve upstream prereleases.
+upstream="${deb_version#*:}"
+if [[ "$upstream" != "$MIERU_VERSION" ]]; then
+  revision="${upstream##*-}"
+  [[ "${upstream%-*}" == "$MIERU_VERSION" && "$revision" =~ ^[0-9][0-9A-Za-z+.~]*$ ]] ||
+    fail "Mieru Debian version differs from $MIERU_VERSION"
+fi
+
+# Only stream the package executable. No package-controlled path is extracted
+# on the host before the Debian fields, binary hash and architecture are known.
+package_tar() { timeout -k 5s 60s dpkg-deb --fsys-tarfile "$package"; }
+member=$(package_tar | tar --list --ignore-zeros --quoting-style=escape -f - | awk '
+  /^(\.\/)?usr\/(local\/)?bin\/mita$/ { count++; member=$0 }
+  END { if (count!=1) exit 1; print member }') || fail "mita must have one packaged executable"
+PACKAGE_BINARY="/${member#./}"
+candidate="$stage/mita"
+(ulimit -f 262144; package_tar | tar --extract --ignore-zeros --to-stdout --file=- -- "$member" >"$candidate") ||
+  fail "could not read the packaged mita executable"
+binary_sha=$(sha256sum <"$candidate" | awk '{print $1}')
+if [[ "$origin" == catalog ]]; then
+  node_catalog_file check-elf "$candidate" || fail "the packaged mita executable is incompatible with this node"
+fi
+
+# Invalidate the previous success before dpkg changes any files. Two builds
+# can share a binary and version while shipping different units or metadata.
+install -d -o root -g root -m 0755 "$(dirname -- "$RECEIPT")"
+receipt_tmp=""
+trap 'rm -rf -- "$stage"; if [[ -n "$receipt_tmp" ]]; then rm -f -- "$receipt_tmp"; fi' EXIT
+record_receipt() {
+  receipt_tmp=$(mktemp "${RECEIPT}.XXXXXXXX")
+  printf '%s\n' "$1" >"$receipt_tmp"
+  chmod 0644 "$receipt_tmp"
+  mv -fT -- "$receipt_tmp" "$RECEIPT"
+  receipt_tmp=""
+}
+record_receipt "$origin pending"
+log "Installing mita $deb_version ($M_ARCH)"
+if ! dpkg -i "$package"; then
+  if [[ "$origin" == catalog ]]; then
+    fail "dpkg did not configure the selected package; resolve its dependencies, then retry the same release"
+  fi
+  warn "dpkg returned non-zero, requesting dependency repair"
+  apt-get install -f -y
+  dpkg -i "$package" || fail "dpkg could not configure the selected mita package after dependency repair"
+fi
+matches_install "$deb_version" "$binary_sha" || fail "dpkg did not install the selected Mieru executable"
+systemctl daemon-reload
 finish
-log "mita $VERSION is ready"
+record_receipt "$origin $MIERU_VERSION $M_ARCH $WANT_SHA $binary_sha $deb_version $PACKAGE_BINARY"
+log "mita $MIERU_VERSION is ready"

@@ -3,8 +3,9 @@ import type { Node } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
 import { buildNodePayload } from './node-payload.js';
 import type { Prisma } from '../../generated/prisma/client.js';
-import type { BootstrapCoreVersions } from '@iceslab/shared';
-import { CatalogError, resolveNodeCatalog } from '../core-releases/catalog.js';
+import type { BootstrapCoreVersions, NodeCoreVersions } from '@iceslab/shared';
+import { isManagedAdapter } from '../core-releases/managed-adapters.js';
+import { CatalogError, catalogComponents, resolveNodeCatalog } from '../core-releases/catalog.js';
 import { intendedEngines } from './node-engines.js';
 import { readCoreVersions } from './node-core-versions.js';
 
@@ -37,7 +38,7 @@ export function issueBootstrapToken(nodeId: string) {
 
 type FileInstallSettings = Pick<Node,
   'id' | 'name' | 'address' | 'protocol' | 'intendedEngines' | 'singboxEngine' |
-  'hardening' | 'coreVersions' | 'heartbeatSecret'>;
+  'hardening' | 'coreVersions' | 'heartbeatSecret'> & { coreRecipes?: Node['coreRecipes'] };
 
 function fileTicketSignature(node: FileInstallSettings, nonce: string, versions: BootstrapCoreVersions): Buffer {
   // Sign the fields the command and payload depend on, separately from the
@@ -46,8 +47,8 @@ function fileTicketSignature(node: FileInstallSettings, nonce: string, versions:
     .update(JSON.stringify([
       'node-bootstrap-file/v1', nonce, node.id, node.name, node.address, node.protocol,
       node.intendedEngines, node.singboxEngine, node.hardening, node.coreVersions,
-      ...(versions.hysteria?.catalog ? [versions.hysteria] : []),
-      ...(versions.xray?.catalog ? [versions.xray] : []),
+      ...(node.coreRecipes && typeof node.coreRecipes === 'object' && Object.keys(node.coreRecipes).length ? [node.coreRecipes] : []),
+      ...catalogComponents.map(component => versions[component]).filter(release => release?.catalog),
     ]))
     .digest().subarray(0, 16);
 }
@@ -59,10 +60,14 @@ export async function issueBootstrapFileToken(node: FileInstallSettings) {
   let versions: BootstrapCoreVersions = {};
   const intent = readCoreVersions(node.coreVersions);
   const engines = intendedEngines(node);
-  const { xray, hysteria } = intent;
-  if (xray || hysteria || engines.includes('hysteria') || engines.includes('xray')) {
+  const selected: NodeCoreVersions = {};
+  for (const component of catalogComponents) {
+    const pin = intent[component];
+    if (pin) selected[component] = pin;
+  }
+  if (Object.keys(selected).length || engines.some(engine => engine === 'hysteria' || isManagedAdapter(engine))) {
     try {
-      versions = await resolveNodeCatalog({ xray, hysteria }, engines);
+      versions = await resolveNodeCatalog(selected, engines);
     } catch (error) {
       if (!(error instanceof CatalogError)) throw error;
     }

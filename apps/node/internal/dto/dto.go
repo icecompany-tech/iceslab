@@ -814,9 +814,15 @@ type ChainStatusDto struct {
 	ReservedPorts []ReservedPortDto `json:"reservedPorts"`
 }
 
+type CoreInstallations struct {
+	Version    int    `json:"version"`
+	WebVersion string `json:"webVersion,omitempty"`
+}
+
 type HealthcheckResponse struct {
-	Status string       `json:"status"`
-	Cores  []CoreStatus `json:"cores"`
+	CoreInstallations *CoreInstallations `json:"coreInstallations,omitempty"`
+	Status            string             `json:"status"`
+	Cores             []CoreStatus       `json:"cores"`
 	// The chain process, absent when this node has none. A pointer so absence
 	// is a state: nil means "no chain here", which is every node until the
 	// panel starts sending the chain block, and stays true afterwards for

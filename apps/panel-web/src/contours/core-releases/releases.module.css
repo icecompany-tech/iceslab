@@ -59,18 +59,7 @@
 .error { color: var(--color-danger); overflow-wrap: anywhere; }
 .split > * { flex: 1 1 20ch; min-width: 0; }
 .file { display: grid; gap: var(--spacing-2-5); padding-block: var(--spacing-3); border-top: var(--border-hairline) solid var(--color-border); }
-.file input[type=file] { max-width: 100%; color: var(--color-text-secondary); }
-.file input::file-selector-button {
-  color: var(--color-text);
-  background: var(--color-surface);
-  border: var(--border-hairline) solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-2) var(--spacing-3);
-  margin-inline-end: var(--spacing-2);
-  font-family: inherit;
-  font-size: inherit;
-  cursor: pointer;
-}
+.file code { overflow-wrap: anywhere; }
 
 .inventory { border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); overflow: hidden; }
 .catalogToolbar { display: flex; min-height: calc(var(--spacing-8) + var(--spacing-1)); align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-3); }

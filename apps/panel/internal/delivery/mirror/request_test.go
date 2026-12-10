@@ -167,7 +167,7 @@ func TestRequestClientDescriptionAndHistoricFrames(t *testing.T) {
 	for _, tc := range []struct {
 		ua   string
 		want error
-	}{{"", mirror.ErrDirectUnsupported}, {"other/1", mirror.ErrConfigUnavailable}} {
+	}{{"", mirror.ErrConfigUnavailable}, {"other/1", mirror.ErrConfigUnavailable}} {
 		body, err := m.RequestBody(testToken, mirror.ClientRequest{UserAgent: tc.ua, Accept: "application/json"})
 		if body != "" || !errors.Is(err, tc.want) || (tc.ua == "" && !strings.Contains(err.Error(), "json")) {
 			t.Fatalf("old producer, Accept/UA precedence: %v", err)

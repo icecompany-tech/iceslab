@@ -1,0 +1,35 @@
+#!/bin/sh
+# Sourced by the nginx image before 20-envsubst-on-templates.sh.
+SUBSCRIPTION_GO_HOST=${SUBSCRIPTION_GO_HOST:-}
+ICESLAB_SUB_MODE=fastify
+ICESLAB_SUB_PRIORITY=
+ICESLAB_SUB_PAGE_INCLUDE=
+
+if [ -n "$SUBSCRIPTION_GO_HOST" ]; then
+    # Only a TLS authority can enter the nginx template. The public links
+    # keep their own origin and prefix when the upstream moves.
+    case "$SUBSCRIPTION_GO_HOST" in
+        *[!A-Za-z0-9.:-]*)
+            echo 'Invalid SUBSCRIPTION_GO_HOST: expected a DNS name with optional port' >&2
+            exit 1
+            ;;
+    esac
+    if ! printf '%s\n' "$SUBSCRIPTION_GO_HOST" | LC_ALL=C awk -F: '
+        NF > 2 || length($1) < 1 || length($1) > 253 { exit 1 }
+        NF == 2 && ($2 !~ /^[0-9]+$/ || length($2) > 5 || $2 + 0 < 1 || $2 + 0 > 65535) { exit 1 }
+        {
+            n = split($1, labels, "[.]")
+            for (i = 1; i <= n; i++)
+                if (length(labels[i]) > 63 || labels[i] !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/)
+                    exit 1
+        }
+    '; then
+        echo 'Invalid SUBSCRIPTION_GO_HOST: expected a DNS name with optional port' >&2
+        exit 1
+    fi
+    ICESLAB_SUB_MODE=go
+    ICESLAB_SUB_PRIORITY='^~ '
+    ICESLAB_SUB_PAGE_INCLUDE='include /etc/nginx/iceslab/subscription-page.inc;'
+fi
+
+export SUBSCRIPTION_GO_HOST ICESLAB_SUB_MODE ICESLAB_SUB_PRIORITY ICESLAB_SUB_PAGE_INCLUDE

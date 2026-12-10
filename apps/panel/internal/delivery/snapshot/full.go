@@ -14,29 +14,35 @@ import (
 )
 
 type FullHostOptions struct {
-	StashDisabled          bool              `json:"stashDisabled,omitempty"`
-	ClashLegacyDisabled    bool              `json:"clashLegacyDisabled,omitempty"`
-	XrayJSONDisabled       bool              `json:"xrayJsonDisabled,omitempty"`
-	XrayJSONArrayDisabled  bool              `json:"xrayJsonArrayDisabled,omitempty"`
-	ExtendedFormats        bool              `json:"extendedFormats,omitempty"`
-	HysteriaXrayUpMbps     string            `json:"hysteriaXrayUpMbps,omitempty"`
-	HysteriaXrayDownMbps   string            `json:"hysteriaXrayDownMbps,omitempty"`
-	ServerDescription      string            `json:"serverDescription,omitempty"`
-	DescriptionUnavailable bool              `json:"descriptionUnavailable,omitempty"`
-	SingboxDisabled        bool              `json:"singboxDisabled,omitempty"`
-	MihomoDisabled         bool              `json:"mihomoDisabled,omitempty"`
-	SingboxUnavailable     bool              `json:"singboxUnavailable,omitempty"`
-	MihomoUnavailable      bool              `json:"mihomoUnavailable,omitempty"`
-	VMessALPN              []string          `json:"vmessAlpn,omitempty"`
-	VMessAllowInsecure     bool              `json:"vmessAllowInsecure,omitempty"`
-	HysteriaTLSName        string            `json:"hysteriaTlsName,omitempty"`
-	HysteriaCertPEM        string            `json:"hysteriaCertPem,omitempty"`
-	HysteriaUpMbps         json.RawMessage   `json:"hysteriaUpMbps,omitempty"`
-	HysteriaDownMbps       json.RawMessage   `json:"hysteriaDownMbps,omitempty"`
-	HysteriaObfsPassword   json.RawMessage   `json:"hysteriaObfsPassword,omitempty"`
-	HysteriaPortStart      string            `json:"hysteriaPortStart,omitempty"`
-	HysteriaPortEnd        string            `json:"hysteriaPortEnd,omitempty"`
-	ShadowTLS              *ShadowTLSOptions `json:"shadowtls,omitempty"`
+	PublicJSON              json.RawMessage   `json:"publicJson,omitempty"`
+	ClientFormatBlocks      *[]string         `json:"clientFormatBlocks,omitempty"`
+	SurgePortRange          string            `json:"surgePortRange,omitempty"`
+	SurgeHoppingUnavailable bool              `json:"surgeHoppingUnavailable,omitempty"`
+	PathSet                 bool              `json:"pathSet,omitempty"`
+	HostHeaderSet           bool              `json:"hostHeaderSet,omitempty"`
+	StashDisabled           bool              `json:"stashDisabled,omitempty"`
+	ClashLegacyDisabled     bool              `json:"clashLegacyDisabled,omitempty"`
+	XrayJSONDisabled        bool              `json:"xrayJsonDisabled,omitempty"`
+	XrayJSONArrayDisabled   bool              `json:"xrayJsonArrayDisabled,omitempty"`
+	ExtendedFormats         bool              `json:"extendedFormats,omitempty"`
+	HysteriaXrayUpMbps      string            `json:"hysteriaXrayUpMbps,omitempty"`
+	HysteriaXrayDownMbps    string            `json:"hysteriaXrayDownMbps,omitempty"`
+	ServerDescription       string            `json:"serverDescription,omitempty"`
+	DescriptionUnavailable  bool              `json:"descriptionUnavailable,omitempty"`
+	SingboxDisabled         bool              `json:"singboxDisabled,omitempty"`
+	MihomoDisabled          bool              `json:"mihomoDisabled,omitempty"`
+	SingboxUnavailable      bool              `json:"singboxUnavailable,omitempty"`
+	MihomoUnavailable       bool              `json:"mihomoUnavailable,omitempty"`
+	VMessALPN               []string          `json:"vmessAlpn,omitempty"`
+	VMessAllowInsecure      bool              `json:"vmessAllowInsecure,omitempty"`
+	HysteriaTLSName         string            `json:"hysteriaTlsName,omitempty"`
+	HysteriaCertPEM         string            `json:"hysteriaCertPem,omitempty"`
+	HysteriaUpMbps          json.RawMessage   `json:"hysteriaUpMbps,omitempty"`
+	HysteriaDownMbps        json.RawMessage   `json:"hysteriaDownMbps,omitempty"`
+	HysteriaObfsPassword    json.RawMessage   `json:"hysteriaObfsPassword,omitempty"`
+	HysteriaPortStart       string            `json:"hysteriaPortStart,omitempty"`
+	HysteriaPortEnd         string            `json:"hysteriaPortEnd,omitempty"`
+	ShadowTLS               *ShadowTLSOptions `json:"shadowtls,omitempty"`
 }
 
 type ShadowTLSOptions struct {
@@ -46,6 +52,8 @@ type ShadowTLSOptions struct {
 }
 
 type FullSettings struct {
+	JSONCatalog          bool              `json:"jsonCatalog,omitempty"`
+	ClientFormats        bool              `json:"clientFormats,omitempty"`
 	TLSFragment          bool              `json:"tlsFragment,omitempty"`
 	XrayRulesUnavailable bool              `json:"xrayRulesUnavailable,omitempty"`
 	CustomRules          []json.RawMessage `json:"-"` // chunked requestRoutingPart records
@@ -57,11 +65,16 @@ type FullSettings struct {
 	MihomoUnavailable      bool                                `json:"mihomoUnavailable,omitempty"`
 	DomainLists            render.ConfigDomains                `json:"-"` // independent, bounded records
 	OwnPresets             map[string][]render.DeviceRouteRule `json:"-"` // independent, bounded records
+	OwnPresetListFailures  map[string]PresetListFailure        `json:"-"` // optional records for failed expansions
 }
 
 func fullHostOptions(r sqlcgen.DirectCandidatesRow, h DirectHost) *FullHostOptions {
 	f := &FullHostOptions{SingboxDisabled: r.SingboxDisabled, MihomoDisabled: r.MihomoDisabled, VMessAllowInsecure: r.VmessAllowInsecure,
 		StashDisabled: r.StashDisabled, ClashLegacyDisabled: r.ClashLegacyDisabled, XrayJSONDisabled: r.XrayJsonDisabled, XrayJSONArrayDisabled: r.XrayJsonArrayDisabled, ExtendedFormats: true}
+	blocks := nonNil(r.ClientFormatBlocks)
+	f.ClientFormatBlocks = &blocks
+	f.PathSet, f.HostHeaderSet = r.HasClientPath, r.HasClientHostHeader
+	f.PublicJSON = projectPublicJSON(r.PublicJson)
 	f.DescriptionUnavailable = r.DescriptionUnavailable || !validServerDescription(r.ServerDescription)
 	if !f.DescriptionUnavailable {
 		f.ServerDescription = r.ServerDescription
@@ -86,6 +99,17 @@ func fullHostOptions(r sqlcgen.DirectCandidatesRow, h DirectHost) *FullHostOptio
 		}
 		f.ShadowTLS = &s
 	case "hysteria":
+		var ports [2]json.RawMessage
+		if json.Unmarshal(r.SurgeHopping, &ports) != nil {
+			f.SurgeHoppingUnavailable = true
+		} else {
+			start, okStart := truthyScalar(ports[0])
+			end, okEnd := truthyScalar(ports[1])
+			f.SurgeHoppingUnavailable = !okStart || !okEnd
+			if start != "" && end != "" {
+				f.SurgePortRange = start + "-" + end
+			}
+		}
 		var p struct {
 			Obfs, ServerUp, ServerDown, Start, End json.RawMessage
 			TLSHost                                string
@@ -181,7 +205,7 @@ func readFullSettings(ctx context.Context, q *sqlcgen.Queries) (*FullSettings, e
 	if err != nil {
 		return nil, fmt.Errorf("full subscription settings: %w", err)
 	}
-	s := &FullSettings{RoutingPreset: r.RoutingPreset, SingboxDefaultOverride: r.SingboxDefaultOverride, MihomoDefaultOverride: r.MihomoDefaultOverride}
+	s := &FullSettings{JSONCatalog: true, ClientFormats: true, RoutingPreset: r.RoutingPreset, SingboxDefaultOverride: r.SingboxDefaultOverride, MihomoDefaultOverride: r.MihomoDefaultOverride}
 	if json.Unmarshal(r.DomainLists, &s.DomainLists) != nil || !configFits(s.DomainLists, maxDomainPayload) {
 		s.DomainLists = render.ConfigDomains{}
 		s.MihomoUnavailable = true
@@ -194,7 +218,7 @@ func readFullSettings(ctx context.Context, q *sqlcgen.Queries) (*FullSettings, e
 		// No client rule records are emitted for an empty list.
 		s.CustomRules = nil
 	}
-	s.OwnPresets, err = readDevicePresets(ctx, q)
+	s.OwnPresets, s.OwnPresetListFailures, err = readDevicePresets(ctx, q)
 	if err != nil {
 		return nil, err
 	}

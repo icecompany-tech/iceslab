@@ -15,6 +15,7 @@ import {
 } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { isManagedAdapter, managedComponent } from '../core-releases/managed-adapters.js';
 import { effectiveEngineOf } from './node-engines.js';
 import { readCoreVersions } from './node-core-versions.js';
 
@@ -36,17 +37,18 @@ import { readCoreVersions } from './node-core-versions.js';
 export type HowToInstall = ReturnType<typeof coreInstallCommand> | { command: null; pinned: false; why: 'catalog' };
 
 async function missingCoreInstall(engine: EngineName, intent: NodeCoreVersions, arch: CoreArch | undefined, db: Prisma.TransactionClient): Promise<HowToInstall> {
-  if (engine === 'xray' || engine === 'hysteria') {
-    let version = intent[engine];
+  if (engine === 'hysteria' || isManagedAdapter(engine)) {
+    const component = engine === 'hysteria' ? engine : managedComponent(engine);
+    let version = intent[component];
     if (!version) {
-      const source = engine === 'xray'
-        ? await db.xrayCatalogPolicy.findUnique({ where: { catalogId: 'xray' }, select: { recommended: true } })
-        : await db.coreReleaseSource.findUnique({ where: { engine }, select: { recommended: true } });
+      const source = engine === 'hysteria'
+        ? await db.coreReleaseSource.findUnique({ where: { engine }, select: { recommended: true } })
+        : await db.xrayCatalogPolicy.findUnique({ where: { catalogId: engine }, select: { recommended: true } });
       version = source?.recommended ?? undefined;
     }
     if (version) {
-      if (!coreReleaseOf(engine, version)) return { command: null, pinned: false, why: 'catalog' };
-      return coreInstallCommand(engine, { ...intent, [engine]: version }, arch);
+      if (!coreReleaseOf(component, version)) return { command: null, pinned: false, why: 'catalog' };
+      return coreInstallCommand(engine, { ...intent, [component]: version }, arch);
     }
   }
   return coreInstallCommand(engine, intent, arch);

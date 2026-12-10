@@ -376,6 +376,7 @@ type Node struct {
 	CoreRestarts                []byte
 	Cores                       []byte
 	CoreVersions                []byte
+	CoreRecipes                 []byte
 	LastInboundSyncAt           pgtype.Timestamptz
 	LastInboundSyncError        []byte
 	DesiredRevision             int64
@@ -413,6 +414,24 @@ type NodeBootstrapToken struct {
 	ExpiresAt  pgtype.Timestamptz
 	ConsumedAt pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
+}
+
+type NodeCoreInstallation struct {
+	ID           pgtype.UUID
+	NodeID       pgtype.UUID
+	OperatorID   pgtype.UUID
+	Engine       string
+	Intent       []byte
+	Ticket       string
+	ExpiresAt    pgtype.Timestamptz
+	Status       string
+	Accepted     bool
+	Reachable    pgtype.Bool
+	Version      pgtype.Text
+	ToolsVersion pgtype.Text
+	Code         pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type NodeGeoPin struct {

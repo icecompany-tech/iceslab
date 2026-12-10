@@ -415,6 +415,12 @@
   gap: var(--spacing-2);
 }
 
+.installForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-3); overflow-wrap: anywhere; }
+.installForm p { margin: 0; }
+.installForm > button { justify-self: start; }
+.installChoices { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-3); }
+.installChoices > h2 { margin-inline-end: auto; }
+
 .steps {
   display: flex;
   flex-direction: column;
@@ -768,6 +774,7 @@
 .versionChoice:has(input:checked) { background: var(--color-accent-soft); }
 .versionChoice:has(input:disabled) { color: var(--color-text-muted); }
 .versionChoice input { accent-color: var(--color-accent); }
-.versionChoice small { display: block; }
+.versionChoice span { min-width: 0; overflow-wrap: anywhere; }
+.versionChoice small { display: block; color: var(--color-text-secondary); }
 .pickerRow code { color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--font-weight-regular); }
 .hardenFields .engineRow { align-items: start; }

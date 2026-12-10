@@ -1,0 +1,17 @@
+# The panel build needs its Go source and embedded migrations, the shared DTO
+# module and the manifests referenced by go.work.
+*
+!go.work
+!apps/node/go.mod
+!apps/panel/go.mod
+!apps/panel/go.sum
+!apps/panel-backend/prisma/migrations
+!apps/panel/cmd
+!apps/panel/internal
+!packages/contract
+**/testdata
+**/*_test.go
+**/.env
+**/.env.*
+**/node_modules
+**/*.log

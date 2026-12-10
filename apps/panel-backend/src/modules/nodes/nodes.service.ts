@@ -1,3 +1,4 @@
+import { patchRecipes, payloadRecipes } from '../core-releases/install-recipes.js';
 import { randomBytes } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.js';
 import { bootstrapUsable, buildNodePayload } from './node-payload.js';
@@ -164,6 +165,7 @@ export async function createNode(
       singboxEngine: engines.singboxEngine,
       // Which core versions to install; '{}' (every pin) when none were chosen.
       coreVersions,
+      coreRecipes: patchRecipes({}, input.coreRecipes ?? {}),
       // Slice 38: heartbeat-self-destruct secret. 32 bytes of entropy is
       // overkill for HMAC-SHA256 keying, but stays well under the 64-byte
       // block size and matches our convention for symmetric secrets.
@@ -182,7 +184,7 @@ export async function createNode(
   const bootstrap: BootstrapInfo = {
     token: tokenInfo.token,
     expiresAt: tokenInfo.expiresAt.toISOString(),
-    ...(await installOf(ctx.panelUrl, tokenInfo.token, node.address, input.hardening, intendedEngines(node))),
+    ...(await installOf(ctx.panelUrl, tokenInfo.token, node.address, input.hardening, intendedEngines(node), Boolean(payloadRecipes(node.coreRecipes)['tproxy-server']))),
   };
 
   // Trigger backfill so existing active users land on this fresh node.
@@ -238,8 +240,10 @@ export function appendHardeningFlags(lines: string[], hardening?: HardeningInput
  * In the order of ENGINE_NAMES, so one set is always one line. null for the
  * empty set: no flag, and the installer puts the agent alone.
  */
-export function enginesFlag(engines: readonly EngineName[]): string | null {
-  return engines.length > 0 ? `--engines ${engineSet(engines).join(',')}` : null;
+export function enginesFlag(engines: readonly EngineName[], includeWeb = false): string | null {
+  const selected: string[] = engineSet(engines);
+  if (includeWeb) selected.push('tproxy-server');
+  return selected.length > 0 ? `--engines ${selected.join(',')}` : null;
 }
 
 export interface InstallCommandInput {
@@ -251,6 +255,7 @@ export interface InstallCommandInput {
   nodeAddress?: string;
   hardening?: HardeningInput | null;
   engines: readonly EngineName[];
+  includeWeb?: boolean;
   /** The panel's public IP, or null when every probe failed. */
   panelIp: string | null;
   /** ACME_DEFAULT_EMAIL, trimmed; empty when unset. */
@@ -296,8 +301,16 @@ export function buildInstallCommand(input: InstallCommandInput): string {
   const flags = input.payloadFile
     ? [`--payload-file ${input.payloadFile}`]
     : [`--panel-url ${input.panelUrl}`, `--bootstrap ${input.token}`];
-  const engines = enginesFlag(input.engines);
+  const engines = enginesFlag(input.engines, input.includeWeb);
   if (engines) flags.push(engines);
+  // An HTTPS ticket resolves the current recommendation when the node redeems it.
+  // Older installers must stop before silently substituting their built-in pin.
+  if (input.engines.some(engine => engine === 'xray' || engine === 'singbox' || engine === 'hysteria'))
+    flags.push('--require-github-releases');
+  if (input.engines.includes('mieru')) flags.push('--require-mieru-release');
+  if (input.engines.includes('mtproto')) flags.push('--require-mtg-release');
+  if (input.includeWeb || input.engines.some(engine => engine === 'naive' || engine === 'amneziawg'))
+    flags.push('--require-core-recipes');
 
   // Slice S7: the panel's egress IP locks the agent's UFW to it. When every
   // probe failed (offline egress?) the operator substitutes it by hand.
@@ -373,6 +386,7 @@ export async function installOf(
   nodeAddress: string | undefined,
   hardening: HardeningInput | null | undefined,
   engines: readonly EngineName[],
+  includeWeb = false,
 ): Promise<{ command: string; payloadOnly: boolean }> {
   const payloadOnly = !bootstrapUsable(panelUrl);
   const command = panelInstallCommand({
@@ -382,6 +396,7 @@ export async function installOf(
     nodeAddress,
     hardening,
     engines,
+    includeWeb,
     panelIp: await getPanelPublicIp(),
     acmeEmail: (process.env.ACME_DEFAULT_EMAIL ?? '').trim(),
   });
@@ -580,15 +595,16 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
   let updated;
   try {
     const patch = input.coreVersions;
-    if (patch === undefined) {
+    if (patch === undefined && input.coreRecipes === undefined) {
       updated = await repo.updateById(id, data);
     } else {
       updated = await prisma.$transaction(async tx => {
         // Two independent component assignments must merge even when both dialogs started on the same node.
         await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id}::uuid FOR UPDATE`;
-        const current = await tx.node.findFirst({ where: { id, deletedAt: null }, select: { coreVersions: true, cores: true } });
+        const current = await tx.node.findFirst({ where: { id, deletedAt: null }, select: { coreVersions: true, coreRecipes: true, cores: true } });
         if (!current) throw new NodeNotFoundError(id);
-        data.coreVersions = await applyCatalogPatch(readCoreVersions(current.coreVersions), patch, (current.cores as NodeCores | null)?.arch, tx);
+        if (input.coreRecipes) data.coreRecipes = patchRecipes(current.coreRecipes, input.coreRecipes);
+        if (patch !== undefined) data.coreVersions = await applyCatalogPatch(readCoreVersions(current.coreVersions), patch, (current.cores as NodeCores | null)?.arch, tx);
         return tx.node.update({ where: { id }, data });
       });
     }

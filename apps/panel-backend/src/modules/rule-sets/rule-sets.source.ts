@@ -47,10 +47,12 @@ const dispatcher = new Agent({
   },
 });
 
-export async function fetchPublicHttps(raw: string, init: RequestInit): Promise<Response> {
+export async function fetchPublicHttps(raw: string, init: RequestInit, checkUrl?: (url: string) => void): Promise<Response> {
   return fetchGuarded(raw, init, async (input, options) => {
     // Node can bundle a different dispatcher ABI. Keep the client and its DNS-checking Agent together.
-    const res = await dispatcherFetch(sourceUrl(String(input)), { ...options, dispatcher } as DispatcherRequestInit);
+    const url = sourceUrl(String(input));
+    checkUrl?.(url);
+    const res = await dispatcherFetch(url, { ...options, dispatcher } as DispatcherRequestInit);
     return new Response(res.body as ReadableStream<Uint8Array<ArrayBuffer>> | null, { status: res.status, statusText: res.statusText, headers: Array.from(res.headers) });
   });
 }

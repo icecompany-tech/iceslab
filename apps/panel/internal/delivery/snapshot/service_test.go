@@ -149,7 +149,7 @@ func TestTheHandlerLongPolls(t *testing.T) {
 	start := time.Now()
 	res = get(fp)
 	_ = res.Body.Close()
-	if res.StatusCode != http.StatusNotModified || time.Since(start) < 150*time.Millisecond {
+	if res.StatusCode != http.StatusNotModified || res.Header.Get(snapshot.FormatHeader) != "1" || time.Since(start) < 150*time.Millisecond {
 		t.Fatalf("%d after %s: a holder that is current waits for the hold, then 304", res.StatusCode, time.Since(start))
 	}
 	src.set(nil)

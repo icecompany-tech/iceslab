@@ -1,0 +1,1177 @@
+package membership
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
+	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract/sqlcgen"
+	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
+)
+
+type Queue struct{ client *river.Client[pgx.Tx] }
+
+func NewQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error) {
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schemaName, Logger: logger})
+	if err != nil {
+		return nil, fmt.Errorf("initialize membership queue: %w", err)
+	}
+	return &Queue{client: client}, nil
+}
+
+// Enqueue every committed change. Deduplicating against a running job can lose
+// an edit that commits between the worker's read and River's completion.
+func (q *Queue) EnqueueMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	_, err := q.client.InsertTx(ctx, tx, Changed{UserID: userID}, &river.InsertOpts{Queue: queueName})
+	if err != nil {
+		return fmt.Errorf("enqueue membership change: %w", err)
+	}
+	return nil
+}
+
+func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+	if err := schema.UpMemberships(ctx, pool, logger); err != nil {
+		return fmt.Errorf("prepare membership queue: %w", err)
+	}
+	return nil
+}
+
+type fanoutWorker struct {
+	river.WorkerDefaults[Changed]
+	pool *pgxpool.Pool
+}
+
+func (w *fanoutWorker) Work(ctx context.Context, job *river.Job[Changed]) error {
+	client := river.ClientFromContext[pgx.Tx](ctx)
+	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		nodes, err := fleet.NewNodes(tx).MembershipNodeIDs(ctx)
+		if err != nil {
+			return fmt.Errorf("read managed nodes: %w", err)
+		}
+		opts := liveNodeJobOptions()
+		jobs := make([]river.InsertManyParams, 0, len(nodes))
+		for _, id := range nodes {
+			jobs = append(jobs, river.InsertManyParams{Args: NodeChange{UserID: job.Args.UserID, NodeID: id}, InsertOpts: &opts})
+		}
+		if len(jobs) > 0 {
+			inserted, err := client.InsertManyTx(ctx, tx, jobs)
+			if err != nil {
+				return fmt.Errorf("insert node jobs: %w", err)
+			}
+			if err := enqueueDeferredNodes(ctx, tx, client, inserted); err != nil {
+				return err
+			}
+		}
+		// A retry after a crash must not fan out an already committed parent again.
+		_, err = river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		if err != nil {
+			return fmt.Errorf("complete membership fanout: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("commit node jobs: %w", err)
+	}
+	return nil
+}
+
+// Keep the existing offline/awaiting schedule. Retrying sooner on every edit
+// would cause a burst of requests to an unavailable node. Healthy workers pick
+// up a due job on River's regular scheduler interval.
+func liveNodeJobOptions() river.InsertOpts {
+	return river.InsertOpts{
+		Queue: queueName,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
+				rivertype.JobStateRunning, rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+func blockedOnLastAttempt(result *rivertype.JobInsertResult) bool {
+	return result.UniqueSkippedAsDuplicate && result.Job.Attempt >= result.Job.MaxAttempts
+}
+
+const deferredNodeDelay = 5 * time.Second
+
+// This job represents only the pair whose old child may still be running on
+// its last attempt. Other children can commit with the parent immediately.
+type nodeChangeAfter struct {
+	NodeChange
+	BlockedBy int64 `json:"blockedByJobId"`
+}
+
+func (nodeChangeAfter) Kind() string { return "membership_node_after" }
+
+func enqueueDeferredNodes(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], inserted []*rivertype.JobInsertResult) error {
+	opts := liveNodeJobOptions()
+	opts.ScheduledAt = time.Now().Add(deferredNodeDelay)
+	var deferred []river.InsertManyParams
+	for _, result := range inserted {
+		if !blockedOnLastAttempt(result) {
+			continue
+		}
+		var pair NodeChange
+		if err := json.Unmarshal(result.Job.EncodedArgs, &pair); err != nil {
+			return fmt.Errorf("read blocked node delivery: %w", err)
+		}
+		deferred = append(deferred, river.InsertManyParams{
+			Args:       nodeChangeAfter{NodeChange: pair, BlockedBy: result.Job.ID},
+			InsertOpts: &opts,
+		})
+	}
+	if len(deferred) > 0 {
+		if _, err := client.InsertManyTx(ctx, tx, deferred); err != nil {
+			return fmt.Errorf("insert deferred node jobs: %w", err)
+		}
+	}
+	return nil
+}
+
+type nodeAfterWorker struct {
+	river.WorkerDefaults[nodeChangeAfter]
+	pool *pgxpool.Pool
+}
+
+func (w *nodeAfterWorker) Work(ctx context.Context, job *river.Job[nodeChangeAfter]) error {
+	client := river.ClientFromContext[pgx.Tx](ctx)
+	if err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		opts := liveNodeJobOptions()
+		result, err := client.InsertTx(ctx, tx, job.Args.NodeChange, &opts)
+		if err != nil {
+			return fmt.Errorf("retry deferred node enqueue: %w", err)
+		}
+		if blockedOnLastAttempt(result) {
+			return fmt.Errorf("waiting for exhausted node delivery: %w", river.JobSnooze(deferredNodeDelay))
+		}
+		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
+			return fmt.Errorf("complete deferred node enqueue: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("commit deferred node enqueue: %w", err)
+	}
+	return nil
+}
+
+func Run(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &fanoutWorker{pool: pool})
+	river.AddWorker(workers, &nodeWorker{pool: pool, logger: logger})
+	river.AddWorker(workers, &nodeAfterWorker{pool: pool})
+	river.AddWorker(workers, &entryRosterSweeper{pool: pool})
+	river.AddWorker(workers, &entryRosterProbeWorker{pool: pool})
+	river.AddWorker(workers, &entryRestoreWorker{pool: pool})
+	river.AddWorker(workers, &inboundSyncWorker{pool: pool})
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Schema: schemaName, Logger: logger, Workers: workers,
+		Queues:       map[string]river.QueueConfig{queueName: {MaxWorkers: 4}, entryRosterQueue: {MaxWorkers: 2}, inboundSyncQueue: {MaxWorkers: 2}},
+		PeriodicJobs: []*river.PeriodicJob{entryRosterPeriodic()},
+	})
+	if err != nil {
+		return fmt.Errorf("initialize membership workers: %w", err)
+	}
+	if err = client.Start(ctx); err != nil {
+		return fmt.Errorf("start membership workers: %w", err)
+	}
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := client.StopAndCancel(shutdown); err != nil {
+		return fmt.Errorf("stop membership workers: %w", err)
+	}
+	return nil
+}
+
+type nodeWorker struct {
+	river.WorkerDefaults[NodeChange]
+	pool   *pgxpool.Pool
+	logger *slog.Logger
+}
+
+// releaseLocks uses a fresh context even if the job timed out. Quarantine the
+// connection if the server did not confirm that its session locks were released.
+func releaseLocks(conn *pgxpool.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := sqlcgen.New(conn).ReleaseDeliveryLocks(ctx); err != nil {
+		_ = conn.Hijack().Close(ctx)
+		return
+	}
+	conn.Release()
+}
+
+func (w *nodeWorker) Work(ctx context.Context, job *river.Job[NodeChange]) error {
+	err := w.deliver(ctx, job)
+	if err != nil && ctx.Err() != nil {
+		// A worker shutdown can interrupt a database read or reservation just
+		// as it can interrupt HTTP. Preserve the job even on its last attempt.
+		return fmt.Errorf("membership delivery interrupted: %w", river.JobSnooze(0))
+	}
+	return err
+}
+
+func (w *nodeWorker) deliver(ctx context.Context, job *river.Job[NodeChange]) error {
+	user, node := job.Args.UserID, job.Args.NodeID
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire membership connection: %w", err)
+	}
+	defer releaseLocks(conn)
+	if err := lockInboundDelivery(ctx, conn, node, false); err != nil {
+		return err
+	}
+	if err := lockMemberDelivery(ctx, conn, user, node); err != nil {
+		return err
+	}
+
+	target, err := w.prepareNodeMembership(ctx, conn, user, node)
+	if err != nil {
+		return err
+	}
+	transport := fleet.NewUserTransport(fleet.NewNodes(conn))
+	defer transport.CloseIdleConnections()
+	if target != nil && target.CascadeAdd != nil {
+		return reconcileEntry(ctx, conn, job, transport)
+	}
+	return deliverTarget(ctx, conn, job, transport, target)
+}
+
+var errPeerGrantChanged = errors.New("peer grant changed during reservation")
+
+// Only a normal membership change may reserve missing addresses. Epoch-bound
+// restores reread existing grants and must never claim a released entry.
+func (w *nodeWorker) prepareNodeMembership(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID) (*subscribers.MembershipTarget, error) {
+	target, err := readDeliveryTarget(ctx, conn, user, node)
+	if err != nil || target == nil || len(target.AWGRequests) == 0 {
+		return target, err
+	}
+
+	// Each generation commits independently. Contention or an invalid legacy
+	// row in one pool must not prevent convergence of another binding.
+	for _, request := range target.AWGRequests {
+		err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			if err := sqlcgen.New(tx).LimitPeerPreparationWait(ctx); err != nil {
+				return fmt.Errorf("bound peer reservation: %w", err)
+			}
+			peers, err := subscribers.AllocateAWGPeers(ctx, tx, user, []subscribers.AWGPeerRequest{request})
+			if err != nil {
+				return fmt.Errorf("reserve peer address: %w", err)
+			}
+			if peers[request.ProfileID].State != subscribers.AWGPeerReady {
+				return nil
+			}
+			// Waiting on a profile or a competing insert may outlive this
+			// subscriber's grant. Validate the provisional row before commit.
+			current, err := subscribers.DesiredNodeMembership(ctx, tx, user, node, time.Now())
+			if err != nil {
+				return fmt.Errorf("recheck peer grant: %w", err)
+			}
+			if !current.HasAWGPeer(request) {
+				return errPeerGrantChanged
+			}
+			// The projection above spans several reads at Read Committed.
+			// Authorize the reservation in one statement after all waits.
+			allowed, err := subscribers.CanCommitAWGPeer(ctx, tx, user, node, request.ProfileID)
+			if err != nil {
+				return fmt.Errorf("authorize peer reservation: %w", err)
+			}
+			if !allowed {
+				return errPeerGrantChanged
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errPeerGrantChanged) {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("peer preparation interrupted: %w", ctx.Err())
+			}
+			// Database errors may contain subscriber data. The receipt below
+			// records only the independently confirmed scope and pending state.
+			w.logger.WarnContext(ctx, "Peer address reservation failed, checking current membership")
+		}
+	}
+	// A reservation is not a grant. Recheck eligibility, bindings, subnet
+	// and committed peers together after every outcome, including rollback.
+	return readDeliveryTarget(ctx, conn, user, node)
+}
+
+func readDeliveryTarget(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID) (*subscribers.MembershipTarget, error) {
+	var target *subscribers.MembershipTarget
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		target, err = subscribers.DesiredNodeMembership(ctx, tx, user, node, time.Now())
+		if err != nil {
+			return fmt.Errorf("read desired membership: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read delivery snapshot: %w", err)
+	}
+	return target, nil
+}
+
+func lockMemberDelivery(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID) error {
+	queries := sqlcgen.New(conn)
+	pair := "iceslab.membership-node:" + user.String() + ":" + node.String()
+	locked, err := queries.TryMembershipDeliveryLock(ctx, pair)
+	if err != nil {
+		return fmt.Errorf("lock node delivery: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("delivery in progress: %w", river.JobSnooze(time.Second))
+	}
+	locked, err = queries.TryMembershipReadLock(ctx, subscribers.MembershipLockName(user))
+	if err != nil {
+		return fmt.Errorf("lock subscriber membership: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("membership edit in progress: %w", river.JobSnooze(time.Second))
+	}
+	return nil
+}
+
+func deliverTarget(ctx context.Context, conn *pgxpool.Conn, job *river.Job[NodeChange], transport *fleet.UserTransport, target *subscribers.MembershipTarget) error {
+	if target == nil {
+		return completeNode(ctx, conn, job, deliveryResult{State: "node-inactive"})
+	}
+	user, node := job.Args.UserID, job.Args.NodeID
+	// Converge to the provable scope before waiting for any missing grant.
+	// Waiting first could leave the user's former binding active indefinitely.
+	action := target.Action
+	var awaiting subscribers.MembershipAction
+	switch target.Action {
+	case subscribers.MembershipWaitFirstPush, subscribers.MembershipNeedsAWG, subscribers.MembershipNeedsCascadePush:
+		awaiting = target.Action
+		action = subscribers.MembershipRemove
+		if target.Add != nil {
+			action = subscribers.MembershipAdd
+		}
+	case subscribers.MembershipAdd:
+		if target.Add == nil {
+			return errors.New("missing scoped membership")
+		}
+	case subscribers.MembershipRemove:
+	default:
+		return errors.New("unknown membership action")
+	}
+
+	// Fence requests that outlive their HTTP call or a worker crash. A fresh
+	// revision describes this attempt's freshly read state, not the job's age.
+	revision, err := sqlcgen.New(conn).NextMembershipRevision(ctx)
+	if err != nil {
+		return fmt.Errorf("allocate delivery revision: %w", err)
+	}
+	if action == subscribers.MembershipRemove {
+		err = transport.RemoveUser(ctx, node, user.String(), revision)
+	} else {
+		err = transport.AddUser(ctx, node, *target.Add, revision)
+		if errors.Is(err, fleet.ErrAgentAWGUnsupported) || errors.Is(err, fleet.ErrAgentAWGCheckUnavailable) {
+			// The versioned endpoint could not confirm this grant. Withdraw
+			// the former scope on the compatible endpoint while it is pending.
+			unavailable := errors.Is(err, fleet.ErrAgentAWGCheckUnavailable)
+			revision, err = sqlcgen.New(conn).NextMembershipRevision(ctx)
+			if err != nil {
+				return fmt.Errorf("allocate AWG withdrawal revision: %w", err)
+			}
+			if err = transport.RemoveUser(ctx, node, user.String(), revision); err == nil || errors.Is(err, fleet.ErrAgentLegacyReceipt) {
+				if unavailable {
+					return waitDelivery(ctx, "agent-unconfirmed", revision, 15*time.Second)
+				}
+				return waitDelivery(ctx, "agent-unsupported", revision, time.Minute)
+			}
+		} else if errors.Is(err, fleet.ErrAgentEntryStateConflict) {
+			// The DB already describes a direct node, but the agent still
+			// owns the old cascade. Withdraw its former, possibly wider
+			// scope until the full-push owner has taken the node back.
+			awaiting = subscribers.MembershipNeedsCascadePush
+			action = subscribers.MembershipRemove
+			revision, err = sqlcgen.New(conn).NextMembershipRevision(ctx)
+			if err != nil {
+				return fmt.Errorf("allocate entry withdrawal revision: %w", err)
+			}
+			err = transport.RemoveUser(ctx, node, user.String(), revision)
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("delivery interrupted: %w", river.JobSnooze(0))
+		}
+		if errors.Is(err, fleet.ErrAgentUnsupported) || errors.Is(err, fleet.ErrAgentLegacyReceipt) {
+			return waitDelivery(ctx, "agent-unsupported", revision, time.Minute)
+		}
+		if errors.Is(err, fleet.ErrAgentUnavailable) || errors.Is(err, fleet.ErrAgentUnconfirmed) || errors.Is(err, context.DeadlineExceeded) {
+			return waitDelivery(ctx, "agent-unconfirmed", revision, 15*time.Second)
+		}
+		return fmt.Errorf("send node membership: %w", err)
+	}
+	if awaiting != "" {
+		// This receipt confirms only the interim scope; the job must remain live.
+		result := deliveryResult{State: "awaiting-preparation", Awaiting: string(awaiting), Action: string(action), Revision: revision}
+		if err := result.record(ctx); err != nil {
+			return err
+		}
+		return fmt.Errorf("await %s after scoped delivery: %w", awaiting, river.JobSnooze(time.Minute))
+	}
+	return completeNode(ctx, conn, job, deliveryResult{State: "acknowledged", Action: string(action), Revision: revision})
+}
+
+// An entry drawing includes other subscribers' routes. Serialize deliveries for
+// the node before reading its live state and the database snapshot. Work holds
+// this session lock through the durable River receipt.
+func reconcileEntry(ctx context.Context, conn *pgxpool.Conn, job *river.Job[NodeChange], transport *fleet.UserTransport) error {
+	node := job.Args.NodeID
+	if err := lockEntryDelivery(ctx, conn, node); err != nil {
+		return err
+	}
+
+	// An old agent, a changed base or an ambiguous ACK all require withdrawal
+	// of the former grant. The fresh remove revision fences any delayed add.
+	withdraw := func() error {
+		if ctx.Err() != nil {
+			return fmt.Errorf("entry delivery interrupted: %w", river.JobSnooze(0))
+		}
+		return deliverTarget(ctx, conn, job, transport, &subscribers.MembershipTarget{
+			NodeID: node, Action: subscribers.MembershipNeedsCascadePush,
+		})
+	}
+	expected, err := transport.EntryState(ctx, node)
+	if err != nil {
+		return withdraw()
+	}
+	target, drawing, err := readEntrySnapshot(ctx, conn, job.Args.UserID, node)
+	if err != nil {
+		return withdraw()
+	}
+	if target == nil || target.Action == subscribers.MembershipRemove {
+		return deliverTarget(ctx, conn, job, transport, target)
+	}
+	if drawing == nil || target.CascadeAdd == nil {
+		return withdraw()
+	}
+	result, err := applyEntryGrant(ctx, conn, transport, target, drawing, expected, "")
+	if errors.Is(err, fleet.ErrAgentLegacyReceipt) {
+		// The old handler accepted this scope. Retry the missing live check
+		// without taking working entry routes away from the subscriber.
+		return waitDelivery(ctx, "agent-unsupported", result.Revision, time.Minute)
+	}
+	if err != nil {
+		return withdraw()
+	}
+	return finishEntryGrant(ctx, conn, job, result)
+}
+
+func lockEntryDelivery(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID) error {
+	queries := sqlcgen.New(conn)
+	locked, err := queries.TryMembershipDeliveryLock(ctx, "iceslab.membership-entry:"+node.String())
+	if err != nil {
+		return fmt.Errorf("lock entry delivery: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("entry delivery in progress: %w", river.JobSnooze(time.Second))
+	}
+	return nil
+}
+
+func applyEntryGrant(ctx context.Context, conn *pgxpool.Conn, transport *fleet.UserTransport, target *subscribers.MembershipTarget, drawing *wire.EntryDrawing, expected, epoch string) (deliveryResult, error) {
+	digest, err := wire.EntryDrawingDigest(*drawing)
+	if err != nil {
+		return deliveryResult{}, fmt.Errorf("digest entry drawing: %w", err)
+	}
+	revision, err := sqlcgen.New(conn).NextMembershipRevision(ctx)
+	if err != nil {
+		return deliveryResult{}, fmt.Errorf("allocate entry revision: %w", err)
+	}
+	if epoch == "" {
+		err = transport.AddEntryUser(ctx, target.NodeID, *target.CascadeAdd, revision, expected, *drawing, digest)
+	} else {
+		err = transport.RestoreEntryUser(ctx, target.NodeID, *target.CascadeAdd, revision, expected, *drawing, digest, epoch)
+	}
+	if err != nil {
+		return deliveryResult{Revision: revision}, fmt.Errorf("apply entry grant: %w", err)
+	}
+	result := deliveryResult{State: "acknowledged", Action: string(subscribers.MembershipAdd), Revision: revision, DrawingDigest: digest}
+	if target.Action == subscribers.MembershipNeedsAWG {
+		result.State = "awaiting-preparation"
+		result.Awaiting = string(target.Action)
+	}
+	return result, nil
+}
+
+func finishEntryGrant[T river.JobArgs](ctx context.Context, conn *pgxpool.Conn, job *river.Job[T], result deliveryResult) error {
+	if result.Awaiting != "" {
+		if err := result.record(ctx); err != nil {
+			return err
+		}
+		return fmt.Errorf("await peer allocation: %w", river.JobSnooze(time.Minute))
+	}
+	return completeNode(ctx, conn, job, result)
+}
+
+// A restore is tied to one process and ownership interval. It may reapply a
+// current grant in that interval only. It never claims a released entry and
+// never sends an unconditional add or remove on an ambiguous response.
+type entryRestoreWorker struct {
+	river.WorkerDefaults[entryRestore]
+	pool *pgxpool.Pool
+}
+
+func (w *entryRestoreWorker) Work(ctx context.Context, job *river.Job[entryRestore]) error {
+	user, node, epoch := job.Args.UserID, job.Args.NodeID, job.Args.Epoch
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("await entry recovery connection: %w", river.JobSnooze(15*time.Second))
+	}
+	defer releaseLocks(conn)
+	if err := lockInboundDelivery(ctx, conn, node, false); err != nil {
+		return err
+	}
+	if err := lockMemberDelivery(ctx, conn, user, node); err != nil {
+		return err
+	}
+	if err := lockEntryDelivery(ctx, conn, node); err != nil {
+		return err
+	}
+	transport := fleet.NewUserTransport(fleet.NewNodes(conn))
+	defer transport.CloseIdleConnections()
+	current, owned, err := transport.EntryRosterEpoch(ctx, node)
+	if err != nil {
+		return waitRestore(ctx)
+	}
+	if !owned || current != epoch {
+		return completeNode(ctx, conn, job, deliveryResult{State: "ownership-changed"})
+	}
+	expected, err := transport.EntryState(ctx, node)
+	if err != nil {
+		return waitRestore(ctx)
+	}
+	target, drawing, err := readEntrySnapshot(ctx, conn, user, node)
+	if err != nil {
+		return waitRestore(ctx)
+	}
+	if target == nil || target.Action == subscribers.MembershipRemove || target.Action == subscribers.MembershipAdd {
+		return completeNode(ctx, conn, job, deliveryResult{State: "restore-not-required"})
+	}
+	if target.CascadeAdd == nil || drawing == nil {
+		return waitRestore(ctx)
+	}
+	result, err := applyEntryGrant(ctx, conn, transport, target, drawing, expected, epoch)
+	if err != nil {
+		return waitRestore(ctx)
+	}
+	return finishEntryGrant(ctx, conn, job, result)
+}
+
+func waitRestore(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("entry recovery interrupted: %w", river.JobSnooze(0))
+	}
+	return fmt.Errorf("await live entry in recovery generation: %w", river.JobSnooze(15*time.Second))
+}
+
+// Read after the agent's preflight so that a competing full push invalidates
+// the CAS, even when it reuses the same outbound tags. Credentials and the
+// node-wide ACL come from the same repeatable-read snapshot.
+func readEntrySnapshot(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID) (*subscribers.MembershipTarget, *wire.EntryDrawing, error) {
+	var target *subscribers.MembershipTarget
+	var drawing *wire.EntryDrawing
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		asOf := time.Now()
+		target, err = subscribers.DesiredNodeMembership(ctx, tx, user, node, asOf)
+		if err != nil {
+			return fmt.Errorf("read entry subscriber: %w", err)
+		}
+		if target != nil && target.CascadeAdd != nil {
+			drawing, err = provision.NewEntryDrawings(tx).Of(ctx, node, asOf)
+			if err != nil {
+				return fmt.Errorf("read node drawing: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("read entry snapshot: %w", err)
+	}
+	return target, drawing, nil
+}
+
+// Release the unique slot durably before allowing the next writer to commit.
+// JobCompleteTx merges the output recorded in this worker context.
+func completeNode[T river.JobArgs](ctx context.Context, conn *pgxpool.Conn, job *river.Job[T], result deliveryResult) error {
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		return finishDeliveryTx(ctx, tx, job, result)
+	}); err != nil {
+		return fmt.Errorf("commit node delivery: %w", err)
+	}
+	return nil
+}
+
+func finishDeliveryTx[T river.JobArgs](ctx context.Context, tx pgx.Tx, job *river.Job[T], result deliveryResult) error {
+	client := river.ClientFromContext[pgx.Tx](ctx)
+	if _, err := client.JobUpdateTx(ctx, tx, job.ID, &river.JobUpdateParams{Output: result}); err != nil {
+		return fmt.Errorf("record confirmed node delivery: %w", err)
+	}
+	if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
+		return fmt.Errorf("complete node delivery: %w", err)
+	}
+	return nil
+}
+
+type deliveryResult struct {
+	State         string `json:"state"`
+	Action        string `json:"action,omitempty"`
+	Awaiting      string `json:"awaiting,omitempty"`
+	Revision      int64  `json:"revision,omitempty"`
+	DrawingDigest string `json:"drawingDigest,omitempty"`
+}
+
+func (r deliveryResult) record(ctx context.Context) error {
+	if err := river.RecordOutput(ctx, r); err != nil {
+		return fmt.Errorf("record delivery result: %w", err)
+	}
+	return nil
+}
+
+// Keep pending delivery visible through reboots and prolonged node outages.
+// Only the authenticated response to this revision can mark it acknowledged.
+func waitDelivery(ctx context.Context, state string, revision int64, delay time.Duration) error {
+	if err := (deliveryResult{State: state, Revision: revision}).record(ctx); err != nil {
+		return err
+	}
+	return fmt.Errorf("delivery awaiting %s: %w", state, river.JobSnooze(delay))
+}
+
+const (
+	entryRosterQueue    = "memberships_entry_roster"
+	entryRosterInterval = 30 * time.Second
+)
+
+func entryRosterPeriodic() *river.PeriodicJob {
+	return river.NewPeriodicJob(river.PeriodicInterval(entryRosterInterval),
+		func() (river.JobArgs, *river.InsertOpts) {
+			opts := liveNodeJobOptions()
+			opts.Queue = entryRosterQueue
+			return entryRosterSweep{}, &opts
+		},
+		&river.PeriodicJobOpts{ID: "membership-entry-roster", RunOnStart: true},
+	)
+}
+
+type entryRosterSweeper struct {
+	river.WorkerDefaults[entryRosterSweep]
+	pool *pgxpool.Pool
+}
+
+func (w *entryRosterSweeper) Work(ctx context.Context, job *river.Job[entryRosterSweep]) error {
+	client := river.ClientFromContext[pgx.Tx](ctx)
+	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		ids, err := fleet.NewNodes(tx).MembershipNodeIDs(ctx)
+		if err != nil {
+			return fmt.Errorf("list roster recovery nodes: %w", err)
+		}
+		entries, err := topology.NewReader(tx).MembershipCascadeEntries(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("list roster recovery entries: %w", err)
+		}
+		opts := liveNodeJobOptions()
+		opts.Queue = entryRosterQueue
+		jobs := make([]river.InsertManyParams, 0, len(entries))
+		for _, node := range entries {
+			native, err := isRosterRecoveryEntry(ctx, tx, node)
+			if err != nil {
+				return err
+			}
+			if native {
+				jobs = append(jobs, river.InsertManyParams{
+					Args: entryRosterProbe{NodeID: node}, InsertOpts: &opts,
+				})
+			}
+		}
+		if len(jobs) != 0 {
+			if _, err := client.InsertManyTx(ctx, tx, jobs); err != nil {
+				return fmt.Errorf("enqueue entry roster probes: %w", err)
+			}
+		}
+		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
+			return fmt.Errorf("complete roster sweep: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("commit entry roster sweep: %w", err)
+	}
+	return nil
+}
+
+func isRosterRecoveryEntry(ctx context.Context, tx pgx.Tx, node uuid.UUID) (bool, error) {
+	nodes, err := fleet.NewNodes(tx).MembershipNodes(ctx, &node)
+	if err != nil {
+		return false, fmt.Errorf("read roster entry node: %w", err)
+	}
+	if len(nodes) == 0 {
+		return false, nil
+	}
+	graph, err := topology.NewReader(tx).ChainTopologyOf(ctx, node)
+	if err != nil {
+		return false, fmt.Errorf("read roster entry topology: %w", err)
+	}
+	if graph == nil || !slices.ContainsFunc(graph.Positions, func(p topology.ChainPosition) bool {
+		return p.Position == 0 && (p.EntryProtocol == nil || *p.EntryProtocol == "xray") && slices.Contains(p.NodeIDs, node)
+	}) {
+		return false, nil
+	}
+	bindings, err := catalog.NewPushed(tx).Bindings(ctx, node)
+	if err != nil {
+		return false, fmt.Errorf("read roster entry bindings: %w", err)
+	}
+	return slices.ContainsFunc(bindings, func(b catalog.PushedBinding) bool {
+		return b.Protocol == "xray" && (b.Engine == nil || *b.Engine == "" || *b.Engine == "xray")
+	}), nil
+}
+
+type entryRosterProbeWorker struct {
+	river.WorkerDefaults[entryRosterProbe]
+	pool *pgxpool.Pool
+}
+
+func (w *entryRosterProbeWorker) NextRetry(*river.Job[entryRosterProbe]) time.Time {
+	return time.Now().Add(entryRosterInterval)
+}
+
+func (w *entryRosterProbeWorker) Work(ctx context.Context, job *river.Job[entryRosterProbe]) error {
+	node := job.Args.NodeID
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire roster recovery connection: %w", err)
+	}
+	defer releaseLocks(conn)
+	locked, err := sqlcgen.New(conn).TryMembershipDeliveryLock(ctx, "iceslab.membership-entry:"+node.String())
+	if err != nil {
+		return fmt.Errorf("lock entry roster recovery: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("entry roster in use: %w", river.JobSnooze(2*time.Second))
+	}
+	// Never hold a SQL transaction across the agent call. Sharing the existing
+	// entry lock prevents two probes from checkpointing out-of-order epochs,
+	// and a running entry child cannot publish an older receipt after recovery.
+	transport := fleet.NewUserTransport(fleet.NewNodes(conn))
+	defer transport.CloseIdleConnections()
+	epoch, owned, err := transport.EntryRosterEpoch(ctx, node)
+	if err != nil {
+		return fmt.Errorf("probe entry roster epoch: %w", err)
+	}
+
+	client := river.ClientFromContext[pgx.Tx](ctx)
+	err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		if err := recoverEntryRoster(ctx, tx, client, node, epoch, owned); err != nil {
+			return err
+		}
+		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
+			return fmt.Errorf("complete entry roster probe: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("commit entry roster probe: %w", err)
+	}
+	return nil
+}
+
+func recoverEntryRoster(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], node uuid.UUID, epoch string, owned bool) error {
+	q := sqlcgen.New(tx)
+	if !owned {
+		if err := q.ForgetEntryRosterEpoch(ctx, node); err != nil {
+			return fmt.Errorf("clear entry roster checkpoint: %w", err)
+		}
+		return nil
+	}
+	saved, err := q.EntryRosterEpoch(ctx, node)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read entry roster checkpoint: %w", err)
+	}
+	if saved == epoch {
+		return nil
+	}
+	native, err := isRosterRecoveryEntry(ctx, tx, node)
+	if err != nil || !native {
+		return err
+	}
+	roster, err := subscribers.NodeAdmissionsInTx(ctx, tx, node, time.Now())
+	if err != nil {
+		return fmt.Errorf("read entry recovery roster: %w", err)
+	}
+	opts := liveNodeJobOptions()
+	opts.Queue = entryRosterQueue
+	jobs := make([]river.InsertManyParams, 0, len(roster))
+	for _, member := range roster {
+		if len(member.InboundIDs) != 0 {
+			jobs = append(jobs, river.InsertManyParams{
+				Args: entryRestore{UserID: member.UserID, NodeID: node, Epoch: epoch}, InsertOpts: &opts,
+			})
+		}
+	}
+	for chunk := range slices.Chunk(jobs, 500) {
+		if _, err := client.InsertManyTx(ctx, tx, chunk); err != nil {
+			return fmt.Errorf("enqueue entry roster members: %w", err)
+		}
+	}
+	if err := q.RememberEntryRosterEpoch(ctx, sqlcgen.RememberEntryRosterEpochParams{NodeID: node, Epoch: epoch}); err != nil {
+		return fmt.Errorf("save entry roster checkpoint: %w", err)
+	}
+	return nil
+}
+
+const inboundSyncQueue = "inbound_sync"
+
+type inboundSync struct {
+	NodeID            uuid.UUID `json:"nodeId"`
+	RequestedRevision int64     `json:"requestedRevision"`
+}
+
+func (inboundSync) Kind() string { return "apply_node_inbounds" }
+
+// EnqueueInboundSync records this node's desired revision and its River job
+// in the caller's transaction. The caller must roll back on error.
+func (q *Queue) EnqueueInboundSync(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
+	revision, err := sqlcgen.New(tx).BumpInboundRevision(ctx, node)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record new desired inbound revision: %w", err)
+	}
+	_, err = q.client.InsertTx(ctx, tx, inboundSync{NodeID: node, RequestedRevision: revision}, &river.InsertOpts{
+		Queue: inboundSyncQueue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true},
+	})
+	if err != nil {
+		return fmt.Errorf("queue desired inbound revision: %w", err)
+	}
+	return nil
+}
+
+// Normal membership and epoch recovery take a shared lock before subscriber
+// locks. A full push holds the exclusive side through the final receipt.
+func lockInboundDelivery(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, exclusive bool) error {
+	key := "iceslab.inbound-sync:" + node.String()
+	queries := sqlcgen.New(conn)
+	lock := queries.TryMembershipReadLock
+	if exclusive {
+		lock = queries.TryMembershipDeliveryLock
+	}
+	acquired, err := lock(ctx, key)
+	if err != nil {
+		return fmt.Errorf("lock inbound delivery: %w", err)
+	}
+	if !acquired {
+		return fmt.Errorf("another node delivery is in progress: %w", river.JobSnooze(time.Second))
+	}
+	return nil
+}
+
+type inboundSyncWorker struct {
+	river.WorkerDefaults[inboundSync]
+	pool *pgxpool.Pool
+}
+
+func (*inboundSyncWorker) Timeout(*river.Job[inboundSync]) time.Duration {
+	return 4 * time.Minute
+}
+
+type inboundSnapshot struct {
+	revision int64
+	built    time.Time
+	request  *wire.ApplyInboundsRequest
+	address  string
+}
+
+func readInboundSnapshot(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, requested int64) (inboundSnapshot, error) {
+	var snap inboundSnapshot
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		snap.built = time.Now().UTC().Truncate(time.Millisecond)
+		states, err := provision.NewPushes(tx).Of(ctx, []uuid.UUID{node})
+		if err != nil {
+			return fmt.Errorf("read desired inbound revision: %w", err)
+		}
+		state, exists := states[node]
+		snap.revision = state.Desired
+		if state.ConfigChangedAt != nil && state.ConfigChangedAt.After(snap.built) {
+			snap.built = *state.ConfigChangedAt
+		}
+		if !exists || state.Applied >= state.Desired || state.Desired > requested {
+			return nil
+		}
+		facts, found, err := fleet.NewNodes(tx).RenderFacts(ctx, node)
+		if err != nil {
+			return fmt.Errorf("load target from inbound snapshot: %w", err)
+		}
+		if !found || facts.Deleted || facts.Status == "disabled" {
+			return nil
+		}
+		snap.address = facts.Address
+		snap.request, err = provision.InboundRequest(ctx, tx, node, snap.built)
+		if err != nil {
+			return fmt.Errorf("read native inbound configuration: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return snap, fmt.Errorf("read inbound snapshot: %w", err)
+	}
+	return snap, nil
+}
+
+func (w *inboundSyncWorker) Work(ctx context.Context, job *river.Job[inboundSync]) error {
+	err := w.deliver(ctx, job)
+	if ctx.Err() != nil {
+		return fmt.Errorf("inbound delivery interrupted: %w", river.JobSnooze(0))
+	}
+	var failure inboundFailure
+	if job.Attempt >= job.MaxAttempts && errors.As(err, &failure) {
+		// After the normal retries, reconcile periodically without
+		// restarting an unchanged refusing agent every poll.
+		return fmt.Errorf("%s: %w", failure.Error(), river.JobSnooze(time.Hour))
+	}
+	return err
+}
+
+func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundSync]) error {
+	node := job.Args.NodeID
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire inbound delivery connection: %w", err)
+	}
+	defer releaseLocks(conn)
+	if err := lockInboundDelivery(ctx, conn, node, true); err != nil {
+		return err
+	}
+	snap, err := readInboundSnapshot(ctx, conn, node, job.Args.RequestedRevision)
+	if err != nil {
+		return failInbound(ctx, conn, node, snap.revision, "render-unavailable", "Unable to prepare native inbound configuration")
+	}
+	if snap.request == nil {
+		state := "inactive-or-current"
+		if snap.revision > job.Args.RequestedRevision {
+			state = "superseded"
+		}
+		return completeNode(ctx, conn, job, deliveryResult{State: state, Revision: snap.revision})
+	}
+	if inboundNeedsGeo(snap.request) {
+		return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Geo assets require confirmed preparation")
+	}
+	transport, err := fleet.NewInboundTransport(ctx, fleet.NewNodes(conn), node, snap.address)
+	if err != nil {
+		return failInbound(ctx, conn, node, snap.revision, "agent-unavailable", "Cannot reach the registered node identity")
+	}
+	defer transport.CloseIdleConnections()
+	epoch, owned, err := transport.EntryRosterEpoch(ctx, node)
+	if err != nil {
+		return failInbound(ctx, conn, node, snap.revision, "ownership-unconfirmed", "Unable to confirm node entry ownership")
+	}
+	if owned {
+		return failInbound(ctx, conn, node, snap.revision, "entry-owned", "Native entry requires ownership-preserving reconciliation or explicit handback")
+	}
+	ack, err := transport.ApplyInbounds(ctx, node, *snap.request)
+	switch {
+	case errors.Is(err, fleet.ErrInboundOwnership):
+		return failInbound(ctx, conn, node, snap.revision, "entry-owned", "Agent refused an inbound change while holding its entry drawing")
+	case errors.Is(err, fleet.ErrInboundAdapterFailed):
+		return failInbound(ctx, conn, node, snap.revision, "adapter-failed", "Agent did not confirm all inbound adapters")
+	case err != nil:
+		return failInbound(ctx, conn, node, snap.revision, "agent-unconfirmed", "Agent did not confirm the inbound configuration")
+	case ack.RetirementPending:
+		if ack.Confirmed != nil {
+			_ = deliverInboundRoster(ctx, conn, transport, node, snap.revision, ack.Confirmed)
+		}
+		return failInbound(ctx, conn, node, snap.revision, "awg-retirement-pending", "WireGuard retirement is awaiting confirmation")
+	case ack.Skipped != 0:
+		return failInbound(ctx, conn, node, snap.revision, "adapter-skipped", "Agent skipped one or more inbound adapters")
+	}
+	current, nowOwned, err := transport.EntryRosterEpoch(ctx, node)
+	if err != nil || nowOwned || current != epoch {
+		return failInbound(ctx, conn, node, snap.revision, "ownership-unconfirmed", "Agent ownership or boot epoch changed during the push")
+	}
+	if len(snap.request.Inbounds) > 0 {
+		if err := deliverInboundRoster(ctx, conn, transport, node, snap.revision, nil); err != nil {
+			return failInbound(ctx, conn, node, snap.revision, "roster-unconfirmed", "Agent did not confirm the complete inbound roster")
+		}
+		after, owned, err := transport.EntryRosterEpoch(ctx, node)
+		if err != nil || owned || after != epoch {
+			return failInbound(ctx, conn, node, snap.revision, "ownership-unconfirmed", "Agent ownership or boot epoch changed during roster delivery")
+		}
+	}
+	return confirmInbound(ctx, conn, job, snap)
+}
+
+func failInbound(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, rev int64, code, message string) error {
+	problem, err := json.Marshal(map[string]string{"at": time.Now().UTC().Format(time.RFC3339Nano), "message": message, "code": code})
+	if err != nil {
+		return errors.New("could not encode inbound delivery status")
+	}
+	if err := sqlcgen.New(conn).RefuseInboundRevision(ctx, sqlcgen.RefuseInboundRevisionParams{
+		NodeID: node, Revision: rev, Problem: problem,
+	}); err != nil {
+		return errors.New("could not record inbound delivery status")
+	}
+	return inboundFailure(message)
+}
+
+type inboundFailure string
+
+func (f inboundFailure) Error() string { return string(f) }
+
+func confirmInbound(ctx context.Context, conn *pgxpool.Conn, job *river.Job[inboundSync], snap inboundSnapshot) error {
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		rows, err := sqlcgen.New(tx).ConfirmInboundRevision(ctx, sqlcgen.ConfirmInboundRevisionParams{
+			NodeID: job.Args.NodeID, Revision: snap.revision, BuiltAt: snap.built,
+		})
+		if err != nil {
+			return fmt.Errorf("store inbound confirmation: %w", err)
+		}
+		state := "acknowledged"
+		if rows == 0 {
+			state = "inactive-or-current"
+		} else {
+			var chainSent *time.Time
+			if snap.request.Chain != nil {
+				chainSent = new(time.Now().UTC().Truncate(time.Millisecond))
+			}
+			if err := fleet.NewNodes(tx).RecordInboundChain(ctx, job.Args.NodeID, chainSent); err != nil {
+				return fmt.Errorf("store acknowledged chain state: %w", err)
+			}
+		}
+		return finishDeliveryTx(ctx, tx, job, deliveryResult{State: state, Revision: snap.revision})
+	})
+	if err != nil {
+		return fmt.Errorf("commit inbound confirmation: %w", err)
+	}
+	return nil
+}
+
+func readInboundRoster(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, revision int64) ([]subscribers.InboundRosterEntry, error) {
+	var roster []subscribers.InboundRosterEntry
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		states, err := provision.NewPushes(tx).Of(ctx, []uuid.UUID{node})
+		if err != nil {
+			return fmt.Errorf("read roster revision: %w", err)
+		}
+		state, exists := states[node]
+		if !exists || state.Desired != revision {
+			return errors.New("node changed during inbound push")
+		}
+		facts, found, err := fleet.NewNodes(tx).RenderFacts(ctx, node)
+		if err != nil {
+			return fmt.Errorf("read roster node: %w", err)
+		}
+		if !found || facts.Deleted || facts.Status == "disabled" {
+			return errors.New("node is no longer serving")
+		}
+		roster, err = subscribers.InboundRoster(ctx, tx, node, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("read node roster: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read inbound roster snapshot: %w", err)
+	}
+	return roster, nil
+}
+
+func deliverInboundRoster(ctx context.Context, conn *pgxpool.Conn, transport *fleet.UserTransport, node uuid.UUID, revision int64, receipt *fleet.InboundReceipt) error {
+	roster, err := readInboundRoster(ctx, conn, node, revision)
+	if err != nil {
+		return err
+	}
+	if receipt == nil {
+		if refreshed, err := prepareInboundPeers(ctx, conn, node, revision, roster); err != nil {
+			return err
+		} else if refreshed != nil {
+			roster = refreshed
+		}
+	}
+	const batchSize = 250
+	for start := 0; start < len(roster); start += batchSize {
+		batch := inboundRosterBatch(roster[start:min(start+batchSize, len(roster))], receipt)
+		if err := transport.AddInboundRoster(ctx, node, batch, receipt); err != nil {
+			return fmt.Errorf("deliver inbound roster batch: %w", err)
+		}
+	}
+	for _, item := range roster {
+		if item.PendingAWG && receipt == nil {
+			return errors.New("inbound roster has pending WireGuard addresses")
+		}
+	}
+	return nil
+}
+
+func prepareInboundPeers(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, revision int64, roster []subscribers.InboundRosterEntry) ([]subscribers.InboundRosterEntry, error) {
+	refetch := false
+	for _, item := range roster {
+		for _, peer := range item.Peers {
+			user, err := uuid.Parse(item.Request.UserID)
+			if err != nil {
+				return nil, errors.New("invalid roster user identifier")
+			}
+			if err := reserveInboundPeer(ctx, conn, user, node, peer); err != nil && !errors.Is(err, errPeerGrantChanged) {
+				return nil, err
+			}
+			refetch = true
+		}
+	}
+	if !refetch {
+		return nil, nil
+	}
+	return readInboundRoster(ctx, conn, node, revision)
+}
+
+func reserveInboundPeer(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID, peer subscribers.AWGPeerRequest) error {
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := sqlcgen.New(tx).LimitPeerPreparationWait(ctx); err != nil {
+			return fmt.Errorf("bound inbound peer reservation: %w", err)
+		}
+		reserved, err := subscribers.AllocateAWGPeers(ctx, tx, user, []subscribers.AWGPeerRequest{peer})
+		if err != nil {
+			return fmt.Errorf("reserve inbound peer: %w", err)
+		}
+		if reserved[peer.ProfileID].State != subscribers.AWGPeerReady {
+			return nil
+		}
+		allowed, err := subscribers.CanCommitAWGPeer(ctx, tx, user, node, peer.ProfileID)
+		if err != nil {
+			return fmt.Errorf("authorize inbound peer reservation: %w", err)
+		}
+		if !allowed {
+			return errPeerGrantChanged
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("commit inbound peer reservation: %w", err)
+	}
+	return nil
+}

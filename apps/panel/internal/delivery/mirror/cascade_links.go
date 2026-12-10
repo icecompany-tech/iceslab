@@ -75,16 +75,18 @@ func dealRoutes(entries []routeEntry, group []int, user string) {
 }
 
 type subscriptionLine struct {
-	name  string
-	route *routeVariant
-	host  *indexedHost
+	multiHost bool
+	exits     []*routeVariant // Authorized, dealt variants on unexpanded Trojan/VMess.
+	name      string
+	route     *routeVariant
+	host      *indexedHost
 }
 
 func (s Subscriber) expandedRows(selected, hosts []*indexedHost, counts map[string]int, names []string) ([]subscriptionLine, error) {
 	if !slices.ContainsFunc(hosts, func(h *indexedHost) bool { return h.CascadeID != "" }) {
 		rows := make([]subscriptionLine, len(hosts))
 		for i, h := range hosts {
-			rows[i] = subscriptionLine{name: names[i], host: h}
+			rows[i] = subscriptionLine{name: names[i], host: h, multiHost: counts[h.BindingID] > 1}
 		}
 		return rows, nil
 	}
@@ -161,11 +163,11 @@ func (s Subscriber) expandedRows(selected, hosts []*indexedHost, counts map[stri
 			continue
 		}
 		if len(e.routes) == 0 || e.host.Kind != "cascade-vless" {
-			rows = append(rows, subscriptionLine{name: e.name, host: e.host})
+			rows = append(rows, subscriptionLine{name: e.name, host: e.host, multiHost: counts[e.host.BindingID] > 1, exits: e.routes})
 			continue
 		}
 		for _, v := range e.routes {
-			rows = append(rows, subscriptionLine{name: v.label, route: v, host: e.host})
+			rows = append(rows, subscriptionLine{name: v.label, route: v, host: e.host, multiHost: counts[e.host.BindingID] > 1})
 		}
 	}
 	return rows, nil

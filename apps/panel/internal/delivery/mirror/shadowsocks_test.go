@@ -102,13 +102,14 @@ func TestShadowsocksBindingOnXrayEntry(t *testing.T) {
 	if strings.Count(full, "\n") != 5 || !strings.Contains(full, "\nss://") || !strings.Contains(full, "-ffff-") {
 		t.Fatal("mixed entry lost its plain SS or cascade grant")
 	}
+	hasSS := func(body string) bool { return strings.HasPrefix(body, "ss://") || strings.Contains(body, "\nss://") }
 	ss.Hidden = true
-	if out := read("raw"); strings.Contains(out, "ss://") || !strings.Contains(out, "-ffff-") {
+	if out := read("raw"); hasSS(out) || !strings.Contains(out, "-ffff-") {
 		t.Fatal("hidden SS must continue to contribute its squad")
 	}
 	ss.Hidden = false
 	s.DirectSettings.PerNode = true
-	if out := read("raw"); strings.Contains(out, "ss://") || strings.Count(out, "\n") != 4 {
+	if out := read("raw"); hasSS(out) || strings.Count(out, "\n") != 4 {
 		t.Fatal("lower SS port displaced Xray")
 	}
 	x.RawDisabled = true

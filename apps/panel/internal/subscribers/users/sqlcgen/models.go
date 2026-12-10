@@ -5,174 +5,177 @@
 package sqlcgen
 
 import (
+	"time"
+
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AdminAuditEvent struct {
 	ID            int64
-	At            pgtype.Timestamptz
+	At            time.Time
 	ActorKind     string
-	ActorID       pgtype.UUID
+	ActorID       *uuid.UUID
 	ActorLabel    string
 	Action        string
 	TargetKind    string
-	TargetID      pgtype.UUID
+	TargetID      *uuid.UUID
 	TargetLabel   string
 	Outcome       string
-	Refusal       pgtype.Text
+	Refusal       *string
 	Detail        []byte
-	SourceNetwork pgtype.Text
+	SourceNetwork *string
 }
 
 type AdminUser struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	Username         string
 	PasswordHash     string
 	Role             string
-	TotpSecret       pgtype.Text
+	TotpSecret       *string
 	TotpEnabled      bool
-	TotpLastUsedStep pgtype.Int4
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	DeletedAt        pgtype.Timestamptz
+	TotpLastUsedStep *int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	DeletedAt        *time.Time
 }
 
 type AmneziawgPeer struct {
-	ID        pgtype.UUID
-	ProfileID pgtype.UUID
-	UserID    pgtype.UUID
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+	UserID    uuid.UUID
 	Ip        string
-	CreatedAt pgtype.Timestamptz
+	CreatedAt time.Time
 }
 
 type ApiToken struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	Name             string
 	TokenHash        string
 	Scopes           []byte
 	Operations       []byte
 	Revision         int32
-	LastUsedAt       pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	CreatedByAdminID pgtype.UUID
+	LastUsedAt       *time.Time
+	CreatedAt        time.Time
+	CreatedByAdminID *uuid.UUID
 }
 
 type AppSetting struct {
 	Key       string
 	Value     []byte
 	IsPublic  bool
-	UpdatedAt pgtype.Timestamptz
+	UpdatedAt time.Time
 }
 
 type BindingPublicPortA150Backup struct {
-	BindingID  pgtype.UUID
+	BindingID  uuid.UUID
 	PublicPort int32
-	SavedAt    pgtype.Timestamptz
+	SavedAt    time.Time
 }
 
 type Cascade struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	Name             string
 	Enabled          bool
 	Mode             string
 	HideHopsFromSub  bool
 	AutoProfile      bool
-	EntryPolicyID    pgtype.UUID
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
+	EntryPolicyID    *uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 	NextDirectionTag int32
 }
 
 type CascadeDirection struct {
-	ID           pgtype.UUID
-	CascadeID    pgtype.UUID
+	ID           uuid.UUID
+	CascadeID    uuid.UUID
 	Tag          int32
-	CountryCode  pgtype.Text
-	LinkProtocol pgtype.Text
+	CountryCode  *string
+	LinkProtocol *string
 	LinkParams   []byte
-	LinkPort     pgtype.Int4
-	OutboundID   pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
+	LinkPort     *int32
+	OutboundID   *uuid.UUID
+	CreatedAt    time.Time
 }
 
 type CascadeDirectionNode struct {
-	DirectionID pgtype.UUID
-	NodeID      pgtype.UUID
+	DirectionID uuid.UUID
+	NodeID      uuid.UUID
 }
 
 type CascadeHop struct {
-	ID            pgtype.UUID
-	CascadeID     pgtype.UUID
-	NodeID        pgtype.UUID
+	ID            uuid.UUID
+	CascadeID     uuid.UUID
+	NodeID        uuid.UUID
 	Position      int32
-	EntryProtocol pgtype.Text
-	LinkProtocol  pgtype.Text
+	EntryProtocol *string
+	LinkProtocol  *string
 	LinkConfig    []byte
-	CreatedAt     pgtype.Timestamptz
+	CreatedAt     time.Time
 }
 
 type CascadeLink struct {
-	ID           pgtype.UUID
-	CascadeID    pgtype.UUID
-	FromNodeID   pgtype.UUID
-	ToNodeID     pgtype.UUID
+	ID           uuid.UUID
+	CascadeID    uuid.UUID
+	FromNodeID   uuid.UUID
+	ToNodeID     uuid.UUID
 	DirectionTag int32
 	Protocol     string
 	Config       []byte
 	Port         int32
-	CreatedAt    pgtype.Timestamptz
+	CreatedAt    time.Time
 }
 
 type CascadePosition struct {
-	ID            pgtype.UUID
-	CascadeID     pgtype.UUID
+	ID            uuid.UUID
+	CascadeID     uuid.UUID
 	Position      int32
-	EntryProtocol pgtype.Text
-	LinkProtocol  pgtype.Text
+	EntryProtocol *string
+	LinkProtocol  *string
 	LinkParams    []byte
-	CreatedAt     pgtype.Timestamptz
+	CreatedAt     time.Time
 }
 
 type CascadePositionNode struct {
-	PositionID pgtype.UUID
-	NodeID     pgtype.UUID
+	PositionID uuid.UUID
+	NodeID     uuid.UUID
 }
 
 type CascadeTunnel struct {
-	ID         pgtype.UUID
-	CascadeID  pgtype.UUID
-	FromNodeID pgtype.UUID
-	ToNodeID   pgtype.UUID
+	ID         uuid.UUID
+	CascadeID  uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
 	Index      int32
 	Port       int32
 	Config     []byte
-	CreatedAt  pgtype.Timestamptz
+	CreatedAt  time.Time
 }
 
 type CatalogRelease struct {
-	ID         pgtype.UUID
+	ID         uuid.UUID
 	Engine     string
 	Label      string
 	Version    string
 	Origin     string
-	SourceKey  pgtype.Text
-	Tag        pgtype.Text
-	Repository pgtype.Text
+	SourceKey  *string
+	Tag        *string
+	Repository *string
 	Revision   int32
 	Published  bool
-	Issue      pgtype.Text
+	Issue      *string
 	Manifest   []byte
-	CreatedAt  pgtype.Timestamptz
+	CreatedAt  time.Time
 }
 
 type CoreCatalogEntry struct {
-	ID         pgtype.UUID
+	ID         uuid.UUID
 	Name       string
 	NameKey    string
 	Adapter    string
 	Source     string
-	Repository pgtype.Text
-	CreatedAt  pgtype.Timestamptz
+	Repository *string
+	CreatedAt  time.Time
 }
 
 type CoreReleaseBlob struct {
@@ -187,212 +190,213 @@ type CoreReleaseSource struct {
 	Prereleases   bool
 	AutoPublish   bool
 	IntervalHours int32
-	Recommended   pgtype.Text
-	CheckedAt     pgtype.Timestamptz
-	ScanID        pgtype.Text
-	LeaseUntil    pgtype.Timestamptz
-	LastError     pgtype.Text
+	Recommended   *string
+	CheckedAt     *time.Time
+	ScanID        *string
+	LeaseUntil    *time.Time
+	LastError     *string
 }
 
 type DashboardClientTrafficDay struct {
 	Date           pgtype.Date
 	TotalBytes     int64
-	ToUsersBytes   pgtype.Int8
-	FromUsersBytes pgtype.Int8
+	ToUsersBytes   *int64
+	FromUsersBytes *int64
 }
 
 type ErasedUserSource struct {
 	SourceIDSha256 string
-	ErasedAt       pgtype.Timestamptz
+	ErasedAt       time.Time
 }
 
 type GeoBlob struct {
 	Sha256    string
 	Data      []byte
 	SizeBytes int32
-	CreatedAt pgtype.Timestamptz
+	CreatedAt time.Time
 }
 
 type GeoSet struct {
-	ID               pgtype.UUID
+	ID               uuid.UUID
 	Name             string
 	Kind             string
-	RuleName         pgtype.Text
+	RuleName         *string
 	RuleEntries      []string
 	RuleRevision     int32
 	SourceType       string
-	SourceTag        pgtype.Text
-	Url              pgtype.Text
-	Sha256Source     pgtype.Text
-	Sha256Manual     pgtype.Text
-	RefreshHours     pgtype.Int4
-	Filename         pgtype.Text
+	SourceTag        *string
+	Url              *string
+	Sha256Source     *string
+	Sha256Manual     *string
+	RefreshHours     *int32
+	Filename         *string
 	Format           string
 	Status           string
-	CheckedAt        pgtype.Timestamptz
-	Error            pgtype.Text
-	CurrentVersionID pgtype.UUID
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
+	CheckedAt        *time.Time
+	Error            *string
+	CurrentVersionID *uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type GeoSetVersion struct {
-	ID           pgtype.UUID
-	GeoSetID     pgtype.UUID
+	ID           uuid.UUID
+	GeoSetID     uuid.UUID
 	Version      string
 	Sha256       string
 	SizeBytes    int32
-	FetchedAt    pgtype.Timestamptz
+	FetchedAt    time.Time
 	Tags         []byte
 	SourceSha256 string
-	Etag         pgtype.Text
-	LastModified pgtype.Text
-	CreatedAt    pgtype.Timestamptz
+	Etag         *string
+	LastModified *string
+	CreatedAt    time.Time
 }
 
 type Group struct {
-	SourceID              pgtype.Text
-	ID                    pgtype.UUID
+	SourceID              *string
+	ID                    uuid.UUID
 	Name                  string
-	Description           pgtype.Text
-	RoutingPreset         pgtype.Text
-	CustomRoutingPresetID pgtype.UUID
-	HwidDeviceLimit       pgtype.Int4
+	Description           *string
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	HwidDeviceLimit       *int32
 	DisplayOrder          int32
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 type GroupCascadeExit struct {
-	ID          pgtype.UUID
-	GroupID     pgtype.UUID
-	CascadeID   pgtype.UUID
-	DirectionID pgtype.UUID
-	ExitNodeID  pgtype.UUID
+	ID          uuid.UUID
+	GroupID     uuid.UUID
+	CascadeID   uuid.UUID
+	DirectionID *uuid.UUID
+	ExitNodeID  *uuid.UUID
 }
 
 type GroupCascadesOff struct {
-	GroupID   pgtype.UUID
-	CascadeID pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	GroupID   uuid.UUID
+	CascadeID uuid.UUID
+	CreatedAt time.Time
 }
 
 type GroupHost struct {
-	GroupID   pgtype.UUID
-	HostID    pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	GroupID   uuid.UUID
+	HostID    uuid.UUID
+	CreatedAt time.Time
 }
 
 type GroupMember struct {
-	GroupID   pgtype.UUID
-	UserID    pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	GroupID   uuid.UUID
+	UserID    uuid.UUID
+	CreatedAt time.Time
 }
 
 type GroupProfile struct {
-	GroupID   pgtype.UUID
-	ProfileID pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	GroupID   uuid.UUID
+	ProfileID uuid.UUID
+	CreatedAt time.Time
 }
 
 type GroupRoutePolicy struct {
-	GroupID  pgtype.UUID
-	PolicyID pgtype.UUID
+	GroupID  uuid.UUID
+	PolicyID uuid.UUID
 }
 
 type Host struct {
-	SourceID            pgtype.Text
-	ID                  pgtype.UUID
-	BindingID           pgtype.UUID
+	SourceID            *string
+	ID                  uuid.UUID
+	BindingID           uuid.UUID
 	Remark              string
 	Priority            int32
 	Enabled             bool
-	AddressOverride     pgtype.Text
-	PortOverride        pgtype.Int4
-	SniOverride         pgtype.Text
-	HostHeaderOverride  pgtype.Text
-	PathOverride        pgtype.Text
-	FingerprintOverride pgtype.Text
+	AddressOverride     *string
+	PortOverride        *int32
+	SniOverride         *string
+	HostHeaderOverride  *string
+	PathOverride        *string
+	FingerprintOverride *string
 	Alpn                []string
 	AllowInsecure       bool
 	SecurityLayer       string
 	DisableForFormats   []string
-	ServerDescription   pgtype.Text
+	ServerDescription   *string
 	IsHidden            bool
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	LinkChangedAt       pgtype.Timestamptz
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	LinkChangedAt       time.Time
 }
 
 type HostPortOverrideA150Backup struct {
-	HostID       pgtype.UUID
+	HostID       uuid.UUID
 	PortOverride int32
-	SavedAt      pgtype.Timestamptz
+	SavedAt      time.Time
 }
 
 type HwidUserDevice struct {
-	ClientFamily pgtype.Text
-	ID           pgtype.UUID
-	UserID       pgtype.UUID
+	ClientFamily *string
+	ID           uuid.UUID
+	UserID       uuid.UUID
 	Hwid         string
-	FirstSeenAt  pgtype.Timestamptz
-	LastSeenAt   pgtype.Timestamptz
-	Label        pgtype.Text
+	FirstSeenAt  time.Time
+	LastSeenAt   time.Time
+	Label        *string
 }
 
 type KeygenCa struct {
 	ID                 int32
 	CertPem            string
 	PrivateKeyPem      string
-	PanelClientCertPem pgtype.Text
-	PanelClientKeyPem  pgtype.Text
-	CreatedAt          pgtype.Timestamptz
+	PanelClientCertPem *string
+	PanelClientKeyPem  *string
+	CreatedAt          time.Time
 }
 
 type NamedOutbound struct {
-	ID          pgtype.UUID
+	ID          uuid.UUID
 	Name        string
 	Type        string
-	CountryCode pgtype.Text
+	CountryCode *string
 	Config      []byte
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type Node struct {
-	SourceID                    pgtype.Text
-	ID                          pgtype.UUID
+	SourceID                    *string
+	ID                          uuid.UUID
 	Name                        string
 	Address                     string
 	Protocol                    string
 	HysteriaTls                 []byte
 	Awg3Geometry                []byte
 	PublicKey                   []byte
-	CountryCode                 pgtype.Text
+	CountryCode                 *string
 	Status                      string
-	LastStatusChange            pgtype.Timestamptz
-	LastStatusMessage           pgtype.Text
-	CoreVersion                 pgtype.Text
+	LastStatusChange            *time.Time
+	LastStatusMessage           *string
+	CoreVersion                 *string
 	CoreRestarts                []byte
 	Cores                       []byte
 	CoreVersions                []byte
-	LastInboundSyncAt           pgtype.Timestamptz
+	CoreRecipes                 []byte
+	LastInboundSyncAt           *time.Time
 	LastInboundSyncError        []byte
 	DesiredRevision             int64
 	AppliedRevision             int64
-	ConfigChangedAt             pgtype.Timestamptz
-	CertNotAfter                pgtype.Timestamptz
+	ConfigChangedAt             *time.Time
+	CertNotAfter                *time.Time
 	CertFromHandshake           bool
 	PolicyDrawn                 []byte
 	ChainStatus                 []byte
-	ChainSentAt                 pgtype.Timestamptz
+	ChainSentAt                 *time.Time
 	Geo                         []byte
 	ConsumptionMultiplierTenths int32
-	RegionID                    pgtype.UUID
-	MaxUsers                    pgtype.Int4
-	PolicyID                    pgtype.UUID
+	RegionID                    *uuid.UUID
+	MaxUsers                    *int32
+	PolicyID                    *uuid.UUID
 	Dns                         []byte
-	Domain                      pgtype.Text
+	Domain                      *string
 	Hardening                   []byte
 	WarpEnabled                 bool
 	WarpAccount                 []byte
@@ -400,87 +404,105 @@ type Node struct {
 	IntendedEngines             []string
 	HeartbeatSecret             []byte
 	ChainSecret                 []byte
-	CreatedAt                   pgtype.Timestamptz
-	UpdatedAt                   pgtype.Timestamptz
-	LinkChangedAt               pgtype.Timestamptz
-	DeletedAt                   pgtype.Timestamptz
+	CreatedAt                   time.Time
+	UpdatedAt                   time.Time
+	LinkChangedAt               time.Time
+	DeletedAt                   *time.Time
 }
 
 type NodeBootstrapToken struct {
-	ID         pgtype.UUID
-	NodeID     pgtype.UUID
+	ID         uuid.UUID
+	NodeID     uuid.UUID
 	Token      string
-	ExpiresAt  pgtype.Timestamptz
-	ConsumedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
+	CreatedAt  time.Time
+}
+
+type NodeCoreInstallation struct {
+	ID           uuid.UUID
+	NodeID       uuid.UUID
+	OperatorID   uuid.UUID
+	Engine       string
+	Intent       []byte
+	Ticket       string
+	ExpiresAt    time.Time
+	Status       string
+	Accepted     bool
+	Reachable    *bool
+	Version      *string
+	ToolsVersion *string
+	Code         *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type NodeGeoPin struct {
-	NodeID    pgtype.UUID
-	GeoSetID  pgtype.UUID
-	VersionID pgtype.UUID
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	NodeID    uuid.UUID
+	GeoSetID  uuid.UUID
+	VersionID uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type NodeMinuteTraffic struct {
-	NodeID pgtype.UUID
-	Minute pgtype.Timestamptz
+	NodeID uuid.UUID
+	Minute time.Time
 	Bytes  int64
 }
 
 type NodePolicy struct {
-	ID          pgtype.UUID
+	ID          uuid.UUID
 	Name        string
-	Description pgtype.Text
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	Description *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type NodePolicyRule struct {
-	ID                pgtype.UUID
-	PolicyID          pgtype.UUID
+	ID                uuid.UUID
+	PolicyID          uuid.UUID
 	Position          int32
 	Enabled           bool
 	MatchDomain       []string
 	MatchIp           []string
-	MatchPort         pgtype.Text
+	MatchPort         *string
 	MatchProtocol     []string
-	MatchNetwork      pgtype.Text
+	MatchNetwork      *string
 	ActionKind        string
-	ActionDirectionID pgtype.UUID
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
+	ActionDirectionID *uuid.UUID
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type NodeStatsPollCursor struct {
-	NodeID        pgtype.UUID
-	ObservationID pgtype.UUID
-	ScheduledAt   pgtype.Timestamptz
-	LeaseToken    pgtype.UUID
-	LeaseUntil    pgtype.Timestamptz
+	NodeID        uuid.UUID
+	ObservationID *uuid.UUID
+	ScheduledAt   *time.Time
+	LeaseToken    *uuid.UUID
+	LeaseUntil    *time.Time
 }
 
 type NodeUsageHistory struct {
-	NodeID        pgtype.UUID
-	Hour          pgtype.Timestamptz
+	NodeID        uuid.UUID
+	Hour          time.Time
 	DownloadBytes int64
 	UploadBytes   int64
 }
 
 type NodeUserTrafficSnapshot struct {
-	NodeID    pgtype.UUID
-	UserID    pgtype.UUID
+	NodeID    uuid.UUID
+	UserID    uuid.UUID
 	Protocol  string
 	Engine    string
 	CumIn     int64
 	CumOut    int64
-	UpdatedAt pgtype.Timestamptz
+	UpdatedAt time.Time
 }
 
 type NodeUserUsageHistory struct {
-	NodeID   pgtype.UUID
-	UserID   pgtype.UUID
+	NodeID   uuid.UUID
+	UserID   uuid.UUID
 	Date     pgtype.Date
 	BytesIn  int64
 	BytesOut int64
@@ -489,50 +511,50 @@ type NodeUserUsageHistory struct {
 type OperatorRecipe struct {
 	ID        string
 	Recipe    []byte
-	SourceUrl pgtype.Text
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	SourceUrl *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Profile struct {
-	SourceID      pgtype.Text
-	ID            pgtype.UUID
+	SourceID      *string
+	ID            uuid.UUID
 	Name          string
 	Protocol      string
-	Engine        pgtype.Text
-	AwgProtocol   pgtype.Int2
-	Description   pgtype.Text
+	Engine        *string
+	AwgProtocol   *int16
+	Description   *string
 	Config        []byte
 	Enabled       bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	LinkChangedAt pgtype.Timestamptz
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	LinkChangedAt time.Time
 }
 
 type ProfileNodeBinding struct {
-	ID            pgtype.UUID
-	ProfileID     pgtype.UUID
-	NodeID        pgtype.UUID
+	ID            uuid.UUID
+	ProfileID     uuid.UUID
+	NodeID        uuid.UUID
 	Port          int32
-	PublicHost    pgtype.Text
-	PublicPort    pgtype.Int4
+	PublicHost    *string
+	PublicPort    *int32
 	Overrides     []byte
 	Transport     string
 	Enabled       bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	LinkChangedAt pgtype.Timestamptz
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	LinkChangedAt time.Time
 }
 
 type ProfileRevision struct {
-	ProfileID        pgtype.UUID
+	ProfileID        uuid.UUID
 	Revision         int32
-	CreatedAt        pgtype.Timestamptz
+	CreatedAt        time.Time
 	Kind             string
-	ActorType        pgtype.Text
-	ActorName        pgtype.Text
-	Source           pgtype.Text
-	RestoredFrom     pgtype.Int4
+	ActorType        *string
+	ActorName        *string
+	Source           *string
+	RestoredFrom     *int32
 	Document         []byte
 	ProtectedVersion int32
 }
@@ -542,163 +564,163 @@ type RecipeHidden struct {
 }
 
 type Region struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	Name      string
 	Code      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type RoutePolicy struct {
-	ID            pgtype.UUID
+	ID            uuid.UUID
 	Name          string
 	Ordinal       int32
 	DirectDomains []string
 	BlockDomains  []string
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type RoutingPreset struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	Name      string
 	Rules     []byte
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type SubscriptionEvent struct {
 	ID                 int64
-	UserID             pgtype.UUID
+	UserID             uuid.UUID
 	EventType          string
-	PerformedByAdminID pgtype.UUID
-	TrafficLimitBefore pgtype.Int8
-	TrafficLimitAfter  pgtype.Int8
-	TrafficUsedBefore  pgtype.Int8
-	TrafficUsedAfter   pgtype.Int8
-	ExpireAtBefore     pgtype.Timestamptz
-	ExpireAtAfter      pgtype.Timestamptz
-	StatusBefore       pgtype.Text
-	StatusAfter        pgtype.Text
-	Reason             pgtype.Text
-	CreatedAt          pgtype.Timestamptz
+	PerformedByAdminID *uuid.UUID
+	TrafficLimitBefore *int64
+	TrafficLimitAfter  *int64
+	TrafficUsedBefore  *int64
+	TrafficUsedAfter   *int64
+	ExpireAtBefore     *time.Time
+	ExpireAtAfter      *time.Time
+	StatusBefore       *string
+	StatusAfter        *string
+	Reason             *string
+	CreatedAt          time.Time
 }
 
 type SubscriptionRequestHistory struct {
-	Format      pgtype.Text
+	Format      *string
 	ID          int64
-	UserID      pgtype.UUID
-	RequestIp   pgtype.Text
-	UserAgent   pgtype.Text
-	RequestedAt pgtype.Timestamptz
+	UserID      uuid.UUID
+	RequestIp   *string
+	UserAgent   *string
+	RequestedAt time.Time
 }
 
 type SubscriptionResponseRule struct {
-	ID           pgtype.UUID
+	ID           uuid.UUID
 	Name         string
 	UaPattern    string
 	Format       string
 	Priority     int32
 	Enabled      bool
-	TemplateName pgtype.Text
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	TemplateName *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type SubscriptionTemplate struct {
-	ID        pgtype.UUID
+	ID        uuid.UUID
 	Type      string
 	Name      string
 	Body      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type SubscriptionTemplateCheck struct {
 	Type      string
 	BodyHash  string
-	Ok        pgtype.Bool
-	CheckedAt pgtype.Timestamptz
+	Ok        *bool
+	CheckedAt time.Time
 }
 
 type SubscriptionTemplateRevision struct {
-	TemplateID   pgtype.UUID
+	TemplateID   uuid.UUID
 	Revision     int32
-	CreatedAt    pgtype.Timestamptz
+	CreatedAt    time.Time
 	Kind         string
-	ActorType    pgtype.Text
-	ActorName    pgtype.Text
-	RestoredFrom pgtype.Int4
+	ActorType    *string
+	ActorName    *string
+	RestoredFrom *int32
 	Name         string
 	Body         string
 	IsBuiltIn    bool
 }
 
 type TorrentSample struct {
-	NodeID            pgtype.UUID
+	NodeID            uuid.UUID
 	SampleID          string
-	UserID            pgtype.UUID
-	At                pgtype.Timestamptz
+	UserID            uuid.UUID
+	At                time.Time
 	Attempts          int32
-	PolicyThreshold   pgtype.Int4
-	PolicyWindowHours pgtype.Int4
-	ObservedCount     pgtype.Int8
+	PolicyThreshold   *int32
+	PolicyWindowHours *int32
+	ObservedCount     *int64
 	Action            string
 }
 
 type User struct {
-	SourceID              pgtype.Text
-	ID                    pgtype.UUID
+	SourceID              *string
+	ID                    uuid.UUID
 	ShortID               string
 	Username              string
 	Status                string
-	ExpireAt              pgtype.Timestamptz
-	TrafficLimitBytes     pgtype.Int8
+	ExpireAt              *time.Time
+	TrafficLimitBytes     *int64
 	TrafficLimitStrategy  string
 	SubscriptionToken     string
-	SubRevokedAt          pgtype.Timestamptz
+	SubRevokedAt          *time.Time
 	HysteriaPassword      string
 	AmneziawgPrivateKey   string
 	AmneziawgPublicKey    string
 	NaivePassword         string
-	XrayUuid              pgtype.UUID
+	XrayUuid              uuid.UUID
 	EnabledProtocols      []byte
-	HwidDeviceLimit       pgtype.Int4
-	RoutingPreset         pgtype.Text
-	CustomRoutingPresetID pgtype.UUID
-	PreferredNodeID       pgtype.UUID
-	Description           pgtype.Text
-	Tag                   pgtype.Text
-	TelegramID            pgtype.Int8
-	Email                 pgtype.Text
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	DeletedAt             pgtype.Timestamptz
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	PreferredNodeID       *uuid.UUID
+	Description           *string
+	Tag                   *string
+	TelegramID            *int64
+	Email                 *string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	DeletedAt             *time.Time
 }
 
 type UserTraffic struct {
-	UserID               pgtype.UUID
+	UserID               uuid.UUID
 	UsedTrafficBytes     int64
 	LifetimeTrafficBytes int64
-	OnlineAt             pgtype.Timestamptz
-	FirstConnectedAt     pgtype.Timestamptz
-	LastConnectedNodeID  pgtype.UUID
-	LastTrafficResetAt   pgtype.Timestamptz
+	OnlineAt             *time.Time
+	FirstConnectedAt     *time.Time
+	LastConnectedNodeID  *uuid.UUID
+	LastTrafficResetAt   *time.Time
 }
 
 type XrayCatalogPolicy struct {
 	CatalogID     string
-	Repository    pgtype.Text
+	Repository    *string
 	Enabled       bool
 	Prereleases   bool
 	IntervalHours int32
 	Arches        []string
-	Recommended   pgtype.Text
-	CheckedAt     pgtype.Timestamptz
+	Recommended   *string
+	CheckedAt     *time.Time
 	LastRun       []byte
-	LastError     pgtype.Text
-	ScanID        pgtype.Text
-	LeaseUntil    pgtype.Timestamptz
+	LastError     *string
+	ScanID        *string
+	LeaseUntil    *time.Time
 }
 
 type XrayCatalogVersion struct {
@@ -707,6 +729,6 @@ type XrayCatalogVersion struct {
 	Origin     string
 	Visibility string
 	Tag        string
-	Repository pgtype.Text
+	Repository *string
 	Assets     []byte
 }

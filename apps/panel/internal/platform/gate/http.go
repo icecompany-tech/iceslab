@@ -28,15 +28,16 @@ type ClientOf func(*http.Request) string
 
 // Edge is the gates in front of everything.
 type Edge struct {
-	store     bans
-	alerts    alerts
-	cache     *banCache
-	countries []string
-	banTTL    time.Duration
-	clientOf  ClientOf
-	logger    *slog.Logger
-	routable  func(string) bool
-	headers   func(http.ResponseWriter, *http.Request)
+	store         bans
+	alerts        alerts
+	cache         *banCache
+	countries     []string
+	banTTL        time.Duration
+	clientOf      ClientOf
+	logger        *slog.Logger
+	routable      func(string) bool
+	headers       func(http.ResponseWriter, *http.Request)
+	onUnavailable func(http.ResponseWriter, *http.Request) bool
 }
 
 // EdgeOptions configures the gates.
@@ -50,7 +51,8 @@ type EdgeOptions struct {
 	Logger    *slog.Logger
 	Now       func() time.Time
 	// Headers writes what every answer given here carries (the CORS ones).
-	Headers func(http.ResponseWriter, *http.Request)
+	Headers       func(http.ResponseWriter, *http.Request)
+	OnUnavailable func(http.ResponseWriter, *http.Request) bool
 }
 
 // NewEdge builds the gates.
@@ -64,15 +66,16 @@ func NewEdge(o EdgeOptions) *Edge {
 		headers = func(http.ResponseWriter, *http.Request) {}
 	}
 	return &Edge{
-		headers:   headers,
-		store:     o.Store,
-		alerts:    o.Alerts,
-		cache:     newBanCache(now, o.BanTTL),
-		countries: o.Countries,
-		banTTL:    o.BanTTL,
-		clientOf:  o.ClientOf,
-		routable:  o.Routable,
-		logger:    o.Logger,
+		headers:       headers,
+		onUnavailable: o.OnUnavailable,
+		store:         o.Store,
+		alerts:        o.Alerts,
+		cache:         newBanCache(now, o.BanTTL),
+		countries:     o.Countries,
+		banTTL:        o.BanTTL,
+		clientOf:      o.ClientOf,
+		routable:      o.Routable,
+		logger:        o.Logger,
 	}
 }
 
@@ -94,7 +97,7 @@ func (e *Edge) Wrap(isOwn func(*http.Request) bool, next http.Handler) http.Hand
 		case err != nil && isOwn(r):
 			e.logger.Warn("gate: ban list unavailable", "err", err)
 			e.headers(w, r)
-			unavailable(w)
+			e.serveUnavailable(w, r)
 			return
 		case err != nil:
 			e.logger.Warn("gate: ban list unavailable, passing on", "err", err)
@@ -128,27 +131,56 @@ func (e *Edge) Wrap(isOwn func(*http.Request) bool, next http.Handler) http.Hand
 // client gets (rule 6).
 func (e *Edge) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v, err := e.store.CountRequest(r.Context(), e.clientOf(r))
-		if err != nil {
-			e.logger.Warn("gate: limit unavailable", "err", err)
-			unavailable(w)
-			return
+		if e.allowRequest(w, r) {
+			next.ServeHTTP(w, r)
 		}
-		h := w.Header()
-		h.Set("X-RateLimit-Limit", strconv.Itoa(LimitPerMinute))
-		h.Set("X-RateLimit-Remaining", strconv.Itoa(v.Remaining))
-		h.Set("X-RateLimit-Reset", strconv.Itoa(v.ResetSeconds))
-		if !v.Allowed {
-			h.Set("Retry-After", strconv.Itoa(v.ResetSeconds))
-			httpjson.Write(w, http.StatusTooManyRequests, map[string]any{
-				"error":             "RATE_LIMITED",
-				"message":           "Rate limit exceeded, retry in " + RetryIn(v.TTL),
-				"retryAfterSeconds": v.ResetSeconds,
-			})
-			return
-		}
-		next.ServeHTTP(w, r)
 	})
+}
+
+type budgetKey struct{}
+
+// RouteLimits lets registered handlers apply the global budget after their
+// on-request guards. Login, password and registration use their own counters.
+func (e *Edge) RouteLimits(next http.Handler, registered func(*http.Request) bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !registered(r) {
+			if e.allowRequest(w, r) {
+				next.ServeHTTP(w, r)
+			}
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), budgetKey{}, e)))
+	})
+}
+
+// CountRoute applies a standalone operator route's global rate limit.
+// Other listeners already count requests in their outer middleware.
+func CountRoute(w http.ResponseWriter, r *http.Request) bool {
+	edge, ok := r.Context().Value(budgetKey{}).(*Edge)
+	return !ok || edge.allowRequest(w, r)
+}
+
+func (e *Edge) allowRequest(w http.ResponseWriter, r *http.Request) bool {
+	v, err := e.store.CountRequest(r.Context(), e.clientOf(r))
+	if err != nil {
+		e.logger.Warn("gate: limit unavailable", "err", err)
+		e.serveUnavailable(w, r)
+		return false
+	}
+	h := w.Header()
+	h.Set("X-RateLimit-Limit", strconv.Itoa(LimitPerMinute))
+	h.Set("X-RateLimit-Remaining", strconv.Itoa(v.Remaining))
+	h.Set("X-RateLimit-Reset", strconv.Itoa(v.ResetSeconds))
+	if !v.Allowed {
+		h.Set("Retry-After", strconv.Itoa(v.ResetSeconds))
+		httpjson.Write(w, http.StatusTooManyRequests, map[string]any{
+			"error":             "RATE_LIMITED",
+			"message":           "Rate limit exceeded, retry in " + RetryIn(v.TTL),
+			"retryAfterSeconds": v.ResetSeconds,
+		})
+		return false
+	}
+	return true
 }
 
 func (e *Edge) isBanned(ctx context.Context, ip string) (bool, error) {
@@ -192,7 +224,10 @@ func countryOf(r *http.Request) (string, bool) {
 	return "", false
 }
 
-func unavailable(w http.ResponseWriter) {
+func (e *Edge) serveUnavailable(w http.ResponseWriter, r *http.Request) {
+	if e.onUnavailable != nil && e.onUnavailable(w, r) {
+		return
+	}
 	httpjson.Write(w, http.StatusServiceUnavailable, map[string]any{
 		"error":   "GATE_UNAVAILABLE",
 		"message": "Gate check unavailable, try again",

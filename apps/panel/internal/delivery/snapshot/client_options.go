@@ -57,16 +57,31 @@ func projectClientOptions(h *DirectHost, r sqlcgen.DirectCandidatesRow) {
 		}
 		opt.Domain = *fields.Domain
 	case "mieru":
-		var fields struct{ MTU float64 }
-		if json.Unmarshal(r.Options, &fields) != nil || math.Abs(fields.MTU) > 1<<53-1 || float64(int(fields.MTU)) != fields.MTU {
+		var fields struct{ MTU json.RawMessage }
+		if json.Unmarshal(r.Options, &fields) != nil {
 			return
 		}
-		opt.MTU = int(fields.MTU)
+		var n float64
+		switch {
+		case len(fields.MTU) == 0 || string(fields.MTU) == "null":
+		case json.Unmarshal(fields.MTU, &n) == nil && math.Abs(n) <= 1<<53-1 && float64(int(n)) == n:
+			opt.MTU = int(n)
+		default:
+			val, ok := truthyScalar(fields.MTU)
+			if !ok {
+				return
+			}
+			// An old mirror refuses this kind rather than silently dropping
+			// the fraction or JS-coerced scalar from the client's URL.
+			opt.Kind, opt.MTUText = "mieru-scalar", val
+		}
 	case "amneziawg":
 		if json.Unmarshal(r.Options, &opt) != nil {
 			return
 		}
-		if opt.Kind != "amneziawg" {
+		if opt.Kind == "amneziawg" {
+			h.AWG = render.ParseAWGProfile(r.AwgMaterial, opt.AWG3)
+		} else if opt.Kind != "awg-pending" {
 			opt.AWG3 = false
 		}
 	default:

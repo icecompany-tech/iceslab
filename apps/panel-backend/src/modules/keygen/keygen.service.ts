@@ -1,4 +1,4 @@
-import type { BootstrapCoreVersions } from '@iceslab/shared';
+import type { BootstrapCoreVersions, CoreRecipeSelections } from '@iceslab/shared';
 import { prisma } from '../../prisma.js';
 import { notifyTelegramAsync } from '../../lib/notify/telegram-notify.js';
 import {
@@ -40,6 +40,7 @@ export interface NodePayload {
   // through `iceslab-node core-env` as defaults for the bootstrap scripts; the
   // Go mirror is CoreVersions in apps/node/internal/payload.
   coreVersions?: BootstrapCoreVersions;
+  coreRecipes?: CoreRecipeSelections;
 }
 
 /**

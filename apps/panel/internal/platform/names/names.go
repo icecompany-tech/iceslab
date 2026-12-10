@@ -6,6 +6,9 @@
 package names
 
 import (
+	"strings"
+	"unicode"
+
 	"golang.org/x/text/cases"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -15,6 +18,13 @@ import (
 // not safe for concurrent use, so each call takes its own.
 func Compare(a, b string) int {
 	return collate.New(language.AmericanEnglish).CompareString(a, b)
+}
+
+// Trim removes ECMAScript whitespace and line terminators (String.prototype.trim).
+func Trim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.Is(unicode.Zs, r) || strings.ContainsRune("\t\n\v\f\r\uFEFF\u2028\u2029", r)
+	})
 }
 
 // Lower is toLowerCase: "İstanbul" keeps its dot as a combining mark and a final

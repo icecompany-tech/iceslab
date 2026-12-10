@@ -47,6 +47,8 @@ func TestN1_AddUser_LivePathCallsAdu(t *testing.T) {
 	}
 	defer func() { _ = a.proc.Stop(context.Background()) }()
 	a.started = true
+	a.ssListener = true
+	a.users["existing"] = ssClient{Password: "uuid-other", Email: "existing"}
 
 	if err := a.AddUser(core.User{UserID: "alice", XrayUUID: "uuid-a"}); err != nil {
 		t.Fatalf("AddUser: %v", err)
@@ -89,6 +91,8 @@ func TestN1_RemoveUser_LivePathCallsRmu(t *testing.T) {
 	// Pre-seed a tracked user (directly; AddUser would also work but we don't
 	// want its adu call polluting `calls`).
 	a.users["alice"] = ssClient{Password: "uuid-a", Email: "alice"}
+	a.ssListener = true
+	a.users["existing"] = ssClient{Password: "uuid-other", Email: "existing"}
 
 	a.proc = subprocess.New(subprocess.Config{
 		Name: "ss-stub", Binary: "/bin/sleep", Args: []string{"30"}, Logger: logger,

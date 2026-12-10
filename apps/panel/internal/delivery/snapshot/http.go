@@ -6,10 +6,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // FormatHeader names the format of the stream before it is read.
 const FormatHeader = "X-Snapshot-Format"
+
+const CheckedAtHeader = "X-Snapshot-Checked-At"
+
+// ReadProofHeader binds a response to a source read begun after this request.
+const ReadProofHeader = "X-Snapshot-Read-Proof"
+
+func setSnapshotHeaders(h http.Header, fingerprint string, checked time.Time) {
+	h.Set(FormatHeader, strconv.Itoa(FormatVersion))
+	h.Set("ETag", `"`+fingerprint+`"`)
+	h.Set(CheckedAtHeader, checked.UTC().Format(time.RFC3339Nano))
+}
 
 // Handler serves the snapshot to `sub` by long poll: the request names what it holds
 // in If-None-Match and is answered when the content differs, or after hold with 304.
@@ -21,20 +34,50 @@ func Handler(p *Publisher, hold time.Duration) http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		nonce := r.Header.Get(ReadProofHeader)
+		if nonce != "" && (len(nonce) != 36 || uuid.Validate(nonce) != nil) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		barrier := p.started.Load()
 		have := strings.Trim(r.Header.Get("If-None-Match"), `"`)
 		ctx, cancel := context.WithTimeout(r.Context(), hold)
 		defer cancel()
 		built, ok := p.Await(ctx, have)
-		if !ok {
-			if have != "" {
-				w.Header().Set("ETag", `"`+have+`"`)
+		var checked time.Time
+		if nonce != "" {
+			var err error
+			built, checked, err = p.readAfter(r.Context(), barrier)
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
-			w.WriteHeader(http.StatusNotModified)
-			return
+			w.Header().Set(ReadProofHeader, nonce)
+			if built.Fingerprint == have {
+				setSnapshotHeaders(w.Header(), have, checked)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		} else if !ok {
+			if at, confirmed := p.confirmation(have); confirmed {
+				setSnapshotHeaders(w.Header(), have, at)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			built = p.Current()
+			if built == nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		h := w.Header()
-		h.Set("ETag", `"`+built.Fingerprint+`"`)
-		h.Set(FormatHeader, strconv.Itoa(FormatVersion))
+		if nonce == "" {
+			checked = built.BuiltAt
+			if at, ok := p.confirmation(built.Fingerprint); ok {
+				checked = at
+			}
+		}
+		setSnapshotHeaders(h, built.Fingerprint, checked)
 		h.Set("Content-Type", "application/x-ndjson")
 		h.Set("Content-Encoding", "gzip")
 		h.Set("Content-Length", strconv.Itoa(len(built.Body)))

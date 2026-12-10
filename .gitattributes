@@ -4,6 +4,7 @@
 # `/bin/bash^M: bad interpreter`.
 
 *.sh        text eol=lf
+*.envsh     text eol=lf
 *.bash      text eol=lf
 Dockerfile  text eol=lf
 *.Dockerfile text eol=lf

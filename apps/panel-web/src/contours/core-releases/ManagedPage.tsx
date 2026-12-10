@@ -6,54 +6,67 @@ import { Icon } from '@/ui/Icon/Icon'
 import { useLocale } from '@/lib/i18n'
 import { fmtDateTime } from '@/lib/format'
 import { errorText, inventoryKey, useText, type InventoryRow } from './api'
-import { choicesQueryKey } from '@/lib/domain/coreCatalog'
-import { getManagedCatalog, managedKey, updateManaged, type Architecture } from './hooks/catalogApi'
+import { catalogAdapters, choicesQueryKey, isManagedAdapter, type ManagedAdapter } from '@/lib/domain/coreCatalog'
+import { getManagedCatalog, managedKey, updateManaged, type Architecture, type ManagedCatalog } from './hooks/catalogApi'
 import { useInventory } from './hooks/useCatalog'
 import { Box, Choice, LoadState } from './Primitives'
 import { ReleaseVersions } from './ReleaseVersions'
-import { DownloadDialog, UploadDialog } from './ManagedDialogs'
+import { CustomAssetDialog, DownloadDialog, type CustomAsset } from './ManagedDialogs'
 import { LastCheck, SourceForm } from './ManagedSource'
 import AddCoreDialog from './AddCoreDialog'
+import RecipePage from './RecipePage'
+import { isRecipeEngine } from '@/lib/domain/coreRecipes'
 import s from './releases.module.css'
 
 type Operation = { path: string; method: 'PUT' | 'POST'; body: unknown }
 type View = 'versions' | 'source'
-type Modal = 'download' | 'upload' | 'add'
+type Modal = 'download' | 'custom' | 'add'
 
-function ManagedCatalogue({ core }: { core: InventoryRow }) {
+function ManagedCatalogue({ core, adapter }: { core: InventoryRow; adapter: ManagedAdapter }) {
   const t = useText()
   const { locale } = useLocale()
   const navigate = useNavigate()
   const client = useQueryClient()
   const { id } = core
+  const supportedArches = catalogAdapters[adapter].arches
   const query = useQuery({ queryKey: managedKey(id), queryFn: () => getManagedCatalog(id), retry: false })
   const [view, setView] = useState<View>('versions')
   const [modal, setModal] = useState<Modal>()
+  const [importResult, setImportResult] = useState<ManagedCatalog['importResult']>()
+  const [existing, setExisting] = useState<CustomAsset>()
   const opener = useRef<HTMLButtonElement>(null)
+  const headerActions = useRef<HTMLDivElement>(null)
   const dismiss = () => {
     const button = opener.current
     setModal(undefined)
-    requestAnimationFrame(() => button?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => (button?.isConnected ? button : headerActions.current?.querySelector('button'))?.focus({ preventScroll: true }))
   }
   const [arch, setArch] = useState<Architecture>('amd64')
   const mutation = useMutation({
     mutationFn: (op: Operation) => updateManaged(id, op.path, op.method, op.body),
-    onSuccess: data => {
+    onSuccess: (data, op) => {
       client.setQueryData(managedKey(id), data)
       void client.invalidateQueries({ queryKey: inventoryKey })
-      void client.invalidateQueries({ queryKey: [...choicesQueryKey, id] })
-      if (modal === 'download' || modal === 'upload') dismiss()
+      void client.invalidateQueries({ queryKey: choicesQueryKey })
+      if (op.path === '/download' && data.importResult) setImportResult(data.importResult)
+      else if (op.path === '/download' || op.path === '/custom') dismiss()
     },
   })
   const run = (path: string, method: Operation['method'], body: unknown) => mutation.mutate({ path, method, body })
-  const open = (value: Modal, button: HTMLButtonElement) => { mutation.reset(); opener.current = button; setModal(value) }
+  const open = (value: Modal, button: HTMLButtonElement, asset?: CustomAsset) => {
+    mutation.reset()
+    setImportResult(undefined)
+    setExisting(asset)
+    opener.current = button
+    setModal(value)
+  }
   const close = () => { if (!mutation.isPending) { mutation.reset(); dismiss() } }
   const data = query.data
   const repository = data?.settings.repository ?? core.sources[0]
   const github = core.capabilities?.github === true
-  const upload = core.capabilities?.upload === true
+  const custom = core.capabilities?.upload === true
   const originLabels = {
-    builtin: t('Встроенная', 'Built-in'), manual: t('Загружена вручную', 'Manual import'),
+    builtin: t('Встроенная', 'Built-in'), manual: t('Добавлена вручную', 'Manual import'),
     auto: t('Автоимпорт', 'Auto-import'), discovered: t('Найдена на GitHub', 'Discovered on GitHub'), custom: t('Своя сборка', 'Custom build'),
   }
   const rows = data?.releases.map(release => ({
@@ -66,11 +79,11 @@ function ManagedCatalogue({ core }: { core: InventoryRow }) {
     <div className={s.breadcrumb}><Link className={s.link} to="/core-releases">‹ {t('Каталог ядер', 'Core catalogue')}</Link></div>
     <header className={s.header}>
       <div className={s.actions}><h1>{core.name}</h1>{repository && <code className={s.muted}>{repository}</code>}</div>
-      <div className={s.actions}>
-        {(upload || id === 'xray') && <Button size="md" disabled={mutation.isPending}
-          onClick={event => open(upload && id !== 'xray' ? 'upload' : 'add', event.currentTarget)}>{t('Своя сборка', 'Custom build')}</Button>}
-        {github && <Button variant="primary" size="md" icon={<Icon name="arrowDown" />} disabled={!data || !repository || mutation.isPending}
-          onClick={event => open('download', event.currentTarget)}>{t('Скачать с GitHub', 'Download from GitHub')}</Button>}
+      <div className={s.actions} ref={headerActions}>
+        {(custom || id === adapter) && <Button size="md" disabled={!data || mutation.isPending}
+          onClick={event => open(custom && id !== adapter ? 'custom' : 'add', event.currentTarget)}>{t('Своя сборка', 'Custom build')}</Button>}
+        {github && <Button variant="primary" size="md" icon={<Icon name="plus" />} disabled={!data || !repository || mutation.isPending}
+          onClick={event => open('download', event.currentTarget)}>{t('Добавить с GitHub', 'Add from GitHub')}</Button>}
       </div>
     </header>
     {github && <div className={s.detailTabs} aria-label={t('Раздел каталога', 'Catalogue section')}>
@@ -80,17 +93,25 @@ function ManagedCatalogue({ core }: { core: InventoryRow }) {
     {mutation.isError && !modal && <p role="alert" className={s.error}>{errorText(mutation.error, t)}</p>}
     {!data ? <LoadState error={query.error} retry={() => void query.refetch()} /> :
       view === 'source' && github ? <div className={s.grid + ' ' + s.sourceGrid}>
-        <SourceForm key={JSON.stringify(data.settings)} initial={data.settings} pending={mutation.isPending}
-          save={form => run('/source', 'PUT', form)} scan={() => run('/scan', 'POST', {})} />
+        <SourceForm key={JSON.stringify(data.settings)} initial={data.settings} arches={supportedArches} pending={mutation.isPending}
+          save={(form, saved) => mutation.mutate({ path: '/source', method: 'PUT', body: form }, {
+            onSuccess: data => saved(data.settings),
+          })} scan={() => run('/scan', 'POST', {})} />
         <LastCheck data={data} pending={mutation.isPending} retry={(version, architecture) => run('/retry', 'POST', { version, arch: architecture })} />
       </div> : <>
         <ReleaseVersions rows={rows} pending={mutation.isPending}
           setVisibility={(row, visibility) => run('/visibility', 'PUT', { version: row.id, visibility })}
-          recommend={row => run('/recommendation', 'PUT', { version: row.id })} />
+          recommend={row => run('/recommendation', 'PUT', { version: row.id })}
+          addAssetUrl={custom ? (version, arch, button) => {
+            const release = data.releases.find(row => row.version === version && row.origin === 'custom')
+            const asset = release?.assets.find(item => item.arch === arch)
+            if (release && asset) open('custom', button, { version, arch: asset.arch, sha256: asset.sha256 ?? '',
+              url: asset.url ?? '', visibility: release.visibility })
+          } : undefined} />
         <div className={s.summaryGrid}>
           <Box title={t('В мастере установки', 'In the installation wizard')}>
             <Choice label={t('Архитектура', 'Architecture')} value={arch} change={v => setArch(v as Architecture)}
-              values={['amd64', 'arm64', 'armv7'].map(value => [value, 'Linux · ' + value])} />
+              values={supportedArches.map(value => [value, 'Linux · ' + value])} />
             <ul className={s.previewList}>{data.releases.filter(row => row.visibleArches.includes(arch)).map(row =>
               <li key={row.version}><code>{row.version}</code>{row.version === data.recommended && <small>{t('По умолчанию', 'Default')}</small>}</li>)}</ul>
             {!data.releases.some(row => row.visibleArches.includes(arch)) && <p>{t('Для этой архитектуры нет доступных версий.', 'No version is available for this architecture.')}</p>}
@@ -104,11 +125,12 @@ function ManagedCatalogue({ core }: { core: InventoryRow }) {
           </Box>}
         </div>
       </>}
-    {modal === 'download' && repository && <DownloadDialog id={id} repository={repository}
+    {modal === 'download' && repository && data && <DownloadDialog id={id} repository={repository} catalog={data} result={importResult}
+      clearError={mutation.reset} retry={(version, arch) => run('/retry', 'POST', { version, arch })}
       action={{ pending: mutation.isPending, error: mutation.error, close }} submit={input => run('/download', 'POST', input)} />}
-    {modal === 'upload' && <UploadDialog action={{ pending: mutation.isPending, error: mutation.error, close }}
+    {modal === 'custom' && data && <CustomAssetDialog adapter={adapter} releases={data.releases} existing={existing} action={{ pending: mutation.isPending, error: mutation.error, close }}
       submit={body => run('/custom', 'POST', body)} />}
-    {modal === 'add' && <AddCoreDialog initialSource="custom" close={close} created={created => navigate('/core-releases/' + encodeURIComponent(created))} />}
+    {modal === 'add' && <AddCoreDialog adapters={[adapter]} initialSource="custom" close={close} created={created => navigate('/core-releases/' + encodeURIComponent(created))} />}
   </div>
 }
 
@@ -119,8 +141,10 @@ export default function ManagedPage() {
   const inventory = useInventory(locale)
   if (!inventory.data) return <LoadState error={inventory.error} retry={() => void inventory.refetch()} />
   const core = inventory.data.find(item => item.id === catalogId)
-  if (!core?.capabilities?.versions) return <Box title={t('Управление версиями недоступно', 'Version management unavailable')}>
+  if (core?.capabilities?.recipe && isRecipeEngine(core.id)) return <RecipePage key={core.id} engine={core.id} core={core} />
+  const adapter = core?.adapter ?? core?.id
+  if (!core?.capabilities?.versions || !isManagedAdapter(adapter)) return <Box title={t('Управление версиями недоступно', 'Version management unavailable')}>
     <Link className={s.link} to="/core-releases">{t('К каталогу ядер', 'Back to core catalogue')}</Link>
   </Box>
-  return <ManagedCatalogue key={core.id} core={core} />
+  return <ManagedCatalogue key={core.id} core={core} adapter={adapter} />
 }

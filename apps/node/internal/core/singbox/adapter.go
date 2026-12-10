@@ -242,6 +242,11 @@ func (a *Adapter) addUser(user core.User, scope string) error {
 		a.mu.Unlock()
 		return nil
 	}
+	var previous *userEntry
+	if existed {
+		previous = &cur
+	}
+	rebind := a.ssListenerChangesLocked(user.UserID, previous, &desired)
 	a.users[user.UserID] = desired
 	held := sortedHeld(a.inbounds)
 	a.mu.Unlock()
@@ -249,18 +254,45 @@ func (a *Adapter) addUser(user core.User, scope string) error {
 	if len(held) == 0 {
 		return nil
 	}
-	// shadowsocks: straight into the running process, no restart.
+	if rebind {
+		return a.regenerateAndRestart()
+	}
+	// Managed shadowsocks: straight into the running process, no restart.
 	if a.ssmOn() {
-		var prev *userEntry
-		if existed {
-			prev = &cur
-		}
-		if a.ssmChange(user.UserID, prev, &desired) {
+		if a.ssmChange(user.UserID, previous, &desired) {
 			return nil
 		}
 	}
 	a.scheduleRestart()
 	return nil
+}
+
+// ssListenerChangesLocked detects when an unmanaged SS2022 binding gains its
+// first authorized user or loses its last. Complete that listener change
+// before returning; other legacy user updates retain their usual batching.
+func (a *Adapter) ssListenerChangesLocked(userID string, before, after *userEntry) bool {
+	if a.protocol != "shadowsocks" || a.cfg.SSMListen != "" {
+		return false
+	}
+	for id, binding := range a.inbounds {
+		if !strings.HasPrefix(binding.Method, "2022-") {
+			continue
+		}
+		if (before != nil && before.servesOn(id)) == (after != nil && after.servesOn(id)) {
+			continue
+		}
+		other := false
+		for key, u := range a.users {
+			if key != userID && u.servesOn(id) {
+				other = true
+				break
+			}
+		}
+		if !other {
+			return true
+		}
+	}
+	return false
 }
 
 // ssmChange hands one user change to the running process over ssm-api.
@@ -401,11 +433,15 @@ func (a *Adapter) RemoveUser(userID string) error {
 		a.mu.Unlock()
 		return nil
 	}
+	rebind := a.ssListenerChangesLocked(userID, &cur, nil)
 	delete(a.users, userID)
 	held := sortedHeld(a.inbounds)
 	a.mu.Unlock()
 	if len(held) == 0 {
 		return nil
+	}
+	if rebind {
+		return a.regenerateAndRestart()
 	}
 	if a.ssmOn() && a.ssmChange(userID, &cur, nil) {
 		return nil

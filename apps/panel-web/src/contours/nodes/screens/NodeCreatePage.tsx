@@ -1,6 +1,10 @@
 import { useOpenSteps } from '@/ui/Step/useOpenSteps'
-import { type EngineName, type NodeCoreVersions } from '@iceslab/shared'
+import { type CoreInstallRecipe, type CoreRecipeSelections, type EngineName, type NodeCoreVersions } from '@iceslab/shared'
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { FreshCoreRecipe } from '@/contours/nodes/components/FreshCoreRecipe'
+import { getRecipe, isRecipeEngine, recipeFilled, recipeKey } from '@/lib/domain/coreRecipes'
+import { getInstallCores, installInventoryKey } from '@/lib/domain/nodeCoreInstall'
 import { useNavigate } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
 import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'
@@ -16,6 +20,7 @@ import { createCoreVersions, engineListForLabel, toggleEngine } from '@/contours
 import { domainOk } from '@/contours/nodes/lib/nodeEditForm'
 import { parseMaxUsers, parseMultiplier } from '@/contours/nodes/lib/nodeLimits'
 import { DEFAULT_NODE_PORT } from '@/contours/nodes/lib/nodeProtocols'
+import { adapterName, isManagedAdapter } from '@/lib/domain/coreCatalog'
 import { engineLabel } from '@/lib/domain/engines'
 import { useDict, useLocale } from '@/lib/i18n'
 import { isApiError } from '@/lib/net/errors'
@@ -30,6 +35,7 @@ import { Button } from '@/ui/Button/Button'
 import { Check } from '@/ui/Check/Check'
 import { Field, Input } from '@/ui/Field/Field'
 import { Select } from '@/ui/Select/Select'
+import { Segmented } from '@/ui/Segmented/Segmented'
 import { Step } from '@/ui/Step/Step'
 
 type StepId = 'cores' | 'limits' | 'harden'
@@ -63,6 +69,25 @@ export default function NodeCreatePage() {
   const [port, setPort] = useState(String(DEFAULT_NODE_PORT))
   const [country, setCountry] = useState('')
   const [engines, setEngines] = useState<EngineName[]>([])
+  const [web, setWeb] = useState(false)
+  const [awgMode, setAwgMode] = useState<'releases' | 'recipe'>('releases')
+  const [recipes, setRecipes] = useState<CoreRecipeSelections>({})
+  const inventory = useQuery({ queryKey: installInventoryKey(locale), queryFn: () => getInstallCores(locale), retry: false })
+  const recipeAvailable = (engine: string) => inventory.data?.some(row => row.id === engine && row.capabilities?.recipe) === true
+  const webDefaults = useQuery({ queryKey: recipeKey('tproxy-server'), queryFn: () => getRecipe('tproxy-server'), enabled: web, retry: false })
+  const selectedRecipes: CoreRecipeSelections = {}
+  if (engines.includes('naive') && recipes.naive) selectedRecipes.naive = recipes.naive
+  if (awgMode === 'recipe' && engines.includes('amneziawg') && recipes.amneziawg) selectedRecipes.amneziawg = recipes.amneziawg
+  const webRecipe = recipes['tproxy-server'] ?? webDefaults.data?.default
+  if (web && webRecipe?.engine === 'tproxy-server') selectedRecipes['tproxy-server'] = webRecipe
+  const summaryNames = [...engines.map(engineLabel), ...(web ? ['Telegram WEB'] : [])]
+  const updateRecipe = (engine: string, recipe?: CoreInstallRecipe) => setRecipes(previous => {
+    if (!isRecipeEngine(engine)) return previous
+    const next = { ...previous }
+    if (recipe) return { ...next, [recipe.engine]: recipe }
+    delete next[engine]
+    return next
+  })
   const [domain, setDomain] = useState('')
   const [region, setRegion] = useState('')
   const [multiplier, setMultiplier] = useState('1')
@@ -75,7 +100,7 @@ export default function NodeCreatePage() {
   const [versionsRefused, setVersionsRefused] = useState<string[] | null>(null)
 
   const hardening = hardeningBody(harden)
-  const dirty = Boolean(name || host || country || domain || region || maxUsers || engines.length ||
+  const dirty = Boolean(name || host || country || domain || region || maxUsers || engines.length || web || Object.keys(recipes).length ||
     hardening || Object.keys(versions).length || port !== String(DEFAULT_NODE_PORT) || multiplier !== '1')
   const leave = useDraftLeave(!created && (dirty || create.isPending), create.isPending)
   const exit = () => guardedLeave(() => void navigate('/nodes'))
@@ -84,7 +109,12 @@ export default function NodeCreatePage() {
   const nodes = fleet.data?.nodes ?? []
   // An older server would refuse the key, so the picker shows only when the server names the field.
   const versionsKnown = nodeFieldKnown(fleet.data, 'coreVersions')
-  const pickedVersions = createCoreVersions(versionsKnown, versions)
+  const applicableVersions = { ...versions }
+  if (engines.includes('amneziawg') && awgMode === 'recipe') {
+    delete applicableVersions['amneziawg-module']
+    delete applicableVersions['amneziawg-tools']
+  }
+  const pickedVersions = createCoreVersions(versionsKnown, applicableVersions)
   const address = addressOf({ host, port })
   // The server answers one field at a time and names nobody: the list says both first.
   const nameUsed = nodes.some((n) => n.name === name.trim())
@@ -98,7 +128,8 @@ export default function NodeCreatePage() {
     multiplier: parseMultiplier(multiplier).ok ? undefined : words.multiplierBad,
     maxUsers: parseMaxUsers(maxUsers).ok ? undefined : words.maxUsersBad,
   }
-  const ready = name.trim() !== '' && host.trim() !== '' && Object.values(bad).every((v) => v === undefined)
+  const ready = name.trim() !== '' && host.trim() !== '' && Object.values(bad).every((v) => v === undefined) &&
+    (!web || Boolean(selectedRecipes['tproxy-server'])) && Object.values(selectedRecipes).every(recipe => !recipe || recipeFilled(recipe))
 
   const submit = () => {
     const pair = engineListForLabel(engines, 'xray')
@@ -107,7 +138,8 @@ export default function NodeCreatePage() {
     const input: CreateNodeInput = {
       name: name.trim(),
       address,
-      protocol: pair.protocol,
+      ...(!web || engines.length ? { protocol: pair.protocol } : {}),
+      ...(Object.keys(selectedRecipes).length ? { coreRecipes: selectedRecipes } : {}),
       intendedEngines: pair.engines,
       countryCode: country.trim() ? country.trim().toUpperCase() : null,
       regionId: region || null,
@@ -131,6 +163,11 @@ export default function NodeCreatePage() {
             isRecord(issue) && Array.isArray(issue.path) && issue.path[0] === 'hardening' && issue.path[1] === 'sshAllowlist')) {
           steps.reveal('harden')
           setRefused({ ssh: words.sshRefused })
+        } else if (isApiError(err) && (err.code?.includes('RECIPE') || err.status === 400 && isRecord(err.body) &&
+          Array.isArray(err.body.issues) && err.body.issues.some(issue => isRecord(issue) && Array.isArray(issue.path) && issue.path[0] === 'coreRecipes'))) {
+          steps.reveal('cores')
+          setVersionsRefused([locale === 'ru' ? 'Проверьте версии и совместимость компонентов рецепта.' : 'Check the recipe component versions and compatibility.'])
+          setRefused({ form: locale === 'ru' ? 'Сервер отклонил рецепт установки.' : 'The server rejected the installation recipe.' })
         } else if (isApiError(err) && err.status === 409 && /address/i.test(err.serverMessage ?? '')) setRefused({ address: words.addressTakenServer })
         else if (isApiError(err) && err.status === 409) setRefused({ name: words.nameTaken })
         else setRefused({ form: failureText(err, locale) })
@@ -162,14 +199,38 @@ export default function NodeCreatePage() {
       </section>
       <section className={styles.createSettings}>
       <header><h2 className={styles.panelTitle}>{words.nodeSettings}</h2><p className={styles.note}>{words.stepOrder}</p></header>
-      <Step optional title={words.coresStep} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={engines.length > 0 ? engines.map(engineLabel).join(', ') : words.coresNone}>
+      <Step optional title={words.coresStep} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={summaryNames.join(', ') || words.coresNone}>
         <p className={styles.note}>{words.coresHint}</p>
-        <CorePicker installed={engines} versions={versions} toggle={engine => setEngines(toggleEngine(engines, engine))}>
-          {engine => engine === 'tproxy-server' ? <p className={styles.note}>{words.webUnavailable}</p> : <>
+        <CorePicker versions={versions} selection={{ installed: [...engines, ...(web ? ['tproxy-server'] : [])], web: recipeAvailable('tproxy-server'),
+          toggle: engine => engine === 'tproxy-server' ? setWeb(previous => !previous) : setEngines(toggleEngine(engines, engine)) }}>
+          {engine => isRecipeEngine(engine) && recipeAvailable(engine) ? <>
+            {engine === 'amneziawg' && versionsKnown && <Segmented value={awgMode} onChange={setAwgMode}
+              label={locale === 'ru' ? 'Выбор версий AmneziaWG' : 'AmneziaWG versions'} options={[
+                { value: 'releases', label: locale === 'ru' ? 'Версии каталога' : 'Catalogue releases' },
+                { value: 'recipe', label: locale === 'ru' ? 'Рецепт сборки' : 'Build recipe' },
+              ]} />}
+            {engine === 'amneziawg' && versionsKnown && awgMode === 'releases'
+              ? <CoreVersions selected={engine} value={versions} onChange={setVersions} refusal={versionsRefused} />
+              : <FreshCoreRecipe engine={engine} value={recipes[engine]} change={recipe => {
+                  if (engine === 'amneziawg') setAwgMode('recipe')
+                  updateRecipe(engine, recipe)
+                }} />}
+            {!(engine === 'tproxy-server' ? web : engines.includes(engine)) && <small>{locale === 'ru'
+              ? 'Чтобы установить это ядро, отметьте его в списке.' : 'Select this core in the list to install it.'}</small>}
+          </> : engine === 'tproxy-server' ? <p className={styles.note}>{inventory.isPending
+            ? (locale === 'ru' ? 'Загружаем каталог…' : 'Loading catalogue…') : words.webUnavailable}
+            {inventory.isError && <Button onClick={() => void inventory.refetch()}>{words.retry}</Button>}</p> : <>
             {versionsKnown && <CoreVersions selected={engine} value={versions} onChange={setVersions} refusal={versionsRefused} />}
-            {versionsKnown && <p className={styles.note}>{words.coreVersionsCreateNote}</p>}
+            {versionsKnown && <p className={styles.note}>{isManagedAdapter(engine) && !engines.includes(engine)
+              ? (locale === 'ru' ? 'Для установки отметьте ' + adapterName(engine) + ' в списке ядер.'
+                : 'Select ' + adapterName(engine) + ' in the core list to install it.')
+              : words.coreVersionsCreateNote}</p>}
           </>}
         </CorePicker>
+        {web && webDefaults.isError && !selectedRecipes['tproxy-server'] && <p role="alert">
+          {locale === 'ru' ? 'Не удалось получить рецепт Telegram WEB.' : 'Could not load the Telegram WEB recipe.'}
+          {' '}<Button onClick={() => void webDefaults.refetch()}>{words.retry}</Button></p>}
+        {refused.form && versionsRefused && <p role="alert">{versionsRefused.join(' · ')}</p>}
       </Step>
       <Step optional title={words.domainStep} open={steps.isOpen('limits')} onToggle={() => steps.toggle('limits')} value={domain || '-'}>
         <div className={styles.limitFields}>
@@ -197,7 +258,7 @@ export default function NodeCreatePage() {
         <h2 className={styles.panelTitle}>{words.willCreate}</h2>
         <dl>
           {[[words.recordLabel, name.trim() || words.noName], [words.connectionLabel, host.trim() ? address : words.noAddress],
-            [words.coresStep, engines.length ? engines.map(engineLabel).join(', ') : words.coresNone],
+            [words.coresStep, summaryNames.join(', ') || words.coresNone],
             ...(domain.trim() ? [[words.domain, domain.trim()]] : []),
             ...(region ? [[words.region, regions.data?.regions.find(item => item.id === region)?.name ?? region]] : []),
             ...(multiplier !== '1' ? [[words.multiplier, multiplier]] : []), ...(maxUsers.trim() ? [[words.maxUsers, maxUsers.trim()]] : []),

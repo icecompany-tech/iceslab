@@ -36,6 +36,14 @@ func RunAPI(ctx context.Context, cfg settings.Settings, version string, logger *
 	if err := schema.Up(startCtx, cfg.DatabaseURL); err != nil {
 		return fmt.Errorf("schema: %w", err)
 	}
+	return runHTTPRole(ctx, startCtx, cfg, version, logger, func(p Parts, _ *pgxpool.Pool) (http.Handler, error) {
+		return NewHandler(p)
+	})
+}
+
+// Both HTTP roles share the same gates and credential verifier. Each listener
+// receives exactly one router; a failed write cannot fall through to Fastify.
+func runHTTPRole(ctx, startCtx context.Context, cfg settings.Settings, version string, logger *slog.Logger, routes func(Parts, *pgxpool.Pool) (http.Handler, error)) error {
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
@@ -54,7 +62,8 @@ func RunAPI(ctx context.Context, cfg settings.Settings, version string, logger *
 		return fmt.Errorf("redis: %w", err)
 	}
 
-	handler, err := NewHandler(Parts{
+	handler, err := routes(Parts{
+		Redis:    client,
 		Settings: cfg,
 		Version:  version,
 		Logger:   logger,
@@ -64,7 +73,7 @@ func RunAPI(ctx context.Context, cfg settings.Settings, version string, logger *
 			logger.Warn("auth", "what", what, "err", err)
 		}),
 		Client: clientip.New(cfg.TrustProxyHops),
-	})
+	}, pool)
 	if err != nil {
 		return err
 	}

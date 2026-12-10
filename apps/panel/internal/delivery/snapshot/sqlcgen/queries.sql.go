@@ -47,10 +47,19 @@ SELECT h.id, b.id AS binding_id, b.profile_id, n.id AS node_id,
        (('plain' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS plain_disabled,
        (('singbox' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS singbox_disabled,
        (ARRAY['clash','mihomo']::text[] && h.disable_for_formats IS TRUE)::boolean AS mihomo_disabled,
+       ARRAY(SELECT fmt FROM unnest(ARRAY['json','wgconf','amneziavpn','xkeen','outline','surge','quantumultx','loon']::text[]) AS supported(fmt)
+              WHERE fmt = ANY(h.disable_for_formats))::text[] AS client_format_blocks,
+       ((h.path_override IS NOT NULL OR jsonb_typeof(cfg.settings->'path') = 'string') IS TRUE)::boolean AS has_client_path,
+       ((h.host_header_override IS NOT NULL OR jsonb_typeof(cfg.settings->'host') = 'string') IS TRUE)::boolean AS has_client_host_header,
        (('stash' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS stash_disabled,
        (('clash-legacy' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS clash_legacy_disabled,
        (('xrayjson' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS xray_json_disabled,
        (('xrayjson-array' = ANY(h.disable_for_formats)) IS TRUE)::boolean AS xray_json_array_disabled,
+       (CASE WHEN p.protocol='hysteria' AND COALESCE(octet_length((cfg.settings->'portHoppingStart')::text),0) <= 256
+              AND COALESCE(octet_length((cfg.settings->'portHoppingEnd')::text),0) <= 256
+              AND COALESCE(jsonb_typeof(cfg.settings->'portHoppingStart'),'null') NOT IN ('array','object')
+              AND COALESCE(jsonb_typeof(cfg.settings->'portHoppingEnd'),'null') NOT IN ('array','object')
+         THEN jsonb_build_array(cfg.settings->'portHoppingStart',cfg.settings->'portHoppingEnd') END)::jsonb AS surge_hopping,
        ((p.protocol='xray' AND config_kind.subprotocol='vmess' AND h.allow_insecure) IS TRUE)::boolean AS vmess_allow_insecure,
        (CASE WHEN p.protocol='xray' AND config_kind.subprotocol='vmess'
          AND COALESCE(octet_length(to_jsonb(h.alpn)::text),0) <= 8192
@@ -68,8 +77,13 @@ SELECT h.id, b.id AS binding_id, b.profile_id, n.id AS node_id,
         ) THEN jsonb_build_object('handshake',cfg.settings->'handshake', 'method',cfg.settings->'ssMethod','password',cfg.settings->'ssPassword') END)::jsonb AS shadowtls_options,
        COALESCE(CASE WHEN octet_length(to_jsonb(h)->>'server_description') <= 800 THEN to_jsonb(h)->>'server_description' END, '')::text AS server_description,
        (COALESCE(octet_length(to_jsonb(h)->>'server_description'), 0) > 800)::boolean AS description_unavailable,
+       (CASE WHEN octet_length(public_fields.data::text) <= 32768 AND NOT EXISTS (
+          SELECT 1 FROM jsonb_each(public_fields.data) AS item(key,val) WHERE jsonb_typeof(item.val)='object'
+          OR (jsonb_typeof(item.val)='array' AND item.key NOT IN ('alpn','disableForFormats'))
+       ) THEN public_fields.data END)::jsonb AS public_json,
        h.is_hidden,
        n.address AS node_address, n.name AS node_name, COALESCE(n.country_code, '')::text AS country,
+       COALESCE(region.code, '')::text AS region_code,
        h.remark, COALESCE(h.address_override, b.public_host) AS advertised_host,
        COALESCE(h.port_override, b.public_port, b.port)::integer AS port,
        config_kind.subprotocol,
@@ -80,6 +94,18 @@ SELECT h.id, b.id AS binding_id, b.profile_id, n.id AS node_id,
            WHERE jsonb_typeof(field.value) IN ('array','object') AND field.key <> 'alpn'
        ) THEN client.options END)::jsonb AS options,
        (CASE WHEN octet_length(hysteria.options::text) <= 32768 THEN hysteria.options END)::jsonb AS hysteria_options,
+       -- Only client directives. Never include the WireGuard private key from the profile
+       -- or an unrecognised node field, including objects nested in malformed overrides.
+       (CASE WHEN client.options->>'kind' = 'amneziawg'
+              AND jsonb_typeof(cfg.settings->'obfuscation')='object'
+              AND COALESCE(jsonb_typeof(cfg.settings->'serverPublicKey'),'null') IN ('string','null')
+              AND COALESCE(octet_length(cfg.settings->>'serverPublicKey'),0) <= 512
+              AND awg_obf.valid AND (p.awg_protocol IS DISTINCT FROM 3 OR awg_geometry.valid)
+         THEN jsonb_build_object('serverPublicKey',COALESCE(cfg.settings->>'serverPublicKey',''),
+            'obfuscation',awg_obf.data,
+            'geometry3',CASE WHEN p.awg_protocol=3 THEN awg_geometry.data END,
+            'geometryHasExtra',p.awg_protocol=3 AND n.awg3_geometry IS DISTINCT FROM awg_geometry.data)
+        END)::jsonb AS awg_material,
        -- All six cipher names fit 32 bytes. A valid 128-unit UTF-16 key
        -- fits 384 UTF-8 bytes; Go checks its exact UTF-16 length.
        (CASE WHEN p.protocol = 'shadowsocks' AND jsonb_typeof(cfg.settings->'method') = 'string'
@@ -92,6 +118,7 @@ SELECT h.id, b.id AS binding_id, b.profile_id, n.id AS node_id,
         END)::jsonb AS shadowsocks_options
 FROM hosts h JOIN profile_node_bindings b ON b.id = h.binding_id JOIN profiles p ON p.id = b.profile_id
 JOIN nodes n ON n.id = b.node_id LEFT JOIN entries entry ON entry.node_id = n.id
+LEFT JOIN regions region ON region.id = n.region_id
 LEFT JOIN chain_gates gate ON gate.node_id = n.id AND gate.entry_protocol = p.protocol
 CROSS JOIN LATERAL (
     SELECT (CASE WHEN jsonb_typeof(p.config) = 'object' THEN p.config ELSE '{}'::jsonb END) ||
@@ -106,8 +133,38 @@ CROSS JOIN LATERAL (
     SELECT CASE WHEN h.security_layer IN ('tls','none') THEN h.security_layer
            WHEN cfg.settings->>'security' IN ('tls','none') THEN cfg.settings->>'security'
            WHEN config_kind.subprotocol = 'vmess' THEN 'none' ELSE 'default' END AS layer,
-           cfg.settings->>'network' AS network
+           cfg.settings->>'network' AS network,
+           p.protocol='xray' AND config_kind.subprotocol IN ('vless','vmess','trojan') AS is_transport
 ) xray
+CROSS JOIN LATERAL (
+  SELECT jsonb_object_agg(items.key, items.val) AS data FROM (VALUES
+    ('engine', to_jsonb(COALESCE(p.engine, CASE WHEN p.protocol='shadowsocks' THEN 'xray'
+      WHEN p.protocol IN ('tuic','shadowtls','anytls') THEN 'singbox' ELSE p.protocol END))),
+    ('alpn', COALESCE(to_jsonb(h.alpn), '[]'::jsonb)),
+    ('allowInsecure', to_jsonb(COALESCE(h.allow_insecure,false))),
+    ('securityLayer', to_jsonb(CASE WHEN xray.is_transport THEN xray.layer
+      WHEN h.security_layer IN ('tls','none') THEN h.security_layer ELSE 'default' END)),
+    ('disableForFormats', COALESCE(to_jsonb(h.disable_for_formats), '[]'::jsonb)),
+    ('publicKey', CASE WHEN xray.is_transport THEN cfg.settings->'realityPublicKey' END),
+    ('shortId', CASE WHEN xray.is_transport THEN cfg.settings->'realityShortIds'->0 END),
+    ('sni', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.sni_override),
+      CASE WHEN cfg.settings->>'realityMode'='self-steal' THEN to_jsonb(n.domain)
+      WHEN cfg.settings->>'security'='tls' THEN cfg.settings->'tlsServerName'
+      ELSE cfg.settings->'realityServerNames'->0 END) END),
+    ('flow', CASE WHEN xray.is_transport THEN cfg.settings->'flow' END),
+    ('fingerprint', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.fingerprint_override),cfg.settings->'fingerprint') END),
+    ('path', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.path_override),cfg.settings->'path') END),
+    ('hostHeader', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.host_header_override),cfg.settings->'host') END),
+    ('serviceName', CASE WHEN xray.is_transport THEN cfg.settings->'serviceName' END),
+    ('xhttpMode', CASE WHEN xray.is_transport AND cfg.settings->>'network'='xhttp' THEN cfg.settings->'xhttpMode' END),
+    -- Only presence and the empty states of the shared core credential.
+    ('obfsState', CASE WHEN p.protocol='hysteria' AND COALESCE(p.engine,'hysteria')<>'xray' AND cfg.settings ? 'obfsPassword' THEN to_jsonb(
+        CASE cfg.settings->'obfsPassword' WHEN 'null'::jsonb THEN 'null' WHEN '""'::jsonb THEN 'empty' ELSE 'unavailable' END) END),
+    ('portHoppingStart', CASE WHEN p.protocol='hysteria' THEN cfg.settings->'portHoppingStart' END),
+    ('portHoppingEnd', CASE WHEN p.protocol='hysteria' THEN cfg.settings->'portHoppingEnd' END),
+    ('mtu', CASE WHEN p.protocol='mieru' THEN cfg.settings->'mtu' END)
+  ) items(key,val) WHERE items.val IS NOT NULL
+) public_fields
 CROSS JOIN LATERAL (
     SELECT CASE
       WHEN p.protocol = 'xray' AND config_kind.subprotocol IN ('vless','trojan','vmess') THEN jsonb_build_object(
@@ -137,8 +194,8 @@ CROSS JOIN LATERAL (
       WHEN p.protocol = 'anytls' THEN jsonb_build_object('serverName', cfg.settings->'serverName')
       WHEN p.protocol = 'mieru' THEN jsonb_build_object('mtu', cfg.settings->'mtu')
       WHEN p.protocol = 'mtproto' THEN jsonb_build_object('domain', cfg.settings->'domain')
-      -- Only readiness travels out of PostgreSQL. The header-protection key,
-      -- obfuscation parameters, peer addresses and subnet are never selected.
+      -- Keep link readiness separate from the bounded client profile above.
+      -- SubscriptionAWGPeers reads authorized peer addresses separately.
       WHEN p.protocol = 'amneziawg' THEN jsonb_build_object(
         'awg3', COALESCE(p.awg_protocol = 3, false),
         'kind', CASE
@@ -151,6 +208,23 @@ CROSS JOIN LATERAL (
           ELSE 'awg-pending' END)
     END AS options
 ) client
+CROSS JOIN LATERAL (
+    SELECT COALESCE(jsonb_object_agg(k.name, o.value) FILTER (WHERE o.value IS NOT NULL
+             AND jsonb_typeof(o.value) IN ('number','string','null') AND octet_length(o.value::text) <= 1024), '{}'::jsonb) AS data,
+           bool_and(o.value IS NULL OR jsonb_typeof(o.value) IN ('number','string','null') AND octet_length(o.value::text) <= 1024) AS valid
+    FROM unnest(ARRAY['jc','jmin','jmax','s1','s2','s3','s4','h1','h2','h3','h4','i1','i2','i3','i4','i5']) AS k(name)
+    CROSS JOIN LATERAL (SELECT cfg.settings->'obfuscation'->k.name AS value) o
+    WHERE p.protocol='amneziawg'
+) awg_obf
+CROSS JOIN LATERAL (
+    SELECT COALESCE(jsonb_object_agg(k.name, o.value) FILTER (WHERE o.value IS NOT NULL
+             AND jsonb_typeof(o.value) IN ('number','string','boolean','null') AND octet_length(o.value::text) <= 1024), '{}'::jsonb) AS data,
+           bool_and(o.value IS NULL OR jsonb_typeof(o.value) IN ('number','string','boolean','null') AND octet_length(o.value::text) <= 1024) AS valid
+    FROM unnest(ARRAY['mtu','jc','jmin','jmax','s1','s2','s3','s4','h1','h2','h3','h4','i1','i2','i3','i4','i5','headerProtectionKey',
+                      'contentPaddingAddition','rekeyAfterTime','rekeyTimeout','rejectAfterTime','keepaliveTimeout','maxHandshakeAttempts','randomTrailers']) AS k(name)
+    CROSS JOIN LATERAL (SELECT n.awg3_geometry->k.name AS value) o
+    WHERE p.protocol='amneziawg' AND p.awg_protocol=3
+) awg_geometry
 CROSS JOIN LATERAL (
     SELECT CASE WHEN jsonb_typeof(cfg.settings->'obfsPassword') IN ('array','object') THEN '{}'::jsonb ELSE cfg.settings->'obfsPassword' END AS obfs,
            CASE WHEN jsonb_typeof(cfg.settings->'brutalUpMbps') IN ('array','object') THEN '{}'::jsonb ELSE cfg.settings->'brutalUpMbps' END AS server_up,
@@ -171,7 +245,14 @@ CROSS JOIN LATERAL (
           'digest', CASE WHEN hy.native_pair THEN n.hysteria_tls->>'certSha256' END
        ) ELSE NULL END) AS options
 ) hysteria
-WHERE NOT EXISTS (SELECT 1 FROM hidden_nodes hidden WHERE hidden.node_id = n.id)
+WHERE ($1::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM group_members gm
+    JOIN group_profiles gp ON gp.group_id=gm.group_id AND gp.profile_id=b.profile_id
+    WHERE gm.user_id=$1::uuid
+      AND (NOT EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id=gm.group_id)
+           OR EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id=gm.group_id AND gh.host_id=h.id))
+))
+  AND NOT EXISTS (SELECT 1 FROM hidden_nodes hidden WHERE hidden.node_id = n.id)
   AND h.enabled AND b.enabled AND p.enabled AND n.deleted_at IS NULL AND n.status <> 'disabled'
 ORDER BY date_trunc('milliseconds', n.created_at), b.port, b.id, h.priority, h.created_at, h.id
 `
@@ -191,34 +272,43 @@ type DirectCandidatesRow struct {
 	PlainDisabled          bool
 	SingboxDisabled        bool
 	MihomoDisabled         bool
+	ClientFormatBlocks     []string
+	HasClientPath          bool
+	HasClientHostHeader    bool
 	StashDisabled          bool
 	ClashLegacyDisabled    bool
 	XrayJsonDisabled       bool
 	XrayJsonArrayDisabled  bool
+	SurgeHopping           []byte
 	VmessAllowInsecure     bool
 	VmessAlpn              []byte
 	PublicCertificate      string
 	ShadowtlsOptions       []byte
 	ServerDescription      string
 	DescriptionUnavailable bool
+	PublicJson             []byte
 	IsHidden               bool
 	NodeAddress            string
 	NodeName               string
 	Country                string
+	RegionCode             string
 	Remark                 string
 	AdvertisedHost         pgtype.Text
 	Port                   int32
 	Subprotocol            string
 	Options                []byte
 	HysteriaOptions        []byte
+	AwgMaterial            []byte
 	ShadowsocksOptions     []byte
 }
 
 // A node claimed by an older enabled cascade makes the whole newer cascade
 // inactive. Even an inactive claimant reserves nodes against later claimants,
 // as in cascade-exclusive.ts. Resolve exposure before subscriber pool ranking.
-func (q *Queries) DirectCandidates(ctx context.Context) ([]DirectCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, directCandidates)
+// Only fields copied to Fastify's public endpoint object. SQL NULL is absent;
+// the JSON literal null is a value for optional properties such as path.
+func (q *Queries) DirectCandidates(ctx context.Context, subscriberID pgtype.UUID) ([]DirectCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, directCandidates, subscriberID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,26 +331,33 @@ func (q *Queries) DirectCandidates(ctx context.Context) ([]DirectCandidatesRow, 
 			&i.PlainDisabled,
 			&i.SingboxDisabled,
 			&i.MihomoDisabled,
+			&i.ClientFormatBlocks,
+			&i.HasClientPath,
+			&i.HasClientHostHeader,
 			&i.StashDisabled,
 			&i.ClashLegacyDisabled,
 			&i.XrayJsonDisabled,
 			&i.XrayJsonArrayDisabled,
+			&i.SurgeHopping,
 			&i.VmessAllowInsecure,
 			&i.VmessAlpn,
 			&i.PublicCertificate,
 			&i.ShadowtlsOptions,
 			&i.ServerDescription,
 			&i.DescriptionUnavailable,
+			&i.PublicJson,
 			&i.IsHidden,
 			&i.NodeAddress,
 			&i.NodeName,
 			&i.Country,
+			&i.RegionCode,
 			&i.Remark,
 			&i.AdvertisedHost,
 			&i.Port,
 			&i.Subprotocol,
 			&i.Options,
 			&i.HysteriaOptions,
+			&i.AwgMaterial,
 			&i.ShadowsocksOptions,
 		); err != nil {
 			return nil, err
@@ -275,18 +372,71 @@ func (q *Queries) DirectCandidates(ctx context.Context) ([]DirectCandidatesRow, 
 
 const directSettings = `-- name: DirectSettings :one
 SELECT COALESCE((SELECT value FROM app_settings WHERE key = 'subscriptionEntryPoolSize'), 'null'::jsonb)::jsonb AS pool_size,
-       (((SELECT value FROM app_settings WHERE key = 'subscriptionLinkShape') = '"per-node"'::jsonb) IS TRUE)::boolean AS per_node
+       (((SELECT value FROM app_settings WHERE key = 'subscriptionLinkShape') = '"per-node"'::jsonb) IS TRUE)::boolean AS per_node,
+       COALESCE((
+         SELECT jsonb_object_agg(key, value)
+         FROM app_settings
+         WHERE key IN ('subscriptionProfileTitle', 'brandName', 'subscriptionSupportUrl',
+                       'subscriptionAnnounceTemplate', 'subscriptionUpdateIntervalHours')
+           AND CASE
+             WHEN key = 'subscriptionUpdateIntervalHours' THEN
+               jsonb_typeof(value) = 'number' AND octet_length(value::text) <= 32
+             WHEN jsonb_typeof(value) = 'string' THEN
+               octet_length(value #>> '{}') <= CASE key
+                 WHEN 'subscriptionProfileTitle' THEN 384
+                 WHEN 'brandName' THEN 192
+                 WHEN 'subscriptionSupportUrl' THEN 765
+                 WHEN 'subscriptionAnnounceTemplate' THEN 1536
+               END
+             ELSE false
+           END
+       ), '{}'::jsonb)::jsonb AS public_headers,
+       COALESCE((
+         SELECT jsonb_object_agg(s.key, CASE WHEN s.key = 'subscriptionDeadTexts' THEN (
+           SELECT jsonb_object_agg(state.name, texts.localized)
+           FROM (VALUES ('expired'), ('limited'), ('disabled')) AS state(name)
+           CROSS JOIN LATERAL (
+             SELECT jsonb_object_agg(lang.code, s.value #> ARRAY[state.name, lang.code]) AS localized
+             FROM (VALUES ('ru'), ('en')) AS lang(code)
+             WHERE jsonb_typeof(s.value #> ARRAY[state.name, lang.code]) = 'string'
+                 AND octet_length(s.value #>> ARRAY[state.name, lang.code]) <= 1200
+           ) AS texts
+           WHERE texts.localized IS NOT NULL
+         ) ELSE s.value END)
+         FROM app_settings s
+         WHERE s.key IN ('defaultLocale', 'subscriptionPageLocale', 'subscriptionPublicHost',
+                         'subscriptionPageApps', 'subscriptionDeadTexts')
+           AND CASE s.key
+             WHEN 'defaultLocale' THEN s.value IN ('"ru"'::jsonb, '"en"'::jsonb)
+             WHEN 'subscriptionPageLocale' THEN s.value IN ('"ru"'::jsonb, '"en"'::jsonb)
+             WHEN 'subscriptionPublicHost' THEN
+               jsonb_typeof(s.value) = 'string' AND octet_length(s.value #>> '{}') <= 253
+             WHEN 'subscriptionPageApps' THEN
+               CASE WHEN jsonb_typeof(s.value) = 'array'
+                 THEN jsonb_array_length(s.value) <= 21 AND octet_length(s.value::text) <= 512
+                 ELSE false END
+             WHEN 'subscriptionDeadTexts' THEN jsonb_typeof(s.value) = 'object'
+             ELSE false
+           END
+       ), '{}'::jsonb)::jsonb AS page_settings
 `
 
 type DirectSettingsRow struct {
-	PoolSize []byte
-	PerNode  bool
+	PoolSize      []byte
+	PerNode       bool
+	PublicHeaders []byte
+	PageSettings  []byte
 }
 
 func (q *Queries) DirectSettings(ctx context.Context) (DirectSettingsRow, error) {
 	row := q.db.QueryRow(ctx, directSettings)
 	var i DirectSettingsRow
-	err := row.Scan(&i.PoolSize, &i.PerNode)
+	err := row.Scan(
+		&i.PoolSize,
+		&i.PerNode,
+		&i.PublicHeaders,
+		&i.PageSettings,
+	)
 	return i, err
 }
 
@@ -428,19 +578,52 @@ func (q *Queries) FullConfigSettings(ctx context.Context) (FullConfigSettingsRow
 }
 
 const subscriptionAWGPeers = `-- name: SubscriptionAWGPeers :many
-SELECT peer.user_id, peer.profile_id FROM amneziawg_peers peer
+WITH candidates AS (
+    SELECT h.id AS host_id, b.profile_id, source.gate_id
+    FROM (SELECT unnest($3::uuid[]) AS host_id,
+                 unnest($4::uuid[]) AS gate_id) source
+    JOIN hosts h ON h.id=source.host_id
+    JOIN profile_node_bindings b ON b.id=h.binding_id
+)
+SELECT peer.user_id, peer.profile_id, (CASE WHEN EXISTS (
+    SELECT 1 FROM group_members m
+    JOIN group_profiles gp ON gp.group_id=m.group_id
+    JOIN candidates c ON c.profile_id=gp.profile_id
+    WHERE m.user_id=peer.user_id AND c.profile_id=peer.profile_id
+      AND (NOT EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id=m.group_id)
+           OR EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id=m.group_id AND gh.host_id=c.host_id))
+      AND NOT EXISTS (SELECT 1 FROM group_cascades_off off_gate
+                      WHERE off_gate.group_id=m.group_id AND off_gate.cascade_id=c.gate_id)
+    ) THEN peer.ip ELSE '' END)::text AS ip
+FROM amneziawg_peers peer
  JOIN users u ON u.id = peer.user_id AND u.deleted_at IS NULL
  WHERE peer.profile_id = ANY($1::uuid[])
+   AND ($2::uuid IS NULL OR peer.user_id=$2::uuid)
  ORDER BY peer.user_id, peer.profile_id
 `
+
+type SubscriptionAWGPeersParams struct {
+	ProfileIds   []pgtype.UUID
+	SubscriberID pgtype.UUID
+	HostIds      []pgtype.UUID
+	GateIds      []pgtype.UUID
+}
 
 type SubscriptionAWGPeersRow struct {
 	UserID    pgtype.UUID
 	ProfileID pgtype.UUID
+	Ip        string
 }
 
-func (q *Queries) SubscriptionAWGPeers(ctx context.Context, profileIds []pgtype.UUID) ([]SubscriptionAWGPeersRow, error) {
-	rows, err := q.db.Query(ctx, subscriptionAWGPeers, profileIds)
+// Use the chain gate computed for each live candidate in DirectCandidates.
+// One membership must grant the profile, the host and the chain together.
+func (q *Queries) SubscriptionAWGPeers(ctx context.Context, arg SubscriptionAWGPeersParams) ([]SubscriptionAWGPeersRow, error) {
+	rows, err := q.db.Query(ctx, subscriptionAWGPeers,
+		arg.ProfileIds,
+		arg.SubscriberID,
+		arg.HostIds,
+		arg.GateIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +631,7 @@ func (q *Queries) SubscriptionAWGPeers(ctx context.Context, profileIds []pgtype.
 	var items []SubscriptionAWGPeersRow
 	for rows.Next() {
 		var i SubscriptionAWGPeersRow
-		if err := rows.Scan(&i.UserID, &i.ProfileID); err != nil {
+		if err := rows.Scan(&i.UserID, &i.ProfileID, &i.Ip); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

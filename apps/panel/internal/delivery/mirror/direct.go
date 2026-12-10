@@ -3,6 +3,7 @@ package mirror
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -39,37 +40,79 @@ func (m *Mirror) DirectBody(token, format string) (string, error) {
 
 // RequestBody resolves a client request and renders it from one held snapshot.
 func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
-	if err := req.validate(); err != nil {
+	p, err := m.Prepare(token, req)
+	if err != nil {
 		return "", err
 	}
+	return p.Render(m.clock.Now())
+}
+
+// Prepared pins selection, template and membership to one revision during device authorization.
+type Prepared struct {
+	Subscriber
+	Format  string
+	request ClientRequest
+	frame   frameLoader
+}
+
+func (m *Mirror) Prepare(token string, req ClientRequest) (Prepared, error) {
+	if err := req.validate(); err != nil {
+		return Prepared{}, err
+	}
 	digest := sha256.Sum256([]byte(token))
-	s, ok := m.Lookup(hex.EncodeToString(digest[:]))
-	if !ok || token == "" {
-		return "", kernel.Refuse("NOT_FOUND", "Subscription not found")
+	s, err := m.lookup(hex.EncodeToString(digest[:]))
+	if err != nil {
+		return Prepared{}, err
+	}
+	if token == "" {
+		return Prepared{}, kernel.Refuse("NOT_FOUND", "Subscription not found")
 	}
 	format, ruleTemplate, err := s.selectFormat(req)
 	if err != nil {
-		return "", err
+		return Prepared{}, err
 	}
-	if format == "clash" {
-		format = "mihomo"
+	dialect := format
+	if dialect == "clash" {
+		dialect = "mihomo"
 	}
-	loadFrame, err := s.selectFrame(format, ruleTemplate, req.Template)
+	loadFrame, err := s.selectFrame(dialect, ruleTemplate, req.Template)
 	if err != nil {
-		return "", err
+		return Prepared{Format: format}, err
 	}
+	return Prepared{Subscriber: s, Format: format, request: req, frame: loadFrame}, nil
+}
+
+func (s Subscriber) SubscriptionAccess() error {
 	if s.User.RevokedAt != nil {
-		return "", denied("REVOKED")
+		return denied("REVOKED")
 	}
 	switch s.User.Status {
 	case "active":
 	case "expired":
-		return "", denied("EXPIRED")
+		return denied("EXPIRED")
 	case "limited":
-		return "", denied("LIMITED")
+		return denied("LIMITED")
 	default:
-		return "", denied("DISABLED")
+		return denied("DISABLED")
 	}
+	return nil
+}
+
+func (p Prepared) Render(now time.Time) (string, error) {
+	return p.RenderFile(now, nil)
+}
+
+// RenderFile calls generated once the account and its endpoints have been resolved.
+// This is where a client fetch enters request history, including later format refusals.
+func (p Prepared) RenderFile(now time.Time, generated func()) (string, error) {
+	s, req, format, loadFrame := p.Subscriber, p.request, p.Format, p.frame
+	if format == "clash" {
+		format = "mihomo"
+	}
+	if err := s.SubscriptionAccess(); err != nil {
+		return "", err
+	}
+	var err error
 	if req.Format == "" && strings.Contains(strings.ToLower(req.Accept), "text/html") {
 		return "", fmt.Errorf("%w: html", ErrDirectUnsupported)
 	}
@@ -77,7 +120,11 @@ func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
 	if extendedFormat(format) && (s.policy == nil || !s.policy.extendedFrames) {
 		return "", ErrConfigUnavailable
 	}
-	if !config && format != "raw" && format != "plain" {
+	clientFile := additionalFormat(format)
+	if clientFile && (s.settings == nil || s.settings.Full == nil || !s.settings.Full.ClientFormats) {
+		return "", fmt.Errorf("%w: %s", ErrConfigUnavailable, format)
+	}
+	if !config && !clientFile && format != "raw" && format != "plain" {
 		return "", fmt.Errorf("%w: %s", ErrDirectUnsupported, format)
 	}
 	var frame *render.ConfigFrame
@@ -90,8 +137,22 @@ func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
 	if s.hosts == nil {
 		return "", ErrCatalogUnavailable
 	}
+	namedTunnel := req.Node != nil && (format == "wgconf" || format == "amneziavpn")
+	rowFormat := format
+	if len(req.Protocols) > 0 {
+		// Even a format-disabled host contributes to available protocols.
+		// A legacy opaque endpoint cannot supply that information.
+		rowFormat = ""
+	}
+	rows, err := s.subscriptionRows(now, rowFormat, frame.IncludesHidden(), namedTunnel, req.TopN, req.ClientCountry)
+	if err != nil {
+		return "", err
+	}
+	if generated != nil {
+		generated()
+	}
 	var opts render.ConfigOptions
-	if config {
+	if config || format == "xkeen" {
 		var err error
 		opts, err = s.configOptions(format, req, frame)
 		opts.Frame, opts.Bundle = frame, req.Bundle
@@ -99,52 +160,19 @@ func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
 			return "", err
 		}
 	}
-	hosts := s.eligibleHosts(m.clock.Now())
-	if len(hosts) > 1 {
-		if s.settings == nil {
-			return "", ErrDirectUnsupported
-		}
-		// Another adapter may affect selection or labels even
-		// when its host is hidden. Do not publish a partial subscription.
-		for _, h := range hosts {
-			if h.BindingID == "" || h.NodeID == "" {
-				return "", ErrDirectUnsupported
-			}
-		}
-		hosts = orderDirectHosts(hosts, s.User.ID, s.settings.EntryPoolSize)
-	}
-	if len(hosts) == 1 && !hosts[0].direct() {
-		if hosts[0].servesHost(format, frame.IncludesHidden()) {
-			return "", ErrDirectUnsupported
-		}
-		hosts = nil
-	}
-	// Retain the selected bindings for entry ACLs even when credentials, peer
-	// state or the protocol prevent an endpoint from appearing in the list.
-	selected := hosts
-	hosts = make([]*indexedHost, 0, len(selected))
-	bindingCounts := make(map[string]int)
-	for _, h := range selected {
-		bindingCounts[h.BindingID]++
-		ok, err := s.hasEndpoint(h)
-		if err != nil {
-			return "", err
-		}
-		if ok {
-			hosts = append(hosts, h)
-		}
-	}
-	names := directNames(hosts, bindingCounts)
-	rows, err := s.expandedRows(selected, hosts, bindingCounts, names)
-	if err != nil {
-		return "", err
+	rows, narrowing := narrowProtocols(rows, p.Format, req.Protocols)
+	if clientFile {
+		return s.additionalBody(rows, format, req, opts, narrowing)
 	}
 	if config {
-		return s.buildConfig(rows, format, opts, showsDescription(req.UserAgent))
+		return s.buildConfig(rows, format, opts, showsDescription(req.UserAgent), narrowing)
 	}
 	uris, err := s.lineURIs(rows, format, strings.HasPrefix(req.UserAgent, "Happ/"))
 	if err != nil {
 		return "", err
+	}
+	if narrowing != nil && len(uris) == 0 {
+		return "", narrowing
 	}
 	if format == "plain" {
 		return render.PlainList(uris), nil
@@ -154,7 +182,8 @@ func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
 
 type indexedHost struct {
 	snapshot.DirectHost
-	ordinal int // Producer order: node creation, binding port, then host priority.
+	publicJSON map[string]json.RawMessage // Validated once per catalog, shared by this host's cascade rows.
+	ordinal    int                        // Producer order: node creation, binding port, then host priority.
 }
 
 func (h *indexedHost) direct() bool {
@@ -169,7 +198,7 @@ func (h *indexedHost) direct() bool {
 	return h.Shadowsocks != nil || h.Hysteria != nil || h.Kind == "vless" || h.Kind == "trojan" || h.Kind == "cascade-vless" || h.Kind == "cascade-trojan"
 }
 
-func (s Subscriber) hasEndpoint(h *indexedHost) (bool, error) {
+func (s Subscriber) hasEndpoint(h *indexedHost, deferAWGPeer bool) (bool, error) {
 	if !h.direct() {
 		return false, ErrDirectUnsupported
 	}
@@ -189,7 +218,11 @@ func (s Subscriber) hasEndpoint(h *indexedHost) (bool, error) {
 			if c.AmneziawgPrivateKey == "" {
 				return false, nil
 			}
-			if h.Extra.Kind == "awg-pending" || !s.awgPeers[snapshot.AWGPeer{UserID: s.User.ID, ProfileID: h.ProfileID}] {
+			if deferAWGPeer {
+				return true, nil
+			}
+			_, prepared := s.awgPeers[awgPeerKey{s.User.ID, h.ProfileID}]
+			if h.Extra.Kind == "awg-pending" || !prepared {
 				return false, ErrAWGProvisioning
 			}
 			return true, nil
@@ -222,7 +255,7 @@ func (h *indexedHost) servesHost(format string, includeHidden bool) bool {
 	case "xrayjson-array":
 		return h.Full == nil || !h.Full.XrayJSONArrayDisabled
 	}
-	return false
+	return additionalFormat(format) && (h.Full == nil || h.Full.ClientFormatBlocks == nil || !slices.Contains(*h.Full.ClientFormatBlocks, format))
 }
 
 func (h *indexedHost) uri(user contract.UserRecord, name string) string {
@@ -243,7 +276,7 @@ func (h *indexedHost) uri(user contract.UserRecord, name string) string {
 		case "anytls":
 			uri = (render.AnyTLSOptions{ServerName: opts.ServerName}).URI(link.Host, link.Port, credentials.XrayUUID, link.Name)
 		case "mieru":
-			uri = (render.MieruOptions{MTU: opts.MTU}).URI(link.Host, link.Port, user.Username, credentials.XrayUUID, link.Name)
+			uri = (render.MieruOptions{MTU: opts.MTU, MTUText: opts.MTUText}).URI(link.Host, link.Port, user.Username, credentials.XrayUUID, link.Name)
 		case "naive":
 			uri = render.NaiveURI(link.Host, link.Port, user.Username, credentials.NaivePassword, link.Name)
 		case "mtproto":
@@ -321,22 +354,27 @@ func directIndex(candidates []snapshot.DirectHost, routes *cascadeIndex) map[str
 	}
 	index := make(map[string][]indexedHost)
 	for ordinal, host := range candidates {
+		host.AWG = host.AWG.Clone()
 		host.Full = cloneFullHost(host.Full)
 		host.Extra = clonePtr(host.Extra)
 		if host.Extra != nil {
+			if host.Extra.Kind == "mieru-scalar" {
+				host.Extra.Kind = "mieru"
+			}
 			host.Extra.XHTTPMode = clonePtr(host.Extra.XHTTPMode)
 			host.CascadeID = host.Extra.EntryCascadeID
 		}
 		host.Shadowsocks = clonePtr(host.Shadowsocks)
 		host.Hysteria = clonePtr(host.Hysteria)
-		if host.ChainGate != "" && (host.Hysteria != nil || (host.Extra != nil && host.Extra.Kind == "amneziawg")) {
+		awg := host.Extra != nil && (host.Extra.Kind == "amneziawg" || host.Extra.Kind == "awg-pending")
+		if host.ChainGate != "" && (host.Hysteria != nil || awg) {
 			// The off gate filters memberships before ranking. Every remaining
 			// host of this inbound therefore shows the same chain label.
 			if label := routes.plans[host.ChainGate].hysteriaLabel(); label != "" {
 				host.Link.Name = label
 			}
 		}
-		if host.Extra != nil && host.Extra.AWG3 && host.Extra.Kind == "amneziawg" {
+		if awg && host.Extra.AWG3 {
 			host.Link.Name += " · 3.1"
 		}
 		host.UnreachableSince = clonePtr(host.UnreachableSince)
@@ -344,7 +382,12 @@ func directIndex(candidates []snapshot.DirectHost, routes *cascadeIndex) map[str
 		host.Link.Flow = clonePtr(host.Link.Flow)
 		host.Link.Fingerprint = clonePtr(host.Link.Fingerprint)
 		host.Link.ALPN = append([]string(nil), host.Link.ALPN...)
-		index[host.ProfileID] = append(index[host.ProfileID], indexedHost{DirectHost: host, ordinal: ordinal})
+		indexed := indexedHost{DirectHost: host, ordinal: ordinal}
+		if host.Full != nil {
+			indexed.publicJSON = host.JSONEndpointFields()
+			host.Full.PublicJSON = nil // the parsed projection owns its immutable values
+		}
+		index[host.ProfileID] = append(index[host.ProfileID], indexed)
 	}
 	return index
 }

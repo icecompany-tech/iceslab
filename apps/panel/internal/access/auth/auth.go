@@ -1,6 +1,6 @@
 // Package auth checks who is calling: the session and API tokens of the old
 // backend, by the same secret, tables and revocation keys (01-target.md, rule 5).
-// Issuing tokens stays with the old backend until C3.
+// The separate operator listener can also issue and revoke admin sessions.
 //
 // This file holds the rules only: no store, no HTTP, no clock of its own.
 package auth
@@ -14,6 +14,8 @@ import (
 
 // Refusal codes of the check.
 const (
+	CodeInternal     = "INTERNAL_ERROR"
+	CodeForbidden    = "FORBIDDEN"
 	CodeUnauthorized = "UNAUTHORIZED"
 	CodeUnavailable  = "AUTH_UNAVAILABLE"
 )
@@ -33,6 +35,11 @@ func refuseEnded() *kernel.Refusal {
 
 func refuseNoAdmin() *kernel.Refusal {
 	return kernel.Refuse(CodeUnauthorized, "Admin no longer exists")
+}
+
+// The TypeScript global error handler handles failed PostgreSQL lookups.
+func refuseStoreError() *kernel.Refusal {
+	return kernel.Refuse(CodeInternal, "Internal server error")
 }
 
 func refuseUnavailable() *kernel.Refusal {
@@ -125,6 +132,6 @@ func tokenPrincipal(row TokenRow) kernel.Principal {
 	return kernel.Principal{
 		AdminID: row.AdminID,
 		Role:    "admin",
-		Token:   &kernel.TokenGrant{ID: row.ID, Name: row.Name, Scopes: row.Scopes},
+		Token:   &kernel.TokenGrant{ID: row.ID, Name: row.Name, Scopes: row.Scopes, Operations: row.Operations},
 	}
 }

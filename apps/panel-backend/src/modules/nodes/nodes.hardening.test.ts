@@ -186,7 +186,7 @@ describe('buildInstallCommand: no # inside the command, whatever the placeholder
       panelIp: '198.51.100.7',
       acmeEmail: '',
     });
-    expect(cmd).toContain('  --bootstrap t \\\n  --engines xray,hysteria,singbox \\\n  --panel-ip 198.51.100.7');
+    expect(cmd).toContain('  --bootstrap t \\\n  --engines xray,hysteria,singbox \\\n  --require-github-releases \\\n  --panel-ip 198.51.100.7');
     expect(cmd).not.toContain('--protocol');
   });
 

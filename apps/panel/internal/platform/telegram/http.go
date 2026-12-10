@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -38,7 +37,7 @@ func NewAt(baseURL, token, chat string, logger *slog.Logger) *Sender {
 		token:   token,
 		chat:    chat,
 		baseURL: baseURL,
-		client:  &http.Client{Timeout: sendTimeout},
+		client:  &http.Client{Timeout: sendTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		logger:  logger,
 	}
 }
@@ -49,13 +48,17 @@ func (t *Sender) Alert(text string) {
 		return
 	}
 	go func() {
-		if err := t.send(context.Background(), text); err != nil {
+		if err := t.Send(context.Background(), text); err != nil {
 			t.logger.Warn("telegram: alert not sent", "err", err)
 		}
 	}()
 }
 
-func (t *Sender) send(ctx context.Context, text string) error {
+// Send performs one attempt for a durable worker. Errors are safe to log.
+func (t *Sender) Send(ctx context.Context, text string) error {
+	if t.token == "" || t.chat == "" {
+		return fmt.Errorf("telegram destination is not configured")
+	}
 	body, err := json.Marshal(map[string]any{
 		"chat_id":                  t.chat,
 		"text":                     text,
@@ -67,7 +70,7 @@ func (t *Sender) send(ctx context.Context, text string) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.baseURL+"/bot"+t.token+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("request: %w", err)
+		return fmt.Errorf("invalid Telegram request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := t.client.Do(req)
@@ -76,9 +79,8 @@ func (t *Sender) send(ctx context.Context, text string) error {
 		return fmt.Errorf("send failed: %T", err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode >= http.StatusMultipleChoices {
-		detail, _ := io.ReadAll(io.LimitReader(res.Body, 200))
-		return fmt.Errorf("HTTP %d: %s", res.StatusCode, detail)
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("telegram returned HTTP %d", res.StatusCode)
 	}
 	return nil
 }

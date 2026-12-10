@@ -38,7 +38,7 @@ func projectionTables(t *testing.T) (context.Context, pgx.Tx, func(string, ...an
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"app_settings", "hosts", "profile_node_bindings", "profiles", "nodes", "cascades", "cascade_positions", "cascade_position_nodes", "cascade_hops", "cascade_directions", "cascade_direction_nodes", "named_outbounds", "group_cascades_off", "group_cascade_exits", "route_policies", "group_route_policies"} {
+	for _, name := range []string{"app_settings", "hosts", "profile_node_bindings", "profiles", "nodes", "regions", "cascades", "cascade_positions", "cascade_position_nodes", "cascade_hops", "cascade_directions", "cascade_direction_nodes", "named_outbounds", "group_cascades_off", "group_cascade_exits", "route_policies", "group_route_policies"} {
 		table := pgx.Identifier{name}.Sanitize()
 		exec("CREATE TEMP TABLE " + table + " AS SELECT * FROM public." + table + " WITH NO DATA")
 	}
@@ -166,5 +166,32 @@ func TestPublishedCascadeTopologyUsesLiveOwnerAndPublicExitMetadata(t *testing.T
 	hosts, _ = load()
 	if hosts[entry.String()].ChainGate != c.String() || hosts[exit.String()].ChainGate != "" {
 		t.Fatal("wrong chain-only node gate")
+	}
+}
+
+func TestTopNProjectionUsesRegionWithoutChangingTheCountryLabel(t *testing.T) {
+	ctx, tx, exec := projectionTables(t)
+	region, node, profile, binding, host := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	exec(`INSERT INTO regions(id,code) VALUES ($1,'NL')`, region)
+	exec(`INSERT INTO nodes(id,name,address,country_code,region_id,status) VALUES ($1,'Node','node.example:1234','RU',$2,'online')`, node, region)
+	exec(`INSERT INTO profiles(id,protocol,enabled,config) VALUES ($1,'xray',true,'{"security":"none"}')`, profile)
+	exec(`INSERT INTO profile_node_bindings(id,profile_id,node_id,enabled,port,overrides) VALUES ($1,$2,$3,true,443,'null')`, binding, profile, node)
+	exec(`INSERT INTO hosts(id,binding_id,remark,enabled,is_hidden) VALUES ($1,$2,'Default',true,false)`, host, binding)
+	hosts, err := snapshot.ReadDirectHosts(ctx, tx)
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("region fixture did not yield one host: %v", err)
+	}
+	if hosts[0].RegionCode != "NL" || hosts[0].Link.Name != "🇷🇺 Node" {
+		t.Fatal("node country was confused with its region")
+	}
+	image := sample()
+	image.DirectHosts, image.DirectSettings = hosts, &snapshot.DirectSettings{}
+	encoded, err := snapshot.Encode(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := snapshot.Decode(bytes.NewReader(encoded))
+	if err != nil || len(decoded.DirectHosts) != 1 || decoded.DirectHosts[0].RegionCode != "NL" {
+		t.Fatalf("region was lost in v1: %v", err)
 	}
 }

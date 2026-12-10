@@ -1,0 +1,20 @@
+model NodeCoreInstallation {
+  id           String   @id @db.Uuid
+  nodeId       String   @map("node_id") @db.Uuid
+  operatorId   String   @map("operator_id") @db.Uuid
+  engine       String
+  intent       Json
+  ticket       String   @db.Text
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+  status       String   @default("queued")
+  accepted     Boolean  @default(false)
+  reachable    Boolean?
+  version      String?
+  toolsVersion  String? @map("tools_version")
+  code         String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  node         Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@index([nodeId, createdAt])
+  @@map("node_core_installations")
+}

@@ -1,0 +1,127 @@
+package app
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profiles"
+	delivery "github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/contract"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
+	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/appsettings"
+	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/geosets"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routepolicies"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routingpresets"
+	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	viewgeosets "github.com/icecompany-tech/iceslab/apps/panel/internal/views/geosets"
+	viewhosts "github.com/icecompany-tech/iceslab/apps/panel/internal/views/hosts"
+	viewoutbounds "github.com/icecompany-tech/iceslab/apps/panel/internal/views/namedoutbounds"
+	viewnodes "github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
+	viewprofiles "github.com/icecompany-tech/iceslab/apps/panel/internal/views/profiles"
+	viewusers "github.com/icecompany-tech/iceslab/apps/panel/internal/views/users"
+)
+
+// ShadowRoutes are the core's reads on Go, slice 1 of C2. Nothing routes a client
+// here: clients are answered by the old backend until the switch, and only the
+// comparison in parity asks these. Every read uses the authenticated group. Redis holds
+// what the nodes said in their last polls; the clock is a parameter, so a comparison
+// can freeze it where the old backend's run froze it. The agent is asked through
+// agent; a comparison gives it the old run's stub.
+func ShadowRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, agent fleet.Agent, version string, caller verifier, endpoints ...UserEndpointsOptions) *Shadow {
+	return operatorRoutes(pool, rdb, clock, agent, version, caller, nil, endpoints...)
+}
+
+func operatorRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, agent fleet.Agent, version string, caller verifier, writes func(huma.API), endpoints ...UserEndpointsOptions) *Shadow {
+	s := &Shadow{main: http.NewServeMux(), lookups: http.NewServeMux()}
+	api := humago.New(s.main, apiConfig(version))
+	lookups := humago.New(s.lookups, apiConfig(version))
+	api.UseMiddleware(limitReadPathParams)
+	lookups.UseMiddleware(limitReadPathParams)
+	pools := topology.NewReader(pool)
+	nodes := fleet.NewNodes(pool)
+	if writes != nil {
+		writes(api)
+	}
+	secured := authenticatedReads(api, caller)
+	if len(endpoints) == 1 {
+		registerUserEndpoints(secured, pool, clock, endpoints[0])
+	}
+	regions.Register(secured, fleet.NewRegions(pool))
+	bindings.Register(secured, bindings.New(bindings.NewDBStore(pool), nodes))
+	routepolicies.Register(secured, routepolicies.New(routepolicies.NewDBStore(pool)))
+	routingpresets.Register(secured, routingpresets.New(routingpresets.NewDBStore(pool)))
+	registerTopologyReads(secured, pool)
+	squads.Register(secured, squads.New(squads.NewDBStore(pool), pools))
+	roster := users.New(users.NewDBStore(pool), nodes, fleet.NewPresence(pool, rdb), metering.NewTraffic(pool), metering.NewUsage(pool), clock)
+	users.Register(secured, roster)
+	users.RegisterLookups(authenticatedReads(lookups, caller), roster)
+	viewusers.Register(secured, viewusers.New(subscribers.NewPresets(pool), routing.NewPresets(pool), appsettings.New(pool), delivery.NewRequests(pool)))
+	profiles.Register(secured, profiles.New(profiles.NewDBStore(pool)))
+	viewprofiles.Register(secured, viewprofiles.New(catalog.NewProfiles(pool), nodes, subscribers.NewReach(pool)))
+	viewhosts.Register(secured, viewhosts.New(catalog.NewHosts(pool), nodes, pools, subscribers.NewReach(pool), delivery.NewFetches(pool)))
+	geo := routing.NewGeoSets(pool)
+	geosets.Register(secured, geosets.New(geo))
+	geoView := viewgeosets.New(geo, routing.RoutePolicies(pool), pools, nodes, provisioning.NewPins(pool))
+	viewgeosets.Register(secured, geoSnapshotReader{pool, geo})
+	viewnodes.Register(secured, viewnodes.New(viewnodes.Parts{
+		Nodes: nodes, Presence: fleet.NewPresence(pool, rdb), Pushes: provisioning.NewPushes(pool), Topology: pools,
+		Pushed: catalog.NewPushed(pool), Geo: geoView, People: subscribers.NewPeople(pool), Agent: agent,
+		Drawings: provisioning.NewDrawings(pool),
+	}))
+	viewoutbounds.Register(secured, snapshotCollection[viewoutbounds.Outbound]{pool, func(tx pgx.Tx) collection[viewoutbounds.Outbound] {
+		return viewoutbounds.New(routing.NamedOutbounds(tx), topology.NewReader(tx))
+	}})
+	s.patterns = make(map[string]bool)
+	for pattern := range api.OpenAPI().Paths {
+		s.patterns[pattern] = true
+	}
+	for pattern := range lookups.OpenAPI().Paths {
+		s.patterns[pattern] = true
+	}
+	return s
+}
+
+// Shadow is the shadow routes on two routers: the lookups of users by natural key
+// on their own, since Go's router refuses them next to /api/users/{id}/<tail>.
+type Shadow struct {
+	main, lookups *http.ServeMux
+	patterns      map[string]bool
+}
+
+// lookupPrefix starts every lookup path; the old router took the static segment first.
+const lookupPrefix = "/api/users/by-"
+
+func (s *Shadow) router(r *http.Request) *http.ServeMux {
+	if strings.HasPrefix(r.URL.Path, lookupPrefix) {
+		// A by-* segment that matches no registered lookup may still be the
+		// ID on a route such as /api/users/{id}/usage.
+		if _, pattern := s.lookups.Handler(r); pattern != "" {
+			return s.lookups
+		}
+	}
+	return s.main
+}
+
+// ServeHTTP answers on the router the path belongs to.
+func (s *Shadow) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.router(r).ServeHTTP(w, r) }
+
+// Handles says whether a route here answers the request.
+func (s *Shadow) Handles(r *http.Request) bool {
+	_, pattern := s.router(r).Handler(r)
+	return pattern != ""
+}

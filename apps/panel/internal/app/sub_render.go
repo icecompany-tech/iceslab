@@ -17,17 +17,25 @@ import (
 )
 
 func subPuller(cfg settings.Sub, logger *slog.Logger) (*mirror.Mirror, *mirror.Puller, error) {
+	client, err := subClient(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	held := mirror.New(kernel.SystemClock{})
+	return held, mirror.NewPuller(client, cfg.SnapshotURL, held, logger), nil
+}
+
+func subClient(cfg settings.Sub) (*http.Client, error) {
 	tlsConfig, err := mtls.Client(cfg.CertFile, cfg.KeyFile, cfg.CAFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mTLS: %w", err)
+		return nil, fmt.Errorf("mTLS: %w", err)
 	}
 	client := &http.Client{
 		Timeout:       snapshotHold + 30*time.Second,
 		Transport:     &http.Transport{TLSClientConfig: tlsConfig, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	held := mirror.New(kernel.SystemClock{})
-	return held, mirror.NewPuller(client, cfg.SnapshotURL, held, logger), nil
+	return client, nil
 }
 
 // RenderSub reads one token from stdin and writes just the client body to stdout.

@@ -1,0 +1,41 @@
+-- name: Cascades :many
+SELECT id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, created_at, updated_at
+FROM cascades
+ORDER BY created_at, id;
+
+-- name: CascadeByID :one
+SELECT id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, created_at, updated_at
+FROM cascades
+WHERE id = $1;
+
+-- name: Hops :many
+SELECT id, cascade_id, node_id, position, entry_protocol, link_protocol
+FROM cascade_hops
+WHERE cascade_id = ANY(@cascade_ids::uuid[])
+ORDER BY cascade_id, position, id;
+
+-- name: Positions :many
+SELECT p.id, p.cascade_id, p.position, p.entry_protocol, p.link_protocol, p.link_params,
+       ARRAY(SELECT n.node_id FROM cascade_position_nodes n WHERE n.position_id = p.id ORDER BY n.node_id)::uuid[] AS node_ids
+FROM cascade_positions p
+WHERE p.cascade_id = ANY(@cascade_ids::uuid[])
+ORDER BY p.cascade_id, p.position, p.id;
+
+-- name: Directions :many
+SELECT d.id, d.cascade_id, d.tag, d.country_code, d.link_protocol, d.link_params, d.link_port, d.outbound_id,
+       ARRAY(SELECT n.node_id FROM cascade_direction_nodes n WHERE n.direction_id = d.id ORDER BY n.node_id)::uuid[] AS node_ids
+FROM cascade_directions d
+WHERE d.cascade_id = ANY(@cascade_ids::uuid[])
+ORDER BY d.cascade_id, d.tag, d.id;
+
+-- name: Tunnels :many
+SELECT cascade_id, from_node_id, to_node_id, index, port
+FROM cascade_tunnels
+WHERE cascade_id = ANY(@cascade_ids::uuid[])
+ORDER BY cascade_id, index;
+
+-- name: Links :many
+SELECT cascade_id, from_node_id, to_node_id, direction_tag
+FROM cascade_links
+WHERE cascade_id = ANY(@cascade_ids::uuid[])
+ORDER BY cascade_id, direction_tag, from_node_id, to_node_id;

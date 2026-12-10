@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/render"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/pgconv"
@@ -16,20 +18,22 @@ import (
 // DirectHost carries the binding identity used for access checks and only the
 // advertised connection settings. User credentials are filled after authorization.
 type DirectHost struct {
-	Full             *FullHostOptions `json:"full,omitempty"`
-	ID               string           `json:"id"`
-	ProfileID        string           `json:"profileId"`
-	BindingID        string           `json:"bindingId,omitempty"`
-	NodeID           string           `json:"nodeId,omitempty"`
-	ChainGate        string           `json:"chainGate,omitempty"`
-	CascadeID        string           `json:"cascadeId,omitempty"`
-	Weight           int              `json:"weight,omitempty"`
-	Remark           string           `json:"remark,omitempty"`
-	Kind             string           `json:"linkKind"`
-	RawDisabled      bool             `json:"rawDisabled,omitempty"`
-	PlainDisabled    bool             `json:"plainDisabled,omitempty"`
-	Hidden           bool             `json:"hidden,omitempty"`
-	UnreachableSince *time.Time       `json:"unreachableSince,omitempty"`
+	AWG              *render.AWGProfile `json:"awg,omitempty"`
+	Full             *FullHostOptions   `json:"full,omitempty"`
+	ID               string             `json:"id"`
+	ProfileID        string             `json:"profileId"`
+	BindingID        string             `json:"bindingId,omitempty"`
+	NodeID           string             `json:"nodeId,omitempty"`
+	ChainGate        string             `json:"chainGate,omitempty"`
+	CascadeID        string             `json:"cascadeId,omitempty"`
+	RegionCode       string             `json:"regionCode,omitempty"`
+	Weight           int                `json:"weight,omitempty"`
+	Remark           string             `json:"remark,omitempty"`
+	Kind             string             `json:"linkKind"`
+	RawDisabled      bool               `json:"rawDisabled,omitempty"`
+	PlainDisabled    bool               `json:"plainDisabled,omitempty"`
+	Hidden           bool               `json:"hidden,omitempty"`
+	UnreachableSince *time.Time         `json:"unreachableSince,omitempty"`
 	// Optional projections keep the v1 unsupported marker for older readers.
 	Hysteria    *render.HysteriaOptions    `json:"hysteria,omitempty"`
 	Shadowsocks *render.ShadowsocksOptions `json:"shadowsocks,omitempty"`
@@ -70,23 +74,20 @@ func countryFlag(country string) string {
 
 // DirectSettings travels in the catalog header with the hosts it governs.
 type DirectSettings struct {
-	Full          *FullSettings `json:"full,omitempty"`
-	EntryPoolSize int           `json:"entryPoolSize"`
-	PerNode       bool          `json:"perNode"`
+	Public        *PublicSettings `json:"public,omitempty"`
+	Page          *PageSettings   `json:"page,omitempty"`
+	Full          *FullSettings   `json:"full,omitempty"`
+	EntryPoolSize int             `json:"entryPoolSize"`
+	PerNode       bool            `json:"perNode"`
 }
 
 // ReadDirectSettings mirrors getSubscriptionSettings: only finite JSON numbers
 // count, truncated towards zero. A larger limit than any PostgreSQL row count
 // used by the panel is equivalent to allowing the entire pool.
 func ReadDirectSettings(ctx context.Context, db sqlcgen.DBTX) (*DirectSettings, error) {
-	row, err := sqlcgen.New(db).DirectSettings(ctx)
+	settings, err := readDirectBaseSettings(ctx, db)
 	if err != nil {
-		return nil, fmt.Errorf("direct host settings: %w", err)
-	}
-	settings := &DirectSettings{PerNode: row.PerNode}
-	var value float64
-	if err := json.Unmarshal(row.PoolSize, &value); err == nil && value > 0 {
-		settings.EntryPoolSize = int(math.Min(value, math.MaxInt32))
+		return nil, err
 	}
 	settings.Full, err = readFullSettings(ctx, sqlcgen.New(db))
 	if err != nil {
@@ -95,11 +96,41 @@ func ReadDirectSettings(ctx context.Context, db sqlcgen.DBTX) (*DirectSettings, 
 	return settings, nil
 }
 
+// ReadPreviewSettings reads the settings used by the synthetic page without
+// entering the subscriber, configuration or routing projections.
+func ReadPreviewSettings(ctx context.Context, db sqlcgen.DBTX) (*PublicSettings, *PageSettings, error) {
+	row, err := sqlcgen.New(db).DirectSettings(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("preview page settings: %w", err)
+	}
+	return publicSettings(row.PublicHeaders), pageSettings(row.PageSettings), nil
+}
+
+func readDirectBaseSettings(ctx context.Context, db sqlcgen.DBTX) (*DirectSettings, error) {
+	row, err := sqlcgen.New(db).DirectSettings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("direct host settings: %w", err)
+	}
+	settings := &DirectSettings{
+		PerNode: row.PerNode,
+		Public:  publicSettings(row.PublicHeaders),
+		Page:    pageSettings(row.PageSettings),
+	}
+	var value float64
+	if err := json.Unmarshal(row.PoolSize, &value); err == nil && value > 0 {
+		settings.EntryPoolSize = int(math.Min(value, math.MaxInt32))
+	}
+	return settings, nil
+}
+
 // ReadDirectHosts shares the transaction used for users and grants. Rows for
 // unsupported endpoints remain as markers so the renderer cannot claim a partial
 // subscription is a complete raw result.
 func ReadDirectHosts(ctx context.Context, db sqlcgen.DBTX) ([]DirectHost, error) {
-	rows, err := sqlcgen.New(db).DirectCandidates(ctx)
+	return readDirectHosts(ctx, db, pgtype.UUID{})
+}
+func readDirectHosts(ctx context.Context, db sqlcgen.DBTX, userID pgtype.UUID) ([]DirectHost, error) {
+	rows, err := sqlcgen.New(db).DirectCandidates(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("direct host candidates: %w", err)
 	}
@@ -108,6 +139,7 @@ func ReadDirectHosts(ctx context.Context, db sqlcgen.DBTX) ([]DirectHost, error)
 		h := DirectHost{ID: pgconv.UUID(r.ID), ProfileID: pgconv.UUID(r.ProfileID), Kind: "unsupported", RawDisabled: r.RawDisabled, PlainDisabled: r.PlainDisabled, Hidden: r.IsHidden}
 		h.BindingID, h.NodeID = pgconv.UUID(r.BindingID), pgconv.UUID(r.NodeID)
 		h.Weight, h.Remark, h.ChainGate = int(r.Weight), r.Remark, r.ChainGateID
+		h.RegionCode = r.RegionCode
 		if r.Unreachable {
 			h.UnreachableSince = pgconv.Time(r.LastStatusChange)
 		}

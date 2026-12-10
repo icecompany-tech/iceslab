@@ -64,6 +64,7 @@ func TestTheSnapshotRecordsAreTheRows(t *testing.T) {
 	mustExec(`INSERT INTO users (id, short_id, username, subscription_token, hysteria_password, amneziawg_private_key,
 		amneziawg_public_key, naive_password, xray_uuid, updated_at, deleted_at)
 		VALUES ($1, $2, $3, $4, 'x', 'x', 'x', 'x', $5, now(), now())`, deletedID, hexOf(4), "snap-"+hexOf(4), "tok-"+hexOf(16), uuid.NewString())
+	mustExec(`INSERT INTO user_traffic(user_id,used_traffic_bytes) VALUES($1,9007199254740993) ON CONFLICT(user_id) DO UPDATE SET used_traffic_bytes=EXCLUDED.used_traffic_bytes`, liveID)
 	mustExec(`INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)`, squadID, liveID)
 	t.Cleanup(func() {
 		bg := context.Background()
@@ -86,6 +87,7 @@ func TestTheSnapshotRecordsAreTheRows(t *testing.T) {
 		}
 		found = true
 		if u.TokenSHA256 != users.TokenSHA256(token) || u.Status != "active" || u.ExpireAt == nil || !u.ExpireAt.Equal(expire) ||
+			u.TrafficUsedBytes == nil || *u.TrafficUsedBytes != 9007199254740993 ||
 			u.TrafficLimitBytes == nil || *u.TrafficLimitBytes != 10737418240 || u.TrafficLimitStrategy != "monthly" ||
 			u.HwidDeviceLimit == nil || *u.HwidDeviceLimit != 0 || u.RevokedAt != nil || u.RoutingPreset != nil ||
 			!slices.Equal(u.EnabledProtocols, []string{"xray", "hysteria"}) || !slices.Equal(u.SquadIDs, []string{squadID}) ||

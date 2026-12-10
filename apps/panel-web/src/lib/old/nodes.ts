@@ -1,4 +1,4 @@
-import type { CoreComponent, EngineName, NodeCoreInfo, NodeCores, NodeCoreVersions } from '@iceslab/shared';
+import type { CoreComponent, CoreRecipeSelections, EngineName, NodeCoreInfo, NodeCores, NodeCoreVersions } from '@iceslab/shared';
 import type { AwgProtocol } from '@/lib/old/awg';
 import type { NodeGeoFact, NodeGeoIntended } from '@/lib/old/geoSets';
 import { api } from '@/lib/old/api';
@@ -349,8 +349,9 @@ export interface NodesListResponse {
 export interface CreateNodeInput {
   name: string;
   address: string;
-  /** Метка установки, в паре со списком ядер (engineListForLabel). */
-  protocol: NodeProtocol;
+  /** WEB-only kits have no incoming-protocol label. */
+  protocol?: NodeProtocol;
+  coreRecipes?: CoreRecipeSelections;
   countryCode?: string | null;
   consumptionMultiplier?: number;
   regionId?: string | null;

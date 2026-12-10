@@ -46,7 +46,9 @@ COPY --from=builder /repo/apps/panel-web/dist /usr/share/nginx/html
 # so the subscription prefix is the one the operator set for the backend. The
 # filter keeps envsubst off every other `$`: those are nginx variables.
 ENV SUBSCRIPTION_PATH_PREFIX=/sub \
-    NGINX_ENVSUBST_FILTER=^SUBSCRIPTION_PATH_PREFIX$
+    NGINX_ENVSUBST_FILTER="^(SUBSCRIPTION_PATH_PREFIX|SUBSCRIPTION_GO_HOST|ICESLAB_SUB_MODE|ICESLAB_SUB_PRIORITY|ICESLAB_SUB_PAGE_INCLUDE)$"
+COPY --chmod=0755 scripts/nginx/17-subscription-upstream.envsh /docker-entrypoint.d/
+COPY scripts/nginx/*.inc /etc/nginx/iceslab/
 COPY apps/panel-web/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --chmod=0755 apps/panel-web/docker-entrypoint.d/15-subscription-prefix.sh /docker-entrypoint.d/
 EXPOSE 80

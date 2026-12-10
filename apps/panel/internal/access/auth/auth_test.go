@@ -22,18 +22,19 @@ const (
 )
 
 type fakeStore struct {
-	mu       sync.Mutex
-	tokens   map[string]auth.TokenRow
-	admins   map[string]auth.AdminRow
-	state    auth.SessionState
-	stateErr error
-	touched  chan string
-	gotIssue float64
+	mu        sync.Mutex
+	tokens    map[string]auth.TokenRow
+	admins    map[string]auth.AdminRow
+	state     auth.SessionState
+	stateErr  error
+	lookupErr error
+	touched   chan string
+	gotIssue  float64
 }
 
 func (f *fakeStore) TokenByHash(_ context.Context, hash string) (auth.TokenRow, bool, error) {
 	r, ok := f.tokens[hash]
-	return r, ok, nil
+	return r, ok, f.lookupErr
 }
 
 func (f *fakeStore) TouchToken(_ context.Context, id string, _ time.Time) error {
@@ -43,7 +44,7 @@ func (f *fakeStore) TouchToken(_ context.Context, id string, _ time.Time) error 
 
 func (f *fakeStore) AdminByID(_ context.Context, id string) (auth.AdminRow, bool, error) {
 	r, ok := f.admins[id]
-	return r, ok, nil
+	return r, ok, f.lookupErr
 }
 
 func (f *fakeStore) SessionState(_ context.Context, _, _ string, issued float64) (auth.SessionState, error) {
@@ -148,6 +149,18 @@ func TestAnOtherSchemeHeaderFallsToTheCookie(t *testing.T) {
 	_, r := v.Verify(context.Background(), auth.Credentials{Authorization: "Basic abc", Cookie: sign(t, hs256(), goodClaims(now), testSecret)})
 	if r != nil {
 		t.Fatalf("refused: %v", r)
+	}
+}
+
+func TestPostgresLookupFailures(t *testing.T) {
+	now := time.Now()
+	for _, c := range []auth.Credentials{bearer("icp_fixture"), bearer(sign(t, hs256(), goodClaims(now), testSecret))} {
+		v, f := newVerifier(now)
+		f.lookupErr = errors.New("fixture database diagnostic")
+		_, refusal := v.Verify(context.Background(), c)
+		if refusal == nil || auth.StatusOf(refusal) != 500 || refusal.Code != "INTERNAL_ERROR" || refusal.Message != "Internal server error" {
+			t.Fatalf("unexpected lookup refusal: %v", refusal)
+		}
 	}
 }
 

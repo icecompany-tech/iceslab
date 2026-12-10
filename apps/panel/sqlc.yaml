@@ -1,6 +1,5 @@
 # Go reads the old backend's tables through sqlc, over a snapshot of Prisma's
-# schema. Regenerate db/public.sql from panel-backend/prisma before running sqlc generate.
-# One entry per module: each module's queries.sql and its own sqlcgen.
+# schema (01-target.md, rule 3). CI regenerates both and fails on a difference.
 version: "2"
 sql:
   - engine: postgresql
@@ -11,22 +10,183 @@ sql:
         package: sqlcgen
         out: internal/access/auth/sqlcgen
         sql_package: pgx/v5
+  # The reads of C2 take uuid and time as Go types and NULL as a nil pointer, which
+  # is what the answers need; auth keeps pgtype as it was written.
   - engine: postgresql
     schema: db/public.sql
-    queries: internal/subscribers/users/queries.sql
+    queries: internal/routing/routepolicies/queries.sql
+    gen:
+      go: &reads
+        package: sqlcgen
+        out: internal/routing/routepolicies/sqlcgen
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/srr/queries.sql
     gen:
       go:
-        package: sqlcgen
-        out: internal/subscribers/users/sqlcgen
-        sql_package: pgx/v5
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/srr/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/routingpresets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/routingpresets/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/namedoutbounds/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/namedoutbounds/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/topology/nodepolicies/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/nodepolicies/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/topology/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/contract/sqlcgen
+
   - engine: postgresql
     schema: db/public.sql
     queries: internal/subscribers/squads/queries.sql
     gen:
       go:
-        package: sqlcgen
+        <<: *reads
         out: internal/subscribers/squads/sqlcgen
-        sql_package: pgx/v5
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/fleet/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/topology/cascades/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/cascades/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/bindings/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/catalog/bindings/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/catalog/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/contract/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/delivery/00001_journal_streams.sql
+    queries: internal/delivery/journal/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/delivery/journal/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/delivery/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/users/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/users/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/metering/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/platform/appsettings/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/platform/appsettings/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/memberships/00001_entry_roster_epochs.sql
+    queries: internal/provisioning/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/provisioning/contract/sqlcgen
+
   - engine: postgresql
     schema: db/public.sql
     queries: internal/delivery/snapshot/queries.sql
@@ -35,3 +195,118 @@ sql:
         package: sqlcgen
         out: internal/delivery/snapshot/sqlcgen
         sql_package: pgx/v5
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/devices/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/devices/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/journal/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/journal/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/journal/audit/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/journal/audit/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/insights/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/contract/insights/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/insights/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/contract/insights/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/observations/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/observations/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/platform/appsettings/policy/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/platform/appsettings/policy/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/access/tokens/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/access/tokens/sqlcgen

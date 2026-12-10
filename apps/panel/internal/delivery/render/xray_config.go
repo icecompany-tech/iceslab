@@ -3,6 +3,16 @@ package render
 // BuildXrayJSON places the subscriber's compatible Xray endpoints in one
 // configuration. Routing rules and the balancer refer to the allocated tags.
 func BuildXrayJSON(endpoints []ConfigEndpoint, opts ConfigOptions) (string, error) {
+	return buildXraySingle(endpoints, opts, false)
+}
+
+// BuildXKeen renders the Xray sections managed by the subscription. The
+// router owns its logging and inbounds.
+func BuildXKeen(endpoints []ConfigEndpoint, opts ConfigOptions) (string, error) {
+	return buildXraySingle(endpoints, opts, true)
+}
+
+func buildXraySingle(endpoints []ConfigEndpoint, opts ConfigOptions, forRouter bool) (string, error) {
 	f, err := prepareXrayFrame(opts, false)
 	if err != nil {
 		return "", err
@@ -30,7 +40,11 @@ func BuildXrayJSON(endpoints []ConfigEndpoint, opts ConfigOptions) (string, erro
 		balancer = frameObject{{"tag", "balancer-auto"}, {"selector", tags}, {"strategy", frameObject{{"type", "leastPing"}}}}
 		observatory = frameObject{{"subjectSelector", tags}, {"probeURL", "https://www.gstatic.com/generate_204"}, {"probeInterval", "300s"}}
 	}
-	cfg := xrayFillFrame(f, f.root, outbounds, len(tags) > 0 && opts.TLSFragment, first, target, balancer)
+	root := f.root
+	if forRouter {
+		root = root.without("log", "inbounds")
+	}
+	cfg := xrayFillFrame(f, root, outbounds, len(tags) > 0 && opts.TLSFragment, first, target, balancer)
 	if observatory != nil {
 		cfg.set("observatory", observatory)
 	}

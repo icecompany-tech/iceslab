@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-import { crc32 } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { beforeEach, afterEach, afterAll, describe, expect, it, vi } from 'vitest';
 import type { CoreArch } from '@iceslab/shared';
@@ -8,44 +6,12 @@ import { prisma } from '../../prisma.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAndLogin } from '../../../tests/helpers/auth.js';
 import * as transport from '../rule-sets/rule-sets.source.js';
-import { resolveXrayAsset, saveXrayUpload } from './xray-catalog.js';
+import { managedChoices, resolveXrayAsset, resolveManagedAsset } from './xray-catalog.js';
 import { scanDueXray } from './xray-import.js';
-import { verifyXrayZip, xrayFile } from './xray-archive.js';
+import { archiveNames } from './managed-adapters.js';
 
-vi.mock(import('../../config.js'), async (original) => {
-  const mod = await original();
-  return { ...mod, config: { ...mod.config, PUBLIC_URL: 'https://panel.example.test' } };
-});
-const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-function zip(arch: CoreArch, marker = 0) {
-  const data = Buffer.alloc(64);
-  data.writeUInt32BE(0x7f454c46);
-  data[4] = arch === 'armv7' ? 1 : 2;
-  data[5] = 1;
-  data.writeUInt16LE(2, 16);
-  data.writeUInt16LE({ amd64: 62, arm64: 183, armv7: 40 }[arch], 18);
-  data[63] = marker;
-  const name = Buffer.from('xray');
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50);
-  local.writeUInt32LE(crc32(data), 14);
-  local.writeUInt32LE(data.length, 18);
-  local.writeUInt32LE(data.length, 22);
-  local.writeUInt16LE(name.length, 26);
-  const entry = Buffer.alloc(46);
-  entry.writeUInt32LE(0x02014b50);
-  entry.writeUInt32LE(crc32(data), 16);
-  entry.writeUInt32LE(data.length, 20);
-  entry.writeUInt32LE(data.length, 24);
-  entry.writeUInt16LE(name.length, 28);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(entry.length + name.length, 12);
-  end.writeUInt32LE(local.length + name.length + data.length, 16);
-  return Buffer.concat([local, name, data, entry, name, end]);
-}
+const xrayFile = (arch: CoreArch) => archiveNames('xray', '', arch)[0]!;
+const checksum = (arch: CoreArch) => ({ amd64: 'a', arm64: 'b', armv7: 'c' })[arch].repeat(64);
 let app: FastifyInstance;
 let headers: { authorization: string };
 const root = '/api/core-releases/xray';
@@ -54,7 +20,7 @@ const release = (tag: string, arches: CoreArch[]) => ({
   tag_name: tag,
   prerelease: false,
   draft: false,
-  assets: arches.map((arch) => ({ name: xrayFile(arch), digest: 'sha256:' + sha(zip(arch)) })),
+  assets: arches.map((arch) => ({ name: xrayFile(arch), digest: 'sha256:' + checksum(arch) })),
 });
 beforeEach(async () => {
   app = await buildApp();
@@ -70,19 +36,15 @@ afterAll(async () => {
 });
 
 describe('Xray release catalogue', () => {
-  it('keeps validated files on partial failure and retries only the selected architecture', async () => {
+  it('registers only GitHub metadata and retries an architecture missing its digest', async () => {
     const tag = 'v26.7.28';
     const row = release(tag, all);
-    const reads: CoreArch[] = [];
-    const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const downloadSignals: Array<AbortSignal | null | undefined> = [];
-    let wrong = true;
-    vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (url, options) => {
-      if (url.includes('/releases/tags/')) return Response.json(row);
-      const arch = all.find((a) => url.endsWith('/' + xrayFile(a)))!;
-      reads.push(arch);
-      downloadSignals.push(options.signal);
-      return new Response(new Uint8Array(zip(arch, wrong && arch === 'armv7' ? 1 : 0)));
+    let incomplete = true;
+    const reads: string[] = [];
+    vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (url) => {
+      reads.push(url);
+      expect(url).toBe('https://api.github.com/repos/XTLS/Xray-core/releases/tags/' + tag);
+      return Response.json({ ...row, assets: row.assets.map((a, i) => incomplete && i === 2 ? { ...a, digest: null } : a) });
     });
     expect((await app.inject({ url: root })).statusCode).toBe(401);
     const create = await app.inject({
@@ -94,11 +56,11 @@ describe('Xray release catalogue', () => {
     expect(create.statusCode, create.body).toBe(200);
     const partial = create.json().releases[0];
     expect(partial.visibleArches).toEqual(['amd64', 'arm64']);
-    expect(partial.assets[2].issue).toBe('CHECKSUM_MISMATCH');
+    expect(partial.assets[2].issue).toBe('MISSING_CHECKSUM');
     expect((await app.inject({ url: root + '/choices?arch=armv7', headers })).json().releases).toHaveLength(
       1,
     );
-    wrong = false;
+    incomplete = false;
     const retry = await app.inject({
       method: 'POST',
       url: root + '/retry',
@@ -107,17 +69,13 @@ describe('Xray release catalogue', () => {
     });
     expect(retry.statusCode, retry.body).toBe(200);
     expect(retry.json().releases[0].visibleArches).toEqual(all);
-    expect(reads).toEqual([...all, 'armv7']);
-    // All files in one operator action have one budget, independent of metadata timeouts.
-    const longBudgets = timeout.mock.calls.flatMap(([ms], index) =>
-      ms > 60_000 && ms < 300_000 ? [timeout.mock.results[index]!.value] : [],
-    );
-    expect(longBudgets).toHaveLength(2);
-    expect(downloadSignals).toEqual([longBudgets[0], longBudgets[0], longBudgets[0], longBudgets[1]]);
-    expect(longBudgets[0]).not.toBe(longBudgets[1]);
+    expect(reads).toHaveLength(2);
     const packet = await resolveXrayAsset('xray', '26.7.28');
-    const artifact = await app.inject({ url: new URL(packet.assets!.armv7!.url!).pathname });
-    expect(artifact.rawPayload.equals(zip('armv7'))).toBe(true);
+    expect(packet.assets?.armv7).toEqual({
+      file: xrayFile('armv7'), sha256: checksum('armv7'),
+      url: 'https://github.com/XTLS/Xray-core/releases/download/' + tag + '/' + xrayFile('armv7'),
+    });
+    expect(await prisma.coreReleaseBlob.count()).toBe(0);
     const put = (path: string, payload: Record<string, string>) =>
       app.inject({ method: 'PUT', url: root + path, headers, payload });
     expect((await put('/visibility', { version: '26.3.27', visibility: 'hidden' })).statusCode).toBe(409);
@@ -131,9 +89,8 @@ describe('Xray release catalogue', () => {
     const reads: string[] = [];
     vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (url) => {
       reads.push(url);
-      if (url.includes('api.github.com')) return Response.json(rows);
-      const arch = all.find((a) => url.endsWith('/' + xrayFile(a)))!;
-      return new Response(new Uint8Array(zip(arch)));
+      expect(new URL(url).hostname).toBe('api.github.com');
+      return Response.json(rows);
     });
     expect(
       (
@@ -166,8 +123,8 @@ describe('Xray release catalogue', () => {
     const scan = await app.inject({ method: 'POST', url: root + '/scan', headers, payload: {} });
     expect(scan.statusCode, scan.body).toBe(200);
     expect(scan.json().releases[0].assets[0]).toMatchObject({
-      sha256: sha(zip('amd64')),
-      verified: true,
+      sha256: checksum('amd64'),
+      verified: false,
       issue: 'UPSTREAM_CHANGED',
     });
     expect(scan.json().lastRun.releases).toHaveLength(1);
@@ -176,29 +133,72 @@ describe('Xray release catalogue', () => {
       issue: 'UPSTREAM_CHANGED',
     });
   });
-  it('isolates custom catalogue versions and checks archive contents as well as the SHA', async () => {
-    const create = await prisma.coreCatalogEntry.create({
-      data: { name: 'Xray test', nameKey: 'xray test', adapter: 'xray', source: 'custom' },
+  it('registers a sing-box GitHub asset by link and finds sing-box in a mixed repository', async () => {
+    const repository = 'icecompany-tech/core-builds';
+    const url = 'https://github.com/' + repository;
+    const version = '1.13.15';
+    const tag = 'core-singbox-v' + version;
+    const files = (['amd64', 'arm64'] as const).map((arch) => ({
+      name: archiveNames('singbox', version, arch)[0]!, digest: 'sha256:' + checksum(arch),
+    }));
+    const release = { tag_name: tag, draft: false, prerelease: false, assets: files };
+    const unrelated = { ...release, tag_name: 'core-example-v2.0.0' };
+    const api = 'https://api.github.com/repos/' + repository + '/releases';
+    const reads: string[] = [];
+    vi.spyOn(transport, 'fetchPublicHttps').mockImplementation(async (endpoint) => {
+      reads.push(endpoint);
+      if (endpoint === api + '/tags/' + tag) return Response.json(release);
+      if (endpoint === api + '/latest') return Response.json(unrelated);
+      if (endpoint === api + '?per_page=100&page=1') return Response.json([unrelated, release]);
+      throw new Error('Unexpected request ' + endpoint);
     });
-    const archive = zip('amd64');
-    const files = [{ arch: 'amd64' as const, sha256: sha(archive), bytes: archive }];
-    await expect(verifyXrayZip(archive, sha(archive), 'arm64')).rejects.toThrow('WRONG_BINARY_ARCH');
-    const text = Buffer.from('not a zip');
-    await expect(verifyXrayZip(text, sha(text), 'amd64')).rejects.toThrow('INVALID_ZIP');
-    const state = await saveXrayUpload(create.id, '26.3.27', files, 'always');
-    expect(state.recommended).toBeNull();
-    expect(state.releases).toHaveLength(1);
-    expect((await resolveXrayAsset(create.id, '26.3.27')).assets!.amd64!.sha256).toBe(sha(archive));
-    expect((await resolveXrayAsset('xray', '26.3.27')).assets!.amd64!.sha256).not.toBe(sha(archive));
-    const changed = zip('amd64', 1);
-    await expect(
-      saveXrayUpload(
-        create.id,
-        '26.3.27',
-        [{ ...files[0]!, sha256: sha(changed), bytes: changed }],
-        'always',
-      ),
-    ).rejects.toThrow('IMMUTABLE_ARTIFACT');
-    await expect(saveXrayUpload(create.id, '26.9.8', files, 'always')).rejects.toThrow('VERSION_BLOCKED');
+    const add = (releaseUrl: string) => app.inject({ method: 'POST',
+      url: '/api/core-releases/singbox/download', headers, payload: { releaseUrl } });
+    const fileUrl = url + '/releases/download/' + tag + '/' + files[1]!.name;
+    expect((await add(fileUrl)).json().importResult.assets.map((asset: { arch: string }) => asset.arch)).toEqual(['arm64']);
+    expect((await resolveManagedAsset('singbox', version)).assets?.arm64?.url).toBe(fileUrl);
+    expect((await add(url)).json().importResult.assets).toHaveLength(2);
+    expect(reads).toEqual([api + '/tags/' + tag, api + '/latest', api + '?per_page=100&page=1']);
+    expect(await prisma.coreReleaseBlob.count()).toBe(0);
+  });
+
+  it.each(['xray', 'singbox'] as const)('relinks an old local %s build with its original checksum', async (adapter) => {
+    const version = adapter === 'xray' ? '26.3.27' : '1.13.14';
+    const file = archiveNames(adapter, version, 'amd64')[0]!;
+    const sha256 = checksum('amd64');
+    const entry = await prisma.coreCatalogEntry.create({
+      data: { name: 'Local build', nameKey: 'local build', adapter, source: 'custom' },
+    });
+    await prisma.xrayCatalogPolicy.create({ data: { catalogId: entry.id, recommended: version } });
+    await prisma.xrayCatalogVersion.create({ data: {
+      catalogId: entry.id, version, tag: 'v' + version, origin: 'custom', visibility: 'always',
+      assets: [{ arch: 'amd64', file, verified: true, sha256, issue: null }],
+    } });
+    expect((await managedChoices(entry.id, 'amd64')).releases).toHaveLength(0);
+    await expect(resolveManagedAsset(entry.id, version)).rejects.toThrow('RELEASE_UNAVAILABLE');
+    const url = 'https://github.com/example/releases/releases/download/fork-1/' + file;
+    const payload = { version, arch: 'amd64', url, sha256, visibility: 'always' };
+    const add = (changes = {}) => app.inject({ method: 'POST',
+      url: '/api/core-releases/' + entry.id + '/custom', headers, payload: { ...payload, ...changes } });
+    expect((await add({ url: 'https://example.com/archive.zip' })).statusCode).toBe(400);
+    expect((await add({ sha256: 'f'.repeat(64) })).json().error).toBe('IMMUTABLE_ARTIFACT');
+    expect((await add()).statusCode).toBe(200);
+    expect((await resolveManagedAsset(entry.id, version)).assets?.amd64).toEqual({ file, url, sha256 });
+    expect((await managedChoices(entry.id, 'amd64')).releases[0]?.label).toBe(entry.id + '@' + version);
+    expect((await resolveManagedAsset(adapter, version)).assets?.amd64?.sha256).not.toBe(sha256);
+    const other = adapter === 'xray' ? 'singbox' : 'xray';
+    await expect(resolveManagedAsset(entry.id, version, prisma, other)).rejects.toThrow('CATALOG_NOT_FOUND');
+    expect(await prisma.coreReleaseBlob.count()).toBe(0);
+  });
+
+  it('reconstructs the external URL for an older registered GitHub release', async () => {
+    await prisma.xrayCatalogPolicy.create({ data: { catalogId: 'xray', repository: 'XTLS/Xray-core' } });
+    await prisma.xrayCatalogVersion.create({ data: {
+      catalogId: 'xray', version: '26.7.28', tag: 'v26.7.28', origin: 'manual', visibility: 'always',
+      repository: 'XTLS/Xray-core',
+      assets: [{ arch: 'amd64', file: xrayFile('amd64'), verified: true, sha256: checksum('amd64'), issue: null }],
+    } });
+    expect((await resolveXrayAsset('xray', '26.7.28')).assets?.amd64?.url)
+      .toBe('https://github.com/XTLS/Xray-core/releases/download/v26.7.28/' + xrayFile('amd64'));
   });
 });

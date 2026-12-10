@@ -384,13 +384,18 @@ ICESLAB_NODE_DIR=${ICESLAB_NODE_DIR:-/opt/iceslab-node}
 # A pair is taken whole or not at all, because a script takes no version
 # without its checksum.
 #
-# Nothing here fails the install. A checkout older than the panel may build an
-# agent that knows no `core-env`, or not the component the panel sent: that is
-# a warning, and the script installs its own pin.
+# A catalogue-capable core requires a readable assignment. A current panel
+# requests --require-github-releases because the choice can change before
+# the token is redeemed.
 apply_core_versions_from_payload() {
-  local bin="$1" out key value prefix a b
+  local bin="$1" out key value prefix a b url_key engine
   [[ -n "${PAYLOAD:-}" ]] || return 0
   if ! out=$(printf '%s' "$PAYLOAD" | env -u NODE_PAYLOAD "$bin" core-env); then
+    for engine in xray singbox hysteria mieru mtproto naive amneziawg tproxy-server; do
+      if [[ " ${ENGINES[*]:-} " == *" $engine "* ]]; then
+        fail "Cannot read core selections from the payload; use a current node checkout and fresh installation data"
+      fi
+    done
     warn "this agent cannot read the panel's core versions (checkout older than the panel?); every core gets its script's own pin"
     return 0
   fi
@@ -398,26 +403,54 @@ apply_core_versions_from_payload() {
   while IFS='=' read -r key value; do
     [[ -n "$key" ]] || continue
     case "$key" in
-      XRAY_CATALOG_URL|XRAY_CATALOG_UNAVAILABLE|HYSTERIA_CATALOG_URL|HYSTERIA_CATALOG_UNAVAILABLE|XRAY_VERSION|XRAY_SHA256|SINGBOX_VERSION|SINGBOX_SHA256|HYSTERIA_VERSION|HYSTERIA_SHA256|\
-      MTG_VERSION|MTG_SHA256|MIERU_VERSION|MIERU_SHA256|\
+      XRAY_CATALOG_URL|XRAY_CATALOG_UNAVAILABLE|SINGBOX_CATALOG_URL|SINGBOX_CATALOG_UNAVAILABLE|HYSTERIA_CATALOG_URL|HYSTERIA_CATALOG_UNAVAILABLE|XRAY_VERSION|XRAY_SHA256|SINGBOX_VERSION|SINGBOX_SHA256|HYSTERIA_VERSION|HYSTERIA_SHA256|\
+      MTG_CATALOG_URL|MTG_CATALOG_UNAVAILABLE|MTG_VERSION|MTG_SHA256|MIERU_CATALOG_URL|MIERU_CATALOG_UNAVAILABLE|MIERU_VERSION|MIERU_SHA256|\
+      CORE_RECIPE_NAIVE|CORE_RECIPE_AWG|CORE_RECIPE_WEB|CADDY_VERSION|XCADDY_VERSION|FORWARDPROXY_VERSION|TELEGRAM_WEB_COMMIT|\
       AWG_MODULE_TAG|AWG_MODULE_SHA|AWG_TOOLS_TAG|AWG_TOOLS_SHA)
         from_payload[$key]="$value" ;;
       *) warn "the panel names $key, which this installer does not know; that core keeps its script's own pin" ;;
     esac
   done <<<"$out"
 
-  for prefix in XRAY HYSTERIA; do
-    if [[ -n "${from_payload[${prefix}_CATALOG_UNAVAILABLE]:-}" ]] && has_engine "${prefix,,}"; then
-      fail "The selected catalogue build has no verified ${prefix} file for this architecture"
-    fi
+  # Module repositories, build steps and environment keys are fixed by the installer.
+  # A recipe is one indivisible selection; a partial environment override cannot replace it.
+  local marker keys
+  for engine in naive amneziawg tproxy-server; do
+    has_engine "$engine" || continue
+    case "$engine" in
+      naive) marker=CORE_RECIPE_NAIVE; keys="CADDY_VERSION XCADDY_VERSION FORWARDPROXY_VERSION" ;;
+      amneziawg) marker=CORE_RECIPE_AWG; keys="AWG_MODULE_TAG AWG_MODULE_SHA AWG_TOOLS_TAG AWG_TOOLS_SHA" ;;
+      tproxy-server) marker=CORE_RECIPE_WEB; keys=TELEGRAM_WEB_COMMIT ;;
+    esac
+    [[ "${from_payload[$marker]:-}" != unavailable ]] || fail "The $engine recipe is incomplete or incompatible with this machine"
+    [[ "${from_payload[$marker]:-}" == 1 ]] || continue
+    for key in $keys; do
+      value="${from_payload[$key]:-}"
+      [[ -n "$value" && "${!key:-$value}" == "$value" ]] || fail "Missing or conflicting $key in the assigned recipe"
+      export "$key=$value"
+    done
   done
+
   for prefix in XRAY SINGBOX HYSTERIA MTG MIERU AWG_MODULE AWG_TOOLS; do
+    engine="${prefix,,}"
+    if [[ "$prefix" == MTG ]]; then engine=mtproto; fi
+    if [[ -n "${from_payload[${prefix}_CATALOG_UNAVAILABLE]:-}" ]] && has_engine "$engine"; then
+      fail "No valid GitHub release asset for ${prefix} on this architecture; get fresh installation data from the node page"
+    fi
     case "$prefix" in
       AWG_*) a="${prefix}_TAG"; b="${prefix}_SHA" ;;
       *)     a="${prefix}_VERSION"; b="${prefix}_SHA256" ;;
     esac
     [[ -n "${from_payload[$a]:-}" && -n "${from_payload[$b]:-}" ]] || continue
-    if [[ -n "${!a:-}" || -n "${!b:-}" ]]; then
+    url_key="${prefix}_CATALOG_URL"
+    if [[ -n "${from_payload[$url_key]:-}" ]]; then
+      has_engine "$engine" || continue
+      if [[ "${!a:-${from_payload[$a]}}" != "${from_payload[$a]}" ||
+            "${!b:-${from_payload[$b]}}" != "${from_payload[$b]}" ||
+            "${!url_key:-${from_payload[$url_key]}}" != "${from_payload[$url_key]}" ]]; then
+        fail "The $prefix environment overrides conflict with the catalogue selection; clear them or change the assignment"
+      fi
+    elif [[ -n "${!a:-}" || -n "${!b:-}" ]]; then
       log "core versions: $a/$b set in the environment, the panel's choice is not used"
       continue
     fi
@@ -442,6 +475,10 @@ NODE_PORT=${NODE_PORT:-1337}
 
 PROTOCOL=""
 ENGINES_ARG=""
+REQUIRE_GITHUB_RELEASES=0
+REQUIRE_MIERU_RELEASE=0
+REQUIRE_MTG_RELEASE=0
+REQUIRE_CORE_RECIPES=0
 ENGINES_GIVEN=0   # --engines was passed at all, even as ''
 WITH_SINGBOX=0
 PAYLOAD=""
@@ -520,6 +557,13 @@ do_uninstall() {
   log "Stopping iceslab-node service (if running)"
   systemctl stop iceslab-node 2>/dev/null || true
   systemctl disable iceslab-node 2>/dev/null || true
+
+  systemctl disable --now iceslab-core-installer.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/iceslab-core-installer.service
+  rm -rf /usr/local/lib/iceslab-core-installer /var/lib/iceslab-core-installer
+  # An operator's digest allowlist belongs to this enrollment. Preserve the
+  # policy file on update, clear it when the host is reset or uninstalled.
+  rm -rf /etc/iceslab-core-installer
 
   log "Removing systemd unit + drop-ins"
   rm -f /etc/systemd/system/iceslab-node.service
@@ -723,7 +767,7 @@ resolve_bootstrap() {
 
 # ───── Cores: which, and how each goes on ─────
 
-KNOWN_ENGINES="xray singbox hysteria amneziawg mtproto mieru naive"
+KNOWN_ENGINES="xray singbox hysteria amneziawg mtproto mieru naive tproxy-server"
 
 # native_engine_of <protocol>: the core a --protocol runs on. The protocol is
 # a label of the install, not a core: shadowsocks runs inside xray, and tuic,
@@ -749,6 +793,7 @@ bootstrap_of() {
     mtproto)   echo bootstrap-mtg.sh ;;
     mieru)     echo bootstrap-mieru.sh ;;
     naive)     echo bootstrap-naive.sh ;;
+    tproxy-server) echo bootstrap-telegram-web.sh ;;
     *) return 1 ;;
   esac
 }
@@ -870,8 +915,13 @@ cores_summary() {
   printf '  Cores        %s\n' "${INSTALLED_ENGINES[*]:-no cores installed, add them from the node page}"
   for i in "${!FAILED_ENGINES[@]}"; do
     printf '  FAILED       %s: %s\n' "${FAILED_ENGINES[$i]}" "${FAILED_REASONS[$i]}"
-    printf '               install later: sudo bash %s/apps/node/scripts/%s --restart-agent\n' \
-      "$ICESLAB_NODE_DIR" "$(bootstrap_of "${FAILED_ENGINES[$i]}")"
+    if [[ "${FAILED_ENGINES[$i]}" =~ ^(singbox|xray|hysteria)$ || ( "${FAILED_ENGINES[$i]}" == mieru && -n "${MIERU_CATALOG_URL:-}" ) ||
+          ( "${FAILED_ENGINES[$i]}" == mtproto && -n "${MTG_CATALOG_URL:-}" ) ]]; then
+      printf '               retry with fresh installation data from the node page to retain the selected core release\n'
+    else
+      printf '               install later: sudo bash %s/apps/node/scripts/%s --restart-agent\n' \
+        "$ICESLAB_NODE_DIR" "$(bootstrap_of "${FAILED_ENGINES[$i]}")"
+    fi
   done
 }
 
@@ -958,7 +1008,10 @@ legacy_primary_env() {
     mtproto)
       printf 'MTG_BINARY=/usr/local/bin/mtg\nMTG_CONFIG=/etc/mtg/config.toml\n' >>"$ENV_FILE" ;;
     mieru)
-      printf 'MITA_BINARY=/usr/local/bin/mita\nMITA_CONFIG=/etc/mita/server.json\n' >>"$ENV_FILE" ;;
+      local mita_path
+      mita_path=$(dpkg-query -L mita 2>/dev/null | awk '$0=="/usr/bin/mita" || $0=="/usr/local/bin/mita" { path=$0 } END { print path }') || mita_path=""
+      if [[ ! -x "$mita_path" ]]; then mita_path=$(command -v mita) || fail "the legacy bootstrap did not install mita"; fi
+      printf 'MITA_BINARY=%s\nMITA_CONFIG=/etc/mita/server.json\n' "$mita_path" >>"$ENV_FILE" ;;
     singbox|tuic|anytls|shadowtls)
       printf 'SINGBOX_BINARY=/usr/local/bin/sing-box\nSINGBOX_CERT=/etc/sing-box/cert.pem\nSINGBOX_KEY=/etc/sing-box/key.pem\n' >>"$ENV_FILE" ;;
     amneziawg) ;; # the agent finds awg on its own
@@ -1014,6 +1067,10 @@ while [[ $# -gt 0 ]]; do
     # xray,singbox,hysteria,amneziawg,mtproto,mieru,naive. See resolve_engines.
     --engines)            ENGINES_ARG="$2"; ENGINES_GIVEN=1; shift 2 ;;
     # The old spelling of adding singbox, still accepted.
+    --require-github-releases) REQUIRE_GITHUB_RELEASES=1; shift ;;
+    --require-mieru-release) REQUIRE_MIERU_RELEASE=1; shift ;;
+    --require-mtg-release)   REQUIRE_MTG_RELEASE=1; shift ;;
+    --require-core-recipes)  REQUIRE_CORE_RECIPES=1; shift ;;
     --with-singbox)       WITH_SINGBOX=1; shift ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^# \?//'
@@ -1349,11 +1406,23 @@ if [[ ! "$AGENT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
 fi
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${AGENT_VERSION}" -o /usr/local/bin/iceslab-node .
 chmod +x /usr/local/bin/iceslab-node
+if [[ $REQUIRE_GITHUB_RELEASES == 1 ]]; then
+  env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-github-releases ||
+    fail "The checkout lacks GitHub release support; get fresh installation data and use a current node release"
+fi
+if [[ $REQUIRE_MIERU_RELEASE == 1 ]]; then
+  env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-mieru-release ||
+    fail "The checkout lacks Mieru catalogue support; get fresh installation data and use a current node release"
+fi
+if [[ $REQUIRE_CORE_RECIPES == 1 ]]; then
+  env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-core-recipes ||
+    fail "The checkout cannot install versioned source recipes; use fresh installation data with a current node release"
+fi
+if [[ $REQUIRE_MTG_RELEASE == 1 ]]; then
+  env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-mtg-release ||
+    fail "The checkout lacks MTProto catalogue support; get fresh installation data and use a current node release"
+fi
 ok "built /usr/local/bin/iceslab-node ${AGENT_VERSION} ($(stat -c %s /usr/local/bin/iceslab-node) bytes)"
-
-# The core versions the panel chose for this node, as defaults for the
-# bootstrap scripts below; an explicit env pair still wins.
-apply_core_versions_from_payload /usr/local/bin/iceslab-node
 
 step "Environment file (/etc/iceslab-node/env)"
 ENV_DIR=/etc/iceslab-node
@@ -1380,6 +1449,9 @@ if [[ -n "$PAYLOAD" || ! -f "$ENV_FILE" ]]; then
       fail "First-time install needs --payload <base64-blob> from panel (no /dev/tty for interactive prompt)"
     fi
   fi
+  # A first-time install can obtain its payload from the prompt above.
+  # Read its catalogue choices before touching the node's identity.
+  apply_core_versions_from_payload /usr/local/bin/iceslab-node
   # A new payload is a new identity. The agent keeps its mTLS pair on disk
   # (tls/: node.crt, node.key, their .prev, pending.json) and prefers it to
   # NODE_PAYLOAD at start whenever it chains to the node's CA, so a pair left
@@ -1405,6 +1477,67 @@ EOF
   chmod 600 "$ENV_FILE"
 else
   log "$ENV_FILE exists; keeping current payload (pass --payload to overwrite)"
+fi
+
+# The update service gets one public node ID and pinned certificate digest.
+# An old installation without a fresh identity can keep using its normal
+# provisioning flow. Never repin this service from a running agent's env file.
+CORE_INSTALL_DIR=/usr/local/lib/iceslab-core-installer
+CORE_INSTALL_POLICY=/etc/iceslab-core-installer
+CORE_INSTALL_STATE=/var/lib/iceslab-core-installer
+CORE_INSTALL_UNIT=/etc/systemd/system/iceslab-core-installer.service
+if [[ -f "$ICESLAB_NODE_DIR/apps/node/scripts/bootstrap-telegram-web.sh" ]] &&
+   env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-core-recipes >/dev/null 2>&1 &&
+   [[ -n "$PAYLOAD" || -f "$CORE_INSTALL_POLICY/enrollment.json" ]]; then
+  # On upgrade stop the independent service before replacing any of its scripts.
+  # The shared installation lock above prevents an active job from being interrupted here.
+  if [[ -f "$CORE_INSTALL_UNIT" ]]; then systemctl stop iceslab-core-installer.service; fi
+  install -d -o root -g root -m 0755 "$CORE_INSTALL_DIR" "$CORE_INSTALL_DIR/lib"
+  install -d -o root -g root -m 0700 "$CORE_INSTALL_POLICY"
+  install -d -o root -g root -m 0711 "$CORE_INSTALL_STATE"
+  install -d -o root -g root -m 0700 "$CORE_INSTALL_STATE/home"
+  for _engine in $KNOWN_ENGINES; do
+    _script=$(bootstrap_of "$_engine")
+    install -o root -g root -m 0755 "$ICESLAB_NODE_DIR/apps/node/scripts/$_script" "$CORE_INSTALL_DIR/$_script"
+  done
+  install -o root -g root -m 0644 "$ICESLAB_NODE_DIR/apps/node/scripts/lib/node-env.sh" "$CORE_INSTALL_DIR/lib/node-env.sh"
+  if [[ -n "$PAYLOAD" ]]; then
+    if printf '%s' "$PAYLOAD" | /usr/local/bin/iceslab-node core-installer-enroll; then
+      log "Enrolled the local core installer"
+    else
+      _enroll_status=$?
+      if [[ $_enroll_status != 3 ]]; then fail "Local installer enrollment failed"; fi
+      # A payload from an older panel can lack the node ID. It must not inherit
+      # trust from a previous enrollment on the same host.
+      rm -f -- "$CORE_INSTALL_POLICY/enrollment.json"
+      warn "This enrollment does not support live core updates; use fresh installation data to enable them"
+    fi
+  fi
+  if [[ -f "$CORE_INSTALL_POLICY/enrollment.json" ]]; then
+    cat >"$CORE_INSTALL_UNIT" <<'CORE_INSTALL_EOF'
+[Unit]
+Description=Iceslab local signed core installer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/iceslab-node core-installer
+Restart=on-failure
+RestartSec=5
+UMask=0077
+PrivateTmp=true
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+CORE_INSTALL_EOF
+    systemctl daemon-reload
+    systemctl enable --now iceslab-core-installer.service
+  elif [[ -f "$CORE_INSTALL_UNIT" ]]; then
+    systemctl disable --now iceslab-core-installer.service
+  fi
 fi
 
 step "Cores (${ENGINES[*]:-none})"

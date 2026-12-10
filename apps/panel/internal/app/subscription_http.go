@@ -1,0 +1,264 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/publicsub"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+)
+
+type deviceLookup func(context.Context, devicePayload) (contract.HWIDCheck, error)
+
+// publicPagePath is the sub role's browser and Iceshard data endpoint.
+const publicPagePath = "/v1/subscriptions/"
+
+type subscriptionHTTP struct {
+	prefix, origin string
+	held           *mirror.Mirror
+	queue          interface {
+		Record(uuid.UUID, string, string, *string)
+		Touch(uuid.UUID, string, string)
+		Enroll(uuid.UUID, string, string, string)
+	}
+	countries *publicsub.CountryCache
+	check     deviceLookup
+	clock     kernel.Clock
+}
+
+func (h subscriptionHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	prefix := h.prefix
+	if prefix == "" {
+		prefix = "/sub"
+	}
+	h.serve(w, r, prefix+"/", false)
+}
+
+func (h subscriptionHTTP) servePageAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	h.serve(w, r, publicPagePath, true)
+}
+
+func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path string, pageAPI bool) {
+	w.Header().Add("Vary", "Origin")
+	// Use the escaped path so an encoded slash belongs to its own path parameter.
+	tail, ok := strings.CutPrefix(r.URL.EscapedPath(), path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	token, slug, hasSlug := strings.Cut(tail, "/")
+	if token == "" || strings.Contains(slug, "/") || (hasSlug && (pageAPI || slug == "")) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	token, err := url.PathUnescape(token)
+	if err != nil {
+		w.WriteHeader(400)
+		return
+	}
+	if e := publicsub.ValidateToken(token); e != nil {
+		e.Write(w)
+		return
+	}
+	var client *string
+	if hasSlug {
+		decoded, err := url.PathUnescape(slug)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		client = &decoded
+	}
+	q, e := publicsub.Parse(r, client)
+	if e != nil {
+		e.Write(w)
+		return
+	}
+	pageRequest := q.HTML || pageAPI
+	req := mirror.ClientRequest{Format: q.Format, Accept: q.Accept, UserAgent: q.UserAgent, Template: q.Template, Bundle: q.Bundle, Routing: q.Routing, Node: q.Node, Fragment: q.Fragment, Protocols: q.Protocols}
+	if pageAPI {
+		req.Accept = "text/html"
+	}
+	ip := ""
+	if peer, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		addr := peer.Addr().Unmap()
+		ip = addr.String()
+		if q.TopN > 0 {
+			req.TopN = q.TopN
+			// This listener accepts direct connections. Country forwarding belongs to an authenticated edge.
+			req.ClientCountry = h.countries.Lookup(addr, "")
+		}
+	}
+	p, err := h.held.Prepare(token, req)
+	if err != nil {
+		var refusal *kernel.Refusal
+		if pageRequest && errors.As(err, &refusal) && refusal.Code == "NOT_FOUND" {
+			h.missingPage(w, r, q, pageAPI)
+			return
+		}
+		format := p.Format
+		if format == "" {
+			format = q.Format
+		}
+		writeSubscriptionError(w, err, format, q.Template)
+		return
+	}
+	id, err := uuid.Parse(p.User.ID)
+	if err != nil {
+		subscriptionUnavailable(w)
+		return
+	}
+	check, err := h.checkDevice(r.Context(), id, p, q)
+	if errors.Is(err, users.ErrHWIDUnauthorized) {
+		if pageRequest {
+			h.missingPage(w, r, q, pageAPI)
+			return
+		}
+		publicsub.NotFound().Write(w)
+		return
+	}
+	if err != nil {
+		subscriptionUnavailable(w)
+		return
+	}
+	var limit *int
+	if check.Limit != nil {
+		n := int(*check.Limit)
+		limit = &n
+	}
+	publicsub.SetHWID(w.Header(), check.Active, limit)
+	if check.Status == "denied" && limit != nil {
+		publicsub.HWIDDenied(check.Active, *limit).Write(w)
+		return
+	}
+	now := h.clock.Now()
+	if err = p.SubscriptionAccess(); err != nil {
+		var refusal *kernel.Refusal
+		if pageRequest && errors.As(err, &refusal) && refusal.Code == "FORBIDDEN" {
+			if reason, ok := refusal.Fields["reason"].(string); ok {
+				h.subscriberPage(w, r, q, p, token, strings.ToLower(reason), pageAPI, now)
+				return
+			}
+		}
+		writeSubscriptionError(w, err, p.Format, q.Template)
+		return
+	}
+	if p.User.ExpireAt != nil && !p.User.ExpireAt.After(now) {
+		if pageRequest {
+			h.subscriberPage(w, r, q, p, token, "expired", pageAPI, now)
+			return
+		}
+		publicsub.Forbidden("EXPIRED").Write(w)
+		return
+	}
+	if pageRequest {
+		h.subscriberPage(w, r, q, p, token, "active", pageAPI, now)
+		return
+	}
+	meta := p.PublicSettings()
+	if meta == nil {
+		subscriptionUnavailable(w)
+		return
+	}
+	body, err := p.RenderFile(now, func() {
+		var agent *string
+		if _, ok := r.Header["User-Agent"]; ok {
+			agent = &q.UserAgent
+		}
+		h.queue.Record(id, p.Format, ip, agent)
+		setSubscriptionMetadata(w.Header(), meta, p.User, now)
+	})
+	if err != nil {
+		var empty *mirror.ProtocolEmpty
+		if errors.As(err, &empty) {
+			comment, e := publicsub.EmptyNarrowing(p.Format, empty.Protocols, empty.Available)
+			if e != nil {
+				e.Write(w)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if r.Method != http.MethodHead {
+				_, _ = io.WriteString(w, comment)
+			}
+			return
+		}
+		writeSubscriptionError(w, err, p.Format, q.Template)
+		return
+	}
+	node := ""
+	if q.Node != nil {
+		node = *q.Node
+	}
+	publicsub.SetFileHeaders(w.Header(), p.Format, p.User.Username, node, q.Download)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+func (h subscriptionHTTP) checkDevice(ctx context.Context, id uuid.UUID, p mirror.Prepared, q publicsub.Query) (contract.HWIDCheck, error) {
+	roster := p.User.HWID
+	var check contract.HWIDCheck
+	if roster != nil {
+		check.Limit = roster.Limit
+	}
+	family := deviceFamily(q.UserAgent)
+	if roster != nil {
+		if q.HWID == "" {
+			check.Status = "disabled"
+			return check, nil
+		}
+		hash := contract.HWIDDeviceHash(id, q.HWID)
+		if _, found := slices.BinarySearch(roster.DeviceHashes, hash); found {
+			check.Status = "allowed"
+			if check.Limit != nil {
+				check.Active = len(roster.DeviceHashes)
+			}
+			h.queue.Touch(id, hash, family)
+			return check, nil
+		}
+	}
+	res, err := h.check(ctx, devicePayload{UserID: id, TokenHash: p.User.TokenSHA256, HWID: q.HWID, Family: family})
+	if !errors.Is(err, errDeviceOffline) || roster == nil || q.HWID == "" {
+		return res, err
+	}
+	h.queue.Enroll(id, p.User.TokenSHA256, q.HWID, family)
+	check.Status = "allowed"
+	if check.Limit != nil {
+		check.Active = len(roster.DeviceHashes)
+	}
+	return check, nil
+}
+
+func subscriptionUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	httpjson.Write(w, http.StatusServiceUnavailable, map[string]string{"error": "SUBSCRIPTION_UNAVAILABLE", "message": "Subscription data is unavailable"})
+}
+
+func writeSubscriptionError(w http.ResponseWriter, err error, format string, template *string) {
+	var r *kernel.Refusal
+	if errors.As(err, &r) {
+		if e := publicsub.FormatRefusal(r, format, template); e != nil {
+			e.Write(w)
+			return
+		}
+	}
+	subscriptionUnavailable(w)
+}

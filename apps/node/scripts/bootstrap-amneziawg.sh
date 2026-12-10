@@ -22,6 +22,28 @@ log()  { printf '\033[1;34m[bootstrap]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# >>> core-pins:amneziawg-module >>>
+# Generated from packages/shared/src/core-versions.ts, do not edit by hand:
+# change the manifest, then run core-pins.test.ts with UPDATE_CORE_PINS=1.
+AWG_MODULE_PINNED_VERSION="3.1.20260906"
+AWG_MODULE_PINNED_TAG="v3.1.20260906"
+AWG_MODULE_PINNED_COMMIT="4569c4c67f3a57414969260cafbbd04694fbaae0"
+# <<< core-pins:amneziawg-module <<<
+# >>> core-pins:amneziawg-tools >>>
+# Generated from packages/shared/src/core-versions.ts, do not edit by hand:
+# change the manifest, then run core-pins.test.ts with UPDATE_CORE_PINS=1.
+AWG_TOOLS_PINNED_VERSION="3.1.20260812"
+AWG_TOOLS_PINNED_TAG="v3.1.20260812"
+AWG_TOOLS_PINNED_COMMIT="ee0f0a9aa34ff0a0da4b3433b9512781cfe02843"
+# <<< core-pins:amneziawg-tools <<<
+if [[ "${1:-}" == --print-default-recipe && $# == 1 ]]; then
+  printf '{"engine":"amneziawg","moduleTag":"%s","moduleCommit":"%s","toolsTag":"%s","toolsCommit":"%s"}\n' \
+    "$AWG_MODULE_PINNED_TAG" "$AWG_MODULE_PINNED_COMMIT" "$AWG_TOOLS_PINNED_TAG" "$AWG_TOOLS_PINNED_COMMIT"
+  exit 0
+fi
+probe=0
+if [[ "${1:-}" == --installed-version && $# == 1 ]]; then probe=1; shift; fi
+
 # shellcheck source=lib/node-env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/node-env.sh"
 node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
@@ -90,7 +112,7 @@ remove_core() {
     done
   fi
   rm -rf /usr/src/amneziawg-src /usr/src/amneziawg-tools-build
-  rm -f "$MARKER"
+  rm -f "$MARKER" "${MARKER}.tools"
   rm -f /etc/amnezia/amneziawg/*.conf /etc/amnezia/amneziawg/*.state.json
   systemctl daemon-reload >/dev/null 2>&1 || true
   unwire_env
@@ -100,7 +122,12 @@ remove_core() {
   log "AmneziaWG removed"
 }
 
-[[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
+[[ $probe == 1 || $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
+
+if [[ $probe != 1 ]]; then
+  exec 9>/run/lock/iceslab-bootstrap-amneziawg.lock
+  flock -x 9
+fi
 
 if [[ "$NODE_ENV_REMOVE" == 1 ]]; then
   remove_core
@@ -115,47 +142,7 @@ case "${ID:-}" in
   ubuntu|debian) ;;
   *) fail "Only Ubuntu/Debian supported. Detected ID=${ID:-unknown}." ;;
 esac
-log "Detected $PRETTY_NAME"
-
-# ───── 2. Prereqs ─────
-log "Installing apt prereqs"
-DEBIAN_FRONTEND=noninteractive apt-get update -y
-DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  software-properties-common gnupg ca-certificates curl \
-  build-essential dkms git libmnl-dev pkg-config wireguard-tools
-
-# ───── 2a. Packages of the Amnezia PPA ─────
-#
-# Stand, ru-02 26.09: a node set up by hand earlier still carried the PPA's
-# amneziawg 1.0.20210914, its dkms package and tools from 2021 next to the
-# ones this script builds. Two ways that bites. The PPA's tools own /usr/bin/awg
-# and awg-quick, the same paths `make install` writes, so the next apt upgrade
-# puts 2021 tools back under the agent. And the PPA's dkms package registers
-# amneziawg/1.0.0, the very name our build registers: removing or upgrading it
-# later takes our module with it.
-#
-# So they go, with the PPA's source list, BEFORE anything is built, and the
-# marker goes too: purging the dkms package runs `dkms remove amneziawg/1.0.0`,
-# which may have taken our build, and the module is built again below.
-ppa_packages() {
-  dpkg-query -W -f='${Package} ${db:Status-Status}\n' 'amneziawg*' 2>/dev/null \
-    | awk '$2 == "installed" { print $1 }' || true
-}
-PPA_PKGS="$(ppa_packages)"
-if [[ -n "$PPA_PKGS" ]]; then
-  log "Removing AmneziaWG packages of the Amnezia PPA: ${PPA_PKGS//$'\n'/ }"
-  # shellcheck disable=SC2086 # one package name per word, from dpkg itself
-  DEBIAN_FRONTEND=noninteractive apt-get purge -y $PPA_PKGS \
-    || fail "could not remove the PPA's AmneziaWG packages (${PPA_PKGS//$'\n'/ }): remove them by hand (apt-get purge) and run this again; they would overwrite the tools and the module this script installs"
-  rm -f /etc/apt/sources.list.d/amnezia-ubuntu-amneziawg-*.list \
-    /etc/apt/sources.list.d/amnezia-ubuntu-amneziawg-*.sources
-  rm -f "$MARKER"
-fi
-
-KERNEL_VER=$(uname -r)
-log "Running kernel: $KERNEL_VER"
-DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-${KERNEL_VER}" || \
-  warn "linux-headers-${KERNEL_VER} not found, DKMS build may fail"
+if [[ $probe == 0 ]]; then log "Detected $PRETTY_NAME"; fi
 
 # ───── Pinned upstream refs ─────
 #
@@ -194,24 +181,121 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-${KERNEL_VER}" 
 # Tags and commits come from the version manifest
 # (packages/shared/src/core-versions.ts), in the blocks below; the manifest also
 # marks every other generation known-bad, so a pin cannot cross it by accident.
-# >>> core-pins:amneziawg-module >>>
-# Generated from packages/shared/src/core-versions.ts, do not edit by hand:
-# change the manifest, then run core-pins.test.ts with UPDATE_CORE_PINS=1.
-AWG_MODULE_PINNED_VERSION="3.1.20260906"
-AWG_MODULE_PINNED_TAG="v3.1.20260906"
-AWG_MODULE_PINNED_COMMIT="4569c4c67f3a57414969260cafbbd04694fbaae0"
-# <<< core-pins:amneziawg-module <<<
-# >>> core-pins:amneziawg-tools >>>
-# Generated from packages/shared/src/core-versions.ts, do not edit by hand:
-# change the manifest, then run core-pins.test.ts with UPDATE_CORE_PINS=1.
-AWG_TOOLS_PINNED_VERSION="3.1.20260812"
-AWG_TOOLS_PINNED_TAG="v3.1.20260812"
-AWG_TOOLS_PINNED_COMMIT="ee0f0a9aa34ff0a0da4b3433b9512781cfe02843"
-# <<< core-pins:amneziawg-tools <<<
+[[ "${AWG_MODULE_TAG:+set}" == "${AWG_MODULE_SHA:+set}" ]] || fail "supply the module tag and commit together"
+[[ "${AWG_TOOLS_TAG:+set}" == "${AWG_TOOLS_SHA:+set}" ]] || fail "supply the tools tag and commit together"
 AWG_MODULE_TAG="${AWG_MODULE_TAG:-$AWG_MODULE_PINNED_TAG}"
 AWG_MODULE_SHA="${AWG_MODULE_SHA:-$AWG_MODULE_PINNED_COMMIT}"
 AWG_TOOLS_TAG="${AWG_TOOLS_TAG:-$AWG_TOOLS_PINNED_TAG}"
 AWG_TOOLS_SHA="${AWG_TOOLS_SHA:-$AWG_TOOLS_PINNED_COMMIT}"
+
+# A version pair is tied to both upstream tags and commits.
+[[ "$AWG_MODULE_SHA" =~ ^[0-9a-f]{40}$ && "$AWG_TOOLS_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "invalid AWG source commit"
+tag_pattern='^v(1\.0|3\.1)\.[0-9]+(-[0-9]+)?$'
+[[ "$AWG_MODULE_TAG" =~ $tag_pattern ]] || fail "unsupported AmneziaWG module generation"
+generation="${BASH_REMATCH[1]}"
+[[ "$AWG_TOOLS_TAG" =~ $tag_pattern && "${AWG_TOOLS_TAG#v}" == "$generation".* ]] || fail "AWG module and tools must use the same supported generation"
+
+KERNEL_VER=$(uname -r)
+module_matches() {
+  local tag src commit kernel extra
+  [[ -f "$MARKER" && -r /sys/module/amneziawg/srcversion ]] || return 1
+  read -r tag src commit kernel extra < "$MARKER" || return 1
+  [[ -z "$extra" && "$tag" == "$AWG_MODULE_TAG" && -n "$src" &&
+     "$src" == "$(< /sys/module/amneziawg/srcversion)" &&
+     "$src" == "$(modinfo -k "$KERNEL_VER" -F srcversion amneziawg)" ]] || return 1
+  if [[ -z "$commit$kernel" ]]; then
+    # Receipts from the previous installer had two fields. It already checked
+    # the tag/commit before building, with the fixed manifest pin.
+    [[ "$tag" == "$AWG_MODULE_PINNED_TAG" && "$AWG_MODULE_SHA" == "$AWG_MODULE_PINNED_COMMIT" ]]
+  else
+    [[ "$commit" == "$AWG_MODULE_SHA" && "$kernel" == "$KERNEL_VER" ]]
+  fi
+}
+TOOLS_RECEIPT="${MARKER}.tools"
+tools_match() {
+  local tag commit binary quick extra
+  [[ -f "$TOOLS_RECEIPT" ]] && read -r tag commit binary quick extra < "$TOOLS_RECEIPT" || return 1
+  [[ -z "$extra" && "$tag" == "$AWG_TOOLS_TAG" && "$commit" == "$AWG_TOOLS_SHA" &&
+     "$(sha256sum <"$(command -v awg)" | cut -d' ' -f1)" == "$binary" &&
+     "$(sha256sum <"$(command -v awg-quick)" | cut -d' ' -f1)" == "$quick" ]]
+}
+if [[ $probe == 1 ]]; then
+  module_matches && tools_match || exit 1
+  reported=$(awg --version)
+  [[ "$reported" == "amneziawg-tools $AWG_TOOLS_TAG "* ]] || exit 1
+  printf '%s %s\n' "$AWG_MODULE_TAG" "$AWG_TOOLS_TAG"
+  exit 0
+fi
+# Fail before apt/DKMS modifies the host if a different module is serving clients.
+if amneziawg_loaded && ! module_matches; then
+  active=$(ip -o link show type amneziawg) || fail "cannot check active AmneziaWG interfaces"
+  [[ -z "$active" ]] || fail "a different AWG module is serving interfaces; schedule maintenance before replacing it"
+fi
+
+# ───── 2. Prereqs ─────
+log "Installing apt prereqs"
+DEBIAN_FRONTEND=noninteractive apt-get update -y
+DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  software-properties-common gnupg ca-certificates curl \
+  build-essential dkms git libmnl-dev pkg-config wireguard-tools
+
+# ───── 2a. Packages of the Amnezia PPA ─────
+#
+# Stand, ru-02 26.09: a node set up by hand earlier still carried the PPA's
+# amneziawg 1.0.20210914, its dkms package and tools from 2021 next to the
+# ones this script builds. Two ways that bites. The PPA's tools own /usr/bin/awg
+# and awg-quick, the same paths `make install` writes, so the next apt upgrade
+# puts 2021 tools back under the agent. And the PPA's dkms package registers
+# amneziawg/1.0.0, the very name our build registers: removing or upgrading it
+# later takes our module with it.
+#
+# So they go, with the PPA's source list, BEFORE anything is built, and the
+# marker goes too: purging the dkms package runs `dkms remove amneziawg/1.0.0`,
+# which may have taken our build, and the module is built again below.
+ppa_packages() {
+  dpkg-query -W -f='${Package} ${db:Status-Status}\n' 'amneziawg*' 2>/dev/null \
+    | awk '$2 == "installed" { print $1 }' || true
+}
+# Secure Boot refuses an unsigned module at load time, after a build that took
+# minutes and looked fine (Ф7.0: our DKMS build is unsigned, "tainting
+# kernel"). Asked BEFORE anything is built. mokutil where it exists; else the
+# EFI variable itself, whose last byte is 1 when Secure Boot is on.
+secure_boot_on() {
+  local efi="${EFI_DIR:-/sys/firmware/efi}" state var
+  [[ -d "$efi" ]] || return 1
+  if command -v mokutil >/dev/null 2>&1; then
+    state="$(mokutil --sb-state 2>/dev/null || true)"
+    grep -qi 'SecureBoot enabled' <<<"$state" && return 0
+    return 1
+  fi
+  for var in "$efi"/efivars/SecureBoot-*; do
+    [[ -r "$var" ]] || continue
+    [[ "$(od -An -tu1 -j4 -N1 "$var" 2>/dev/null | tr -d ' ')" == 1 ]] && return 0
+  done
+  return 1
+}
+
+PPA_PKGS="$(ppa_packages)"
+if [[ -n "$PPA_PKGS" ]] || ! module_matches; then
+  if secure_boot_on; then
+    fail "Secure Boot is on: the amneziawg module this script builds is unsigned and the kernel will refuse to load it. Turn Secure Boot off in the provider's console (or enroll a MOK key and sign DKMS modules), then run this again. Nothing was built."
+  fi
+  if [[ ! -e "/lib/modules/$KERNEL_VER/build/Makefile" ]]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-${KERNEL_VER}" || fail "Linux headers for the running kernel ${KERNEL_VER} are required"
+  fi
+  [[ -e "/lib/modules/$KERNEL_VER/build/Makefile" ]] || fail "kernel headers for $KERNEL_VER are unavailable"
+fi
+if [[ -n "$PPA_PKGS" ]]; then
+  active=$(ip -o link show type amneziawg) || fail "cannot check active AmneziaWG interfaces"
+  [[ -z "$active" ]] || fail "PPA packages are serving AWG interfaces; migrate them during maintenance"
+  log "Removing AmneziaWG packages of the Amnezia PPA: ${PPA_PKGS//$'\n'/ }"
+  # shellcheck disable=SC2086 # one package name per word, from dpkg itself
+  DEBIAN_FRONTEND=noninteractive apt-get purge -y $PPA_PKGS \
+    || fail "could not remove the PPA's AmneziaWG packages (${PPA_PKGS//$'\n'/ }): remove them by hand (apt-get purge) and run this again; they would overwrite the tools and the module this script installs"
+  rm -f /etc/apt/sources.list.d/amnezia-ubuntu-amneziawg-*.list \
+    /etc/apt/sources.list.d/amnezia-ubuntu-amneziawg-*.sources
+  rm -f "$MARKER"
+fi
 
 # Clone one ref and refuse anything but the commit we asked for.
 clone_pinned() {
@@ -236,25 +320,6 @@ marker_tag()  { [[ -f "$MARKER" ]] && awk '{print $1}' "$MARKER" || true; }
 marker_src()  { [[ -f "$MARKER" ]] && awk '{print $2}' "$MARKER" || true; }
 loaded_src()  { cat /sys/module/amneziawg/srcversion 2>/dev/null || true; }
 
-# Secure Boot refuses an unsigned module at load time, after a build that took
-# minutes and looked fine (Ф7.0: our DKMS build is unsigned, "tainting
-# kernel"). Asked BEFORE anything is built. mokutil where it exists; else the
-# EFI variable itself, whose last byte is 1 when Secure Boot is on.
-secure_boot_on() {
-  local efi="${EFI_DIR:-/sys/firmware/efi}" state var
-  [[ -d "$efi" ]] || return 1
-  if command -v mokutil >/dev/null 2>&1; then
-    state="$(mokutil --sb-state 2>/dev/null || true)"
-    grep -qi 'SecureBoot enabled' <<<"$state" && return 0
-    return 1
-  fi
-  for var in "$efi"/efivars/SecureBoot-*; do
-    [[ -r "$var" ]] || continue
-    [[ "$(od -An -tu1 -j4 -N1 "$var" 2>/dev/null | tr -d ' ')" == 1 ]] && return 0
-  done
-  return 1
-}
-
 # Whether an AmneziaWG interface is up: the module cannot be swapped under one.
 awg_interfaces_up() {
   local up
@@ -264,12 +329,10 @@ awg_interfaces_up() {
 
 # Skip the build only when the loaded module is the one the marker says this
 # script built, at the wanted tag.
-if amneziawg_loaded && [[ "$(marker_tag)" == "$AWG_MODULE_TAG" && -n "$(loaded_src)" && "$(marker_src)" == "$(loaded_src)" ]]; then
+if module_matches; then
   log "amneziawg module $AWG_MODULE_TAG already loaded (srcversion $(loaded_src)), skipping module install"
 else
-  if secure_boot_on; then
-    fail "Secure Boot is on: the amneziawg module this script builds is unsigned and the kernel will refuse to load it. Turn Secure Boot off in the provider's console (or enroll a MOK key and sign DKMS modules), then run this again. Nothing was built."
-  fi
+  [[ -e "/lib/modules/$KERNEL_VER/build/Makefile" ]] || fail "kernel headers for $KERNEL_VER are unavailable"
   log "Installing amneziawg kernel module $AWG_MODULE_TAG via DKMS from $AWG_MODULE_REPO"
 
   clone_pinned "$AWG_MODULE_REPO" "$AWG_MODULE_DIR" "$AWG_MODULE_TAG" "$AWG_MODULE_SHA"
@@ -288,6 +351,8 @@ else
     warn "Could not parse version from dkms.conf, using fallback $AWG_VER"
   fi
   log "amneziawg module version: $AWG_VER"
+
+  [[ "$AWG_VER" =~ ^[0-9]+([.][0-9]+)*$ ]] || fail "invalid DKMS package version"
 
   # DKMS requires source in /usr/src/<name>-<version>/
   DKMS_SRC="/usr/src/amneziawg-${AWG_VER}"
@@ -308,22 +373,25 @@ else
   BUILT_SRC="$(modinfo -F srcversion amneziawg 2>/dev/null || true)"
   [[ -n "$BUILT_SRC" ]] || fail "dkms installed amneziawg but modinfo cannot read its srcversion"
   mkdir -p "$(dirname "$MARKER")"
-  printf '%s %s\n' "$AWG_MODULE_TAG" "$BUILT_SRC" >"$MARKER"
+  tmp_marker=$(mktemp "${MARKER}.XXXXXXXX")
+  printf '%s %s %s %s\n' "$AWG_MODULE_TAG" "$BUILT_SRC" "$AWG_MODULE_SHA" "$KERNEL_VER" >"$tmp_marker"
+  mv -fT -- "$tmp_marker" "$MARKER"
   log "built amneziawg $AWG_MODULE_TAG, srcversion $BUILT_SRC"
 
   if amneziawg_loaded && [[ "$(loaded_src)" != "$BUILT_SRC" ]]; then
     if awg_interfaces_up; then
-      warn "an older amneziawg module is loaded and an interface is up: the new one takes over when the interfaces go down (or after a reboot)"
-    else
-      log "Replacing the loaded amneziawg module with the new build"
-      modprobe -r amneziawg || warn "could not unload the old amneziawg module; the new one loads after a reboot"
+      fail "an interface became active during the build; keeping the running module and agent"
     fi
+    log "Replacing the loaded amneziawg module with the new build"
+    modprobe -r amneziawg || fail "the running module is still in use; schedule maintenance"
   fi
   if ! amneziawg_loaded; then
     log "Loading amneziawg kernel module"
-    modprobe amneziawg || warn "modprobe amneziawg failed, try rebooting"
+    modprobe amneziawg || fail "the kernel refused to load the built amneziawg module"
   fi
 fi
+
+module_matches || fail "the running kernel did not confirm the selected module"
 
 # ───── 4. AWG userspace tools ─────
 AWG_TOOLS_REPO=https://github.com/amnezia-vpn/amneziawg-tools.git
@@ -336,7 +404,7 @@ TOOLS_NOW=""
 if command -v awg >/dev/null && command -v awg-quick >/dev/null; then
   TOOLS_NOW="$(awg --version 2>&1 || true)"
 fi
-if [[ "$TOOLS_NOW" == "amneziawg-tools $AWG_TOOLS_TAG "* ]]; then
+if [[ "$TOOLS_NOW" == "amneziawg-tools $AWG_TOOLS_TAG "* ]] && tools_match; then
   log "awg tools already installed: ${TOOLS_NOW%%$'\n'*}"
 else
   log "Building amneziawg-tools $AWG_TOOLS_TAG from $AWG_TOOLS_REPO"
@@ -346,6 +414,13 @@ else
   make -C "$AWG_TOOLS_DIR/src" -j"$(nproc)"
   make -C "$AWG_TOOLS_DIR/src" install
 
+  tools_version="$(awg --version)"
+  [[ "$tools_version" == "amneziawg-tools $AWG_TOOLS_TAG "* ]] || fail "installed awg tools version mismatch"
+  awg_sum=$(sha256sum <"$(command -v awg)" | cut -d' ' -f1)
+  quick_sum=$(sha256sum <"$(command -v awg-quick)" | cut -d' ' -f1)
+  tmp_tools=$(mktemp "${TOOLS_RECEIPT}.XXXXXXXX")
+  printf '%s %s %s %s\n' "$AWG_TOOLS_TAG" "$AWG_TOOLS_SHA" "$awg_sum" "$quick_sum" >"$tmp_tools"
+  mv -fT -- "$tmp_tools" "$TOOLS_RECEIPT"
   log "awg: $(awg --version 2>&1 | head -1)"
   log "awg-quick: $(command -v awg-quick)"
 fi
@@ -354,11 +429,7 @@ fi
 command -v awg     >/dev/null || fail "awg binary not found after install"
 command -v awg-quick >/dev/null || fail "awg-quick binary not found after install"
 
-DKMS_OK=true
-if ! amneziawg_loaded; then
-  warn "amneziawg module not loaded, DKMS build may have failed or reboot needed"
-  DKMS_OK=false
-fi
+module_matches && tools_match || fail "the running module and installed tools did not match the requested pair"
 
 # ───── 6. IP forwarding ─────
 SYSCTL_CONF=/etc/sysctl.d/99-awg.conf
@@ -374,14 +445,4 @@ wire_env
 node_env_done amneziawg
 
 # ───── 8. Summary ─────
-echo
-if $DKMS_OK; then
-  log "AmneziaWG kernel-mode is ready."
-  # The tag this script built, and what the module calls itself: the two
-  # differ (the v3.1.20260906 build says 3.1.20260812), and the tag is the one
-  # the panel compares with the pin.
-  echo "    Module: $(marker_tag) (srcversion $(loaded_src)); the module says $(cat /sys/module/amneziawg/version 2>/dev/null || echo unknown)"
-else
-  warn "Kernel module is NOT loaded. Try rebooting, then 'modprobe amneziawg'."
-  warn "Or use amneziawg-go (userspace, ~30 Mbps): https://github.com/amnezia-vpn/amneziawg-go"
-fi
+log "AmneziaWG is ready: module $(marker_tag) (srcversion $(loaded_src)), tools $AWG_TOOLS_TAG"

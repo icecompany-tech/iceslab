@@ -7,43 +7,238 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
+
+const clearMembership = `-- name: ClearMembership :exec
+DELETE FROM group_members WHERE user_id = $1
+`
+
+func (q *Queries) ClearMembership(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearMembership, userID)
+	return err
+}
+
+const countHWIDDevices = `-- name: CountHWIDDevices :one
+SELECT count(*) FROM hwid_user_devices WHERE user_id = $1::uuid
+`
+
+func (q *Queries) CountHWIDDevices(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countHWIDDevices, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countMembershipSquads = `-- name: CountMembershipSquads :one
+SELECT count(*) FROM (
+    SELECT id FROM groups WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE
+) AS membership_squads
+`
+
+func (q *Queries) CountMembershipSquads(ctx context.Context, squadIds []uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countMembershipSquads, squadIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const ensureMembershipAll = `-- name: EnsureMembershipAll :exec
+INSERT INTO groups (id, name, description, updated_at)
+SELECT $1::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
+    THEN 'All (system)' ELSE 'All' END,
+    'Default group containing every inbound. Auto-membership for new users.', clock_timestamp()
+WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = $1::uuid)
+ON CONFLICT (id) DO NOTHING
+`
+
+// Match the seed and repair only the system row, including a name collision.
+func (q *Queries) EnsureMembershipAll(ctx context.Context, squadID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, ensureMembershipAll, squadID)
+	return err
+}
+
+const groupsOfUsers = `-- name: GroupsOfUsers :many
+SELECT user_id, group_id
+FROM group_members
+WHERE user_id = ANY($1::uuid[])
+`
+
+type GroupsOfUsersRow struct {
+	UserID  uuid.UUID
+	GroupID uuid.UUID
+}
+
+func (q *Queries) GroupsOfUsers(ctx context.Context, userIds []uuid.UUID) ([]GroupsOfUsersRow, error) {
+	rows, err := q.db.Query(ctx, groupsOfUsers, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupsOfUsersRow
+	for rows.Next() {
+		var i GroupsOfUsersRow
+		if err := rows.Scan(&i.UserID, &i.GroupID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hWIDPolicy = `-- name: HWIDPolicy :one
+SELECT u.hwid_device_limit,
+       (u.status = 'active' AND u.sub_revoked_at IS NULL)::boolean AS subscription_open,
+       COALESCE((SELECT MAX(g.hwid_device_limit)
+                 FROM group_members gm JOIN groups g ON g.id = gm.group_id
+                 WHERE gm.user_id = u.id AND g.hwid_device_limit > 0), 0)::int AS squad_hwid_limit
+FROM users u
+WHERE u.id = $1::uuid
+`
+
+type HWIDPolicyRow struct {
+	HwidDeviceLimit  *int32
+	SubscriptionOpen bool
+	SquadHwidLimit   int32
+}
+
+func (q *Queries) HWIDPolicy(ctx context.Context, userID uuid.UUID) (HWIDPolicyRow, error) {
+	row := q.db.QueryRow(ctx, hWIDPolicy, userID)
+	var i HWIDPolicyRow
+	err := row.Scan(&i.HwidDeviceLimit, &i.SubscriptionOpen, &i.SquadHwidLimit)
+	return i, err
+}
+
+const insertMembership = `-- name: InsertMembership :exec
+INSERT INTO group_members (user_id, group_id)
+SELECT $1::uuid, id FROM unnest($2::uuid[]) AS squads(id)
+`
+
+type InsertMembershipParams struct {
+	UserID   uuid.UUID
+	SquadIds []uuid.UUID
+}
+
+func (q *Queries) InsertMembership(ctx context.Context, arg InsertMembershipParams) error {
+	_, err := q.db.Exec(ctx, insertMembership, arg.UserID, arg.SquadIds)
+	return err
+}
+
+const insertOperatorUser = `-- name: InsertOperatorUser :exec
+INSERT INTO users (id,short_id,username,subscription_token,hysteria_password,naive_password,xray_uuid,amneziawg_private_key,
+ amneziawg_public_key,traffic_limit_bytes,traffic_limit_strategy,expire_at,source_id,hwid_device_limit,routing_preset,
+ custom_routing_preset_id,description,tag,telegram_id,email,enabled_protocols,created_at,updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+ $9,$10,$11,$12,$13,$14,$15,
+ $16,$17,$18,$19,$20,$21,$22,$23)
+`
+
+type InsertOperatorUserParams struct {
+	ID                    uuid.UUID
+	ShortID               string
+	Username              string
+	SubscriptionToken     string
+	HysteriaPassword      string
+	NaivePassword         string
+	XrayUuid              uuid.UUID
+	AmneziawgPrivateKey   string
+	AmneziawgPublicKey    string
+	TrafficLimitBytes     *int64
+	TrafficLimitStrategy  string
+	ExpireAt              *time.Time
+	SourceID              *string
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	Description           *string
+	Tag                   *string
+	TelegramID            *int64
+	Email                 *string
+	EnabledProtocols      []byte
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+func (q *Queries) InsertOperatorUser(ctx context.Context, arg InsertOperatorUserParams) error {
+	_, err := q.db.Exec(ctx, insertOperatorUser,
+		arg.ID,
+		arg.ShortID,
+		arg.Username,
+		arg.SubscriptionToken,
+		arg.HysteriaPassword,
+		arg.NaivePassword,
+		arg.XrayUuid,
+		arg.AmneziawgPrivateKey,
+		arg.AmneziawgPublicKey,
+		arg.TrafficLimitBytes,
+		arg.TrafficLimitStrategy,
+		arg.ExpireAt,
+		arg.SourceID,
+		arg.HwidDeviceLimit,
+		arg.RoutingPreset,
+		arg.CustomRoutingPresetID,
+		arg.Description,
+		arg.Tag,
+		arg.TelegramID,
+		arg.Email,
+		arg.EnabledProtocols,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
 
 const liveUsers = `-- name: LiveUsers :many
 SELECT id, short_id, username, subscription_token, status, expire_at, sub_revoked_at,
+       COALESCE((SELECT ut.used_traffic_bytes FROM user_traffic ut WHERE ut.user_id=users.id), 0)::bigint AS traffic_used_bytes,
        traffic_limit_bytes, traffic_limit_strategy, hwid_device_limit, routing_preset,
        custom_routing_preset_id, enabled_protocols, xray_uuid, hysteria_password,
-       naive_password, amneziawg_private_key, amneziawg_public_key
+       naive_password, amneziawg_private_key, amneziawg_public_key,
+       COALESCE((SELECT MAX(g.hwid_device_limit)
+                 FROM group_members gm JOIN groups g ON g.id = gm.group_id
+                 WHERE gm.user_id = users.id AND g.hwid_device_limit > 0), 0)::int AS squad_hwid_limit,
+       ARRAY(
+         SELECT encode(sha256(convert_to(d.user_id::text, 'UTF8') || decode('00', 'hex') || convert_to(d.hwid, 'UTF8')), 'hex')::text
+         FROM hwid_user_devices d
+         WHERE d.user_id = users.id
+         ORDER BY 1
+       )::text[] AS hwid_device_hashes
 FROM users
-WHERE deleted_at IS NULL
+WHERE deleted_at IS NULL AND ($1::uuid IS NULL OR id = $1::uuid)
 ORDER BY id
 `
 
 type LiveUsersRow struct {
-	ID                    pgtype.UUID
+	ID                    uuid.UUID
 	ShortID               string
 	Username              string
 	SubscriptionToken     string
 	Status                string
-	ExpireAt              pgtype.Timestamptz
-	SubRevokedAt          pgtype.Timestamptz
-	TrafficLimitBytes     pgtype.Int8
+	ExpireAt              *time.Time
+	SubRevokedAt          *time.Time
+	TrafficUsedBytes      int64
+	TrafficLimitBytes     *int64
 	TrafficLimitStrategy  string
-	HwidDeviceLimit       pgtype.Int4
-	RoutingPreset         pgtype.Text
-	CustomRoutingPresetID pgtype.UUID
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
 	EnabledProtocols      []byte
-	XrayUuid              pgtype.UUID
+	XrayUuid              uuid.UUID
 	HysteriaPassword      string
 	NaivePassword         string
 	AmneziawgPrivateKey   string
 	AmneziawgPublicKey    string
+	SquadHwidLimit        int32
+	HwidDeviceHashes      []string
 }
 
-func (q *Queries) LiveUsers(ctx context.Context) ([]LiveUsersRow, error) {
-	rows, err := q.db.Query(ctx, liveUsers)
+func (q *Queries) LiveUsers(ctx context.Context, subscriberID *uuid.UUID) ([]LiveUsersRow, error) {
+	rows, err := q.db.Query(ctx, liveUsers, subscriberID)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +254,7 @@ func (q *Queries) LiveUsers(ctx context.Context) ([]LiveUsersRow, error) {
 			&i.Status,
 			&i.ExpireAt,
 			&i.SubRevokedAt,
+			&i.TrafficUsedBytes,
 			&i.TrafficLimitBytes,
 			&i.TrafficLimitStrategy,
 			&i.HwidDeviceLimit,
@@ -70,6 +266,8 @@ func (q *Queries) LiveUsers(ctx context.Context) ([]LiveUsersRow, error) {
 			&i.NaivePassword,
 			&i.AmneziawgPrivateKey,
 			&i.AmneziawgPublicKey,
+			&i.SquadHwidLimit,
+			&i.HwidDeviceHashes,
 		); err != nil {
 			return nil, err
 		}
@@ -81,21 +279,77 @@ func (q *Queries) LiveUsers(ctx context.Context) ([]LiveUsersRow, error) {
 	return items, nil
 }
 
+const lockHWIDDevices = `-- name: LockHWIDDevices :exec
+SELECT pg_advisory_xact_lock(hashtext($1::text))
+`
+
+// Same key as the Fastify subscription writer.
+func (q *Queries) LockHWIDDevices(ctx context.Context, userKey string) error {
+	_, err := q.db.Exec(ctx, lockHWIDDevices, userKey)
+	return err
+}
+
+const lockHWIDSubject = `-- name: LockHWIDSubject :one
+SELECT id
+FROM users
+WHERE id = $1::uuid AND deleted_at IS NULL
+  AND encode(sha256(convert_to(subscription_token, 'UTF8')), 'hex') = $2::text
+FOR SHARE
+`
+
+type LockHWIDSubjectParams struct {
+	UserID    uuid.UUID
+	TokenHash string
+}
+
+func (q *Queries) LockHWIDSubject(ctx context.Context, arg LockHWIDSubjectParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockHWIDSubject, arg.UserID, arg.TokenHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockMembershipUser = `-- name: LockMembershipUser :one
+SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE
+`
+
+// Keep updated_at unchanged, as Fastify does for a membership-only edit.
+func (q *Queries) LockMembershipUser(ctx context.Context, userID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockMembershipUser, userID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const markUserDeleted = `-- name: MarkUserDeleted :exec
+UPDATE users SET deleted_at = $1::timestamptz, updated_at = $1::timestamptz WHERE id = $2
+`
+
+type MarkUserDeletedParams struct {
+	At time.Time
+	ID uuid.UUID
+}
+
+func (q *Queries) MarkUserDeleted(ctx context.Context, arg MarkUserDeletedParams) error {
+	_, err := q.db.Exec(ctx, markUserDeleted, arg.At, arg.ID)
+	return err
+}
+
 const memberships = `-- name: Memberships :many
 SELECT gm.user_id, gm.group_id
 FROM group_members gm
 JOIN users u ON u.id = gm.user_id
-WHERE u.deleted_at IS NULL
+WHERE u.deleted_at IS NULL AND ($1::uuid IS NULL OR gm.user_id = $1::uuid)
 ORDER BY gm.user_id, gm.group_id
 `
 
 type MembershipsRow struct {
-	UserID  pgtype.UUID
-	GroupID pgtype.UUID
+	UserID  uuid.UUID
+	GroupID uuid.UUID
 }
 
-func (q *Queries) Memberships(ctx context.Context) ([]MembershipsRow, error) {
-	rows, err := q.db.Query(ctx, memberships)
+func (q *Queries) Memberships(ctx context.Context, subscriberID *uuid.UUID) ([]MembershipsRow, error) {
+	rows, err := q.db.Query(ctx, memberships, subscriberID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +358,655 @@ func (q *Queries) Memberships(ctx context.Context) ([]MembershipsRow, error) {
 	for rows.Next() {
 		var i MembershipsRow
 		if err := rows.Scan(&i.UserID, &i.GroupID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const registerHWIDDevice = `-- name: RegisterHWIDDevice :exec
+INSERT INTO hwid_user_devices (user_id, hwid, client_family)
+VALUES ($1::uuid, $2::text, NULLIF($3::text, ''))
+`
+
+type RegisterHWIDDeviceParams struct {
+	UserID       uuid.UUID
+	Hwid         string
+	ClientFamily string
+}
+
+func (q *Queries) RegisterHWIDDevice(ctx context.Context, arg RegisterHWIDDeviceParams) error {
+	_, err := q.db.Exec(ctx, registerHWIDDevice, arg.UserID, arg.Hwid, arg.ClientFamily)
+	return err
+}
+
+const reissueUserCredentials = `-- name: ReissueUserCredentials :execrows
+UPDATE users SET xray_uuid = $1,hysteria_password = $2,naive_password = $3,
+ amneziawg_private_key = $4,amneziawg_public_key = $5,
+ subscription_token = $6,sub_revoked_at=NULL,updated_at = $7
+WHERE id = $8 AND subscription_token <> $6
+`
+
+type ReissueUserCredentialsParams struct {
+	XrayUuid            uuid.UUID
+	HysteriaPassword    string
+	NaivePassword       string
+	AmneziawgPrivateKey string
+	AmneziawgPublicKey  string
+	SubscriptionToken   string
+	UpdatedAt           time.Time
+	ID                  uuid.UUID
+}
+
+func (q *Queries) ReissueUserCredentials(ctx context.Context, arg ReissueUserCredentialsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reissueUserCredentials,
+		arg.XrayUuid,
+		arg.HysteriaPassword,
+		arg.NaivePassword,
+		arg.AmneziawgPrivateKey,
+		arg.AmneziawgPublicKey,
+		arg.SubscriptionToken,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const resumeUserAfterTrafficReset = `-- name: ResumeUserAfterTrafficReset :execrows
+UPDATE users
+SET status = 'active', updated_at = $1::timestamptz
+WHERE id = $2::uuid AND deleted_at IS NULL AND status = 'limited'
+`
+
+type ResumeUserAfterTrafficResetParams struct {
+	UpdatedAt time.Time
+	UserID    uuid.UUID
+}
+
+func (q *Queries) ResumeUserAfterTrafficReset(ctx context.Context, arg ResumeUserAfterTrafficResetParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resumeUserAfterTrafficReset, arg.UpdatedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeUserSubscription = `-- name: RevokeUserSubscription :execrows
+UPDATE users
+SET sub_revoked_at = $1::timestamptz,
+    updated_at = $1::timestamptz
+WHERE id = $2::uuid AND deleted_at IS NULL
+`
+
+type RevokeUserSubscriptionParams struct {
+	UpdatedAt time.Time
+	UserID    uuid.UUID
+}
+
+func (q *Queries) RevokeUserSubscription(ctx context.Context, arg RevokeUserSubscriptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUserSubscription, arg.UpdatedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rotateUserSubscription = `-- name: RotateUserSubscription :execrows
+UPDATE users
+SET subscription_token = $1::text,
+    sub_revoked_at = NULL,
+    updated_at = $2::timestamptz
+WHERE id = $3::uuid AND deleted_at IS NULL
+  AND subscription_token <> $1::text
+`
+
+type RotateUserSubscriptionParams struct {
+	SubscriptionToken string
+	UpdatedAt         time.Time
+	UserID            uuid.UUID
+}
+
+func (q *Queries) RotateUserSubscription(ctx context.Context, arg RotateUserSubscriptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rotateUserSubscription, arg.SubscriptionToken, arg.UpdatedAt, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const touchHWIDDevice = `-- name: TouchHWIDDevice :execrows
+UPDATE hwid_user_devices
+SET last_seen_at = GREATEST(last_seen_at, statement_timestamp()),
+    client_family = COALESCE(NULLIF($1::text, ''), client_family)
+WHERE user_id = $2::uuid AND hwid = $3::text
+`
+
+type TouchHWIDDeviceParams struct {
+	ClientFamily string
+	UserID       uuid.UUID
+	Hwid         string
+}
+
+func (q *Queries) TouchHWIDDevice(ctx context.Context, arg TouchHWIDDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchHWIDDevice, arg.ClientFamily, arg.UserID, arg.Hwid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserFields = `-- name: UpdateUserFields :exec
+UPDATE users SET
+    status = CASE WHEN 'status' = ANY($1::text[]) THEN $2 ELSE status END,
+    traffic_limit_bytes = CASE WHEN 'trafficLimitBytes' = ANY($1::text[]) THEN $3 ELSE traffic_limit_bytes END,
+    traffic_limit_strategy = CASE WHEN 'trafficLimitStrategy' = ANY($1::text[]) THEN $4 ELSE traffic_limit_strategy END,
+    expire_at = CASE WHEN 'expireAt' = ANY($1::text[]) THEN $5 ELSE expire_at END,
+    hwid_device_limit = CASE WHEN 'hwidDeviceLimit' = ANY($1::text[]) THEN $6 ELSE hwid_device_limit END,
+    routing_preset = CASE WHEN 'routingPreset' = ANY($1::text[]) THEN $7 ELSE routing_preset END,
+    custom_routing_preset_id = CASE WHEN 'customRoutingPresetId' = ANY($1::text[]) THEN $8 ELSE custom_routing_preset_id END,
+    description = CASE WHEN 'description' = ANY($1::text[]) THEN $9 ELSE description END,
+    tag = CASE WHEN 'tag' = ANY($1::text[]) THEN $10 ELSE tag END,
+    telegram_id = CASE WHEN 'telegramId' = ANY($1::text[]) THEN $11 ELSE telegram_id END,
+    email = CASE WHEN 'email' = ANY($1::text[]) THEN $12 ELSE email END,
+    enabled_protocols = CASE WHEN 'enabledProtocols' = ANY($1::text[]) THEN $13 ELSE enabled_protocols END,
+    updated_at = $14
+WHERE id = $15
+`
+
+type UpdateUserFieldsParams struct {
+	Changes               []string
+	Status                string
+	TrafficLimitBytes     *int64
+	TrafficLimitStrategy  string
+	ExpireAt              *time.Time
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	Description           *string
+	Tag                   *string
+	TelegramID            *int64
+	Email                 *string
+	EnabledProtocols      []byte
+	UpdatedAt             time.Time
+	UserID                uuid.UUID
+}
+
+func (q *Queries) UpdateUserFields(ctx context.Context, arg UpdateUserFieldsParams) error {
+	_, err := q.db.Exec(ctx, updateUserFields,
+		arg.Changes,
+		arg.Status,
+		arg.TrafficLimitBytes,
+		arg.TrafficLimitStrategy,
+		arg.ExpireAt,
+		arg.HwidDeviceLimit,
+		arg.RoutingPreset,
+		arg.CustomRoutingPresetID,
+		arg.Description,
+		arg.Tag,
+		arg.TelegramID,
+		arg.Email,
+		arg.EnabledProtocols,
+		arg.UpdatedAt,
+		arg.UserID,
+	)
+	return err
+}
+
+const userBeforeLifecycleEdit = `-- name: UserBeforeLifecycleEdit :one
+SELECT username,expire_at FROM users WHERE id=$1 AND deleted_at IS NULL FOR NO KEY UPDATE
+`
+
+type UserBeforeLifecycleEditRow struct {
+	Username string
+	ExpireAt *time.Time
+}
+
+func (q *Queries) UserBeforeLifecycleEdit(ctx context.Context, id uuid.UUID) (UserBeforeLifecycleEditRow, error) {
+	row := q.db.QueryRow(ctx, userBeforeLifecycleEdit, id)
+	var i UserBeforeLifecycleEditRow
+	err := row.Scan(&i.Username, &i.ExpireAt)
+	return i, err
+}
+
+const userCount = `-- name: UserCount :one
+SELECT count(*)::int
+FROM users u
+LEFT JOIN user_traffic t ON t.user_id = u.id
+WHERE u.deleted_at IS NULL
+  AND ($1::text IS NULL OR u.status = $1::text)
+  AND ($2::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM group_members m WHERE m.user_id = u.id AND m.group_id = $2::uuid))
+  AND ($3::text IS NULL OR u.tag = $3::text)
+  AND ($4::boolean IS NULL OR $4::boolean = (u.tag IS NOT NULL))
+  AND ($5::boolean IS NULL OR $5::boolean = (u.routing_preset IS NOT NULL))
+  AND ($6::text IS NULL OR u.routing_preset = $6::text)
+  AND ($7::text IS NULL
+       OR u.username ILIKE '%' || $7::text || '%'
+       OR u.email ILIKE '%' || $7::text || '%'
+       OR u.tag ILIKE '%' || $7::text || '%'
+       OR u.short_id ILIKE '%' || $7::text || '%'
+       OR u.telegram_id = $8::bigint)
+  AND ($9::timestamptz IS NULL OR t.online_at > $9::timestamptz)
+  AND ($10::timestamptz IS NULL OR t.online_at <= $10::timestamptz)
+  AND (NOT $11::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
+  AND (NOT $12::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND ($13::uuid IS NULL OR t.last_connected_node_id = $13::uuid)
+  AND ($14::bigint IS NULL OR t.used_traffic_bytes >= $14::bigint)
+  AND ($15::bigint IS NULL OR t.used_traffic_bytes <= $15::bigint)
+  AND ($16::timestamptz IS NULL OR t.first_connected_at >= $16::timestamptz)
+  AND ($17::timestamptz IS NULL OR t.first_connected_at <= $17::timestamptz)
+  AND ($18::timestamptz IS NULL OR u.expire_at >= $18::timestamptz)
+  AND ($19::timestamptz IS NULL OR u.expire_at <= $19::timestamptz)
+  AND ($20::boolean IS NULL OR $20::boolean = (u.expire_at IS NOT NULL))
+  AND ($21::boolean IS NULL OR $21::boolean = (u.traffic_limit_bytes IS NOT NULL))
+  AND ($22::text IS NULL
+       OR ($22::text = 'set' AND u.hwid_device_limit >= 1)
+       OR ($22::text = 'unlimited' AND u.hwid_device_limit = 0)
+       OR ($22::text = 'unset' AND u.hwid_device_limit IS NULL))
+  AND ($23::boolean IS NULL OR $23::boolean = (u.telegram_id IS NOT NULL))
+  AND ($24::boolean IS NULL OR $24::boolean = (u.email IS NOT NULL))
+  AND ($25::boolean IS NULL OR $25::boolean = (u.sub_revoked_at IS NOT NULL))
+  AND ($26::timestamptz IS NULL OR u.created_at >= $26::timestamptz)
+  AND ($27::timestamptz IS NULL OR u.created_at <= $27::timestamptz)
+`
+
+type UserCountParams struct {
+	Status         *string
+	GroupID        *uuid.UUID
+	Tag            *string
+	HasTag         *bool
+	RoutingSet     *bool
+	RoutingPreset  *string
+	Search         *string
+	SearchTelegram *int64
+	OnlineSince    *time.Time
+	OfflineBefore  *time.Time
+	NeverOnline    bool
+	NoNode         bool
+	NodeID         *uuid.UUID
+	UsedOver       *int64
+	UsedUnder      *int64
+	FirstAfter     *time.Time
+	FirstBefore    *time.Time
+	ExpiresAfter   *time.Time
+	ExpiresBefore  *time.Time
+	HasExpiry      *bool
+	Limited        *bool
+	DeviceLimit    *string
+	TelegramLinked *bool
+	EmailSet       *bool
+	Revoked        *bool
+	CreatedAfter   *time.Time
+	CreatedBefore  *time.Time
+}
+
+func (q *Queries) UserCount(ctx context.Context, arg UserCountParams) (int32, error) {
+	row := q.db.QueryRow(ctx, userCount,
+		arg.Status,
+		arg.GroupID,
+		arg.Tag,
+		arg.HasTag,
+		arg.RoutingSet,
+		arg.RoutingPreset,
+		arg.Search,
+		arg.SearchTelegram,
+		arg.OnlineSince,
+		arg.OfflineBefore,
+		arg.NeverOnline,
+		arg.NoNode,
+		arg.NodeID,
+		arg.UsedOver,
+		arg.UsedUnder,
+		arg.FirstAfter,
+		arg.FirstBefore,
+		arg.ExpiresAfter,
+		arg.ExpiresBefore,
+		arg.HasExpiry,
+		arg.Limited,
+		arg.DeviceLimit,
+		arg.TelegramLinked,
+		arg.EmailSet,
+		arg.Revoked,
+		arg.CreatedAfter,
+		arg.CreatedBefore,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const userCreateConflicts = `-- name: UserCreateConflicts :one
+SELECT EXISTS(SELECT 1 FROM users u WHERE u.username = $1 AND u.deleted_at IS NULL) AS taken_name,
+  EXISTS(SELECT 1 FROM users u WHERE u.subscription_token = $2::varchar) AS taken_token,
+  EXISTS(SELECT 1 FROM erased_user_sources e WHERE e.source_id_sha256 = $3::text) AS erased_source
+`
+
+type UserCreateConflictsParams struct {
+	Username  string
+	Token     *string
+	SourceSha *string
+}
+
+type UserCreateConflictsRow struct {
+	TakenName    bool
+	TakenToken   bool
+	ErasedSource bool
+}
+
+func (q *Queries) UserCreateConflicts(ctx context.Context, arg UserCreateConflictsParams) (UserCreateConflictsRow, error) {
+	row := q.db.QueryRow(ctx, userCreateConflicts, arg.Username, arg.Token, arg.SourceSha)
+	var i UserCreateConflictsRow
+	err := row.Scan(&i.TakenName, &i.TakenToken, &i.ErasedSource)
+	return i, err
+}
+
+const userPage = `-- name: UserPage :many
+
+SELECT u.id, u.short_id, u.username, u.status, u.expire_at, u.traffic_limit_bytes, u.traffic_limit_strategy,
+       u.subscription_token, u.sub_revoked_at, u.hwid_device_limit, u.routing_preset, u.custom_routing_preset_id,
+       u.description, u.tag, u.telegram_id, u.email, u.enabled_protocols, u.created_at, u.updated_at
+FROM users u
+LEFT JOIN user_traffic t ON t.user_id = u.id
+WHERE u.deleted_at IS NULL
+  AND ($1::text IS NULL OR u.status = $1::text)
+  AND ($2::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM group_members m WHERE m.user_id = u.id AND m.group_id = $2::uuid))
+  AND ($3::text IS NULL OR u.tag = $3::text)
+  AND ($4::boolean IS NULL OR $4::boolean = (u.tag IS NOT NULL))
+  AND ($5::boolean IS NULL OR $5::boolean = (u.routing_preset IS NOT NULL))
+  AND ($6::text IS NULL OR u.routing_preset = $6::text)
+  AND ($7::text IS NULL
+       OR u.username ILIKE '%' || $7::text || '%'
+       OR u.email ILIKE '%' || $7::text || '%'
+       OR u.tag ILIKE '%' || $7::text || '%'
+       OR u.short_id ILIKE '%' || $7::text || '%'
+       OR u.telegram_id = $8::bigint)
+  AND ($9::timestamptz IS NULL OR t.online_at > $9::timestamptz)
+  AND ($10::timestamptz IS NULL OR t.online_at <= $10::timestamptz)
+  AND (NOT $11::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
+  AND (NOT $12::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND ($13::uuid IS NULL OR t.last_connected_node_id = $13::uuid)
+  AND ($14::bigint IS NULL OR t.used_traffic_bytes >= $14::bigint)
+  AND ($15::bigint IS NULL OR t.used_traffic_bytes <= $15::bigint)
+  AND ($16::timestamptz IS NULL OR t.first_connected_at >= $16::timestamptz)
+  AND ($17::timestamptz IS NULL OR t.first_connected_at <= $17::timestamptz)
+  AND ($18::timestamptz IS NULL OR u.expire_at >= $18::timestamptz)
+  AND ($19::timestamptz IS NULL OR u.expire_at <= $19::timestamptz)
+  AND ($20::boolean IS NULL OR $20::boolean = (u.expire_at IS NOT NULL))
+  AND ($21::boolean IS NULL OR $21::boolean = (u.traffic_limit_bytes IS NOT NULL))
+  AND ($22::text IS NULL
+       OR ($22::text = 'set' AND u.hwid_device_limit >= 1)
+       OR ($22::text = 'unlimited' AND u.hwid_device_limit = 0)
+       OR ($22::text = 'unset' AND u.hwid_device_limit IS NULL))
+  AND ($23::boolean IS NULL OR $23::boolean = (u.telegram_id IS NOT NULL))
+  AND ($24::boolean IS NULL OR $24::boolean = (u.email IS NOT NULL))
+  AND ($25::boolean IS NULL OR $25::boolean = (u.sub_revoked_at IS NOT NULL))
+  AND ($26::timestamptz IS NULL OR u.created_at >= $26::timestamptz)
+  AND ($27::timestamptz IS NULL OR u.created_at <= $27::timestamptz)
+ORDER BY CASE WHEN $28::text = 'username' AND $29::text = 'asc' THEN u.username END ASC,
+         CASE WHEN $28::text = 'username' AND $29::text = 'desc' THEN u.username END DESC,
+         CASE WHEN $28::text = 'createdAt' AND $29::text = 'asc' THEN u.created_at END ASC,
+         CASE WHEN $28::text = 'createdAt' AND $29::text = 'desc' THEN u.created_at END DESC,
+         CASE WHEN $28::text = 'expireAt' AND $29::text = 'asc' THEN u.expire_at END ASC NULLS LAST,
+         CASE WHEN $28::text = 'expireAt' AND $29::text = 'desc' THEN u.expire_at END DESC NULLS LAST,
+         CASE WHEN $28::text = 'traffic' AND $29::text = 'asc' THEN t.used_traffic_bytes END ASC,
+         CASE WHEN $28::text = 'traffic' AND $29::text = 'desc' THEN t.used_traffic_bytes END DESC,
+         CASE WHEN $28::text = 'lifetimeTraffic' AND $29::text = 'asc' THEN t.lifetime_traffic_bytes END ASC,
+         CASE WHEN $28::text = 'lifetimeTraffic' AND $29::text = 'desc' THEN t.lifetime_traffic_bytes END DESC,
+         CASE WHEN $28::text = 'lastOnline' AND $29::text = 'asc' THEN t.online_at END ASC,
+         CASE WHEN $28::text = 'lastOnline' AND $29::text = 'desc' THEN t.online_at END DESC,
+         CASE WHEN $28::text = 'firstConnected' AND $29::text = 'asc' THEN t.first_connected_at END ASC,
+         CASE WHEN $28::text = 'firstConnected' AND $29::text = 'desc' THEN t.first_connected_at END DESC,
+         u.id ASC
+LIMIT $31::int OFFSET $30::bigint
+`
+
+type UserPageParams struct {
+	Status         *string
+	GroupID        *uuid.UUID
+	Tag            *string
+	HasTag         *bool
+	RoutingSet     *bool
+	RoutingPreset  *string
+	Search         *string
+	SearchTelegram *int64
+	OnlineSince    *time.Time
+	OfflineBefore  *time.Time
+	NeverOnline    bool
+	NoNode         bool
+	NodeID         *uuid.UUID
+	UsedOver       *int64
+	UsedUnder      *int64
+	FirstAfter     *time.Time
+	FirstBefore    *time.Time
+	ExpiresAfter   *time.Time
+	ExpiresBefore  *time.Time
+	HasExpiry      *bool
+	Limited        *bool
+	DeviceLimit    *string
+	TelegramLinked *bool
+	EmailSet       *bool
+	Revoked        *bool
+	CreatedAfter   *time.Time
+	CreatedBefore  *time.Time
+	SortKey        string
+	SortDir        string
+	PageOffset     int64
+	PageLimit      int32
+}
+
+type UserPageRow struct {
+	ID                    uuid.UUID
+	ShortID               string
+	Username              string
+	Status                string
+	ExpireAt              *time.Time
+	TrafficLimitBytes     *int64
+	TrafficLimitStrategy  string
+	SubscriptionToken     string
+	SubRevokedAt          *time.Time
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	Description           *string
+	Tag                   *string
+	TelegramID            *int64
+	Email                 *string
+	EnabledProtocols      []byte
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+// The roster joins user_traffic, Metering's table, in the read, and only to filter,
+// sort and page on it (users.repository.ts:213-339), which no call through a contract
+// can do without loading every user. The traffic a user shows comes through Metering's
+// contract (03-domain.md, section 6, the narrow exception; owners_test.go, readsDown).
+func (q *Queries) UserPage(ctx context.Context, arg UserPageParams) ([]UserPageRow, error) {
+	rows, err := q.db.Query(ctx, userPage,
+		arg.Status,
+		arg.GroupID,
+		arg.Tag,
+		arg.HasTag,
+		arg.RoutingSet,
+		arg.RoutingPreset,
+		arg.Search,
+		arg.SearchTelegram,
+		arg.OnlineSince,
+		arg.OfflineBefore,
+		arg.NeverOnline,
+		arg.NoNode,
+		arg.NodeID,
+		arg.UsedOver,
+		arg.UsedUnder,
+		arg.FirstAfter,
+		arg.FirstBefore,
+		arg.ExpiresAfter,
+		arg.ExpiresBefore,
+		arg.HasExpiry,
+		arg.Limited,
+		arg.DeviceLimit,
+		arg.TelegramLinked,
+		arg.EmailSet,
+		arg.Revoked,
+		arg.CreatedAfter,
+		arg.CreatedBefore,
+		arg.SortKey,
+		arg.SortDir,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UserPageRow
+	for rows.Next() {
+		var i UserPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShortID,
+			&i.Username,
+			&i.Status,
+			&i.ExpireAt,
+			&i.TrafficLimitBytes,
+			&i.TrafficLimitStrategy,
+			&i.SubscriptionToken,
+			&i.SubRevokedAt,
+			&i.HwidDeviceLimit,
+			&i.RoutingPreset,
+			&i.CustomRoutingPresetID,
+			&i.Description,
+			&i.Tag,
+			&i.TelegramID,
+			&i.Email,
+			&i.EnabledProtocols,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const userTags = `-- name: UserTags :many
+SELECT DISTINCT tag::text AS tag
+FROM users
+WHERE deleted_at IS NULL AND tag IS NOT NULL
+ORDER BY tag
+`
+
+func (q *Queries) UserTags(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, userTags)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tag string
+		if err := rows.Scan(&tag); err != nil {
+			return nil, err
+		}
+		items = append(items, tag)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usersWhere = `-- name: UsersWhere :many
+SELECT u.id, u.short_id, u.username, u.status, u.expire_at, u.traffic_limit_bytes, u.traffic_limit_strategy,
+       u.subscription_token, u.sub_revoked_at, u.hwid_device_limit, u.routing_preset, u.custom_routing_preset_id,
+       u.description, u.tag, u.telegram_id, u.email, u.enabled_protocols, u.created_at, u.updated_at
+FROM users u
+WHERE u.deleted_at IS NULL
+  AND ($1::uuid IS NULL OR u.id = $1::uuid)
+  AND ($2::text IS NULL OR u.username = $2::text)
+  AND ($3::text IS NULL OR u.subscription_token = $3::text)
+  AND ($4::text IS NULL OR u.email = $4::text)
+  AND ($5::bigint IS NULL OR u.telegram_id = $5::bigint)
+ORDER BY u.created_at, u.id
+`
+
+type UsersWhereParams struct {
+	ID         *uuid.UUID
+	Username   *string
+	Token      *string
+	Email      *string
+	TelegramID *int64
+}
+
+type UsersWhereRow struct {
+	ID                    uuid.UUID
+	ShortID               string
+	Username              string
+	Status                string
+	ExpireAt              *time.Time
+	TrafficLimitBytes     *int64
+	TrafficLimitStrategy  string
+	SubscriptionToken     string
+	SubRevokedAt          *time.Time
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	Description           *string
+	Tag                   *string
+	TelegramID            *int64
+	Email                 *string
+	EnabledProtocols      []byte
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+func (q *Queries) UsersWhere(ctx context.Context, arg UsersWhereParams) ([]UsersWhereRow, error) {
+	rows, err := q.db.Query(ctx, usersWhere,
+		arg.ID,
+		arg.Username,
+		arg.Token,
+		arg.Email,
+		arg.TelegramID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsersWhereRow
+	for rows.Next() {
+		var i UsersWhereRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShortID,
+			&i.Username,
+			&i.Status,
+			&i.ExpireAt,
+			&i.TrafficLimitBytes,
+			&i.TrafficLimitStrategy,
+			&i.SubscriptionToken,
+			&i.SubRevokedAt,
+			&i.HwidDeviceLimit,
+			&i.RoutingPreset,
+			&i.CustomRoutingPresetID,
+			&i.Description,
+			&i.Tag,
+			&i.TelegramID,
+			&i.Email,
+			&i.EnabledProtocols,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

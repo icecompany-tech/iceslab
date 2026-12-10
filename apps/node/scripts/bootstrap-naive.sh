@@ -19,11 +19,52 @@ fail() { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # shellcheck source=lib/node-env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/node-env.sh"
+# The three refs describe a single build. Store their built-in values before
+# applying an explicit recipe so a partially supplied tuple cannot mix versions.
+select_recipe() {
+  local caddy="${CADDY_VERSION:-}" xcaddy="${XCADDY_VERSION:-}" plugin="${FORWARDPROXY_VERSION:-}"
+XCADDY_VERSION=v0.4.7
+CADDY_VERSION=v2.11.7
+FORWARDPROXY_VERSION=v0.0.0-20261006113151-c096d6a00cb2
+  if [[ -n "$caddy$xcaddy$plugin" ]]; then
+    [[ "$caddy" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$xcaddy" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ &&
+       "$plugin" =~ ^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$ ]] || fail "invalid or incomplete NaiveProxy recipe"
+    CADDY_VERSION="$caddy"; XCADDY_VERSION="$xcaddy"; FORWARDPROXY_VERSION="$plugin"
+  fi
+}
+CADDY_NAIVE_BIN=${CADDY_NAIVE_BIN:-/usr/local/bin/caddy-naive}
+receipt="${CADDY_NAIVE_BIN}.iceslab-recipe"
+export PATH=/usr/local/go/bin:$PATH
+module_version() {
+  go version -m "$1" | awk -v mod="$2" '$2 == mod && ($1 == "dep" || $1 == "mod" || $1 == "=>") {value=$3} END {print value}'
+}
+installed_version() {
+  local c x plugin hash extra
+  [[ -r "$receipt" && -x "$CADDY_NAIVE_BIN" ]] || return 1
+  read -r c x plugin hash extra <"$receipt" || return 1
+  [[ -z "$extra" && "$hash" =~ ^[a-f0-9]{64}$ && "$hash" == "$(sha256sum <"$CADDY_NAIVE_BIN" | cut -d' ' -f1)" ]] || return 1
+  [[ "$c" == "$CADDY_VERSION" && "$x" == "$XCADDY_VERSION" && "$plugin" == "$FORWARDPROXY_VERSION" ]] || return 1
+  [[ "$(module_version "$CADDY_NAIVE_BIN" github.com/caddyserver/caddy/v2)" == "$c" &&
+     "$(module_version "$CADDY_NAIVE_BIN" github.com/klzgrad/forwardproxy)" == "$plugin" ]] || return 1
+  printf '%s\n' "$c"
+}
+if [[ "${1:-}" == --print-default-recipe && $# == 1 ]]; then
+  unset XCADDY_VERSION CADDY_VERSION FORWARDPROXY_VERSION
+  select_recipe
+  printf '{"engine":"naive","caddy":"%s","xcaddy":"%s","forwardproxy":"%s"}\n' "$CADDY_VERSION" "$XCADDY_VERSION" "$FORWARDPROXY_VERSION"
+  exit 0
+fi
+select_recipe
+if [[ "${1:-}" == --installed-version ]]; then
+  [[ $# == 1 ]] && installed_version
+  exit $?
+fi
 node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
 
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
-CADDY_NAIVE_BIN=${CADDY_NAIVE_BIN:-/usr/local/bin/caddy-naive}
+exec 9>/run/lock/iceslab-bootstrap-naive.lock
+flock -x 9
 
 # The agent finds caddy-naive at its default path on its own; the block says
 # where it is anyway, so a CADDY_NAIVE_BIN override reaches the agent too.
@@ -45,7 +86,7 @@ remove_core() {
   local config
   config="$(node_env_keep NAIVE_CONFIG /etc/caddy/Caddyfile)"
   node_env_refuse_if_running caddy-naive "$(node_env_pids caddy-naive)"
-  rm -f "$CADDY_NAIVE_BIN" "$config"
+  rm -f "$CADDY_NAIVE_BIN" "$config" "$receipt"
   unwire_env
   log "caddy-naive removed"
 }
@@ -101,6 +142,13 @@ case "${ID:-}" in
 esac
 log "Detected $PRETTY_NAME"
 
+if installed_version >/dev/null; then
+  verify_caddy "$CADDY_NAIVE_BIN"
+  wire_env
+  node_env_done naive
+  log "NaiveProxy $CADDY_VERSION already installed"
+  exit 0
+fi
 # ───── 2. Prereqs ─────
 log "Installing apt prereqs (curl, ca-certificates, git)"
 DEBIAN_FRONTEND=noninteractive apt-get update -y
@@ -152,14 +200,14 @@ export PATH=/usr/local/go/bin:$PATH
 # the result). CI builds the same set for that test (ci.yml, node-agent job);
 # bootstrap_checks_test.go holds the two to each other and to exact versions.
 # Moving one means moving the set, with a build behind it.
-XCADDY_VERSION=v0.4.7
-CADDY_VERSION=v2.11.7
-FORWARDPROXY_VERSION=v0.0.0-20261006113151-c096d6a00cb2
-
 # Always the pinned xcaddy, whatever an earlier run left on PATH.
 log "Installing xcaddy ${XCADDY_VERSION}"
-GOBIN=/usr/local/bin go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
-log "xcaddy: $(xcaddy version 2>&1 | head -1 || echo present)"
+WORKDIR=$(mktemp -d)
+trap 'rm -rf -- "$WORKDIR"' EXIT
+install -d -m 0755 "$WORKDIR/bin"
+GOBIN="$WORKDIR/bin" go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
+export PATH="$WORKDIR/bin:$PATH"
+[[ "$(module_version "$WORKDIR/bin/xcaddy" github.com/caddyserver/xcaddy)" == "$XCADDY_VERSION" ]] || fail "xcaddy version mismatch"
 
 # ───── 5. Build caddy + forwardproxy@naive ─────
 #
@@ -179,12 +227,7 @@ log "xcaddy: $(xcaddy version 2>&1 | head -1 || echo present)"
 # whatever the branch holds that day, which is how A-216 broke the build.
 log "Building Caddy ${CADDY_VERSION} + klzgrad/forwardproxy ${FORWARDPROXY_VERSION} -> $CADDY_NAIVE_BIN"
 
-# Clear stale module cache from prior failed builds; otherwise `go build`
-# can keep resolving to a half-baked older entry.
-rm -rf "${GOPATH:-$HOME/go}/pkg/mod/cache/download/github.com/klzgrad" 2>/dev/null || true
 
-WORKDIR=$(mktemp -d)
-trap 'rm -rf "$WORKDIR"' EXIT
 # Built into the work directory, checked THERE, and only then put in place:
 # a build that fails the check never replaces a caddy-naive that works.
 BUILT="$WORKDIR/caddy-naive"
@@ -198,6 +241,8 @@ popd > /dev/null
 
 # ───── 6. Verify ─────
 verify_caddy "$BUILT"
+[[ "$(module_version "$BUILT" github.com/caddyserver/caddy/v2)" == "$CADDY_VERSION" &&
+   "$(module_version "$BUILT" github.com/klzgrad/forwardproxy)" == "$FORWARDPROXY_VERSION" ]] || fail "Caddy or forwardproxy version mismatch"
 log "✓ forward_proxy module is linked"
 
 # install -o root, then rename over the old one: the agent may be running the
@@ -205,6 +250,11 @@ log "✓ forward_proxy module is linked"
 # would not ("text file busy").
 install -m 0755 -o root -g root "$BUILT" "$CADDY_NAIVE_BIN.new"
 mv -f "$CADDY_NAIVE_BIN.new" "$CADDY_NAIVE_BIN"
+hash=$(sha256sum <"$CADDY_NAIVE_BIN" | cut -d' ' -f1)
+tmp_receipt=$(mktemp "${receipt}.XXXXXXXX")
+printf '%s %s %s %s\n' "$CADDY_VERSION" "$XCADDY_VERSION" "$FORWARDPROXY_VERSION" "$hash" >"$tmp_receipt"
+chmod 0644 "$tmp_receipt"
+mv -fT -- "$tmp_receipt" "$receipt"
 log "Installed to $CADDY_NAIVE_BIN"
 
 # ───── 7. Agent env ─────

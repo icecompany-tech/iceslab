@@ -1,3 +1,4 @@
+import { recipeSelectionsInput, recipePatchInput } from '../core-releases/install-recipes.js';
 import { z } from 'zod';
 import { CORE_COMPONENTS, ENGINE_NAMES } from '@iceslab/shared';
 
@@ -106,7 +107,7 @@ export type DnsInput = z.infer<typeof DnsSchema>;
  * puts that component back on the pin; a component left out is not touched, and
  * `coreVersions: null` puts every component back on the pin.
  */
-// A custom Xray pin includes its catalogue UUID and the upstream version.
+// A custom managed release includes its catalogue UUID and the upstream version.
 const CoreVersionValueSchema = z.union([z.string().min(1).max(64), z.string().regex(/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i)]);
 const CoreComponentSchema = z.enum(CORE_COMPONENTS);
 const CoreVersionsCreateSchema = z.partialRecord(CoreComponentSchema, CoreVersionValueSchema);
@@ -177,6 +178,7 @@ export const CreateNodeSchema = z.object({
   dns: DnsSchema,
   // Which core versions to install; absent components get the pin.
   coreVersions: CoreVersionsCreateSchema.optional(),
+  coreRecipes: recipeSelectionsInput.optional(),
 });
 export type CreateNodeInput = z.infer<typeof CreateNodeSchema>;
 
@@ -213,6 +215,7 @@ export const UpdateNodeSchema = z.object({
   // pin, left out is untouched; null for the whole map = every pin. No
   // .default(): an absent key must reach the service as absent.
   coreVersions: CoreVersionsPatchSchema.optional(),
+  coreRecipes: recipePatchInput.optional(),
 });
 export type UpdateNodeInput = z.infer<typeof UpdateNodeSchema>;
 

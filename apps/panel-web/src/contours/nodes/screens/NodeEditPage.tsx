@@ -1,9 +1,12 @@
 import { useOpenSteps } from '@/ui/Step/useOpenSteps'
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getInstallCores, installInventoryKey } from '@/lib/domain/nodeCoreInstall'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
 import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'
 import { NodeRoutes } from '@/contours/nodes/components/NodeRoutes'
+import { NodeCoreInstallation } from '@/contours/nodes/components/NodeCoreInstallation'
 import { CoreVersions } from '@/contours/nodes/components/CoreVersions'
 import { CoresStep, EgressStep, HostsBlock, PolicyStep, ServiceStep } from '@/contours/nodes/components/NodeSteps'
 import { coreVersionRefusal } from '@/lib/old/coreVersions'
@@ -52,6 +55,8 @@ function NodeForm({ node }: { node: Node }) {
   const [draft, setDraft] = useState<NodeDraft>(initial)
   const [tab, setTab] = useState<Tab>('settings')
   const steps = useOpenSteps<StepId>()
+  const inventory = useQuery({ queryKey: installInventoryKey(locale), queryFn: () => getInstallCores(locale),
+    enabled: steps.isOpen('cores'), retry: false })
   const [refusal, setRefusal] = useState<string | null>(null)
   const [versionsRefused, setVersionsRefused] = useState<string[] | null>(null)
   const [asking, setAsking] = useState(false)
@@ -109,6 +114,7 @@ function NodeForm({ node }: { node: Node }) {
       ) : (
         <>
           <SystemStrip node={node} />
+          <NodeCoreInstallation node={node} />
           {linkDown && <Banner tone="danger" title={words.statusWord[node.status] ?? node.status}>{node.lastStatusMessage ? words.unreachableBody(node.lastStatusMessage) : words.unreachableNoMessage}</Banner>}
           {linkDown && <p className={styles.note}>{words.linkDownBody}</p>}
           {health === 'unverified' && <Banner title={words.unverifiedTitle}>{words.unverifiedBody}</Banner>}
@@ -136,8 +142,12 @@ function NodeForm({ node }: { node: Node }) {
           <section className={styles.createSettings}>
           <header><h2 className={styles.panelTitle}>{words.nodeSettings}</h2><p className={styles.note}>{words.editSteps}</p></header>
           <Step title={words.coresTitle} open={steps.isOpen('cores')} onToggle={() => steps.toggle('cores')} value={(node.engines ?? node.intendedEngines ?? []).join(', ') || '-'}>
-            <CoresStep node={node} versions={draft.coreVersions}>{selected => node.coreVersions !== undefined && selected !== 'tproxy-server' &&
-              <CoreVersions selected={selected} value={draft.coreVersions} onChange={(coreVersions) => patch({ coreVersions })} refusal={versionsRefused} arch={node.cores?.arch} />}
+            <CoresStep node={node} versions={draft.coreVersions}>{selected => <>
+              {node.coreVersions !== undefined && selected !== 'tproxy-server' && <CoreVersions selected={selected} value={draft.coreVersions}
+                onChange={(coreVersions) => patch({ coreVersions })} refusal={versionsRefused} arch={node.cores?.arch} />}
+              {inventory.data?.some(row => row.id === selected && row.capabilities?.recipe) && <Button onClick={() => guardedLeave(() =>
+                void navigate('/core-releases/' + selected + '?node=' + encodeURIComponent(node.id)))}>{locale === 'ru' ? 'Рецепт для этой ноды' : 'Recipe for this node'}</Button>}
+            </>}
             </CoresStep>
           </Step>
           <EgressStep node={node} open={steps.isOpen('egress')} onToggle={() => steps.toggle('egress')} memberName={member?.cascade.name ?? null} cascadesKnown={cascades.data !== undefined} />

@@ -154,6 +154,7 @@ services:
       # The same value the backend gets: nginx proxies subscriptions at this
       # prefix and serves the SPA everywhere else (A-137).
       SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      SUBSCRIPTION_GO_HOST: ${SUBSCRIPTION_GO_HOST:-}
     depends_on:
       backend:
         condition: service_healthy

@@ -735,8 +735,10 @@ fi
 #
 # Two access logs (A-267). The default one, /var/log/caddy/access.log, is what
 # fail2ban reads (iceslab-auth-bf: /api/auth/login, iceslab-probe-bf: scanner
-# paths), so it keeps every field as it is. The paths that carry a secret in
-# the URL, the subscription (SUB_PREFIX, default /sub), the node bootstrap
+# paths). Ordinary requests and their HTTP redirects retain the full client
+# address, method, URI and status. The paths that carry a secret in
+# the URL, the subscription (SUB_PREFIX, default /sub), the public page data
+# (/v1/subscriptions/<token>), the node bootstrap
 # (/api/internal/bootstrap/<token>) and the two admin routes that take a
 # subscription token in the path (/api/users/by-subscription-token/<token>,
 # /api/settings/subscription/preview/<token>), go to their own log (log_name),
@@ -766,6 +768,20 @@ write_caddyfile() {
   # The backend's own rule for the prefix (config.ts): anything else and the
   # backend refuses to start, so falling back cannot hide a working setup.
   [[ "$prefix" =~ ^/[A-Za-z0-9_-]+$ ]] || prefix=/sub
+  # Path routing normalizes the request, but the log filters see raw path
+  # text. Replace the whole field when the path could change meaning under
+  # normalization. Canonical paths keep their existing per-token masking.
+  local secret="(/v1/subscriptions/|${prefix}/|/api/internal/bootstrap/|/api/internal/core-files/[a-f0-9]+/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?#]+"
+  local ambiguous='/(?:/[^?#]*|[^?#]*(?:[%\x5c]|[^!-~]|//)[^?#]*|(?:[^?#]*/)?[^/?#]*[.](?:/[^?#]*)?)'
+  local tail='(?:[?#].*)?$'
+  local authority='(?:[a-z][a-z0-9+.-]*://[^/?#]+)?'
+  # RequestURI can contain a full request-target. Only origin-form may
+  # retain diagnostic text. An entire unacceptable target becomes a mask.
+  local non_origin='(?s:(?:[^/].*|/[^#]*#.*)?)$'
+  local uri="(?:${non_origin}|${ambiguous}${tail}|${secret})"
+  # Also hide rootless or scheme-relative links, which lack an unambiguous
+  # path in isolation. A normal absolute URL keeps its authority.
+  local reference="(?:${authority}${ambiguous}${tail}|[^/:?#]+(?:/[^?#]*)?${tail}|(${authority})${secret})"
   cat > "$1" <<EOF
 # Caddy's error log (http.log.error, a failed upstream and the like) carries
 # the request, uri and address included, into journald. Not silenced, the
@@ -774,12 +790,24 @@ write_caddyfile() {
 {
   log default {
     exclude http.log.error
+    format filter {
+      wrap json
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+    }
   }
   log iceslab_errors {
     include http.log.error
     format filter {
       wrap json
-      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/internal/core-files/[a-f0-9]+/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      request>headers>X-Forwarded-For delete
+      request>headers>Cf-Connecting-Ip delete
+      request>headers>X-Real-Ip delete
+      request>headers>Forwarded delete
       request>client_ip ip_mask 24 48
       request>remote_ip ip_mask 24 48
     }
@@ -800,7 +828,7 @@ write_caddyfile() {
   }
 }
 
-${PANEL_DOMAIN} {
+${PANEL_DOMAIN}, http://${PANEL_DOMAIN} {
   log iceslab_secret_paths {
     output file /var/log/caddy/access-masked.log {
       roll_size 10MiB
@@ -809,20 +837,36 @@ ${PANEL_DOMAIN} {
     }
     format filter {
       wrap json
-      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/internal/core-files/[a-f0-9]+/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      request>headers>X-Forwarded-For delete
+      request>headers>Cf-Connecting-Ip delete
+      request>headers>X-Real-Ip delete
+      request>headers>Forwarded delete
       request>client_ip ip_mask 24 48
       request>remote_ip ip_mask 24 48
     }
   }
   log iceslab_access {
     output file /var/log/caddy/access.log
-    format json
+    format filter {
+      wrap json
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+    }
   }
-  @secret_paths path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
-  @other_paths not path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
-  log_name @secret_paths iceslab_secret_paths
-  log_name @other_paths iceslab_access
-  reverse_proxy 127.0.0.1:${FRONTEND_PORT}
+  @secret_paths path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/* /v1/subscriptions/*
+  @other_paths not path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/* /v1/subscriptions/*
+  @plain_http protocol http
+  # Route the HTTP redirect through the same access logger as the HTTPS request.
+  route {
+    log_name @secret_paths iceslab_secret_paths
+    log_name @other_paths iceslab_access
+    redir @plain_http https://{http.request.host}{http.request.uri} 308
+    reverse_proxy 127.0.0.1:${FRONTEND_PORT}
+  }
 }
 
 # Anti-probing: bare-IP / unknown hostname requests on :443 get a silent 204

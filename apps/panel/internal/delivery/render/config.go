@@ -13,6 +13,8 @@ import (
 type ConfigEndpoint struct {
 	XHTTPMode                                                 *string // distinguishes a missing mode from an explicit empty string
 	XrayUpMbps, XrayDownMbps                                  string  // JS number spelling, including zero, only for HY2 in Xray JSON Array
+	PathSet, HostHeaderSet                                    bool    // preserve explicit empty WebSocket overrides
+	SurgePortRange                                            string  // JS-truthy hopping pair, including legacy non-numeric values
 	Link                                                      RealityLink
 	Key, NodeID, Protocol, Subprotocol                        string
 	RouteLabel                                                *string
@@ -100,15 +102,36 @@ func newConfigTagger() func(ConfigEndpoint, string) string {
 
 // TransportServed mirrors the transport table used by the full-config builders.
 func (e ConfigEndpoint) TransportServed(format string) bool {
-	if e.Protocol != "xray" || e.Subprotocol == "socks" || e.Subprotocol == "http" {
+	if e.Protocol != "xray" {
 		return true
+	}
+	if e.Subprotocol == "socks" || e.Subprotocol == "http" {
+		switch format {
+		case "outline", "surge", "quantumultx", "loon":
+			return false
+		default:
+			return true
+		}
 	}
 	vless := e.Subprotocol == "" || e.Subprotocol == "vless"
 	if !vless && e.Subprotocol != "vmess" && e.Subprotocol != "trojan" {
 		return false
 	}
+	network := e.Link.NetworkName()
+	raw := network == "" || network == "raw" || network == "tcp"
+	reality := e.Link.SecurityLayer == "" || e.Link.SecurityLayer == "default"
+	switch format {
+	case "outline":
+		return false
+	case "loon":
+		return raw || network == "ws"
+	case "surge":
+		return !vless && !reality && (raw || network == "ws")
+	case "quantumultx":
+		return raw || network == "ws" && !reality && (e.Subprotocol != "trojan" || e.Link.SecurityLayer == "tls")
+	}
 	xray := format == "xrayjson" || format == "xrayjson-array"
-	switch e.Link.NetworkName() {
+	switch network {
 	case "", "raw", "tcp", "ws", "grpc":
 		if format == "clash-legacy" {
 			return e.Subprotocol == "vmess" || e.Subprotocol == "trojan" && e.Link.SecurityLayer == "tls"

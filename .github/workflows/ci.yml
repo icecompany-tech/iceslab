@@ -57,6 +57,7 @@ jobs:
       frontend: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.frontend }}
       web: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.web }}
       node: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.node }}
+      panel: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.panel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -83,15 +84,29 @@ jobs:
             frontend:
               - *common
               - 'apps/panel-frontend/**'
+              - 'scripts/nginx/**'
               - 'packages/shared/**'
             web:
               - *common
               - 'apps/panel-web/**'
+              - 'scripts/nginx/**'
               - 'packages/shared/**'
             node:
               - *common
               - 'apps/node/**'
               - 'packages/shared/**'
+              - 'go.work'
+              - 'packages/contract/**'
+            panel:
+              - *common
+              - 'go.work'
+              - 'apps/panel/**'
+              - 'packages/contract/**'
+              - 'apps/node/go.mod'
+              - 'apps/node/internal/dto/**'
+              - 'apps/panel-backend/src/modules/cascades/__testdata__/**'
+              - 'apps/panel-backend/prisma/**'
+              - 'apps/panel-backend/prisma.config.ts'
 
       - name: Summary
         if: always()
@@ -105,6 +120,7 @@ jobs:
             echo "| frontend | ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.frontend }} |"
             echo "| panel-web | ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.web }} |"
             echo "| node-agent | ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.node }} |"
+            echo "| panel (Go) | ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.panel }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────────────────────────────────────────────────────────────────
@@ -711,6 +727,79 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           node scripts/csp-guard.mjs dist
 
+  panel:
+    name: panel (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [changes]
+    if: needs.changes.outputs.panel == 'true'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ice
+          POSTGRES_PASSWORD: ice
+          POSTGRES_DB: iceslab_panel_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ice"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PANEL_TEST_DATABASE_URL: postgres://ice:ice@localhost:5432/iceslab_panel_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/panel/go.mod
+          cache-dependency-path: apps/panel/go.sum
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 10.33.2
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The tables the auth store reads, by the old backend's own migrations.
+      - name: Old backend's tables
+        working-directory: apps/panel-backend
+        env:
+          DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+        run: pnpm exec prisma migrate deploy
+
+      # The snapshot sqlc reads and the code it writes are committed; a schema
+      # that moved without them is what this stops.
+      - name: The sqlc snapshot matches Prisma's schema
+        working-directory: apps/panel-backend
+        env:
+          DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          pnpm exec prisma migrate diff --from-empty --to-schema prisma --script -o ../panel/db/public.sql
+          docker run --rm -v "$GITHUB_WORKSPACE/apps/panel:/src" -w /src sqlc/sqlc:1.31.1 generate
+          git -C "$GITHUB_WORKSPACE" add -N -- ':(glob)apps/panel/internal/**/sqlcgen/**'
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- apps/panel/db/public.sql ':(glob)apps/panel/internal/**/sqlcgen/**'
+
+      - name: Build and vet the panel
+        working-directory: apps/panel
+        run: |
+          go build ./...
+          go vet ./...
+
+      - name: Test the Go panel on the migrated database
+        working-directory: apps/panel
+        run: go test -p 1 -count=1 ./...
+
+      - name: Build the panel image
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: docker build -f apps/panel/Dockerfile .
+
   node-agent:
     name: node-agent (Go)
     runs-on: ubuntu-latest
@@ -962,7 +1051,7 @@ jobs:
     # server pulled it. A pipeline that ships past its own alarm is not a
     # pipeline. go-lint is in the list for the same reason while it is still
     # report-only: the day it starts failing is the day it must stop a publish.
-    needs: [changes, audit, backend, backend-files, frontend, panel-web, node-agent, secrets-scan, go-lint]
+    needs: [changes, audit, backend, backend-files, frontend, panel-web, panel, node-agent, secrets-scan, go-lint]
     # Runs on a pull request too, but only BUILDS there (see `push:` below).
     # A Dockerfile break used to surface after merge, when the job first ran on
     # develop - which is also the branch the operator's test server pulls from,
@@ -1497,6 +1586,36 @@ jobs:
           expect_backend http://127.0.0.1:8082/sub/tok-123 /sub/tok-123
           expect_spa http://127.0.0.1:8082/s2/tok-123
 
+      - name: Subscription files and page data through the Go HTTPS origin
+        run: |
+          set -euo pipefail
+          certdir="$(mktemp -d)"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=sub-origin' \
+            -addext 'subjectAltName=DNS:sub-origin' \
+            -keyout "$certdir/key" -out "$certdir/ca.pem" 2>/dev/null
+          docker run -d --name sub-origin --network proxy-net -v "$certdir:/tls:ro" node:22-alpine node -e \
+            "const fs=require('node:fs'); require('node:https').createServer({key:fs.readFileSync('/tls/key'),cert:fs.readFileSync('/tls/ca.pem')},(q,s)=>s.end('GO '+q.url)).listen(8443)"
+          docker run -d --name fe-go --network proxy-net -p 127.0.0.1:8083:80 \
+            -e SUBSCRIPTION_GO_HOST=sub-origin:8443 \
+            -v "$certdir/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro" iceslab-frontend:proxy
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8083/sub/fixture >/dev/null; then break; fi
+            sleep 1
+          done
+          for path in '/sub/fixture?format=raw' '/v1/subscriptions/fixture'; do
+            [[ "$(curl -fsS "http://127.0.0.1:8083$path")" == "GO $path" ]]
+          done
+          [[ "$(curl -fsS http://127.0.0.1:8083/api/regions)" == 'BACKEND /api/regions' ]]
+          docker stop sub-origin
+          [[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8083/sub/fixture)" == 502 ]]
+          for i in $(seq 1 10); do
+            docker logs fe-go >"$certdir/frontend.log" 2>&1
+            if grep -q 'status=502 upstream=' "$certdir/frontend.log"; then break; fi
+            sleep 1
+          done
+          grep -q 'status=502 upstream=' "$certdir/frontend.log"
+          [[ "$(curl -fsS http://127.0.0.1:8082/sub/fixture)" == 'BACKEND /sub/fixture' ]]
+
       # The first admin is the installer's: no spelling of the route gets through.
       # --path-as-is, or curl would normalize the dot segments itself.
       - name: Registration is refused from outside, however it is spelled
@@ -1548,7 +1667,7 @@ jobs:
       - name: Container logs on failure
         if: failure()
         run: |
-          for c in fe-s2 fe-default backend; do echo "== $c"; docker logs "$c" 2>&1 | tail -40 || true; done
+          for c in fe-s2 fe-default fe-go backend sub-origin; do echo "== $c"; docker logs "$c" 2>&1 | tail -40 || true; done
 
       - name: Summary
         if: always()
@@ -1588,7 +1707,7 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs:
-      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, node-agent, go-lint, docker, smoke, frontend-proxy]
+      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, panel, node-agent, go-lint, docker, smoke, frontend-proxy]
     steps:
       - name: Every check accounted for
         env:
@@ -1597,6 +1716,7 @@ jobs:
           RUNS_FRONTEND: ${{ needs.changes.outputs.frontend }}
           RUNS_WEB: ${{ needs.changes.outputs.web }}
           RUNS_NODE: ${{ needs.changes.outputs.node }}
+          RUNS_PANEL: ${{ needs.changes.outputs.panel }}
           EVENT: ${{ github.event_name }}
           SAME_REPO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
           REF: ${{ github.ref }}
@@ -1633,6 +1753,7 @@ jobs:
           check frontend "$([ "$RUNS_FRONTEND" = "true" ] && echo no || echo yes)"
           check panel-web "$([ "$RUNS_WEB" = "true" ] && echo no || echo yes)"
           check node-agent "$([ "$RUNS_NODE" = "true" ] && echo no || echo yes)"
+          check panel "$([ "$RUNS_PANEL" = "true" ] && echo no || echo yes)"
           check go-lint "$([ "$RUNS_NODE" = "true" ] && echo no || echo yes)"
 
           # docker builds on a same-repo pull request and on the branches that

@@ -45,16 +45,32 @@ func TestAdditionalClientProjection(t *testing.T) {
 			t.Fatalf("wrong projection for %s", kind)
 		}
 		data, err := json.Marshal(host)
-		if err != nil || bytes.Contains(data, []byte("fixture-private")) || len(data) > 65536 {
-			t.Fatal("invalid public projection")
+		if err != nil {
+			t.Fatalf("marshal %q projection: %v", kind, err)
+		}
+		if bytes.Contains(data, []byte("fixture-private")) {
+			t.Fatalf("server-only fixture field included for %q", kind)
+		}
+		if len(data) > 65536 {
+			t.Fatalf("oversized projection for %q: %d bytes", kind, len(data))
 		}
 		return host
 	}
-	profile("xray", `{"subprotocol":"vmess","network":"xhttp","security":"reality","realityPublicKey":"fixture-private-publickey","realityShortIds":["fixture-private-shortid"],"flow":"fixture-private-flow","realityPrivateKey":"fixture-private","xhttpMode":"","path":"/default"}`)
+	profile("xray", `{"subprotocol":"vmess","network":"xhttp","security":"reality","realityPublicKey":"fixture-client-publickey","realityShortIds":["fixture-client-shortid"],"flow":"fixture-client-flow","realityPrivateKey":"fixture-private","xhttpMode":"","path":"/default"}`)
 	exec(`UPDATE profile_node_bindings SET overrides='{"path":"/binding","host":"origin.example"}' WHERE id=$1`, b)
 	exec(`UPDATE hosts SET security_layer='tls',sni_override='tls.example',host_header_override='host.example',alpn=ARRAY['h2'] WHERE id=$1`, h)
 	vm := opts("vmess")
-	if vm.Full == nil || !vm.Full.VMessAllowInsecure || vm.Link.AllowInsecure {
+	if vm.Full == nil {
+		t.Fatal("missing VMess full subscription projection")
+	}
+	fields := snapshot.PublicJSONFields(vm.Full.PublicJSON)
+	if string(fields["publicKey"]) != `"fixture-client-publickey"` || string(fields["shortId"]) != `"fixture-client-shortid"` || string(fields["flow"]) != `"fixture-client-flow"` {
+		t.Fatal("VMess public JSON lost client metadata from the inbound")
+	}
+	if vm.Link.PublicKey != "" || vm.Link.ShortID != "" || vm.Link.Flow != nil {
+		t.Fatal("VMess share link acquired REALITY-only fields")
+	}
+	if !vm.Full.VMessAllowInsecure || vm.Link.AllowInsecure {
 		t.Fatal("VMess insecure flag must be available to full formats only")
 	}
 	if vm.Extra.EntryCascadeID != c.String() || vm.Extra.XHTTPMode == nil || *vm.Extra.XHTTPMode != "" || vm.Link.Path != "/binding" || vm.Link.HostHeader != "host.example" || vm.Link.SNI != "tls.example" || vm.Link.SecurityLayer != "tls" || len(vm.Link.ALPN) != 1 || vm.Link.AllowInsecure {
@@ -84,8 +100,16 @@ func TestAdditionalClientProjection(t *testing.T) {
 	exec(`UPDATE profile_node_bindings SET overrides=jsonb_build_object('path',repeat('x',1048577)) WHERE id=$1`, b)
 	opts("")
 	for _, proto := range []string{"socks", "http"} {
-		profile("xray", `{"subprotocol":"`+proto+`","tlsServerName":{"ignored":"fixture-private"}}`)
-		if opts(proto).Extra.EntryCascadeID != "" {
+		profile("xray", `{"subprotocol":"`+proto+`","realityPublicKey":"fixture-unused-xray-key","realityShortIds":["fixture-unused-xray-id"],"flow":"fixture-unused-xray-flow","tlsServerName":{"ignored":"fixture-private"}}`)
+		proxy := opts(proto)
+		if proxy.Full == nil {
+			t.Fatal("missing proxy projection")
+		}
+		fields := snapshot.PublicJSONFields(proxy.Full.PublicJSON)
+		if fields == nil || fields["publicKey"] != nil || fields["shortId"] != nil || fields["flow"] != nil || fields["path"] != nil {
+			t.Fatalf("irrelevant transport configuration affected %s public metadata", proto)
+		}
+		if proxy.Extra.EntryCascadeID != "" {
 			t.Fatal("login proxy entered cascade")
 		}
 	}
@@ -136,7 +160,9 @@ func TestAdditionalClientProjection(t *testing.T) {
 	profile("amneziawg", `{"subnet":"10.66.66.0/24","obfuscation":{},"serverPrivateKey":"fixture-private"}`)
 	opts("amneziawg")
 	exec(`UPDATE profiles SET awg_protocol=3 WHERE id=$1`, p)
-	opts("awg-pending")
+	if pending := opts("awg-pending"); !pending.Extra.AWG3 || pending.ChainGate != c.String() {
+		t.Fatal("pending AWG 3.1 lost its generation or cascade name")
+	}
 	exec(`UPDATE nodes SET awg3_geometry='null'::jsonb WHERE id=$1`, n)
 	opts("skip")
 	exec(`UPDATE nodes SET awg3_geometry='{"headerProtectionKey":"fixture-private"}' WHERE id=$1`, n)
@@ -144,6 +170,19 @@ func TestAdditionalClientProjection(t *testing.T) {
 	if !awg.Extra.AWG3 || awg.ChainGate != c.String() {
 		t.Fatal("ready AWG 3.1 lost chain gate or naming flag")
 	}
+	if awg.AWG != nil {
+		t.Fatal("malformed tunnel geometry should only retain raw readiness")
+	}
+	exec(`UPDATE nodes SET awg3_geometry='{"headerProtectionKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","mtu":1400,"serverOnly":"fixture-private"}' WHERE id=$1`, n)
+	awg = opts("amneziawg")
+	if awg.AWG == nil || !awg.AWG.GeometryHasExtra || !bytes.Contains(awg.AWG.Geometry3, []byte("1400")) {
+		t.Fatal("client geometry or extension marker missing")
+	}
+	exec(`UPDATE profile_node_bindings SET overrides='{"obfuscation":{"jc":{"bad":"fixture-private"}}}' WHERE id=$1`, b)
+	if opts("amneziawg").AWG != nil {
+		t.Fatal("nested private input projected as a client property")
+	}
+	exec(`UPDATE profile_node_bindings SET overrides='{}' WHERE id=$1`, b)
 	for _, subnet := range []string{"010.066.066.000/24", "10.0.0.0/08", "255.255.255.255/30"} {
 		profile("amneziawg", `{"subnet":"`+subnet+`","obfuscation":{}}`)
 		opts("amneziawg")

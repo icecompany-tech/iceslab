@@ -20,9 +20,11 @@ type UserRecord struct {
 	RevokedAt *time.Time
 	// TrafficLimitBytes nil or 0 is no limit.
 	TrafficLimitBytes    *int64
+	TrafficUsedBytes     *int64 // nil on snapshots predating the public JSON contract.
 	TrafficLimitStrategy string
 	// HwidDeviceLimit nil takes the squads' limit, 0 is no limit (A-148).
 	HwidDeviceLimit       *int32
+	HWID                  *HWIDSnapshot
 	RoutingPreset         *string
 	CustomRoutingPresetID *string
 	EnabledProtocols      []string

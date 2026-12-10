@@ -7,9 +7,37 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
+
+const addSquad = `-- name: AddSquad :exec
+INSERT INTO groups (id, name, description, routing_preset, custom_routing_preset_id, hwid_device_limit, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,
+        date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp()))
+`
+
+type AddSquadParams struct {
+	ID                    uuid.UUID
+	Name                  string
+	Description           *string
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	HwidDeviceLimit       *int32
+}
+
+func (q *Queries) AddSquad(ctx context.Context, arg AddSquadParams) error {
+	_, err := q.db.Exec(ctx, addSquad,
+		arg.ID,
+		arg.Name,
+		arg.Description,
+		arg.RoutingPreset,
+		arg.CustomRoutingPresetID,
+		arg.HwidDeviceLimit,
+	)
+	return err
+}
 
 const allSquads = `-- name: AllSquads :many
 SELECT g.id, g.name, g.hwid_device_limit, g.routing_preset, g.custom_routing_preset_id,
@@ -18,21 +46,22 @@ SELECT g.id, g.name, g.hwid_device_limit, g.routing_preset, g.custom_routing_pre
        ARRAY(SELECT gh.host_id::text FROM group_hosts gh
              WHERE gh.group_id = g.id ORDER BY gh.host_id)::text[] AS host_ids
 FROM groups g
+WHERE $1::uuid IS NULL OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id=g.id AND gm.user_id=$1::uuid)
 ORDER BY g.id
 `
 
 type AllSquadsRow struct {
-	ID                    pgtype.UUID
+	ID                    uuid.UUID
 	Name                  string
-	HwidDeviceLimit       pgtype.Int4
-	RoutingPreset         pgtype.Text
-	CustomRoutingPresetID pgtype.UUID
+	HwidDeviceLimit       *int32
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
 	ProfileIds            []string
 	HostIds               []string
 }
 
-func (q *Queries) AllSquads(ctx context.Context) ([]AllSquadsRow, error) {
-	rows, err := q.db.Query(ctx, allSquads)
+func (q *Queries) AllSquads(ctx context.Context, subscriberID *uuid.UUID) ([]AllSquadsRow, error) {
+	rows, err := q.db.Query(ctx, allSquads, subscriberID)
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +77,565 @@ func (q *Queries) AllSquads(ctx context.Context) ([]AllSquadsRow, error) {
 			&i.CustomRoutingPresetID,
 			&i.ProfileIds,
 			&i.HostIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cascadesOff = `-- name: CascadesOff :many
+SELECT group_id, cascade_id FROM group_cascades_off
+WHERE group_id = ANY($1::uuid[])
+ORDER BY group_id, cascade_id
+`
+
+type CascadesOffRow struct {
+	GroupID   uuid.UUID
+	CascadeID uuid.UUID
+}
+
+func (q *Queries) CascadesOff(ctx context.Context, groupIds []uuid.UUID) ([]CascadesOffRow, error) {
+	rows, err := q.db.Query(ctx, cascadesOff, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CascadesOffRow
+	for rows.Next() {
+		var i CascadesOffRow
+		if err := rows.Scan(&i.GroupID, &i.CascadeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clearSquadExits = `-- name: ClearSquadExits :exec
+DELETE FROM group_cascade_exits WHERE group_id=$1
+`
+
+func (q *Queries) ClearSquadExits(ctx context.Context, groupID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearSquadExits, groupID)
+	return err
+}
+
+const clearSquadHosts = `-- name: ClearSquadHosts :exec
+DELETE FROM group_hosts WHERE group_id=$1
+`
+
+func (q *Queries) ClearSquadHosts(ctx context.Context, groupID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearSquadHosts, groupID)
+	return err
+}
+
+const clearSquadOff = `-- name: ClearSquadOff :exec
+DELETE FROM group_cascades_off WHERE group_id=$1
+`
+
+func (q *Queries) ClearSquadOff(ctx context.Context, groupID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearSquadOff, groupID)
+	return err
+}
+
+const clearSquadPolicies = `-- name: ClearSquadPolicies :exec
+DELETE FROM group_route_policies WHERE group_id=$1
+`
+
+func (q *Queries) ClearSquadPolicies(ctx context.Context, groupID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearSquadPolicies, groupID)
+	return err
+}
+
+const clearSquadProfiles = `-- name: ClearSquadProfiles :exec
+DELETE FROM group_profiles WHERE group_id=$1
+`
+
+func (q *Queries) ClearSquadProfiles(ctx context.Context, groupID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearSquadProfiles, groupID)
+	return err
+}
+
+const editSquad = `-- name: EditSquad :exec
+UPDATE groups SET name=coalesce($1::varchar,name),
+description=CASE WHEN $2::boolean THEN $3::text ELSE description END,
+routing_preset=CASE WHEN $4::boolean THEN $5::varchar ELSE routing_preset END,
+custom_routing_preset_id=CASE WHEN $6::boolean THEN $7::uuid ELSE custom_routing_preset_id END,
+hwid_device_limit=CASE WHEN $8::boolean THEN $9::integer ELSE hwid_device_limit END,
+updated_at=date_trunc('milliseconds',statement_timestamp())
+WHERE id = $10
+`
+
+type EditSquadParams struct {
+	Name                  *string
+	SetDescription        bool
+	Description           *string
+	SetRoutingPreset      bool
+	RoutingPreset         *string
+	SetCustomPreset       bool
+	CustomRoutingPresetID *uuid.UUID
+	SetHwid               bool
+	HwidDeviceLimit       *int32
+	ID                    uuid.UUID
+}
+
+func (q *Queries) EditSquad(ctx context.Context, arg EditSquadParams) error {
+	_, err := q.db.Exec(ctx, editSquad,
+		arg.Name,
+		arg.SetDescription,
+		arg.Description,
+		arg.SetRoutingPreset,
+		arg.RoutingPreset,
+		arg.SetCustomPreset,
+		arg.CustomRoutingPresetID,
+		arg.SetHwid,
+		arg.HwidDeviceLimit,
+		arg.ID,
+	)
+	return err
+}
+
+const exits = `-- name: Exits :many
+SELECT group_id, cascade_id, direction_id, exit_node_id
+FROM group_cascade_exits
+WHERE group_id = ANY($1::uuid[])
+ORDER BY group_id, cascade_id, direction_id, exit_node_id
+`
+
+type ExitsRow struct {
+	GroupID     uuid.UUID
+	CascadeID   uuid.UUID
+	DirectionID *uuid.UUID
+	ExitNodeID  *uuid.UUID
+}
+
+func (q *Queries) Exits(ctx context.Context, groupIds []uuid.UUID) ([]ExitsRow, error) {
+	rows, err := q.db.Query(ctx, exits, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExitsRow
+	for rows.Next() {
+		var i ExitsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.CascadeID,
+			&i.DirectionID,
+			&i.ExitNodeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hosts = `-- name: Hosts :many
+SELECT group_id, host_id FROM group_hosts
+WHERE group_id = ANY($1::uuid[])
+ORDER BY group_id, host_id
+`
+
+type HostsRow struct {
+	GroupID uuid.UUID
+	HostID  uuid.UUID
+}
+
+func (q *Queries) Hosts(ctx context.Context, groupIds []uuid.UUID) ([]HostsRow, error) {
+	rows, err := q.db.Query(ctx, hosts, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HostsRow
+	for rows.Next() {
+		var i HostsRow
+		if err := rows.Scan(&i.GroupID, &i.HostID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertSquadExit = `-- name: InsertSquadExit :exec
+INSERT INTO group_cascade_exits (group_id,cascade_id,direction_id,exit_node_id)
+VALUES ($1,$2,$3,$4)
+`
+
+type InsertSquadExitParams struct {
+	GroupID     uuid.UUID
+	CascadeID   uuid.UUID
+	DirectionID *uuid.UUID
+	ExitNodeID  *uuid.UUID
+}
+
+func (q *Queries) InsertSquadExit(ctx context.Context, arg InsertSquadExitParams) error {
+	_, err := q.db.Exec(ctx, insertSquadExit,
+		arg.GroupID,
+		arg.CascadeID,
+		arg.DirectionID,
+		arg.ExitNodeID,
+	)
+	return err
+}
+
+const lockEditedSquad = `-- name: LockEditedSquad :one
+SELECT id FROM groups WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockEditedSquad(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockEditedSquad, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const lockSquadOrder = `-- name: LockSquadOrder :exec
+LOCK TABLE groups IN SHARE ROW EXCLUSIVE MODE
+`
+
+func (q *Queries) LockSquadOrder(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockSquadOrder)
+	return err
+}
+
+const memberCounts = `-- name: MemberCounts :many
+SELECT m.group_id, count(*) AS members
+FROM group_members m
+JOIN users u ON u.id = m.user_id
+WHERE m.group_id = ANY($1::uuid[]) AND u.deleted_at IS NULL
+GROUP BY m.group_id
+`
+
+type MemberCountsRow struct {
+	GroupID uuid.UUID
+	Members int64
+}
+
+func (q *Queries) MemberCounts(ctx context.Context, groupIds []uuid.UUID) ([]MemberCountsRow, error) {
+	rows, err := q.db.Query(ctx, memberCounts, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberCountsRow
+	for rows.Next() {
+		var i MemberCountsRow
+		if err := rows.Scan(&i.GroupID, &i.Members); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policies = `-- name: Policies :many
+SELECT group_id, policy_id FROM group_route_policies
+WHERE group_id = ANY($1::uuid[])
+ORDER BY group_id, policy_id
+`
+
+func (q *Queries) Policies(ctx context.Context, groupIds []uuid.UUID) ([]GroupRoutePolicy, error) {
+	rows, err := q.db.Query(ctx, policies, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupRoutePolicy
+	for rows.Next() {
+		var i GroupRoutePolicy
+		if err := rows.Scan(&i.GroupID, &i.PolicyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const profiles = `-- name: Profiles :many
+SELECT group_id, profile_id FROM group_profiles
+WHERE group_id = ANY($1::uuid[])
+ORDER BY group_id, profile_id
+`
+
+type ProfilesRow struct {
+	GroupID   uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) Profiles(ctx context.Context, groupIds []uuid.UUID) ([]ProfilesRow, error) {
+	rows, err := q.db.Query(ctx, profiles, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProfilesRow
+	for rows.Next() {
+		var i ProfilesRow
+		if err := rows.Scan(&i.GroupID, &i.ProfileID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeSquad = `-- name: RemoveSquad :exec
+DELETE FROM groups WHERE id=$1
+`
+
+func (q *Queries) RemoveSquad(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeSquad, id)
+	return err
+}
+
+const restoreOrphanMemberships = `-- name: RestoreOrphanMemberships :exec
+INSERT INTO group_members (group_id, user_id)
+SELECT $1::uuid, candidates.user_id FROM unnest($2::uuid[]) AS candidates(user_id)
+WHERE NOT EXISTS (SELECT 1 FROM group_members m WHERE m.user_id=candidates.user_id)
+ON CONFLICT DO NOTHING
+`
+
+type RestoreOrphanMembershipsParams struct {
+	AllSquad uuid.UUID
+	Users    []uuid.UUID
+}
+
+func (q *Queries) RestoreOrphanMemberships(ctx context.Context, arg RestoreOrphanMembershipsParams) error {
+	_, err := q.db.Exec(ctx, restoreOrphanMemberships, arg.AllSquad, arg.Users)
+	return err
+}
+
+const saveSquadOrder = `-- name: SaveSquadOrder :exec
+UPDATE groups AS g SET display_order = desired.position::integer
+FROM unnest($1::uuid[]) WITH ORDINALITY AS desired(id, position)
+WHERE g.id = desired.id AND g.display_order <> desired.position
+`
+
+func (q *Queries) SaveSquadOrder(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, saveSquadOrder, ids)
+	return err
+}
+
+const setSquadHosts = `-- name: SetSquadHosts :exec
+INSERT INTO group_hosts (group_id,host_id) SELECT $1::uuid,unnest($2::uuid[])
+`
+
+type SetSquadHostsParams struct {
+	SquadID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+func (q *Queries) SetSquadHosts(ctx context.Context, arg SetSquadHostsParams) error {
+	_, err := q.db.Exec(ctx, setSquadHosts, arg.SquadID, arg.Ids)
+	return err
+}
+
+const setSquadOff = `-- name: SetSquadOff :exec
+INSERT INTO group_cascades_off (group_id,cascade_id) SELECT $1::uuid,unnest($2::uuid[])
+`
+
+type SetSquadOffParams struct {
+	SquadID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+func (q *Queries) SetSquadOff(ctx context.Context, arg SetSquadOffParams) error {
+	_, err := q.db.Exec(ctx, setSquadOff, arg.SquadID, arg.Ids)
+	return err
+}
+
+const setSquadPolicies = `-- name: SetSquadPolicies :exec
+INSERT INTO group_route_policies (group_id,policy_id) SELECT $1::uuid,unnest($2::uuid[])
+`
+
+type SetSquadPoliciesParams struct {
+	SquadID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+func (q *Queries) SetSquadPolicies(ctx context.Context, arg SetSquadPoliciesParams) error {
+	_, err := q.db.Exec(ctx, setSquadPolicies, arg.SquadID, arg.Ids)
+	return err
+}
+
+const setSquadProfiles = `-- name: SetSquadProfiles :exec
+INSERT INTO group_profiles (group_id,profile_id) SELECT $1::uuid,unnest($2::uuid[])
+`
+
+type SetSquadProfilesParams struct {
+	SquadID uuid.UUID
+	Ids     []uuid.UUID
+}
+
+func (q *Queries) SetSquadProfiles(ctx context.Context, arg SetSquadProfilesParams) error {
+	_, err := q.db.Exec(ctx, setSquadProfiles, arg.SquadID, arg.Ids)
+	return err
+}
+
+const squadByID = `-- name: SquadByID :one
+SELECT id, name, description, routing_preset, custom_routing_preset_id, hwid_device_limit, created_at, updated_at
+FROM groups
+WHERE id = $1
+`
+
+type SquadByIDRow struct {
+	ID                    uuid.UUID
+	Name                  string
+	Description           *string
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	HwidDeviceLimit       *int32
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+func (q *Queries) SquadByID(ctx context.Context, id uuid.UUID) (SquadByIDRow, error) {
+	row := q.db.QueryRow(ctx, squadByID, id)
+	var i SquadByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.RoutingPreset,
+		&i.CustomRoutingPresetID,
+		&i.HwidDeviceLimit,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const squadMembersForEdit = `-- name: SquadMembersForEdit :many
+SELECT gm.user_id, (u.deleted_at IS NULL AND u.status = 'active')::boolean AS active
+FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = $1 ORDER BY gm.user_id
+`
+
+type SquadMembersForEditRow struct {
+	UserID uuid.UUID
+	Active bool
+}
+
+func (q *Queries) SquadMembersForEdit(ctx context.Context, groupID uuid.UUID) ([]SquadMembersForEditRow, error) {
+	rows, err := q.db.Query(ctx, squadMembersForEdit, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SquadMembersForEditRow
+	for rows.Next() {
+		var i SquadMembersForEditRow
+		if err := rows.Scan(&i.UserID, &i.Active); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const squadNameTaken = `-- name: SquadNameTaken :one
+SELECT EXISTS(SELECT 1 FROM groups WHERE name = $1 AND id <> $2::uuid)
+`
+
+type SquadNameTakenParams struct {
+	Name     string
+	ExceptID uuid.UUID
+}
+
+func (q *Queries) SquadNameTaken(ctx context.Context, arg SquadNameTakenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, squadNameTaken, arg.Name, arg.ExceptID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const squadOrder = `-- name: SquadOrder :many
+SELECT id FROM groups ORDER BY display_order, id
+`
+
+func (q *Queries) SquadOrder(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, squadOrder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const squads = `-- name: Squads :many
+SELECT id, name, description, routing_preset, custom_routing_preset_id, hwid_device_limit, created_at, updated_at
+FROM groups
+ORDER BY display_order, id
+`
+
+type SquadsRow struct {
+	ID                    uuid.UUID
+	Name                  string
+	Description           *string
+	RoutingPreset         *string
+	CustomRoutingPresetID *uuid.UUID
+	HwidDeviceLimit       *int32
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+func (q *Queries) Squads(ctx context.Context) ([]SquadsRow, error) {
+	rows, err := q.db.Query(ctx, squads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SquadsRow
+	for rows.Next() {
+		var i SquadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.RoutingPreset,
+			&i.CustomRoutingPresetID,
+			&i.HwidDeviceLimit,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

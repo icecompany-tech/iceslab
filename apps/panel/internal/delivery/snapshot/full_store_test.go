@@ -59,13 +59,14 @@ func TestAssignedFullConfigSettings(t *testing.T) {
 	exec(`UPDATE routing_presets SET rules=jsonb_build_array(jsonb_build_object('action','proxy','match',jsonb_build_array('a',$2::text,'a'))) WHERE id=$1`, p, "ext:"+slug+":list")
 	// The earlier schema has no rule_entries: a referenced missing list only
 	// makes its own preset unavailable on that schema.
-	if len(read().OwnPresets) != 0 {
-		t.Fatal("dangling list was treated as usable")
+	s = read()
+	if len(s.OwnPresets) != 0 || s.OwnPresetListFailures[p.String()] != snapshot.PresetListMissing {
+		t.Fatal("dangling list was not classified as missing")
 	}
 	exec(`ALTER TABLE geo_sets ADD COLUMN IF NOT EXISTS rule_name text, ADD COLUMN IF NOT EXISTS rule_entries text[]`)
 	exec(`INSERT INTO geo_sets(name,kind,rule_name,rule_entries,url) VALUES ($1,'geosite','label',ARRAY['b','a','b','c'],'fixture-private')`, slug)
 	s = read()
-	if !reflect.DeepEqual(s.OwnPresets[p.String()], []render.DeviceRouteRule{{Match: []string{"a", "b", "c"}, Action: "proxy"}}) {
+	if len(s.OwnPresetListFailures) != 0 || !reflect.DeepEqual(s.OwnPresets[p.String()], []render.DeviceRouteRule{{Match: []string{"a", "b", "c"}, Action: "proxy"}}) {
 		t.Fatal("wrong expansion or per-rule de-duplication")
 	}
 	exec(`UPDATE geo_sets SET rule_entries=ARRAY(
@@ -82,8 +83,20 @@ func TestAssignedFullConfigSettings(t *testing.T) {
 	exec(`UPDATE users SET custom_routing_preset_id=$2 WHERE id=$1`, u, other)
 	exec(`UPDATE geo_sets SET rule_entries=array_fill('entry'::text, ARRAY[65537])`)
 	s = read()
-	if _, found := s.OwnPresets[p.String()]; found {
-		t.Fatal("overlimit expansion enabled")
+	if _, found := s.OwnPresets[p.String()]; found || s.OwnPresetListFailures[p.String()] != snapshot.PresetListTooLarge {
+		t.Fatal("overlimit input was not classified")
+	}
+	// One list fits the input limit, but the same entries count again in a
+	// second rule when producing the client configuration.
+	exec("UPDATE geo_sets SET rule_entries=ARRAY(SELECT 'domain:' || i FROM generate_series(1,32769) i)")
+	exec("UPDATE routing_presets SET rules=rules || rules WHERE id=$1", p)
+	s = read()
+	if _, found := s.OwnPresets[p.String()]; found || s.OwnPresetListFailures[p.String()] != snapshot.PresetListTooLarge {
+		t.Fatal("overlimit output was not classified")
+	}
+	exec("UPDATE geo_sets SET rule_entries=ARRAY[repeat('x',33554433)]")
+	if read().OwnPresetListFailures[p.String()] != snapshot.PresetListTooLarge {
+		t.Fatal("SQL-elided input was not classified")
 	}
 	if own, found := s.OwnPresets[other.String()]; !found || own == nil || len(own) != 0 {
 		t.Fatal("empty independent own preset missing")
@@ -98,7 +111,8 @@ func TestAssignedFullConfigSettings(t *testing.T) {
 		t.Fatal("restoring built-in Default did not clear override flag")
 	}
 	exec(`UPDATE users SET deleted_at=now() WHERE id=$1`, u)
-	if len(read().OwnPresets) != 0 {
+	s = read()
+	if len(s.OwnPresets) != 0 || len(s.OwnPresetListFailures) != 0 {
 		t.Fatal("archived subscriber kept an unused assignment")
 	}
 }

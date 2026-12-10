@@ -1,0 +1,113 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/journal/audit"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/appsettings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/system"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/namedoutbounds"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routepolicies"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routingpresets"
+	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/devices"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/dashboard"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/torrents"
+)
+
+// RunAPIStand serves the implemented operator API against the stand's stores.
+func RunAPIStand(ctx context.Context, cfg settings.APIStand, notify settings.Notifications, version string, logger *slog.Logger) error {
+	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	var agent *fleet.UserTransport
+	defer func() {
+		if agent != nil {
+			agent.CloseIdleConnections()
+		}
+	}()
+	return runHTTPRole(ctx, startCtx, cfg.Settings, version, logger.With("role", "api-stand"), func(p Parts, pool *pgxpool.Pool) (http.Handler, error) {
+		writer, err := newUserManagementWriter(pool, notify, logger)
+		if err != nil {
+			return nil, fmt.Errorf("initialize operator writes: %w", err)
+		}
+		agent = fleet.NewUserTransport(fleet.NewNodes(pool))
+		return newAPIStandHandler(p, pool, agent, writer, cfg)
+	})
+}
+
+func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers *operatorWriters, cfg settings.APIStand) (http.Handler, error) {
+	endpoints := UserEndpointsOptions{Origin: cfg.PublicOrigin, PathPrefix: cfg.PathPrefix}
+	health := readiness{
+		database: func(ctx context.Context) bool { return pool.Ping(ctx) == nil },
+		redis: func(ctx context.Context) bool {
+			pong, err := p.Redis.Ping(ctx).Result()
+			return err == nil && pong == "PONG"
+		},
+	}
+	pagePreview, err := preview.New(pool, p.Redis, preview.Config{PanelOrigin: cfg.PanelOrigin, SubscriptionOrigin: cfg.PublicOrigin, PathPrefix: cfg.PathPrefix})
+	if err != nil {
+		return nil, fmt.Errorf("initialize subscription preview: %w", err)
+	}
+	clock := kernel.SystemClock{}
+	windows := dashboard.NewWindows(clock.Now())
+	readsAndWrites := operatorRoutes(pool, p.Redis, kernel.SystemClock{}, agent, p.Version, p.Auth, func(api huma.API) {
+		public := publicOperatorRoutes(api)
+		health.register(public)
+		appsettings.RegisterPublic(public, appsettings.New(pool))
+		operations := authenticatedRoutes(api, p.Auth, func(ctx huma.Context, next func(huma.Context)) {
+			if ctx.Method() == http.MethodGet || ctx.Method() == http.MethodHead {
+				next(ctx)
+				return
+			}
+			httpjson.ParseBody(ctx, next)
+		})
+		tokens.Register(authenticatedGroup(api, p.Auth, nil, tokenManagementSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, tokenManagementSession), tokens.New(pool, recordTokenChange(p)))
+		preview.Register(operations, public, pagePreview)
+		panelsettings.RegisterEdit(operations, func(ctx context.Context, edits []appsettings.Edit) error {
+			return appsettings.Save(ctx, pool, edits, recordSettings(p))
+		})
+		panelsettings.RegisterProbe(operations, appsettings.New(pool), cfg.PublicOrigin, cfg.PathPrefix)
+		panelsettings.RegisterRead(operations, appsettings.New(pool), subscribers.NewPeople(pool), cfg.PathPrefix)
+		srr.Register(operations, srr.NewStore(pool))
+		system.Register(operations, system.NewReleases(p.Version, cfg.GitHubRepo, cfg.GitHubToken))
+		dashboard.RegisterStats(operations, windows, clock)
+		overview := dashboard.NewOverview(pool, p.Redis, clock)
+		dashboard.RegisterOverview(operations, overview)
+		deviceSession := authenticatedSessionRoutes(api, p.Auth)
+		dashboard.RegisterInsights(operations, deviceSession, overview)
+		torrents.Register(authenticatedGroup(api, p.Auth, nil, observationSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, observationSession), torrents.New(pool, p.Redis, clock))
+		audit.Register(authenticatedGroup(api, p.Auth, nil, auditLogSession), audit.NewStore(pool))
+		registerUserWrites(operations, writers.UserWriter)
+		users.RegisterLifecycle(operations, writers.UserWriter)
+		squads.RegisterWrites(operations, writers.squads)
+		regions.RegisterWrites(operations, fleet.NewRegions(pool))
+		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
+		routingpresets.RegisterWrites(operations, routingpresets.NewWriter(pool, subscribers.PresetReferences{}))
+		namedoutbounds.RegisterWrites(operations, namedoutbounds.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
+		devices.Register(operations, deviceSession, devices.NewStore(pool, p.Settings.Snapshot.HWIDMaxDevices))
+	}, endpoints)
+	edge, policy, clientIP := edgeGatesWithReadiness(p, health.onGateUnavailable)
+	if err := registerOperatorSessions(readsAndWrites, p, pool, cfg, clientIP); err != nil {
+		return nil, err
+	}
+	gated := edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.RouteLimits(readsAndWrites, readsAndWrites.Handles)))
+	return withLiveness(p.Version, measureDashboard(windows, readsAndWrites, gated)), nil
+}

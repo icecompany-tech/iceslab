@@ -16,10 +16,21 @@ import (
 
 // Mirror is the held snapshot.
 type Mirror struct {
-	policy *requestIndex
-	clock  kernel.Clock
+	clock   kernel.Clock
+	buildMu sync.Mutex // Bound memory to one incoming set of indexes.
+	mu      sync.RWMutex
+	heldData
+	alarm string
+	// Keep only the most recent proof, even after all account data has expired.
+	proof            sourceProof
+	requireReadProof bool // keep the proof requirement across expiry and publisher restarts
+	generation       uint64
+}
 
-	mu           sync.RWMutex
+// Keep all snapshot-derived records together so expiry releases every index.
+type heldData struct {
+	policy       *requestIndex
+	checkedAt    time.Time
 	fingerprint  string
 	builtAt      time.Time
 	receivedAt   time.Time
@@ -29,9 +40,8 @@ type Mirror struct {
 	grants       map[string]hostGrant
 	hosts        map[string][]indexedHost
 	routes       *cascadeIndex
-	awgPeers     map[snapshot.AWGPeer]bool
+	awgPeers     map[awgPeerKey]string
 	settings     *snapshot.DirectSettings
-	alarm        string
 }
 
 type hostGrant struct {
@@ -49,22 +59,69 @@ func idSet(ids []string) map[string]struct{} {
 
 // New is an empty mirror: until the first snapshot it knows nobody.
 func New(clock kernel.Clock) *Mirror {
-	return &Mirror{clock: clock, users: map[string]contract.UserRecord{}}
+	return &Mirror{clock: clock}
 }
 
 // Apply takes the outcome of reading a build. A build that cannot be read leaves the
 // held one in place: a newer api's format raises the alarm the panel shows, a broken
 // stream is just tried again.
 func (m *Mirror) Apply(fingerprint string, s snapshot.Snapshot, readErr error) error {
+	return m.install(fingerprint, s, readErr, m.clock.Now(), localBuild, nil)
+}
+
+func (m *Mirror) applyConfirmed(fingerprint string, s snapshot.Snapshot, readErr error, checkedAt time.Time) error {
+	return m.install(fingerprint, s, readErr, checkedAt, publisherTime, nil)
+}
+
+func (m *Mirror) install(fingerprint string, s snapshot.Snapshot, readErr error, checkedAt time.Time, kind proofKind, requestedAt *uint64) error {
+	m.buildMu.Lock()
+	defer m.buildMu.Unlock()
+
+	m.mu.Lock()
+	err := m.validateInstallLocked(fingerprint, readErr, checkedAt, m.clock.Now(), kind, requestedAt)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	next, indexErr := indexSnapshot(s)
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Readers can confirm or expire the previous generation during indexing.
+	// Validate again before publishing any account or reporting an index error.
+	now := m.clock.Now()
+	if err := m.validateInstallLocked(fingerprint, nil, checkedAt, now, kind, requestedAt); err != nil {
+		return err
+	}
+	if indexErr != nil {
+		m.alarm = indexErr.Error()
+		m.generation++
+		return indexErr
+	}
+	next.fingerprint, next.checkedAt, next.receivedAt = fingerprint, checkedAt, now
+	m.heldData = next
+	m.acceptProof(fingerprint, checkedAt, kind)
+	m.generation++
+	m.alarm = ""
+	return nil
+}
+
+func (m *Mirror) validateInstallLocked(fingerprint string, readErr error, checkedAt, now time.Time, kind proofKind, requestedAt *uint64) error {
+	if requestedAt != nil && *requestedAt != m.generation {
+		return ErrSnapshotSuperseded
+	}
 	switch {
 	case errors.Is(readErr, snapshot.ErrUnknownFormat):
 		m.alarm = readErr.Error()
+		m.generation++ // Older concurrent replies cannot clear this observation.
 		return readErr
 	case readErr != nil:
 		return readErr
 	}
+	return m.checkProof(fingerprint, checkedAt, now, kind)
+}
+
+func indexSnapshot(s snapshot.Snapshot) (heldData, error) {
 	users := make(map[string]contract.UserRecord, len(s.Users))
 	for _, u := range s.Users {
 		users[u.TokenSHA256] = cloneUser(u)
@@ -83,22 +140,23 @@ func (m *Mirror) Apply(fingerprint string, s snapshot.Snapshot, readErr error) e
 	}
 	routes, err := indexCascades(s.CascadeRecords, s.DirectHosts)
 	if err != nil {
-		m.alarm = err.Error()
-		return err
+		return heldData{}, err
 	}
-	peers := make(map[snapshot.AWGPeer]bool, len(s.AWGPeers))
+	peers := make(map[awgPeerKey]string, len(s.AWGPeers))
 	for _, peer := range s.AWGPeers {
-		peers[peer] = true
+		key := awgPeerKey{peer.UserID, peer.ProfileID}
+		if prior, ok := peers[key]; ok && prior != peer.IP {
+			peers[key] = ""
+		} else {
+			peers[key] = peer.IP
+		}
 	}
-	m.awgPeers = peers
-	m.routes = routes
-	m.squadPresets = squadPresets
-	m.settings = cloneSettings(s.DirectSettings)
-	m.policy = indexPolicy(m.settings)
-	m.users, m.squads, m.grants, m.hosts = users, len(s.Squads), grants, directIndex(s.DirectHosts, routes)
-	m.fingerprint, m.builtAt, m.receivedAt = fingerprint, s.BuiltAt, m.clock.Now()
-	m.alarm = ""
-	return nil
+	settings := cloneSettings(s.DirectSettings)
+	return heldData{
+		builtAt: s.BuiltAt, users: users, squads: len(s.Squads), grants: grants,
+		hosts: directIndex(s.DirectHosts, routes), routes: routes, awgPeers: peers,
+		squadPresets: squadPresets, settings: settings, policy: indexPolicy(settings),
+	}, nil
 }
 
 // Subscriber pairs a user with the immutable squad grants of the same snapshot.
@@ -110,7 +168,7 @@ type Subscriber struct {
 	grants       map[string]hostGrant
 	hosts        map[string][]indexedHost
 	routes       *cascadeIndex
-	awgPeers     map[snapshot.AWGPeer]bool
+	awgPeers     map[awgPeerKey]string
 	settings     *snapshot.DirectSettings
 }
 
@@ -123,6 +181,10 @@ func clonePtr[T any](p *T) *T {
 }
 
 func cloneUser(u contract.UserRecord) contract.UserRecord {
+	if u.HWID != nil {
+		u.HWID = &contract.HWIDSnapshot{Limit: clonePtr(u.HWID.Limit), DeviceHashes: slices.Clone(u.HWID.DeviceHashes)}
+	}
+	u.TrafficUsedBytes = clonePtr(u.TrafficUsedBytes)
 	u.SquadIDs = slices.Clone(u.SquadIDs)
 	u.EnabledProtocols = slices.Clone(u.EnabledProtocols)
 	u.ExpireAt, u.RevokedAt = clonePtr(u.ExpireAt), clonePtr(u.RevokedAt)
@@ -133,13 +195,21 @@ func cloneUser(u contract.UserRecord) contract.UserRecord {
 
 // Lookup pins one snapshot for the request, including all its candidate hosts.
 func (m *Mirror) Lookup(tokenSHA256 string) (Subscriber, bool) {
+	s, err := m.lookup(tokenSHA256)
+	return s, err == nil
+}
+
+func (m *Mirror) lookup(tokenSHA256 string) (Subscriber, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if m.fingerprint == "" || m.expiredLocked(m.clock.Now()) {
+		return Subscriber{}, ErrCatalogUnavailable
+	}
 	u, ok := m.users[tokenSHA256]
 	if !ok || tokenSHA256 == "" {
-		return Subscriber{}, false
+		return Subscriber{}, kernel.Refuse("NOT_FOUND", "Subscription not found")
 	}
-	return Subscriber{policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers}, true
+	return Subscriber{policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers}, nil
 }
 
 // ByToken finds a user by the sha256 of a subscription token.
@@ -173,20 +243,37 @@ type State struct {
 	Fingerprint string
 	BuiltAt     time.Time
 	ReceivedAt  time.Time
+	CheckedAt   time.Time
+	ExpiresAt   time.Time
+	Expiring    bool
 	Users       int
 	Squads      int
-	// Alarm is set while the api sends a format this build cannot read.
+	// Alarm explains a rejected snapshot or a retention warning.
 	Alarm string
 }
 
 // State is the mirror now.
 func (m *Mirror) State() State {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return State{
-		Fingerprint: m.fingerprint, BuiltAt: m.builtAt, ReceivedAt: m.receivedAt,
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	if m.expiredLocked(now) {
+		m.heldData = heldData{}
+		m.generation++
+		m.alarm = ErrSnapshotExpired.Error()
+	}
+	state := State{
+		Fingerprint: m.fingerprint, BuiltAt: m.builtAt, ReceivedAt: m.receivedAt, CheckedAt: m.checkedAt,
 		Users: len(m.users), Squads: m.squads, Alarm: m.alarm,
 	}
+	if m.fingerprint != "" {
+		state.ExpiresAt = m.checkedAt.Add(retention)
+		state.Expiring = !now.Before(state.ExpiresAt.Add(-retentionWarning))
+		if state.Expiring && state.Alarm == "" {
+			state.Alarm = warningMessage
+		}
+	}
+	return state
 }
 
 // Fingerprint is what the mirror holds, "" before the first snapshot.

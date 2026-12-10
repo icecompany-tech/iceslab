@@ -1,0 +1,126 @@
+package webhooks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/telegram"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/webhook"
+)
+
+type Queue struct {
+	client            *river.Client[pgx.Tx]
+	hooks             []string
+	signatureRequired bool
+	chatID            string
+}
+
+func NewQueue(pool *pgxpool.Pool, cfg settings.Notifications, logger *slog.Logger) (*Queue, error) {
+	hooks := make([]string, 0, len(cfg.WebhookURLs))
+	for _, raw := range cfg.WebhookURLs {
+		hooks = append(hooks, webhook.DestinationID(raw))
+	}
+	q := &Queue{hooks: hooks, chatID: telegramID(cfg), signatureRequired: cfg.WebhookSecret != ""}
+	if len(hooks) == 0 && q.chatID == "" {
+		return q, nil
+	}
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: "panel", Logger: logger})
+	if err != nil {
+		return nil, fmt.Errorf("initialize notification queue: %w", err)
+	}
+	q.client = client
+	return q, nil
+}
+
+type UserUpdate struct {
+	Lifecycle                 string
+	Username                  string
+	UserID                    uuid.UUID
+	Changes                   []string
+	From, To                  string
+	TrafficResetPreviousBytes *int64
+}
+
+// EnqueueUserUpdate runs in the edit transaction. No receivers or an empty
+// edit needs no queue write. Network failures belong entirely to the worker.
+func (q *Queue) EnqueueUserUpdate(ctx context.Context, tx pgx.Tx, update UserUpdate) error {
+	var jobs []river.InsertManyParams
+	opts := river.InsertOpts{Queue: queueName}
+	addHooks := func(event userDelivery) {
+		event.SignatureRequired = &q.signatureRequired
+		for _, id := range q.hooks {
+			event.Recipient = id
+			jobs = append(jobs, river.InsertManyParams{Args: event, InsertOpts: &opts})
+		}
+	}
+	switch update.Lifecycle {
+	case created:
+		addHooks(userDelivery{Event: created, UserID: update.UserID, Username: update.Username})
+	case deleted:
+		addHooks(userDelivery{Event: deleted, UserID: update.UserID})
+	case "":
+	default:
+		return errors.New("unknown subscriber event")
+	}
+	if update.TrafficResetPreviousBytes != nil {
+		addHooks(userDelivery{Event: trafficReset, UserID: update.UserID, PreviousUsedBytes: update.TrafficResetPreviousBytes})
+	}
+	if len(update.Changes) > 0 {
+		addHooks(userDelivery{Event: updated, UserID: update.UserID, Changes: update.Changes})
+	}
+	if update.From != update.To && update.To != "" {
+		e := userDelivery{Event: statusChanged, UserID: update.UserID, From: update.From, To: update.To}
+		addHooks(e)
+		if q.chatID != "" && (e.To == "limited" || e.To == "expired") {
+			e.Recipient = q.chatID
+			jobs = append(jobs, river.InsertManyParams{Args: e, InsertOpts: &opts})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	if _, err := q.client.InsertManyTx(ctx, tx, jobs); err != nil {
+		return fmt.Errorf("enqueue user notifications: %w", err)
+	}
+	return nil
+}
+
+func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*river.Client[pgx.Tx], error) {
+	workers := river.NewWorkers()
+	river.AddWorker(workers, w)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{queueName: {MaxWorkers: 4}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize notification worker: %w", err)
+	}
+	return client, nil
+}
+
+func Run(ctx context.Context, pool *pgxpool.Pool, cfg settings.Notifications, logger *slog.Logger) error {
+	w := &deliveryWorker{hooks: webhook.New(cfg.WebhookURLs, cfg.WebhookSecret), chatID: telegramID(cfg), chat: telegram.New(cfg.TelegramToken, cfg.TelegramChat, logger)}
+	client, err := workerClient(pool, logger, w)
+	if err != nil {
+		return err
+	}
+	if err := client.Start(ctx); err != nil {
+		return fmt.Errorf("start notification worker: %w", err)
+	}
+	<-ctx.Done()
+	stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := client.StopAndCancel(stop); err != nil {
+		return fmt.Errorf("stop notification worker: %w", err)
+	}
+	return nil
+}

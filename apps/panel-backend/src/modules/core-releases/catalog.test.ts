@@ -24,12 +24,8 @@ function material(marker: number) {
   bytes.writeUInt16LE(2, 16); bytes.writeUInt16LE(62, 18); bytes[63] = marker;
   return bytes;
 }
-function upload(bytes: Buffer, meta: object) {
-  const boundary = 'catalog-test-data';
-  const data = Buffer.concat([Buffer.from('--' + boundary + '\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n' + JSON.stringify(meta) +
-    '\r\n--' + boundary + '\r\nContent-Disposition: form-data; name="amd64"; filename="hysteria"\r\nContent-Type: application/octet-stream\r\n\r\n'),
-    bytes, Buffer.from('\r\n--' + boundary + '--\r\n')]);
-  return app.inject({ method: 'POST', url: root + '/custom', headers: { ...headers, 'content-type': 'multipart/form-data; boundary=' + boundary }, payload: data });
+function register(meta: object) {
+  return app.inject({ method: 'POST', url: root + '/custom', headers, payload: meta });
 }
 beforeEach(async () => {
   app = await buildApp();
@@ -50,13 +46,13 @@ describe('core release catalogue', () => {
       expect(rows.find(r => r.id === 'tproxy-server')?.delivery).toMatch(/недоступна|not available/);
     }
   });
-  it('verifies bytes before publication, persists a draft, and issues the exact selected artifact', async () => {
+  it('registers an external address, persists the draft, and sends the node its pinned URL and digest', async () => {
     const bytes = material(1);
     const base = { label: '2.12.4-ice.1', version: '2.12.4', publish: false };
-    const asset = { arch: 'amd64', file: 'hysteria', sha256: sha(bytes) };
+    const asset = { arch: 'amd64', file: 'hysteria', sha256: sha(bytes), url: 'https://github.com/example/core-builds/releases/download/v2.12.4/hysteria' };
     expect((await app.inject({ method: 'GET', url: root })).statusCode).toBe(401);
-    expect((await upload(bytes, { ...base, files: [{ ...asset, sha256: 'f'.repeat(64) }] })).statusCode).toBe(400);
-    const created = await upload(bytes, { ...base, files: [asset] });
+    expect((await register({ ...base, files: [{ ...asset, sha256: 'invalid' }] })).statusCode).toBe(400);
+    const created = await register({ ...base, files: [asset] });
     expect(created.statusCode, created.json().error).toBe(200);
     const id = created.json().id as string;
     expect((await app.inject({ method: 'GET', url: root + '/choices', headers })).json().releases).toHaveLength(0);
@@ -83,12 +79,28 @@ describe('core release catalogue', () => {
       const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString());
       expect(decoded.coreVersions.hysteria).toEqual(packet.hysteria);
     }
-    expect((await app.inject({ method: 'GET', url: url.pathname })).rawPayload.equals(bytes)).toBe(true);
-    expect((await app.inject({ method: 'GET', url: url.pathname.slice(0, -64) + '0'.repeat(64) })).statusCode).toBe(404);
+    expect(url.href).toBe(asset.url);
+    expect(packet.hysteria!.assets!.amd64!.sha256).toBe(asset.sha256);
+    expect(await prisma.coreReleaseBlob.count()).toBe(0);
+    expect((await app.inject({ url: '/api/internal/core-files/' + asset.sha256 + '/' + '0'.repeat(64) })).statusCode).toBe(410);
     expect((await app.inject({ method: 'PUT', url: root + '/recommendation', headers, payload: { label: base.label } })).statusCode).toBe(200);
     expect((await resolveNodeCatalog({}, ['hysteria'])).hysteria?.version).toBe(base.version);
   });
-  it('checks GitHub files once, detects a replaced upstream, and leaves the published version immutable', async () => {
+  it('requires an external address for an old local build and keeps the same assignment when repaired', async () => {
+    const sha256 = 'd'.repeat(64);
+    const asset = { arch: 'amd64', file: 'hysteria', sha256, verified: true };
+    const old = await prisma.catalogRelease.create({ data: {
+      origin: 'custom', engine: 'hysteria', label: 'legacy-ice', version: '2.12.4', published: true, manifest: [asset],
+    } });
+    await expect(resolveNodeCatalog({ hysteria: old.label }, ['hysteria'])).rejects.toThrow('ARTIFACT_URL_REQUIRED');
+    expect((await app.inject({ url: root + '/choices', headers })).json().releases).toHaveLength(0);
+    const draft = { id: old.id, revision: old.revision, version: old.version, label: old.label, publish: true };
+    const url = 'https://github.com/example/builds/releases/download/test/hysteria';
+    expect((await register({ ...draft, files: [{ ...asset, sha256: 'c'.repeat(64), url }] })).statusCode).toBe(409);
+    expect((await register({ ...draft, files: [{ ...asset, url }] })).statusCode).toBe(200);
+    expect((await resolveNodeCatalog({ hysteria: old.label }, ['hysteria'])).hysteria?.assets?.amd64).toEqual({ file: asset.file, sha256, url });
+  });
+  it('registers GitHub metadata without fetching binaries and preserves the pinned digest if upstream changes', async () => {
     const bytes = material(5);
     let digest: string | null = null;
     let downloads = 0;
@@ -106,7 +118,8 @@ describe('core release catalogue', () => {
     const saved = await prisma.catalogRelease.findFirstOrThrow();
     expect(saved).toMatchObject({ published: true, issue: null });
     await scan(true);
-    expect(downloads).toBe(1);
+    expect(downloads).toBe(0);
+    expect(await prisma.coreReleaseBlob.count()).toBe(0);
     digest = 'sha256:' + 'a'.repeat(64);
     await scan(true);
     expect(await prisma.catalogRelease.findUnique({ where: { id: saved.id } })).toMatchObject({ manifest: saved.manifest, issue: 'UPSTREAM_CHANGED' });

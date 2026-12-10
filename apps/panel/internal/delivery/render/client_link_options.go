@@ -8,6 +8,7 @@ type ClientLinkOptions struct {
 	XHTTPMode         *string `json:"xhttpMode,omitempty"`
 	ServerName        string  `json:"serverName,omitempty"`
 	CongestionControl string  `json:"congestionControl,omitempty"`
+	MTUText           string  `json:"mtuText,omitempty"`
 	MTU               int     `json:"mtu,omitempty"`
 	Domain            string  `json:"domain,omitempty"`
 	AWG3              bool    `json:"awg3,omitempty"`

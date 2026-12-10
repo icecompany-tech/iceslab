@@ -31,39 +31,62 @@ the update, and that restart still comes up with no peers, as before.
 */
 
 type savedState struct {
-	Inbound   InboundConfig   `json:"inbound"`
-	InboundID string          `json:"inboundId,omitempty"`
-	Peers     map[string]Peer `json:"peers"`
+	RetiredConfigDigest string          `json:"retiredConfigDigest,omitempty"`
+	InboundUnconfirmed  bool            `json:"inboundUnconfirmed,omitempty"`
+	Inbound             InboundConfig   `json:"inbound"`
+	InboundID           string          `json:"inboundId,omitempty"`
+	Peers               map[string]Peer `json:"peers"`
 }
 
 // statePath sits beside the config, under a name awg-quick does not read
 // (it reads <iface>.conf only).
 func (a *Adapter) statePath() string {
-	return strings.TrimSuffix(a.cfg.ConfigPath, ".conf") + ".state.json"
+	return peerStatePath(a.cfg.ConfigPath)
+}
+
+func peerStatePath(config string) string {
+	return strings.TrimSuffix(config, ".conf") + ".state.json"
 }
 
 // saveState writes what memory holds now. Called with restartMu held and mu
-// free, after the config write it follows. A failure is logged, not returned:
-// the interface already runs the change, and only the next restart loses it.
-func (a *Adapter) saveState() {
+// free. A revision receipt requires this write to succeed before ACK.
+func (a *Adapter) saveState() error {
 	a.mu.Lock()
+	st := a.stateLocked()
+	a.mu.Unlock()
+	return a.writeState(st)
+}
+
+func (a *Adapter) stateLocked() savedState {
 	st := savedState{
-		Inbound:   a.cfg.Inbound,
-		InboundID: a.inboundID,
-		Peers:     make(map[string]Peer, len(a.peers)),
+		Inbound:            a.cfg.Inbound,
+		InboundID:          a.inboundID,
+		InboundUnconfirmed: a.inboundUnconfirmed,
+		Peers:              make(map[string]Peer, len(a.peers)),
 	}
 	for id, p := range a.peers {
 		st.Peers[id] = p
 	}
-	a.mu.Unlock()
+	if st.Inbound.PrivateKey == "" {
+		st.RetiredConfigDigest = a.retiredConfigDigest
+	}
+	return st
+}
+
+func (a *Adapter) writeState(st savedState) error {
 	body, err := json.MarshalIndent(st, "", "  ")
 	if err == nil {
-		err = atomicfile.Write(a.statePath(), body, 0o600)
+		write := a.cfg.writeStateFile
+		if write == nil {
+			write = atomicfile.Write
+		}
+		err = write(a.statePath(), body, 0o600)
 	}
 	if err != nil {
 		a.logger.Error("amneziawg: state not saved, an agent restart will come up without these peers",
 			"path", a.statePath(), "err", err)
 	}
+	return err
 }
 
 // loadState restores the state saved by the previous agent, before anything
@@ -103,7 +126,9 @@ func (a *Adapter) loadState() {
 		peers[id] = p
 	}
 	a.cfg.Inbound = inbound
+	a.retiredConfigDigest = st.RetiredConfigDigest
 	a.inboundID = st.InboundID
+	a.inboundUnconfirmed = st.InboundUnconfirmed
 	a.peers = peers
 	a.logger.Info("amneziawg: state of the previous agent restored",
 		"interface", inbound.Interface, "peers", len(peers), "configured", inbound.PrivateKey != "")

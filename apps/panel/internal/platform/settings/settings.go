@@ -45,9 +45,10 @@ type Settings struct {
 
 // SnapshotListener is the api's mTLS listener for `sub`.
 type SnapshotListener struct {
-	Listen   string
-	CertFile string
-	KeyFile  string
+	HWIDMaxDevices int
+	Listen         string
+	CertFile       string
+	KeyFile        string
 	// ClientCAFile is the CA whose certificates a `sub` shows.
 	ClientCAFile string
 	// Every is how often the snapshot is rebuilt to find a change (the seam
@@ -60,6 +61,9 @@ func (s SnapshotListener) On() bool { return s.Listen != "" }
 
 // Sub is what the role `sub` needs.
 type Sub struct {
+	// PublicOrigin and PathPrefix build client links independently of request headers.
+	PublicOrigin string
+	PathPrefix   string
 	// Listen is where `sub` answers; in slice 1 only its liveness and the
 	// snapshot's age.
 	Listen      string
@@ -97,6 +101,11 @@ func snapshotFromEnv(lookup func(string) (string, bool)) (SnapshotListener, erro
 			strings.Join(set, ", "), strings.Join(unset, ", "))
 	}
 	s := SnapshotListener{Listen: values[0], CertFile: values[1], KeyFile: values[2], ClientCAFile: values[3], Every: defaultSnapshotEvery}
+	limit, err := hwidMaxDevices(lookup)
+	if err != nil {
+		return SnapshotListener{}, err
+	}
+	s.HWIDMaxDevices = limit
 	if v, ok := lookup("API_SNAPSHOT_EVERY_SEC"); ok && v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || time.Duration(n)*time.Second > maxSnapshotEvery {
@@ -105,6 +114,18 @@ func snapshotFromEnv(lookup func(string) (string, bool)) (SnapshotListener, erro
 		s.Every = time.Duration(n) * time.Second
 	}
 	return s, nil
+}
+
+func hwidMaxDevices(lookup func(string) (string, bool)) (int, error) {
+	v, _ := lookup("HWID_MAX_DEVICES_PER_USER")
+	if v == "" {
+		return 1000, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, errors.New("HWID_MAX_DEVICES_PER_USER must be positive")
+	}
+	return n, nil
 }
 
 // SubFromEnv reads the role `sub`'s settings.
@@ -118,7 +139,11 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 		}
 		return strings.TrimSpace(v)
 	}
-	s := Sub{Listen: ":3100"}
+	origin, prefix, err := subscriptionAddress(lookup)
+	if err != nil {
+		return Sub{}, err
+	}
+	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin}
 	if v, ok := lookup("SUB_LISTEN"); ok && v != "" {
 		s.Listen = v
 	}
@@ -135,6 +160,30 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 	}
 	return s, nil
 }
+
+func subscriptionAddress(lookup func(string) (string, bool)) (string, string, error) {
+	prefix := "/sub"
+	if v, ok := lookup("SUBSCRIPTION_PATH_PREFIX"); ok {
+		if !subscriptionPrefix.MatchString(v) || v == "/api" || v == "/admin" || v == "/health" || v == "/assets" {
+			return "", "", errors.New("invalid SUBSCRIPTION_PATH_PREFIX")
+		}
+		prefix = v
+	}
+	for _, key := range []string{"SUBSCRIPTION_PUBLIC_URL", "PUBLIC_URL"} {
+		v, _ := lookup(key)
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+			return "", "", fmt.Errorf("%s must be a public HTTP or HTTPS base URL", key)
+		}
+		return strings.TrimRight(u.String(), "/"), prefix, nil
+	}
+	return "", prefix, nil
+}
+
+var subscriptionPrefix = regexp.MustCompile(`^/[a-zA-Z0-9_-]+$`)
 
 var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
 

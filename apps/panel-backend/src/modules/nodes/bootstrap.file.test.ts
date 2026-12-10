@@ -203,11 +203,12 @@ it('pins a verified custom Xray independently from the report and keeps a hidden
   const version = '26.3.27';
   const fork = await prisma.coreCatalogEntry.create({ data: { name: 'Fork', nameKey: 'fork', source: 'custom', adapter: 'xray' } });
   const sha = 'b'.repeat(64);
+  const url = 'https://github.com/example/fork/releases/download/v26.3.27/Xray-linux-64.zip';
   const report = { arch: 'amd64', cores: [{ name: 'xray', engine: 'xray', version: '26.2.6' }], observedAt: new Date().toISOString() };
   await prisma.node.update({ where: { id }, data: { cores: report } });
   await prisma.xrayCatalogPolicy.create({ data: { catalogId: fork.id, releases: { create: {
     version, tag: 'v' + version, origin: 'custom', visibility: 'always',
-    assets: [{ arch: 'amd64', file: 'Xray-linux-64.zip', verified: true, sha256: sha, issue: null }],
+    assets: [{ arch: 'amd64', file: 'Xray-linux-64.zip', verified: true, sha256: sha, url, issue: null }],
   } } } });
   const pin = fork.id + '@' + version;
   const choose = (node: string, value: string | null) => app.inject({
@@ -225,14 +226,14 @@ it('pins a verified custom Xray independently from the report and keeps a hidden
   const installed = JSON.parse(Buffer.from(payload.body, 'base64url').toString()).coreVersions.xray;
   expect(installed).toMatchObject({ version, catalog: true, assets: { amd64: { sha256: sha } } });
   expect(Object.keys(installed.assets)).toEqual(['amd64']);
-  expect(new URL(installed.assets.amd64.url).pathname.startsWith('/api/internal/core-files/' + sha + '/')).toBe(true);
+  expect(installed.assets.amd64.url).toBe(url);
 
   await prisma.xrayCatalogVersion.update({ where: { catalogId_version: { catalogId: fork.id, version } }, data: { visibility: 'always' } });
   await prisma.node.update({ where: { id: other.id }, data: { cores: { ...report, arch: 'arm64' } } });
   expect((await choose(other.id, pin)).statusCode).toBe(400);
   const stale = await issueBootstrapFileToken(stored);
   await prisma.xrayCatalogPolicy.create({ data: { catalogId: 'xray', recommended: '26.7.28', releases: { create: {
-    version: '26.7.28', tag: 'v26.7.28', origin: 'manual', visibility: 'always',
+    version: '26.7.28', tag: 'v26.7.28', repository: 'XTLS/Xray-core', origin: 'manual', visibility: 'always',
     assets: [{ arch: 'arm64', file: 'Xray-linux-arm64-v8a.zip', verified: true, sha256: sha, issue: null }],
   } } } });
   expect((await choose(id, null)).statusCode).toBe(400);

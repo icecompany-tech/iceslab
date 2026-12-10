@@ -43,6 +43,9 @@ node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
 INSTALL_PATH=/usr/local/bin/hysteria
+RECEIPT="${INSTALL_PATH}.iceslab-sha256"
+exec 9>/run/lock/iceslab-bootstrap-hysteria.lock
+flock -x 9
 HYSTERIA_CONFIG_PATH=/etc/hysteria/config.yaml
 HYSTERIA_UNIT=/etc/systemd/system/hysteria.service
 
@@ -278,7 +281,7 @@ remove_core() {
   systemctl disable --now hysteria-server.service iceslab-hyhop.service >/dev/null 2>&1 || true
   rm -f "$HYSTERIA_UNIT" /etc/systemd/system/iceslab-hyhop.service /usr/local/bin/iceslab-hyhop
   rm -rf /etc/systemd/system/hysteria.service.d
-  rm -f "$INSTALL_PATH" "$HYSTERIA_CONFIG_PATH"
+  rm -f "$INSTALL_PATH" "$HYSTERIA_CONFIG_PATH" "$RECEIPT"
   systemctl daemon-reload >/dev/null 2>&1 || true
   unwire_env
   log "hysteria removed (the rest of $(dirname "$HYSTERIA_CONFIG_PATH") and its ACME storage kept)"
@@ -324,6 +327,8 @@ declare -A HYSTERIA_PINNED_SHA256=(
 )
 # <<< core-pins:hysteria <<<
 
+node_catalog_selection HYSTERIA "$RECEIPT"
+
 if [[ -n "${HYSTERIA_VERSION:-}" && -z "${HYSTERIA_SHA256:-}" ]] || [[ -z "${HYSTERIA_VERSION:-}" && -n "${HYSTERIA_SHA256:-}" ]]; then
   fail "HYSTERIA_VERSION and HYSTERIA_SHA256 go together: a version without its checksum is not installed"
 fi
@@ -339,26 +344,11 @@ HYSTERIA_VERSION="${HYSTERIA_VERSION#v}"
 # early exit can close the pipe while hysteria is still writing, the writer
 # dies of SIGPIPE, and `set -e` then kills this script on a plain assignment.
 version_of() {
-  "$1" version 2>/dev/null | awk '/^Version:/ && !v { v = $2 } END { print v }'
+  timeout -k 5s 15s "$1" version 2>/dev/null | awk '/^Version:/ && !v { v = $2 } END { print v }'
 }
 
 # ───── 1. Already on the wanted version? ─────
 # `hysteria version` says "v2.12.3"; the manifest keeps the bare number.
-if [[ -x "$INSTALL_PATH" ]]; then
-  CURRENT=$(version_of "$INSTALL_PATH" || true)
-  if [[ "${CURRENT#v}" == "$HYSTERIA_VERSION" ]] && { [[ -z "${HYSTERIA_CATALOG_URL:-}" ]] || [[ "$(sha256sum "$INSTALL_PATH" | awk '{print $1}')" == "${HYSTERIA_SHA256:-}" ]]; }; then
-    log "hysteria $CURRENT is already installed, which is the wanted version"
-    node_env_own_by_root "$INSTALL_PATH"
-    finish
-    log "hysteria is ready at $INSTALL_PATH"
-    exit 0
-  fi
-  # Not skipped any more, and deliberately: a node that kept whatever version it
-  # was first given is exactly the drift the pin exists to end.
-  log "hysteria ${CURRENT:-unknown} is installed, moving it to $HYSTERIA_VERSION"
-fi
-
-# ───── 2. Detect arch ─────
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64)  HY_ARCH="amd64" ;;
@@ -369,6 +359,25 @@ esac
 log "Detected arch: $ARCH → $HY_ARCH"
 WANT_SHA="${HYSTERIA_SHA256:-${HYSTERIA_PINNED_SHA256[$HY_ARCH]:-}}"
 [[ -n "$WANT_SHA" ]] || fail "no pinned checksum for hysteria $HYSTERIA_VERSION on $HY_ARCH"
+if [[ -x "$INSTALL_PATH" && "$(sha256sum <"$INSTALL_PATH" | awk '{print $1}')" == "$WANT_SHA" ]]; then
+  if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
+    node_catalog_file check-elf "$INSTALL_PATH" || fail "installed hysteria is incompatible with this architecture"
+  fi
+  CURRENT=$(version_of "$INSTALL_PATH" || true)
+  if [[ "${CURRENT#v}" == "$HYSTERIA_VERSION" ]]; then
+    log "hysteria $CURRENT is already installed, which is the wanted version"
+    node_env_own_by_root "$INSTALL_PATH"
+    if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
+      printf 'catalog %s %s\n' "$HYSTERIA_VERSION" "$WANT_SHA" >"$RECEIPT"
+      chmod 0644 "$RECEIPT"
+    else
+      rm -f -- "$RECEIPT"
+    fi
+    finish
+    log "hysteria is ready at $INSTALL_PATH"
+    exit 0
+  fi
+fi
 # The file name is the manifest's: upstream calls its armv7 build
 # hysteria-linux-arm, and this script used to ask for hysteria-linux-armv7,
 # which does not exist, so every armv7 install died on a 404.
@@ -379,19 +388,19 @@ ASSET="${HYSTERIA_PINNED_FILE[$HY_ARCH]:-}"
 # Releases are tagged `app/vX.Y.Z` upstream, hence the escaped slash.
 TAG="${HYSTERIA_PINNED_TAG//"$HYSTERIA_PINNED_VERSION"/$HYSTERIA_VERSION}"
 DOWNLOAD_URL="https://github.com/apernet/hysteria/releases/download/${TAG//\//%2F}/${ASSET}"
-if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
-  [[ "$HYSTERIA_CATALOG_URL" == https://* && -n "${HYSTERIA_SHA256:-}" ]] || fail "Invalid catalogue download"
-  DOWNLOAD_URL="$HYSTERIA_CATALOG_URL"
-fi
 log "Downloading hysteria $HYSTERIA_VERSION"
-
-TMP=$(mktemp)
-curl --proto '=https' --proto-redir '=https' -fsSL --progress-bar "$DOWNLOAD_URL" -o "$TMP" || { rm -f "$TMP"; fail "hysteria download failed"; }
-GOT_SHA=$(sha256sum "$TMP" | awk '{print $1}')
-[[ "$GOT_SHA" == "$WANT_SHA" ]] \
-  || { rm -f "$TMP"; fail "checksum mismatch for $ASSET: got $GOT_SHA, expected $WANT_SHA"; }
+stage=$(mktemp -d -- "$(dirname -- "$INSTALL_PATH")/.iceslab-hysteria.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+TMP="$stage/hysteria"
+if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
+  node_catalog_file fetch hysteria "$HYSTERIA_CATALOG_URL" "$WANT_SHA" "$stage" || fail "could not verify the selected Hysteria release"
+else
+  curl -q --proto '=https' --proto-redir '=https' -fsSL "$DOWNLOAD_URL" -o "$TMP" || fail "hysteria download failed"
+fi
+GOT_SHA=$(sha256sum <"$TMP" | awk '{print $1}')
+[[ "$GOT_SHA" == "$WANT_SHA" ]] || fail "checksum mismatch for $ASSET"
 log "Checksum OK ($GOT_SHA)"
-chmod +x "$TMP"
+chmod 0755 "$TMP"
 
 # ───── 4. Smoke-test ─────
 # The binary has to say it is the version we asked for, or it does not get
@@ -402,7 +411,21 @@ VERSION=$(version_of "$TMP" || true)
 log "Downloaded hysteria $VERSION, OK"
 
 # ───── 5. Install ─────
-mv "$TMP" "$INSTALL_PATH"
+if systemctl is-active --quiet hysteria.service && [[ -f "$INSTALL_PATH" ]]; then
+  ln -L -- "$INSTALL_PATH" "$stage/previous"
+fi
+mv -fT -- "$TMP" "$INSTALL_PATH"
+if [[ -f "$stage/previous" ]] && ! systemctl restart hysteria.service; then
+  mv -fT -- "$stage/previous" "$INSTALL_PATH"
+  systemctl restart hysteria.service || fail "restored previous Hysteria; its service still needs attention"
+  fail "Hysteria could not restart with the selected release"
+fi
+if [[ -n "${HYSTERIA_CATALOG_URL:-}" ]]; then
+  printf 'catalog %s %s\n' "$HYSTERIA_VERSION" "$WANT_SHA" >"$stage/receipt"
+  install -o root -g root -m 0644 "$stage/receipt" "$RECEIPT"
+else
+  rm -f -- "$RECEIPT"
+fi
 log "Installed to $INSTALL_PATH"
 
 # ───── 6. Unit and agent env ─────

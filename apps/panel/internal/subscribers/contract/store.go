@@ -1,0 +1,500 @@
+package contract
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/sqlcgen"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
+)
+
+type store struct{ queries *sqlcgen.Queries }
+
+// LockJournalSubjects resolves the still-live recipients of a deferred batch.
+// A concurrent hard delete waits for its dependent history inserts to commit.
+func LockJournalSubjects(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := sqlcgen.New(tx).LockJournalSubjects(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("lock journal subjects: %w", err)
+	}
+	return rows, nil
+}
+
+// TouchJournalDevice updates only the existing registration the edge observed.
+// The SQL also fences an older event against a later touch or re-enrollment.
+func TouchJournalDevice(ctx context.Context, tx pgx.Tx, user uuid.UUID, hash, family string, at time.Time) error {
+	err := sqlcgen.New(tx).TouchJournalDevice(ctx, sqlcgen.TouchJournalDeviceParams{
+		UserID: user, DeviceHash: hash, ClientFamily: family, SeenAt: at,
+	})
+	if err != nil {
+		return fmt.Errorf("touch observed device: %w", err)
+	}
+	return nil
+}
+
+// NodeAdmissions compares the authorization portion of the full Fastify push
+// at the given time. It neither provisions credentials nor contacts the agent.
+// It includes active, unexpired users even when they have no memberships. An
+// unreachable node keeps its desired scope. A disabled or deleted node has no
+// admissible bindings; this result does not request a push to such a node.
+func NodeAdmissions(ctx context.Context, pool *pgxpool.Pool, node uuid.UUID, at time.Time) ([]NodeAdmission, error) {
+	var roster []NodeAdmission
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		roster, err = NodeAdmissionsInTx(ctx, tx, node, at)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("desired node admissions: %w", err)
+	}
+	return roster, nil
+}
+
+// NodeAdmissionsInTx computes a node's desired scope from the caller's snapshot.
+func NodeAdmissionsInTx(ctx context.Context, tx pgx.Tx, node uuid.UUID, at time.Time) ([]NodeAdmission, error) {
+	gates := NewGates(tx, GateSources{Bindings: catalog.NewPushed(tx), Nodes: fleet.NewNodes(tx), Topology: topology.NewReader(tx)})
+	return gates.nodeAdmissions(ctx, node, at.Truncate(time.Millisecond))
+}
+
+// DesiredMembership reconciles the current subscriber regardless of which event
+// queued the work. The caller owns the transaction and per-user serialization.
+func DesiredMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time) ([]MembershipTarget, error) {
+	return desiredMembership(ctx, tx, userID, nil, at)
+}
+
+// DesiredNodeMembership computes a child job on its target node only. A nil
+// result means the node has since been disabled, deleted or removed.
+func DesiredNodeMembership(ctx context.Context, tx pgx.Tx, userID, nodeID uuid.UUID, at time.Time) (*MembershipTarget, error) {
+	rows, err := desiredMembership(ctx, tx, userID, &nodeID, at)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+func (s *store) membershipUser(ctx context.Context, id uuid.UUID, at time.Time) (sqlcgen.MembershipUserRow, bool, error) {
+	row, err := s.queries.MembershipUser(ctx, sqlcgen.MembershipUserParams{UserID: id, AsOf: at.Truncate(time.Millisecond)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, fmt.Errorf("membership subscriber: %w", err)
+	}
+	return row, true, nil
+}
+
+// NewReach reads the Subscribers' tables.
+func NewReach(pool sqlcgen.DBTX) *Reach { return &Reach{store: &store{queries: sqlcgen.New(pool)}} }
+
+func (s *store) ofHosts(ctx context.Context, hosts []HostRef) (map[uuid.UUID]HostReach, error) {
+	profiles := make([]uuid.UUID, 0, len(hosts))
+	for _, h := range hosts {
+		profiles = append(profiles, h.ProfileID)
+	}
+	grants, err := s.queries.SquadsOfProfiles(ctx, profiles)
+	if err != nil {
+		return nil, fmt.Errorf("squads of profiles: %w", err)
+	}
+	squadsOf := map[uuid.UUID][]uuid.UUID{}
+	var groups []uuid.UUID
+	for _, g := range grants {
+		squadsOf[g.ProfileID] = append(squadsOf[g.ProfileID], g.GroupID)
+		groups = append(groups, g.GroupID)
+	}
+	hostRows, err := s.queries.HostRowsOfSquads(ctx, groups)
+	if err != nil {
+		return nil, fmt.Errorf("host rows of squads: %w", err)
+	}
+	narrowed := map[uuid.UUID][]uuid.UUID{}
+	for _, r := range hostRows {
+		narrowed[r.GroupID] = append(narrowed[r.GroupID], r.HostID)
+	}
+	members, err := s.queries.MembersOfSquads(ctx, groups)
+	if err != nil {
+		return nil, fmt.Errorf("members of squads: %w", err)
+	}
+	type member struct {
+		id     uuid.UUID
+		active bool
+	}
+	membersOf := map[uuid.UUID][]member{}
+	for _, m := range members {
+		membersOf[m.GroupID] = append(membersOf[m.GroupID], member{id: m.UserID, active: m.Status == "active"})
+	}
+	out := make(map[uuid.UUID]HostReach, len(hosts))
+	for _, h := range hosts {
+		var reach HostReach
+		users := map[uuid.UUID]bool{}
+		for _, g := range squadsOf[h.ProfileID] {
+			if rows, ok := narrowed[g]; ok && !slices.Contains(rows, h.HostID) {
+				continue
+			}
+			reach.Squads++
+			for _, m := range membersOf[g] {
+				if _, seen := users[m.id]; !seen {
+					users[m.id] = m.active
+				}
+			}
+		}
+		reach.Users = len(users)
+		for id, active := range users {
+			if active {
+				reach.ActiveUsers = append(reach.ActiveUsers, id)
+			}
+		}
+		out[h.HostID] = reach
+	}
+	return out, nil
+}
+
+func (s *store) usersOfProfiles(ctx context.Context, profiles []uuid.UUID) (map[uuid.UUID]int, error) {
+	grants, err := s.queries.SquadsOfProfiles(ctx, profiles)
+	if err != nil {
+		return nil, fmt.Errorf("squads of profiles: %w", err)
+	}
+	groups := make([]uuid.UUID, 0, len(grants))
+	for _, g := range grants {
+		groups = append(groups, g.GroupID)
+	}
+	members, err := s.queries.MembersOfSquads(ctx, groups)
+	if err != nil {
+		return nil, fmt.Errorf("members of squads: %w", err)
+	}
+	membersOf := map[uuid.UUID][]uuid.UUID{}
+	for _, m := range members {
+		membersOf[m.GroupID] = append(membersOf[m.GroupID], m.UserID)
+	}
+	people := map[uuid.UUID]map[uuid.UUID]bool{}
+	for _, g := range grants {
+		if people[g.ProfileID] == nil {
+			people[g.ProfileID] = map[uuid.UUID]bool{}
+		}
+		for _, u := range membersOf[g.GroupID] {
+			people[g.ProfileID][u] = true
+		}
+	}
+	out := make(map[uuid.UUID]int, len(people))
+	for p, set := range people {
+		out[p] = len(set)
+	}
+	return out, nil
+}
+
+func (s *store) grantsOf(ctx context.Context, profile uuid.UUID) ([]Grant, error) {
+	grants, err := s.queries.SquadsOfProfiles(ctx, []uuid.UUID{profile})
+	if err != nil {
+		return nil, fmt.Errorf("squads of profile: %w", err)
+	}
+	groups := make([]uuid.UUID, 0, len(grants))
+	for _, g := range grants {
+		groups = append(groups, g.GroupID)
+	}
+	hostRows, err := s.queries.HostRowsOfSquads(ctx, groups)
+	if err != nil {
+		return nil, fmt.Errorf("host rows of squads: %w", err)
+	}
+	members, err := s.queries.MembersOfSquads(ctx, groups)
+	if err != nil {
+		return nil, fmt.Errorf("members of squads: %w", err)
+	}
+	at := make(map[uuid.UUID]int, len(groups))
+	out := make([]Grant, len(groups))
+	for i, g := range groups {
+		at[g] = i
+	}
+	for _, r := range hostRows {
+		g := &out[at[r.GroupID]]
+		g.Narrowed = true
+		g.Hosts = append(g.Hosts, r.HostID)
+	}
+	for _, m := range members {
+		g := &out[at[m.GroupID]]
+		g.Members = append(g.Members, m.UserID)
+	}
+	return out, nil
+}
+
+// NewPresets reads the preset columns.
+func NewPresets(pool *pgxpool.Pool) *Presets {
+	return &Presets{store: &store{queries: sqlcgen.New(pool)}}
+}
+
+func (s *store) presetsOf(ctx context.Context, user uuid.UUID) (UserPresets, bool, error) {
+	row, err := s.queries.UserPresetColumns(ctx, user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserPresets{}, false, nil
+	}
+	if err != nil {
+		return UserPresets{}, false, fmt.Errorf("user presets: %w", err)
+	}
+	squads, err := s.queries.SquadPresetColumnsOfUser(ctx, user)
+	if err != nil {
+		return UserPresets{}, false, fmt.Errorf("squad presets: %w", err)
+	}
+	out := UserPresets{User: PresetColumns{RoutingPreset: row.RoutingPreset, CustomID: row.CustomRoutingPresetID}}
+	for _, g := range squads {
+		out.Squads = append(out.Squads, PresetColumns{RoutingPreset: g.RoutingPreset, CustomID: g.CustomRoutingPresetID})
+	}
+	return out, true, nil
+}
+
+// ActiveSubscriptions counts live subscription links as shown on the operator settings screen.
+func (p *People) ActiveSubscriptions(ctx context.Context) (int64, error) {
+	count, err := p.store.queries.CountActiveSubscriptions(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count active subscription links: %w", err)
+	}
+	return count, nil
+}
+
+// NewPeople reads the users xray names resolve to.
+func NewPeople(pool *pgxpool.Pool) *People { return &People{store: &store{queries: sqlcgen.New(pool)}} }
+
+func (s *store) byXrayNames(ctx context.Context, ids []uuid.UUID, userNames []string) (map[string]Person, error) {
+	out := map[string]Person{}
+	if len(ids) > 0 {
+		rows, err := s.queries.UsersByIDs(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("users by id: %w", err)
+		}
+		for _, r := range rows {
+			out[r.ID.String()] = Person{ID: r.ID, Username: r.Username, Status: r.Status}
+		}
+	}
+	if len(userNames) > 0 {
+		rows, err := s.queries.UsersByNames(ctx, userNames)
+		if err != nil {
+			return nil, fmt.Errorf("users by name: %w", err)
+		}
+		for _, r := range rows {
+			if _, seen := out[r.Username]; !seen {
+				out[r.Username] = Person{ID: r.ID, Username: r.Username, Status: r.Status}
+			}
+		}
+	}
+	return out, nil
+}
+
+// NewGates reads the squads and asks the sources for the rest.
+func NewGates(db sqlcgen.DBTX, src GateSources) *Gates {
+	return &Gates{store: &store{queries: sqlcgen.New(db)}, src: src}
+}
+
+// LockMembership serializes membership writes with node reconciliation for one
+// user. Call it before reading membership in a read-committed transaction.
+func LockMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if err := sqlcgen.New(tx).LockMembership(ctx, MembershipLockName(userID)); err != nil {
+		return fmt.Errorf("lock membership: %w", err)
+	}
+	return nil
+}
+
+// AllocateAWGPeers reuses or allocates each already-authorized profile's peer.
+// The caller supplies a Read Committed transaction and rolls it back on error.
+// Results without a usable IP are per profile and do not disable other grants.
+func AllocateAWGPeers(ctx context.Context, tx pgx.Tx, userID uuid.UUID, requests []AWGPeerRequest) (map[uuid.UUID]AWGPeerAllocation, error) {
+	pools := requestedAWGPools(requests)
+	ids := slices.SortedFunc(maps.Keys(pools), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	allocations := make(map[uuid.UUID]AWGPeerAllocation, len(ids))
+	q := sqlcgen.New(tx)
+	profiles := catalog.NewPushed(tx)
+	for _, profileID := range ids {
+		expected := pools[profileID]
+		if !expected.first.IsValid() {
+			allocations[profileID] = AWGPeerAllocation{State: AWGPeerUnavailable}
+			continue
+		}
+
+		if err := q.LockAWGPeerPool(ctx, profileID); err != nil {
+			return nil, fmt.Errorf("lock AWG peer pool: %w", err)
+		}
+		subnet, found, err := profiles.LockAWGProfileSubnet(ctx, profileID, catalog.DefaultAWGSubnet)
+		if err != nil {
+			return nil, fmt.Errorf("read current AWG address pool: %w", err)
+		}
+		pool, valid := awgSubnet(subnet)
+		if !found || !valid || expected != pool {
+			allocations[profileID] = AWGPeerAllocation{State: AWGPeerUnavailable}
+			continue
+		}
+		allocation, err := allocateAWGPeer(ctx, q, userID, profileID, pool)
+		if err != nil {
+			return nil, err
+		}
+		allocations[profileID] = allocation
+	}
+	return allocations, nil
+}
+
+func allocateAWGPeer(ctx context.Context, q *sqlcgen.Queries, userID, profileID uuid.UUID, pool awgPeerRange) (AWGPeerAllocation, error) {
+	first, last := pool.first.String(), pool.last.String()
+	// The Go lock orders Go allocators. Fastify shares the unique indexes, so
+	// refresh the snapshot after a conflicting insert without aborting the tx.
+	for range 12 {
+		ip, err := q.AWGPeerIP(ctx, sqlcgen.AWGPeerIPParams{ProfileID: profileID, UserID: userID})
+		switch {
+		case err == nil:
+			return pool.existing(ip), nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return AWGPeerAllocation{}, fmt.Errorf("read AWG peer: %w", err)
+		}
+		result, err := q.TryAllocateAWGPeer(ctx, sqlcgen.TryAllocateAWGPeerParams{
+			ProfileID: profileID, UserID: userID, FirstIp: first, LastIp: last,
+		})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// An external allocator can have filled the last address for
+			// this same user between the read above and the scan.
+			ip, err := q.AWGPeerIP(ctx, sqlcgen.AWGPeerIPParams{ProfileID: profileID, UserID: userID})
+			if err == nil {
+				return pool.existing(ip), nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return AWGPeerAllocation{}, fmt.Errorf("read AWG peer after pool exhaustion: %w", err)
+			}
+			return AWGPeerAllocation{State: AWGPeerExhausted}, nil
+		case err != nil:
+			return AWGPeerAllocation{}, fmt.Errorf("allocate AWG peer: %w", err)
+		case result.Inserted:
+			return AWGPeerAllocation{State: AWGPeerReady, IP: result.Ip}, nil
+		}
+	}
+	return AWGPeerAllocation{}, ErrAWGPeerContention
+}
+
+// CanCommitAWGPeer rechecks a provisional reservation's grant in one final
+// statement of the allocator's Read Committed transaction. A false result or
+// an error requires the caller to roll back the reservation. The statement
+// does not wait on a new profile lock after taking its authorization snapshot.
+func CanCommitAWGPeer(ctx context.Context, tx pgx.Tx, userID, nodeID, profileID uuid.UUID) (bool, error) {
+	row, err := sqlcgen.New(tx).AWGPeerCommitSnapshot(ctx, sqlcgen.AWGPeerCommitSnapshotParams{
+		UserID: userID, NodeID: nodeID, ProfileID: profileID, DefaultSubnet: catalog.DefaultAWGSubnet,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("recheck AWG peer reservation: %w", err)
+	}
+	pool := servedAWGPool(catalog.ServedBinding{
+		AWGProfileSubnet: row.ProfileSubnet, AWGEffectiveSubnet: row.EffectiveSubnet,
+	})
+	return allocatableWGKey(row.PublicKey) && pool.subnet != "" &&
+		pool.existing(row.Ip).State == AWGPeerReady && row.Ip != pool.gateway.String(), nil
+}
+
+// InboundRosterEntry is an active user's explicit scope for a full node push.
+// Empty scope removes that user. A missing peer is never sent as a grant.
+type InboundRosterEntry struct {
+	Request    wire.AddUserRequest
+	PendingAWG bool
+	Peers      []AWGPeerRequest
+}
+
+func InboundRoster(ctx context.Context, tx pgx.Tx, node uuid.UUID, at time.Time) ([]InboundRosterEntry, error) {
+	admissions, err := NodeAdmissionsInTx(ctx, tx, node, at)
+	if err != nil {
+		return nil, err
+	}
+	queries := sqlcgen.New(tx)
+	users, err := queries.InboundRosterUsers(ctx, at)
+	if err != nil {
+		return nil, fmt.Errorf("read full roster users: %w", err)
+	}
+	bindings, err := catalog.NewPushed(tx).ServedOn(ctx, []uuid.UUID{node})
+	if err != nil {
+		return nil, fmt.Errorf("read full roster bindings: %w", err)
+	}
+	if len(admissions) != len(users) {
+		return nil, errors.New("inconsistent full roster snapshot")
+	}
+	awg := servedAWG(bindings)[node]
+	profiles := make([]uuid.UUID, 0)
+	for _, generation := range awg {
+		for _, binding := range generation {
+			profiles = append(profiles, binding.ProfileID)
+		}
+	}
+	peers := make(map[uuid.UUID]map[uuid.UUID]string)
+	if len(profiles) > 0 {
+		userIDs := make([]uuid.UUID, len(users))
+		for i, u := range users {
+			userIDs[i] = u.ID
+		}
+		ips, err := queries.InboundRosterPeerIPs(ctx, sqlcgen.InboundRosterPeerIPsParams{ProfileIds: profiles, UserIds: userIDs})
+		if err != nil {
+			return nil, fmt.Errorf("read full roster peer addresses: %w", err)
+		}
+		for _, ip := range ips {
+			if peers[ip.UserID] == nil {
+				peers[ip.UserID] = make(map[uuid.UUID]string)
+			}
+			peers[ip.UserID][ip.ProfileID] = ip.Ip
+		}
+	}
+	roster := make([]InboundRosterEntry, len(users))
+	for i, u := range users {
+		admission := admissions[i]
+		if admission.UserID != u.ID {
+			return nil, errors.New("inconsistent full roster order")
+		}
+		scope := make(map[uuid.UUID]bool, len(admission.InboundIDs))
+		for _, id := range admission.InboundIDs {
+			scope[id] = true
+		}
+		base := membershipRequest(sqlcgen.MembershipUserRow{
+			ID: u.ID, ShortID: u.ShortID, Username: u.Username, XrayUuid: u.XrayUuid,
+			HysteriaPassword: u.HysteriaPassword, NaivePassword: u.NaivePassword, AmneziawgPublicKey: u.AmneziawgPublicKey,
+		})
+		request, prep := preparedMembership(base, scope, awg, peers[u.ID])
+		if request == nil {
+			request = &wire.AddUserRequest{UserID: u.ID.String(), ShortID: u.ShortID, Username: u.Username, InboundIDs: &[]string{}}
+		}
+		roster[i] = InboundRosterEntry{Request: *request, PendingAWG: !prep.complete, Peers: prep.missing}
+	}
+	return roster, nil
+}
+
+// PresetReferences reads assignments and clears soft-deleted users in a routing edit's transaction.
+type PresetReferences struct{}
+
+func (PresetReferences) PresetUse(ctx context.Context, tx pgx.Tx, id uuid.UUID) (routing.PresetUse, error) {
+	q := sqlcgen.New(tx)
+	users, err := q.PresetUserHolders(ctx, id)
+	if err != nil {
+		return routing.PresetUse{}, fmt.Errorf("preset users: %w", err)
+	}
+	squads, err := q.PresetSquadHolders(ctx, id)
+	if err != nil {
+		return routing.PresetUse{}, fmt.Errorf("preset squads: %w", err)
+	}
+	out := routing.PresetUse{Users: make([]routing.PresetUser, len(users)), Squads: make([]routing.PresetSquad, len(squads))}
+	for i, r := range users {
+		out.Users[i] = routing.PresetUser{ID: r.ID, Username: r.Username}
+		out.UserCount = int(r.Total)
+	}
+	for i, r := range squads {
+		out.Squads[i] = routing.PresetSquad{ID: r.ID, Name: r.Name}
+		out.SquadCount = int(r.Total)
+	}
+	return out, nil
+}
+func (PresetReferences) ClearDeletedPresetUsers(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if err := sqlcgen.New(tx).ClearDeletedPresetUsers(ctx, id); err != nil {
+		return fmt.Errorf("clear deleted users' preset: %w", err)
+	}
+	return nil
+}

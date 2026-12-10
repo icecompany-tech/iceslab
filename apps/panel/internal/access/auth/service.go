@@ -12,17 +12,19 @@ import (
 
 // TokenRow and AdminRow are what the store answers.
 type TokenRow struct {
-	ID       string
-	Name     string
-	Scopes   []string
-	AdminID  string
-	LastUsed time.Time
-	HasLast  bool
+	ID         string
+	Name       string
+	Scopes     []string
+	Operations []string
+	AdminID    string
+	LastUsed   time.Time
+	HasLast    bool
 }
 
 type AdminRow struct {
 	ID      string
 	Role    string
+	Label   string
 	Deleted bool
 }
 
@@ -90,12 +92,12 @@ func (v *Verifier) Verify(ctx context.Context, c Credentials) (kernel.Principal,
 	admin, found, err := v.store.AdminByID(ctx, verified.Sub)
 	if err != nil {
 		v.report("admin lookup", err)
-		return kernel.Principal{}, refuseUnavailable()
+		return kernel.Principal{}, refuseStoreError()
 	}
 	if !found || admin.Deleted {
 		return kernel.Principal{}, refuseNoAdmin()
 	}
-	return kernel.Principal{AdminID: admin.ID, Role: admin.Role}, nil
+	return kernel.Principal{AdminID: admin.ID, AdminLabel: admin.Label, Role: admin.Role}, nil
 }
 
 func (v *Verifier) byToken(ctx context.Context, plaintext string) (kernel.Principal, bool, *kernel.Refusal) {
@@ -103,7 +105,7 @@ func (v *Verifier) byToken(ctx context.Context, plaintext string) (kernel.Princi
 	row, found, err := v.store.TokenByHash(ctx, hex.EncodeToString(sum[:]))
 	if err != nil {
 		v.report("token lookup", err)
-		return kernel.Principal{}, false, refuseUnavailable()
+		return kernel.Principal{}, false, refuseStoreError()
 	}
 	if !found {
 		return kernel.Principal{}, false, nil

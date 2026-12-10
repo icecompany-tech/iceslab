@@ -24,6 +24,35 @@ type configPartLine struct {
 	Data   []byte          `json:"data,omitempty"`
 }
 
+// This record can be skipped by older readers. Their behavior for the omitted
+// preset rules stays the same.
+type presetListFailureLine struct {
+	Kind    string            `json:"kind"`
+	Preset  string            `json:"preset"`
+	Failure PresetListFailure `json:"failure"`
+}
+
+func (p presetListFailureLine) valid(full *FullSettings) bool {
+	_, hasRules := full.OwnPresets[p.Preset]
+	return p.Preset != "" && len(p.Preset) <= 64 && p.Failure.valid() && !hasRules
+}
+
+func readPresetListFailure(line []byte, full *FullSettings) error {
+	var p presetListFailureLine
+	invalid := fmt.Errorf("%w: invalid preset list failure record", ErrBroken)
+	if json.Unmarshal(line, &p) != nil || !p.valid(full) {
+		return invalid
+	}
+	if _, exists := full.OwnPresetListFailures[p.Preset]; exists {
+		return invalid
+	}
+	if full.OwnPresetListFailures == nil {
+		full.OwnPresetListFailures = make(map[string]PresetListFailure)
+	}
+	full.OwnPresetListFailures[p.Preset] = p.Failure
+	return nil
+}
+
 func configWireLimit(id string) int {
 	if id == "" {
 		return maxDomainsWireSize
@@ -40,6 +69,15 @@ func encodeConfigRecords(enc *json.Encoder, full *FullSettings) error {
 			return fmt.Errorf("%w: invalid own preset", ErrBroken)
 		}
 		if err := writeConfigValue(enc, id, full.OwnPresets[id]); err != nil {
+			return err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(full.OwnPresetListFailures)) {
+		record := presetListFailureLine{"presetListFailure", id, full.OwnPresetListFailures[id]}
+		if !record.valid(full) {
+			return fmt.Errorf("%w: invalid preset list failure record", ErrBroken)
+		}
+		if err := enc.Encode(record); err != nil {
 			return err
 		}
 	}
@@ -120,6 +158,9 @@ func (r *configRecordReader) read(line []byte, full *FullSettings) error {
 		return nil
 	}
 	if _, exists := full.OwnPresets[p.Preset]; exists {
+		return invalid()
+	}
+	if _, failed := full.OwnPresetListFailures[p.Preset]; failed {
 		return invalid()
 	}
 	var rules []render.DeviceRouteRule

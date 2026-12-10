@@ -1,12 +1,40 @@
 package kernel
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
+
+type actingPrincipalKey struct{}
+
+// WithPrincipal pins the authenticated actor for operations that write audit entries.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, actingPrincipalKey{}, p)
+}
+
+func ActingPrincipal(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(actingPrincipalKey{}).(Principal)
+	return p, ok
+}
+
+type restrictedReplyKey struct{}
+
+// WithRestrictedReply marks a request for which scope-specific response filters apply.
+func WithRestrictedReply(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restrictedReplyKey{}, true)
+}
+
+// RestrictedReply reports whether endpoint-specific secret filtering applies.
+func RestrictedReply(ctx context.Context) bool {
+	return ctx.Value(restrictedReplyKey{}) == true
+}
 
 // Principal is who a request acts for: an admin's session or an API token.
 type Principal struct {
 	// AdminID is empty for a legacy API token with no issuing admin.
-	AdminID string
-	Role    string
+	AdminID    string
+	AdminLabel string
+	Role       string
 	// Token is set when the request came with an API token.
 	Token *TokenGrant
 }
@@ -16,10 +44,12 @@ type TokenGrant struct {
 	ID     string
 	Name   string
 	Scopes []string
+	// Operations is nil for legacy resource scopes. A non-nil empty list grants no operations.
+	Operations []string
 }
 
-// Allows says whether a principal may reach a route needing scope: a session and a
-// token with no scopes or with * may (auth/scope.hook.ts:104-111).
+// Allows checks the resource scope only. HTTP callers must also enforce the
+// token's operation selection against the registered route.
 func (p Principal) Allows(scope string) bool {
 	if p.Token == nil || len(p.Token.Scopes) == 0 || slices.Contains(p.Token.Scopes, "*") {
 		return true

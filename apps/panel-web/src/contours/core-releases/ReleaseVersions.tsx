@@ -52,18 +52,19 @@ function VisibilityMenu({ row, pending, onChange }: { row: VersionRow; pending: 
   </Popover></span>
 }
 
-export function ReleaseVersions({ rows, pending, setVisibility, recommend }: {
+export function ReleaseVersions({ rows, pending, setVisibility, recommend, addAssetUrl }: {
   rows: VersionRow[]
   pending: boolean
   setVisibility: (row: VersionRow, visibility: Visibility) => void
   recommend: (row: VersionRow) => void
+  addAssetUrl?: (version: string, arch: string, button: HTMLButtonElement) => void
 }) {
   const t = useText()
   const [filter, setFilter] = useState('all')
   const visible = rows.filter(row => row.visible).length
   const shown = rows.filter(row => filter === 'all' || (filter === 'visible') === row.visible)
   const headings = [
-    t('Версия', 'Version'), t('Файлы для Linux', 'Linux files'), t('Проверка файлов', 'Verification'),
+    t('Версия', 'Version'), t('Файлы для Linux', 'Linux files'), t('Данные для установки', 'Install metadata'),
     t('Видимость в мастере', 'Wizard visibility'), t('По умолчанию', 'Default'),
   ]
   return <Box title={t('Версии в каталоге', 'Catalogue versions')} className={s.versionsBox} extra={<div className={s.actions}>
@@ -77,10 +78,13 @@ export function ReleaseVersions({ rows, pending, setVisibility, recommend }: {
         return <tr key={row.id}>
           <th scope="row"><code>{row.label}</code><small>{row.origin}</small></th>
           <td data-label={headings[1]}>{row.assets.map(asset => asset.arch).join(' · ') || '—'}</td>
-          <td data-label={headings[2]}>{available.length > 0 && <span className={s.verified}>{t('SHA-256 совпадает', 'SHA-256 verified')}</span>}
-            {issues.map(asset => <small key={asset.arch} className={s.warn}>{asset.arch} · {reason(asset.issue!, t)}</small>)}
-            {!available.length && !issues.length && t('Ожидает загрузки', 'Waiting for download')}</td>
-          <td data-label={headings[3]}>{!row.canShow && row.visibility === 'hidden' ? t('До проверки скрыта', 'Hidden until verified') :
+          <td data-label={headings[2]}>{available.length > 0 && <span className={s.verified}>{t('Ссылка и SHA-256', 'URL and SHA-256')}</span>}
+            {issues.map(asset => <small key={asset.arch} className={s.warn}>{asset.arch} · {reason(asset.issue!, t)}
+              {(asset.issue === 'ARTIFACT_URL_REQUIRED' || asset.issue === 'ARTIFACT_URL_INVALID') && addAssetUrl && <Button size="sm" disabled={pending} aria-label={t('Добавить ссылку', 'Add URL') + ' · ' + row.label + ' · ' + asset.arch}
+                onClick={event => addAssetUrl(row.id, asset.arch, event.currentTarget)}>{t('Добавить ссылку', 'Add URL')}</Button>}
+            </small>)}
+            {!available.length && !issues.length && t('Нет данных', 'No metadata')}</td>
+          <td data-label={headings[3]}>{!row.canShow && row.visibility === 'hidden' ? t('Скрыта', 'Hidden') :
             <VisibilityMenu row={row} pending={pending} onChange={visibility => setVisibility(row, visibility)} />}</td>
           <td data-label={headings[4]}>{row.recommended ? t('Выбрана', 'Selected') : row.canRecommend
             ? <Button size="sm" disabled={pending} onClick={() => recommend(row)} aria-label={t('Выбрать ', 'Select ') + row.label}>{t('Выбрать', 'Select')}</Button> : '—'}</td>

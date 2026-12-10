@@ -1,11 +1,24 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A-267: the host Caddyfile masks subscription and bootstrap tokens in Caddy's
@@ -13,7 +26,7 @@ import (
 // update (refresh_host_caddyfile in scripts/ops/_lib.sh), or an operator who
 // updated would keep a Caddy writing tokens into access.log.
 //
-// ⚠ Reads files outside the package: `go test -count=1` locally. Needs bash.
+// вљ  Reads files outside the package: `go test -count=1` locally. Needs bash.
 
 const (
 	panelInstaller = "../../scripts/install-iceslab.sh"
@@ -137,10 +150,10 @@ func runRefresh(t *testing.T, existing string, stamped bool, env string, validat
 func assertRewritten(t *testing.T, what string, r caddyRefresh, prefix string) {
 	t.Helper()
 	for _, want := range []string{
-		"panel.example.com {",
+		"panel.example.com, http://panel.example.com {",
 		"reverse_proxy 127.0.0.1:8080",
 		"log iceslab_secret_paths",
-		"@secret_paths path " + prefix + "/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*",
+		"@secret_paths path " + prefix + "/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/* /v1/subscriptions/*",
 		"include http.log.error",
 		"trusted_proxies static 173.245.48.0/20 ",
 		"trusted_proxies_strict\n",
@@ -200,7 +213,7 @@ func TestADeployKeepsTheOldHostCaddyfileWhenTheNewOneDoesNotValidate(t *testing.
 // Caddy keeps a file log open across reloads and hands the same writer to the
 // next config (see caddy_restart_if_stale_logs in _lib.sh), so a log removed
 // under it is written into the removed file until a restart. The function
-// restarts exactly then: a named log held as «(deleted)».
+// restarts exactly then: a named log held as В«(deleted)В».
 func TestCaddyRestartsOnlyWhenItHoldsARemovedLog(t *testing.T) {
 	bash := needBash(t)
 	run := func(t *testing.T, links map[string]string) (string, string) {
@@ -211,7 +224,7 @@ func TestCaddyRestartsOnlyWhenItHoldsARemovedLog(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, target := range links {
-			// A symlink's target can be any text: the kernel's «(deleted)»
+			// A symlink's target can be any text: the kernel's В«(deleted)В»
 			// suffix included.
 			if err := os.Symlink(target, filepath.Join(fdDir, name)); err != nil {
 				t.Fatal(err)
@@ -262,7 +275,7 @@ exit 0
 }
 
 // refresh_host_caddyfile asks after both of its outcomes that touch a running
-// Caddy: the re-render and «already current».
+// Caddy: the re-render and В«already currentВ».
 func TestTheRefreshChecksForRemovedLogsOnBothPaths(t *testing.T) {
 	blob, err := os.ReadFile(opsLib)
 	if err != nil {
@@ -316,5 +329,352 @@ func TestADeployWithoutAHostCaddyDoesNothing(t *testing.T) {
 	r := runRefresh(t, "", false, "", true)
 	if !strings.Contains(r.out, "nothing to refresh") || r.calls != "" {
 		t.Errorf("a bare-IP install was touched:\n%s\ncalls:\n%s", r.out, r.calls)
+	}
+}
+
+type caddyRequestLog struct {
+	Logger  string
+	Status  int
+	Request struct {
+		URI      string
+		ClientIP string `json:"client_ip"`
+		RemoteIP string `json:"remote_ip"`
+		Headers  map[string][]string
+	}
+	ResponseHeaders map[string][]string `json:"resp_headers"`
+}
+
+func TestHostCaddyMasksSubscriptionTokensInEveryLog(t *testing.T) {
+	bin := os.Getenv("CADDY_NAIVE_BIN")
+	if bin == "" {
+		t.Skip("CADDY_NAIVE_BIN not set: this test sends real HTTP requests through Caddy")
+	}
+
+	for _, prefix := range []string{"/sub", "/v1", "/custom_9"} {
+		t.Run(prefix[1:], func(t *testing.T) {
+			bash := needBash(t)
+			dir := t.TempDir()
+			encodedPrefix := fmt.Sprintf("/%%%02X%s", prefix[1], prefix[2:])
+			normalizedPath := prefix + "/../" + prefix[1:] + "/"
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/auth/login":
+					w.WriteHeader(http.StatusUnauthorized)
+				case "/.env":
+					w.WriteHeader(http.StatusNotFound)
+				case "/ambiguous-redirect":
+					w.Header().Set("Location", "https://localhost"+normalizedPath+"fake-location")
+					w.WriteHeader(http.StatusTemporaryRedirect)
+				case "/redirect":
+					w.Header().Set("Location", "/v1/subscriptions/fake-redirect-secret")
+					w.WriteHeader(http.StatusTemporaryRedirect)
+				default:
+					w.WriteHeader(http.StatusOK)
+				}
+			}))
+			defer upstream.Close()
+
+			reservePort := func() net.Listener {
+				t.Helper()
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+				return listener
+			}
+			httpListener, httpsListener := reservePort(), reservePort()
+			httpAddr, httpsAddr := httpListener.Addr().String(), httpsListener.Addr().String()
+			httpPort := strings.TrimPrefix(httpAddr, "127.0.0.1:")
+			httpsPort := strings.TrimPrefix(httpsAddr, "127.0.0.1:")
+			file := filepath.Join(dir, "Caddyfile")
+			script := "set -euo pipefail\nLIB_PREFIX=test\nsource '" + opsLib + "'\n" +
+				"PANEL_DOMAIN=localhost FRONTEND_PORT=" + strings.TrimPrefix(upstream.URL, "http://127.0.0.1:") +
+				" SUB_PREFIX=" + prefix + " write_caddyfile '" + file + "'\n"
+			if out, err := exec.Command(bash, "-c", script).CombinedOutput(); err != nil {
+				t.Fatalf("write_caddyfile: %v\n%s", err, out)
+			}
+			cfg, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Exercise the generated panel site over loopback; keep the real
+			// access and error loggers and avoid all privileged listeners.
+			panel, _, ok := strings.Cut(string(cfg), "\n# Anti-probing:")
+			if !ok {
+				t.Fatal("generated config has no anti-probing site separator")
+			}
+			panel = strings.Replace(panel, "\n{\n", "\n{\n  admin off\n  local_certs\n  skip_install_trust\n"+
+				"  default_bind 127.0.0.1\n  http_port "+httpPort+"\n  https_port "+httpsPort+"\n", 1)
+			panel = strings.ReplaceAll(panel, "/var/log/caddy/", filepath.ToSlash(dir)+"/")
+			if err := os.WriteFile(file, []byte(panel), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			journalPath := filepath.Join(dir, "journal.log")
+			journal, err := os.Create(journalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = journal.Close() }()
+			ctx, cancel := context.WithCancel(context.Background())
+			cmd := exec.CommandContext(ctx, bin, "run", "--config", file, "--adapter", "caddyfile")
+			cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+			cmd.Stdout, cmd.Stderr = journal, journal
+			_ = httpListener.Close()
+			_ = httpsListener.Close()
+			if err := cmd.Start(); err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			defer func() { cancel(); _ = cmd.Wait() }()
+
+			until := time.Now().Add(12 * time.Second)
+			tlsConfig := &tls.Config{ServerName: "localhost", MinVersion: tls.VersionTLS12, RootCAs: x509.NewCertPool()}
+			rootCA := filepath.Join(dir, "caddy", "pki", "authorities", "local", "root.crt")
+			for {
+				cert, readErr := os.ReadFile(rootCA)
+				if readErr == nil && tlsConfig.RootCAs.AppendCertsFromPEM(cert) {
+					conn, dialErr := tls.DialWithDialer(&net.Dialer{Timeout: 250 * time.Millisecond}, "tcp", httpsAddr, tlsConfig)
+					if dialErr == nil {
+						_ = conn.Close()
+						break
+					}
+				}
+				if time.Now().After(until) {
+					out, _ := os.ReadFile(journalPath)
+					t.Fatalf("Caddy did not start:\n%s", out)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+
+			client := &http.Client{
+				Transport:     &http.Transport{DisableKeepAlives: true, TLSClientConfig: tlsConfig},
+				Timeout:       3 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			forwarded := map[string]string{
+				"X-Forwarded-For":  "203.0.113.41",
+				"CF-Connecting-IP": "203.0.113.42",
+				"X-Real-IP":        "203.0.113.43",
+				"Forwarded":        "for=203.0.113.44",
+			}
+			request := func(method, path string, want int, referers ...string) {
+				t.Helper()
+				origin := "https://" + httpsAddr
+				if want == http.StatusPermanentRedirect {
+					origin = "http://" + httpAddr
+				}
+				req, err := http.NewRequestWithContext(ctx, method, origin+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Host = "localhost"
+				for name, value := range forwarded {
+					req.Header.Set(name, value)
+				}
+				for _, referer := range referers {
+					req.Header.Add("Referer", referer)
+				}
+				res, err := client.Do(req)
+				if err != nil {
+					t.Fatal("Caddy did not return a response")
+				}
+				_ = res.Body.Close()
+				if path == "/redirect" && res.Header.Get("Location") != "/v1/subscriptions/fake-redirect-secret" {
+					t.Error("Caddy changed the Location sent to the client")
+				}
+				if want == http.StatusPermanentRedirect && res.Header.Get("Location") != "https://localhost"+path {
+					t.Error("Caddy changed the HTTP-to-HTTPS redirect destination")
+				}
+				if res.StatusCode != want {
+					t.Fatalf("Caddy returned HTTP %d, want %d", res.StatusCode, want)
+				}
+			}
+			absoluteRequest := func(path, referer string, want int) {
+				t.Helper()
+				conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", httpsAddr, tlsConfig)
+				if err != nil {
+					t.Fatal("could not connect to Caddy for the request-target check")
+				}
+				defer func() { _ = conn.Close() }()
+				if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://localhost"+path, nil)
+				if err != nil {
+					t.Fatal("could not construct the synthetic request")
+				}
+				req.Close = true
+				req.Header.Set("Referer", referer)
+				if err := req.WriteProxy(conn); err != nil {
+					t.Fatal("could not send the synthetic request-target")
+				}
+				resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+				if err != nil {
+					t.Fatal("Caddy did not respond to the synthetic request-target")
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != want {
+					t.Fatalf("Caddy returned HTTP %d for absolute-form, want %d", resp.StatusCode, want)
+				}
+			}
+			const publicTargetRef = "https://panel.example/ordinary-target-check"
+			const privateTargetRef = "https://panel.example/private-target-check"
+			const errorTargetRef = "https://panel.example/error-target-check"
+			absoluteRequest("/status", publicTargetRef, 200)
+			absoluteRequest(prefix+"/fake-absolute-target", privateTargetRef, 200)
+			request(http.MethodPost, "/api/auth/login", 401,
+				"https://panel.example/v1/subscriptions/fake-login-ref?kept=1",
+				"https://"+prefix[1:]+"/from-here")
+			request(http.MethodGet, "/.env", 404, "/v1/%73ubscriptions/fake-probe-ref")
+			request(http.MethodGet, "/v1/subscriptions/fake-public-uri?format=raw", 200,
+				"https://panel.example/v1/subscriptions/fake-masked-ref")
+			request(http.MethodGet, "/v1/%73ubscriptions/fake-escaped-uri", 200)
+			request(http.MethodGet, prefix+"/fake-legacy-uri", 200)
+			request(http.MethodGet, "/redirect", 307)
+			request(http.MethodGet, "/v1/subscriptions/fake-private-308?format=raw", 308,
+				"https://panel.example/v1/subscriptions/fake-redirect-ref")
+			request(http.MethodGet, prefix+"/fake-legacy-308", 308)
+			request(http.MethodGet, "/.env", 308)
+			request(http.MethodGet, encodedPrefix+"/fake-encoded-prefix", 200,
+				"https://panel.example"+encodedPrefix+"/fake-encoded-referer")
+			request(http.MethodGet, normalizedPath+"fake-normalized-path?keep=0", 308)
+			request(http.MethodGet, prefix+"//fake-duplicate-separator", 200)
+			request(http.MethodGet, "/ambiguous-redirect", 307)
+			request(http.MethodGet, "/.git/config?cursor=%2F", 200)
+			upstream.Close()
+			absoluteRequest(prefix+"/fake-absolute-error", errorTargetRef, 502)
+			request(http.MethodGet, normalizedPath+"fake-normalized-error", 502, normalizedPath+"fake-error-referer")
+			request(http.MethodGet, "/v1/subscriptions/fake-error-uri", 502,
+				"https://panel.example/v1/subscriptions/fake-error-ref")
+			request(http.MethodGet, "/status", 502,
+				"https://panel.example/v1/subscriptions/fake-plain-error-ref")
+
+			type readLog struct {
+				raw     []byte
+				records []caddyRequestLog
+			}
+			read := func(path string) readLog {
+				t.Helper()
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				log := readLog{raw: raw}
+				for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+					var entry caddyRequestLog
+					if json.Unmarshal(line, &entry) == nil && entry.Request.URI != "" {
+						log.records = append(log.records, entry)
+					}
+				}
+				return log
+			}
+			has := func(log readLog, uri string, status int, ip string, refs ...string) bool {
+				for _, entry := range log.records {
+					request := entry.Request
+					if request.URI == uri && entry.Status == status && request.ClientIP == ip &&
+						slices.Equal(request.Headers["Referer"], refs) {
+						return true
+					}
+				}
+				return false
+			}
+			normal := read(filepath.Join(dir, "access.log"))
+			masked := read(filepath.Join(dir, "access-masked.log"))
+			errors := read(journalPath)
+			errors.records = slices.DeleteFunc(errors.records, func(entry caddyRequestLog) bool {
+				return !strings.HasPrefix(entry.Logger, "http.log.error")
+			})
+			for _, log := range []readLog{normal, masked, errors} {
+				if bytes.Contains(log.raw, []byte("fake-")) {
+					t.Error("a synthetic subscription token escaped a Caddy log filter")
+				}
+			}
+			for _, log := range []readLog{masked, errors} {
+				for _, entry := range log.records {
+					if entry.Request.ClientIP != "127.0.0.0" || entry.Request.RemoteIP != "127.0.0.0" {
+						t.Error("a private log retained a full client or remote address")
+					}
+					for name := range entry.Request.Headers {
+						for header := range forwarded {
+							if strings.EqualFold(name, header) {
+								t.Errorf("private Caddy log retained forwarding header %s", name)
+							}
+						}
+					}
+				}
+				for _, value := range forwarded {
+					if bytes.Contains(log.raw, []byte(value)) {
+						t.Error("a private Caddy log retained a synthetic forwarded address")
+					}
+				}
+			}
+			for _, entry := range normal.records {
+				if strings.HasPrefix(entry.Request.URI, "/v1/subscriptions/") || strings.HasPrefix(entry.Request.URI, prefix+"/") {
+					t.Error("a subscription request bypassed the private Caddy logger")
+				}
+			}
+			if !has(normal, "<token>", 200, "127.0.0.1", publicTargetRef) ||
+				!has(masked, "<token>", 200, "127.0.0.0", privateTargetRef) ||
+				!has(masked, "<token>", 502, "127.0.0.0", errorTargetRef) ||
+				!has(errors, "<token>", 502, "127.0.0.0", errorTargetRef) {
+				t.Error("a raw absolute-form target was not replaced as a whole")
+			}
+			if !has(normal, "/.env", 308, "127.0.0.1") ||
+				!has(masked, "/v1/subscriptions/<token>?format=raw", 308, "127.0.0.0",
+					"https://panel.example/v1/subscriptions/<token>") ||
+				!has(masked, prefix+"/<token>", 308, "127.0.0.0") {
+				t.Error("HTTP-to-HTTPS redirects did not preserve the appropriate log privacy")
+			}
+			if !has(normal, "/api/auth/login", 401, "127.0.0.1",
+				"https://panel.example/v1/subscriptions/<token>?kept=1", "https://"+prefix[1:]+"/from-here") ||
+				!has(normal, "/.env", 404, "127.0.0.1", "<token>") ||
+				!has(normal, "/.git/config?cursor=%2F", 200, "127.0.0.1") {
+				t.Error("ordinary access log lost fail2ban fields or redacted the wrong Referer")
+			}
+			for _, failPattern := range []string{
+				`"client_ip":"127\.0\.0\.1".*"uri":"/api/auth/login".*"status":401`,
+				`"client_ip":"127\.0\.0\.1".*"uri":"/\.env"`,
+			} {
+				if !regexp.MustCompile(failPattern).Match(normal.raw) {
+					t.Error("an existing fail2ban expression does not match the ordinary access log")
+				}
+			}
+			if !has(normal, "/status", 502, "127.0.0.1", "https://panel.example/v1/subscriptions/<token>") {
+				t.Error("ordinary access log lacks the redacted 502 record")
+			}
+			if !has(masked, "/v1/subscriptions/<token>?format=raw", 200, "127.0.0.0",
+				"https://panel.example/v1/subscriptions/<token>") ||
+				!has(masked, "<token>", 200, "127.0.0.0") ||
+				!has(masked, prefix+"/<token>", 200, "127.0.0.0") ||
+				!has(masked, "/v1/subscriptions/<token>", 502, "127.0.0.0",
+					"https://panel.example/v1/subscriptions/<token>") {
+				t.Error("masked access log lacks a public, escaped, legacy, or failed request")
+			}
+			hasLocation := func(log readLog, uri, location string, status int) bool {
+				for _, entry := range log.records {
+					if entry.Request.URI == uri && entry.Status == status &&
+						slices.Equal(entry.ResponseHeaders["Location"], []string{location}) {
+						return true
+					}
+				}
+				return false
+			}
+			if !hasLocation(normal, "/redirect", "/v1/subscriptions/<token>", 307) ||
+				!hasLocation(normal, "/ambiguous-redirect", "<token>", 307) ||
+				!hasLocation(masked, "<token>", "<token>", 308) {
+				t.Error("Caddy did not redact a canonical or ambiguous Location")
+			}
+			if !has(masked, "<token>", 200, "127.0.0.0", "<token>") ||
+				!has(masked, "<token>", 308, "127.0.0.0") ||
+				!has(errors, "<token>", 502, "127.0.0.0", "<token>") ||
+				!has(masked, "<token>", 502, "127.0.0.0", "<token>") {
+				t.Error("an ambiguous path or Referer was not replaced as a whole")
+			}
+			if !has(errors, "/v1/subscriptions/<token>", 502, "127.0.0.0", "https://panel.example/v1/subscriptions/<token>") ||
+				!has(errors, "/status", 502, "127.0.0.0", "https://panel.example/v1/subscriptions/<token>") {
+				t.Error("journal lacks one of the redacted upstream error records")
+			}
+		})
 	}
 }

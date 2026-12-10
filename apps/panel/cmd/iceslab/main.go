@@ -12,11 +12,10 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
 	"syscall"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
 
@@ -53,6 +52,7 @@ func renderArgs(args []string) (mirror.ClientRequest, error) {
 		r.Fragment = &enabled
 		return nil
 	})
+	fs.Func("node", "single-server endpoint ID or label", func(s string) error { r.Node = &s; return nil })
 	fs.Func("template", "explicit template name", func(s string) error { r.Template = &s; return nil })
 	if err := fs.Parse(args); err != nil {
 		return r, fmt.Errorf("sub render: %w", err)
@@ -64,6 +64,17 @@ func renderArgs(args []string) (mirror.ClientRequest, error) {
 }
 
 func run(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(args) > 0 && args[0] == "api-stand" {
+		return runAPIStand(ctx, args[1:], slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	}
+	if len(args) > 0 && args[0] == "user-update-stand" {
+		return runUserUpdateStand(ctx, args[1:], slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	}
+	if len(args) > 0 && (args[0] == "memberships" || args[0] == "worker") {
+		return runMembership(ctx, args, os.Stdout, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	}
 	renderSub := len(args) >= 2 && args[0] == "sub" && args[1] == "render"
 	var request mirror.ClientRequest
 	if renderSub {
@@ -74,10 +85,8 @@ func run(args []string) error {
 		}
 	}
 	if !renderSub && (len(args) != 1 || (args[0] != "api" && args[0] != "sub")) {
-		return fmt.Errorf("usage: iceslab api | iceslab sub | iceslab sub render [auto|format] [--client slug] [--user-agent UA] [--accept MIME] [--template name] [--bundle mode] [--routing preset] [--fragment 0|1] (token from stdin)")
+		return fmt.Errorf("usage: iceslab api | iceslab api-stand | iceslab sub | iceslab sub render [auto|format] [--client slug] [--user-agent UA] [--accept MIME] [--template name] [--node id-or-label] [--bundle mode] [--routing preset] [--fragment 0|1] (token from stdin)")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if args[0] == "sub" {
 		cfg, err := settings.SubFromEnv(os.LookupEnv)
@@ -85,7 +94,10 @@ func run(args []string) error {
 			return fmt.Errorf("settings: %w", err)
 		}
 		if renderSub {
-			return app.RenderClientRequest(ctx, cfg, request, os.Stdin, os.Stdout, slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+			if err := app.RenderClientRequest(ctx, cfg, request, os.Stdin, os.Stdout, slog.New(slog.NewJSONHandler(os.Stderr, nil))); err != nil {
+				return fmt.Errorf("render subscription: %w", err)
+			}
+			return nil
 		}
 		if err := app.RunSub(ctx, cfg, version, logger); err != nil {
 			return fmt.Errorf("sub: %w", err)

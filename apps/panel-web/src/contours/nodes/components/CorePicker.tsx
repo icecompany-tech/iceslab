@@ -13,14 +13,13 @@ const native = ['xray', 'hysteria', 'amneziawg', 'naive', 'mieru', 'mtproto'] sa
 type Props = {
   first?: string
   extra?: readonly string[]
-  installed?: readonly EngineName[]
-  toggle?: (key: EngineName) => void
+  selection?: { installed: readonly string[]; web: boolean; toggle: (key: EngineName | 'tproxy-server') => void }
   state?: (key: string) => string | undefined
   versions?: NodeCoreVersions
   children: (key: string) => ReactNode
 }
 
-export function CorePicker({ first = 'xray', extra = [], installed = [], toggle, state, versions, children }: Props) {
+export function CorePicker({ first = 'xray', extra = [], selection, state, versions, children }: Props) {
   const words = useDict(DICT)
   const [selected, select] = useState(first)
   const label = (key: string) => names[key] ?? engineLabel(key)
@@ -28,7 +27,8 @@ export function CorePicker({ first = 'xray', extra = [], installed = [], toggle,
     const pin = versions && componentsOfEngine(key).map(component => versions[component]).find(Boolean)
     return (
     <div key={key} className={styles.pickerRow} data-selected={selected === key}>
-      {toggle && isEngine(key) ? <Check label={engineLabel(key)} checked={installed.includes(key)} onChange={() => toggle(key)} />
+      {selection && (isEngine(key) || (key === 'tproxy-server' && selection.web))
+        ? <Check label={key === 'tproxy-server' ? label(key) : engineLabel(key)} checked={selection.installed.includes(key)} onChange={() => selection.toggle(key)} />
         : <span className={styles.coreMarker} data-state={state?.(key)} />}
       <button type="button" aria-pressed={selected === key} onClick={() => select(key)}>
         <b>{label(key)} {pin && <code>{pin.split('@').at(-1)}</code>}</b><small>{protocols[key] ?? key}</small>

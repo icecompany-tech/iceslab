@@ -276,6 +276,8 @@ profile.out
 *.prof
 go.work
 go.work.sum
+# The panel imports packages/contract through the repository workspace.
+!/go.work
 
 # ─────────────────────────────────────────────────────────────────────────
 # Test runner outputs

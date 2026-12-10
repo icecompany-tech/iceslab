@@ -198,6 +198,27 @@ CREATE TABLE "core_catalog_entries" (
 );
 
 -- CreateTable
+CREATE TABLE "node_core_installations" (
+    "id" UUID NOT NULL,
+    "node_id" UUID NOT NULL,
+    "operator_id" UUID NOT NULL,
+    "engine" TEXT NOT NULL,
+    "intent" JSONB NOT NULL,
+    "ticket" TEXT NOT NULL,
+    "expires_at" TIMESTAMPTZ(6) NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'queued',
+    "accepted" BOOLEAN NOT NULL DEFAULT false,
+    "reachable" BOOLEAN,
+    "version" TEXT,
+    "tools_version" TEXT,
+    "code" TEXT,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "node_core_installations_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "core_release_sources" (
     "engine" TEXT NOT NULL,
     "repository" TEXT NOT NULL DEFAULT 'apernet/hysteria',
@@ -376,6 +397,7 @@ CREATE TABLE "nodes" (
     "core_restarts" JSONB,
     "cores" JSONB,
     "core_versions" JSONB NOT NULL DEFAULT '{}',
+    "core_recipes" JSONB NOT NULL DEFAULT '{}',
     "last_inbound_sync_at" TIMESTAMPTZ(6),
     "last_inbound_sync_error" JSONB,
     "desired_revision" BIGINT NOT NULL DEFAULT 0,
@@ -972,6 +994,9 @@ CREATE UNIQUE INDEX "cascade_tunnels_cascade_id_from_node_id_to_node_id_key" ON 
 CREATE UNIQUE INDEX "core_catalog_entries_name_key_key" ON "core_catalog_entries"("name_key");
 
 -- CreateIndex
+CREATE INDEX "node_core_installations_node_id_created_at_idx" ON "node_core_installations"("node_id", "created_at");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "catalog_releases_source_key_key" ON "catalog_releases"("source_key");
 
 -- CreateIndex
@@ -1240,6 +1265,9 @@ ALTER TABLE "cascade_tunnels" ADD CONSTRAINT "cascade_tunnels_from_node_id_fkey"
 
 -- AddForeignKey
 ALTER TABLE "cascade_tunnels" ADD CONSTRAINT "cascade_tunnels_to_node_id_fkey" FOREIGN KEY ("to_node_id") REFERENCES "nodes"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "node_core_installations" ADD CONSTRAINT "node_core_installations_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
 
 -- AddForeignKey
 ALTER TABLE "geo_sets" ADD CONSTRAINT "geo_sets_current_version_id_fkey" FOREIGN KEY ("current_version_id") REFERENCES "geo_set_versions"("id") ON DELETE SET NULL ON UPDATE CASCADE;

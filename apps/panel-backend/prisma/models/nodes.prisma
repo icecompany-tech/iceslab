@@ -66,6 +66,8 @@ model Node {
   // the manifest. Checked by checkCoreVersionIntent on every write; the database
   // only holds the shape to an object.
   coreVersions          Json      @default("{}") @map("core_versions")
+  coreRecipes            Json      @default("{}") @map("core_recipes")
+  coreInstallations      NodeCoreInstallation[]
   // Stamped when the node ACKNOWLEDGES an inbound push (applyInbounds returned
   // ok), never on a failure and never on a plain liveness tick. That makes it a
   // truthful "this node applied the config we sent" marker: comparing it with a

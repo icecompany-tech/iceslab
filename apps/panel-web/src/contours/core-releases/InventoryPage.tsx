@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { managedAdapters } from '@/lib/domain/coreCatalog'
 import { useLocale } from '@/lib/i18n'
 import { Button } from '@/ui/Button/Button'
 import { Dialog } from '@/ui/Dialog/Dialog'
@@ -43,7 +44,7 @@ export default function InventoryPage() {
   const [search, setSearch] = useState('')
   const [details, setDetails] = useState<InventoryRow | null>(null)
   const [addOpener, setAddOpener] = useState<HTMLButtonElement | null>(null)
-  const canAdd = query.data?.some(core => core.id === 'xray' && core.capabilities?.versions)
+  const adapters = managedAdapters.filter(adapter => query.data?.some(core => core.id === adapter && core.capabilities?.versions))
   const term = search.trim().toLocaleLowerCase(locale)
   const rows = query.data?.filter(core => [core.name, core.purpose, ...core.sources].some(v => v.toLocaleLowerCase(locale).includes(term)))
   const headings = [t('Ядро', 'Core'), t('Версия по умолчанию', 'Default version'), t('Источник', 'Source'), t('Используют', 'Used by')]
@@ -54,7 +55,7 @@ export default function InventoryPage() {
   if (tab === 'nodes' && query.data) return <MyNodes inventory={query.data} tabs={tabs} />
   return <div className={s.page}>
     <header className={s.header}><h1>{t('Каталог ядер', 'Core catalogue')}</h1>
-      {canAdd && <Button size="md" variant="primary" onClick={event => setAddOpener(event.currentTarget)}>+ {t('Добавить ядро', 'Add core')}</Button>}
+      {adapters.length > 0 && <Button size="md" variant="primary" onClick={event => setAddOpener(event.currentTarget)}>+ {t('Добавить ядро', 'Add core')}</Button>}
     </header>
     <div className={s.catalogToolbar}>{tabs}
       <Input type="search" value={search} onChange={e => setSearch(e.target.value)}
@@ -69,14 +70,14 @@ export default function InventoryPage() {
           <div><small>{headings[1]}</small>{core.versions.length ? core.versions.map(v => <span key={v}>{v}</span>) : '—'}</div>
           <div><small>{headings[2]}</small>{core.sources.map(source => <code key={source}>{source}</code>)}</div>
           <div><small>{headings[3]}</small>{nodeCount(core.nodeCount, t)}</div>
-          <div className={s.rowAction}>{core.id === 'hysteria' || core.capabilities?.versions
-            ? <Link className={s.catalogLink} to={'/core-releases/' + encodeURIComponent(core.id)}>{t('Управлять версиями', 'Manage versions')}</Link>
+          <div className={s.rowAction}>{core.id === 'hysteria' || core.capabilities?.versions || core.capabilities?.recipe
+            ? <Link className={s.catalogLink} to={'/core-releases/' + encodeURIComponent(core.id)}>{core.capabilities?.recipe ? t('Открыть рецепт', 'Open recipe') : t('Управлять версиями', 'Manage versions')}</Link>
             : <button type="button" className={s.detailsLink} onClick={() => setDetails(core)}>{t('Подробнее', 'Details')}</button>}</div>
         </article>)}
         {rows.length === 0 && <p className={s.noRows} role="status">{t('Ядра не найдены', 'No cores found')}</p>}
       </section>}
     {details && <CoreDetails core={details} close={() => setDetails(null)} />}
-    {addOpener && <AddCoreDialog close={() => {
+    {addOpener && adapters.length > 0 && <AddCoreDialog adapters={adapters} close={() => {
       setAddOpener(null)
       requestAnimationFrame(() => addOpener.focus({ preventScroll: true }))
     }} created={id => navigate('/core-releases/' + encodeURIComponent(id))} />}

@@ -4,19 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/publicsub"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/mtls"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 )
@@ -68,9 +75,15 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 	runCtx, cancel := context.WithCancel(ctx)
 	go publisher.Run(runCtx, cfg.Every, func(err error) { logger.Warn("snapshot: build failed", "err", err) })
 
+	mux := http.NewServeMux()
+	mux.Handle(devicePath, deviceHandler(users.NewHWIDWriter(pool), cfg.HWIDMaxDevices))
+	mux.Handle(journal.Path, journal.NewHandler(pool, func(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash, hwid, family string) error {
+		return users.ReplayHWIDEnrollment(ctx, tx, id, hash, hwid, family, cfg.HWIDMaxDevices)
+	}))
+	mux.Handle("/", snapshot.Handler(publisher, snapshotHold))
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           snapshot.Handler(publisher, snapshotHold),
+		Handler:           mux,
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
@@ -98,7 +111,46 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	}
 	go puller.Run(ctx)
 
-	server := &http.Server{Addr: cfg.Listen, Handler: subHandler(held, version), ReadHeaderTimeout: readHeaderTimeout}
+	// The comparison listener serves subscriber requests on an explicitly bound local address.
+	// The existing deployment listener remains available for health and snapshot transport.
+	handler := subHandler(held, version)
+	if host, _, e := net.SplitHostPort(cfg.Listen); e == nil {
+		if addr, e := netip.ParseAddr(host); e == nil && addr.IsLoopback() {
+			client, e := subClient(cfg)
+			if e != nil {
+				return e
+			}
+			defer client.CloseIdleConnections()
+			upstream, e := url.Parse(cfg.SnapshotURL)
+			if e != nil {
+				return errors.New("invalid snapshot URL")
+			}
+			endpoint := func(path string) string { return upstream.ResolveReference(&url.URL{Path: path}).String() }
+			queue := journal.NewQueue(10000)
+			go func() {
+				if err := queue.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
+					logger.Error("subscription journal stopped")
+				}
+			}()
+			mux := http.NewServeMux()
+			mux.Handle(livenessPath, subHealth(held, version, queue))
+			prefix := cfg.PathPrefix
+			if prefix == "" {
+				prefix = "/sub"
+			}
+			origin := cfg.PublicOrigin
+			if origin == "" {
+				origin = "http://" + cfg.Listen
+			}
+			subscription := subscriptionHTTP{held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
+				return askDevice(ctx, client, endpoint(devicePath), p)
+			}}
+			mux.Handle(prefix+"/", subscription)
+			mux.Handle(publicPagePath, http.HandlerFunc(subscription.servePageAPI))
+			handler = mux
+		}
+	}
+	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 	done := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
@@ -117,6 +169,10 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 }
 
 func subHandler(held *mirror.Mirror, version string) http.Handler {
+	return subHealth(held, version, nil)
+}
+
+func subHealth(held *mirror.Mirror, version string, queue *journal.Queue) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != livenessPath {
 			http.NotFound(w, r)
@@ -127,9 +183,18 @@ func subHandler(held *mirror.Mirror, version string) http.Handler {
 			"status": "ok", "version": version, "users": s.Users, "squads": s.Squads,
 			"snapshot": s.Fingerprint,
 		}
+		if queue != nil {
+			pending, dropped := queue.Stats()
+			body["journalPending"], body["journalDropped"] = pending, dropped
+		}
 		if !s.BuiltAt.IsZero() {
 			body["builtAt"] = s.BuiltAt.UTC().Format(time.RFC3339)
 			body["receivedAt"] = s.ReceivedAt.UTC().Format(time.RFC3339)
+		}
+		if !s.CheckedAt.IsZero() {
+			body["checkedAt"] = s.CheckedAt.UTC().Format(time.RFC3339Nano)
+			body["expiresAt"] = s.ExpiresAt.UTC().Format(time.RFC3339Nano)
+			body["retentionWarning"] = s.Expiring
 		}
 		if s.Alarm != "" {
 			body["alarm"] = s.Alarm

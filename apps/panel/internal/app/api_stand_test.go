@@ -1,0 +1,159 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+)
+
+func TestAPIStandLocalRoutes(t *testing.T) {
+	dsn := os.Getenv("PANEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires migrated PANEL_TEST_DATABASE_URL")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal("open test database")
+	}
+	t.Cleanup(pool.Close)
+	redisServer := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	id := uuid.New()
+	token := "icp_" + uuid.NewString()
+	sum := sha256.Sum256([]byte(token))
+	_, err = pool.Exec(ctx, `INSERT INTO api_tokens(id,name,token_hash) VALUES ($1,'api-stand-fixture',$2)`, id, hex.EncodeToString(sum[:]))
+	if err != nil {
+		t.Fatal("insert test token")
+	}
+	name := "test-stand-" + id.String()
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM api_tokens WHERE id=$1`, id); err != nil {
+			t.Error("clean up test token")
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM regions WHERE name=$1`, name); err != nil {
+			t.Error("clean up test region")
+		}
+	})
+	var upstreamCalls atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls.Add(1) }))
+	t.Cleanup(upstream.Close)
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	p := Parts{Settings: settings.Settings{TSBackend: upstreamURL}, Version: "test", Redis: rdb,
+		Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
+		Auth: auth.NewVerifier([]byte(strings.Repeat("a", 32)), auth.NewDBStore(pool, rdb), kernel.SystemClock{}, func(string, error) {}),
+	}
+	writer, err := newUserManagementWriter(pool, settings.Notifications{}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := newAPIStandHandler(p, pool, nil, writer, settings.APIStand{PublicOrigin: "https://stand.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	call := func(method, path, payload string, authorized bool, status int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, server.URL+path, strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorized {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if payload != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("%s %s status=%d, want %d: %.400s", method, path, resp.StatusCode, status, body)
+		}
+		return string(body)
+	}
+	call("GET", "/-/live", "", false, 200)
+	call("GET", "/health", "", false, 200)
+	publicKey, privateKey := name+"-public", name+"-private"
+	_, err = pool.Exec(ctx, `INSERT INTO app_settings(key,value,is_public,updated_at) VALUES ($1,'{"example":[1,false,null]}',true,now()),($2,'"secret-fixture"',false,now())`, publicKey, privateKey)
+	if err != nil {
+		t.Fatal("create public settings fixture", err)
+	}
+	t.Cleanup(func() {
+		_, e := pool.Exec(context.Background(), `DELETE FROM app_settings WHERE key IN ($1,$2)`, publicKey, privateKey)
+		if e != nil {
+			t.Error(e)
+		}
+	})
+	var settingsBody map[string]json.RawMessage
+	if e := json.Unmarshal([]byte(call("GET", "/api/settings/public", "", false, 200)), &settingsBody); e != nil || settingsBody[privateKey] != nil || !strings.Contains(string(settingsBody[publicKey]), "example") {
+		t.Fatal("public settings visibility")
+	}
+	if got := call("GET", "/api/auth/status", "", false, 200); !strings.Contains(got, "stand.test") {
+		t.Fatal("missing configured subscription origin")
+	}
+	call("GET", "/api/auth/me", "", false, 401)
+	call("GET", "/api/regions", "", false, 401)
+	call("GET", "/api/system/version", "", false, 401)
+	call("GET", "/api/users/by-username/"+name, "", true, 404)
+	call("GET", "/api/users/"+id.String()+"/endpoints", "", true, 404)
+	if got := call("GET", "/api/hwid-devices?limit=bad", "", true, 403); !strings.Contains(got, "ADMIN_ONLY") {
+		t.Fatal("inventory allowed a full token past the session guard")
+	}
+	call("GET", "/api/users/"+id.String()+"/hwid-devices", "", true, 200)
+	call("POST", "/api/users/"+id.String()+"/revoke", "", true, 404)
+	body := call("POST", "/api/regions", `{"name":"`+name+`","code":"`+id.String()[:8]+`"}`, true, 201)
+	var row struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &row); err != nil || row.ID == "" {
+		t.Fatal("missing region id")
+	}
+	if !strings.Contains(call("GET", "/api/regions", "", true, 200), name) {
+		t.Fatal("read missed committed write")
+	}
+	call("DELETE", "/api/regions/"+row.ID, "", true, 204)
+	call("POST", "/api/nonexistent-operator-action", "", true, 404)
+	report := call("GET", "/api/dashboard/http-stats?period=1h", "", true, 200)
+	if !strings.Contains(report, "GET /api/users/:id/endpoints") || !strings.Contains(report, "GET /api/auth/status") || strings.Contains(report, id.String()) || strings.Contains(report, "nonexistent-operator-action") {
+		t.Fatal("HTTP metrics must use registered templates only")
+	}
+	if got := call("GET", "/api/audit?offset=wrong", "", true, 403); !strings.Contains(got, "AUDIT_ADMIN_ONLY") {
+		t.Fatal("audit session guard failed")
+	}
+	redisServer.Close()
+	if got := call("GET", "/health", "", false, 503); !strings.Contains(got, `"redis":"down"`) || !strings.Contains(got, `"db":"ok"`) {
+		t.Fatalf("unexpected dependency state %s", got)
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatal("stand forwarded a request to the legacy service")
+	}
+}

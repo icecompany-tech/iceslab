@@ -19,6 +19,7 @@ export const CRON_JOBS: CronJobSpec[] = [
   { name: 'prune-history',                  pattern: '30 3 * * *' },     // 03:30 каждый день - B2 retention для append-only history-таблиц
   { name: 'alert-near-expiry',              pattern: '0 9 * * *'  },     // 09:00 каждый день - K3 near-expiry/near-cap дайджест в Telegram
   { name: 'xray-release-import', pattern: '*/10 * * * *' },
+  { name: 'reconcile-core-installations', pattern: '* * * * *' },
   { name: 'core-release-import', pattern: '*/10 * * * *' },
   { name: 'geo-url-refresh',                pattern: '*/10 * * * *' },   // каждые 10 минут - Ф9.4: гео-наборы по URL, у которых вышел refreshHours
   { name: 'node-cert-renew',                pattern: '20 * * * *' },     // каждый час в :20 - A-124: сертификат ноды за 30 дней до конца

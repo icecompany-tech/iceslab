@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/ui/Button/Button'
 import { Icon } from '@/ui/Icon/Icon'
 import { Switch } from '@/ui/Switch/Switch'
+import { InstallationNote } from './ArtifactLink'
 import { Box, Choice, LoadState, TextField } from './Primitives'
 import { catalogKey, choicesKey, inventoryKey, errorText, reason, useText, type Release, type Settings } from './api'
 import { useCatalog, write } from './hooks/useCatalog'
@@ -21,8 +22,8 @@ function SourceForm({ initial, save, busy, checkedAt }: { initial: Settings; sav
     <Choice label={t('Проверять источник', 'Check source')} value={String(form.intervalHours)} values={[
       ['1', t('Каждый час', 'Hourly')], ['6', t('Каждые 6 часов', 'Every 6 hours')], ['24', t('Раз в сутки', 'Daily')],
     ]} change={v => patch({ intervalHours: Number(v) })} />
-    <Choice label={t('После проверки файлов', 'After verifying files')} value={String(form.autoPublish)} values={[
-      ['false', t('Сохранять черновик', 'Save a draft')], ['true', t('Публиковать проверенные', 'Publish verified releases')],
+    <Choice label={t('Релизы со ссылками и SHA-256', 'Releases with URLs and SHA-256')} value={String(form.autoPublish)} values={[
+      ['false', t('Сохранять черновик', 'Save a draft')], ['true', t('Публиковать в мастере', 'Publish in the wizard')],
     ]} change={v => patch({ autoPublish: v === 'true' })} />
     <div><Button disabled={busy || JSON.stringify(form) === JSON.stringify(initial)} onClick={() => save(form)}>{t('Сохранить настройки', 'Save settings')}</Button></div>
     <small className={s.muted}>{checkedAt ? t('Последняя проверка: ', 'Last check: ') + new Date(checkedAt).toLocaleString() : t('Источник ещё не проверяли', 'Source has not been checked yet')}</small>
@@ -42,7 +43,7 @@ export default function ReleasesPage() {
   const { releases, settings, checkedAt, lastError, recommended } = query.data
   const active = releases.find(r => r.id === id) ?? releases[0]
   const run = (path: string, method: 'POST' | 'PUT', body: unknown) => mutation.mutate({ path, method, body })
-  const state = (r: Release) => r.label === recommended ? t('Рекомендуемая', 'Recommended') : r.published ? t('Доступна в мастере', 'Available to install') : r.issue ? t('Нужна проверка', 'Needs review') : t('Черновик', 'Draft')
+  const state = (r: Release) => r.published && r.label === recommended ? t('Рекомендуемая', 'Recommended') : r.published ? t('Доступна в мастере', 'Available to install') : r.issue ? t('Нужна проверка', 'Needs review') : t('Черновик', 'Draft')
   return <div className={s.page}>
     <header className={s.header}><div className={s.actions}><Button aria-label={t('К каталогу ядер', 'Back to core catalogue')} onClick={() => navigate('/core-releases')}><Icon name="chevronLeft" /></Button><h1>{t('Релизы Hysteria 2', 'Hysteria 2 releases')}</h1></div><div className={s.actions}>
       <Button size="md" loading={mutation.isPending} onClick={() => run('/scan', 'POST', {})}>{t('Проверить сейчас', 'Check now')}</Button>
@@ -58,22 +59,25 @@ export default function ReleasesPage() {
             <td>{state(r)}{r.issue && <small className={s.warn}>{reason(r.issue, t)}</small>}</td>
           </tr>)}</tbody></table></div>
       </Box>
-      {active && <Box title={t('Проверка версии ', 'Release verification · ') + active.label} extra={<small>{state(active)}</small>}>
+      {active && <Box title={t('Файлы версии ', 'Release assets · ') + active.label} extra={<small>{state(active)}</small>}>
         <div className={s.table}><table><thead><tr><th>{t('Архитектура', 'Architecture')}</th><th>{t('Файл', 'File')}</th><th>SHA-256</th></tr></thead>
           <tbody>{active.assets.map(a => <tr key={a.arch}><td>{a.arch}</td><td><code>{a.file}</code></td>
             <td><code title={a.sha256 ?? ''}>{a.sha256 ? a.sha256.slice(0, 9) + '…' + a.sha256.slice(-8) : '—'}</code>
-              <small>{a.verified ? t('Проверен', 'Verified') : t('Требует проверки', 'Needs review')}</small></td></tr>)}</tbody></table></div>
+              <small>{a.verified ? t('Ссылка и SHA-256', 'URL and SHA-256') : t('Не хватает данных', 'Missing metadata')}</small></td></tr>)}</tbody></table></div>
         <div className={s.actions}>
           {active.issue && active.origin === 'github' && active.repository === settings.repository && <Button disabled={mutation.isPending} onClick={() => run('/scan', 'POST', {})}>{t('Проверить повторно', 'Recheck')}</Button>}
-          {active.origin === 'custom' && !active.published && <Link className={s.link} to={'/core-releases/custom/' + active.id}>{t('Открыть черновик', 'Edit draft')}</Link>}
+          {active.origin === 'custom' && !active.published && <Link className={s.link} to={'/core-releases/custom/' + active.id}>{active.issue === 'ARTIFACT_URL_REQUIRED' ? t('Добавить ссылки', 'Add URLs') : t('Открыть черновик', 'Edit draft')}</Link>}
           {!active.published && !active.issue && <Button variant="primary" disabled={mutation.isPending} onClick={() => run('/' + active.id + '/publish', 'POST', { revision: active.revision })}>{t('Опубликовать', 'Publish')}</Button>}
           {active.repository && active.tag && <a className={s.link} href={'https://github.com/' + active.repository + '/releases/tag/' + encodeURIComponent(active.tag)} target="_blank" rel="noreferrer">GitHub</a>}
         </div>
+        <InstallationNote />
       </Box>}
     </div><div className={s.stack}>
       <SourceForm checkedAt={checkedAt} key={JSON.stringify(settings)} initial={settings} busy={mutation.isPending} save={v => run('/source', 'PUT', v)} />
       <Box title={t('Версия по умолчанию', 'Default version')}>
-        <strong>{recommended}</strong><p>{t('Используется при следующей установке, если версия на ноде не закреплена.', 'Used on the next installation when the node has no version pin.')}</p>
+        <strong>{recommended ?? '—'}</strong><p>{releases.some(row => row.label === recommended && row.published)
+          ? t('Используется при следующей установке, если версия на ноде не закреплена.', 'Used on the next installation when the node has no version pin.')
+          : t('Версия по умолчанию недоступна. Выберите опубликованную сборку или дополните текущую ссылками.', 'The default release is unavailable. Select a published build or add URLs to the current one.')}</p>
         {active?.published && active.label !== recommended && <Button disabled={mutation.isPending} onClick={() => run('/recommendation', 'PUT', { label: active.label })}>{t('Рекомендовать ', 'Recommend ') + active.label}</Button>}
       </Box>
 

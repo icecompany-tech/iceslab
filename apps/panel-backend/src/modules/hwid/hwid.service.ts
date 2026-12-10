@@ -104,7 +104,15 @@ export async function enforceHwid(
   const ceiling = effectiveDeviceCeiling(limit, config.HWID_MAX_DEVICES_PER_USER);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
-    const current = await tx.hwidUserDevice.count({ where: { userId } });
+    // Another request may have enrolled this exact device while we waited.
+    const touched = await tx.hwidUserDevice.updateMany({
+      where: { userId, hwid },
+      data: { lastSeenAt: new Date(), ...(clientFamily && { clientFamily }) },
+    });
+    const current = limit === null && touched.count > 0
+      ? 0
+      : await tx.hwidUserDevice.count({ where: { userId } });
+    if (touched.count > 0) return { status: 'allowed' as const, active: current, limit };
 
     if (current >= ceiling) {
       // At the ceiling, DO NOT insert. A real per-user limit reports the

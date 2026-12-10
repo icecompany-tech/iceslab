@@ -1,4 +1,4 @@
-import { componentsOfEngine, CORE_VERSIONS, ENGINE_NAMES, type EngineName } from '@iceslab/shared';
+import { componentsOfEngine, CORE_ARCHES, CORE_RECIPE_DEFAULTS, CORE_VERSIONS, ENGINE_NAMES, type EngineName } from '@iceslab/shared';
 
 type Locale = 'ru' | 'en';
 type Core = EngineName | 'tproxy-server';
@@ -28,7 +28,7 @@ const descriptions: Record<Core, Description> = {
   },
   naive: {
     name: 'NaiveProxy', purpose: ['HTTPS-прокси на Caddy с модулем forwardproxy.', 'HTTPS proxy using Caddy with the forwardproxy module.'],
-    delivery: ['Сборка на ноде через xcaddy', 'Built on the node with xcaddy'], sources: ['caddyserver/caddy', 'klzgrad/forwardproxy'],
+    delivery: ['Сборка на ноде через xcaddy', 'Built on the node with xcaddy'], sources: ['caddyserver/caddy', 'caddyserver/xcaddy', 'klzgrad/forwardproxy'],
   },
   mieru: {
     name: 'Mieru', purpose: ['Сервер mita для подключений клиентов Mieru.', 'The mita server for Mieru clients.'],
@@ -40,7 +40,7 @@ const descriptions: Record<Core, Description> = {
   },
   'tproxy-server': {
     name: 'Telegram WEB', purpose: ['WebSocket для Telegram Web через Caddy, tproxy-server и MTProxy.', 'WebSocket access for Telegram Web through Caddy, tproxy-server and MTProxy.'],
-    delivery: ['Установка из панели пока недоступна', 'Installation from the panel is not available yet'], sources: ['telegramdesktop/tproxy-server'],
+    delivery: ['Установка комплекта из исходников', 'Install the service kit from source'], sources: ['telegramdesktop/tproxy-server'],
   },
 };
 
@@ -70,7 +70,16 @@ export function coreInventory(locale: Locale, hysteria: RecommendedBuild | null)
         if (pin.repo) sources = [pin.repo];
       }
     }
-    if (id === 'naive') versions.push(locale === 'ru' ? 'Без закреплённой версии' : 'Unpinned');
+    if (id === 'naive') {
+      versions.push('Caddy ' + CORE_RECIPE_DEFAULTS.naive.caddy);
+      arches.add('amd64');
+      arches.add('arm64');
+    } else if (id === 'tproxy-server') {
+      versions.push(CORE_RECIPE_DEFAULTS['tproxy-server'].commit);
+      arches.add('amd64');
+    } else if (id === 'amneziawg') {
+      for (const arch of CORE_ARCHES) arches.add(arch);
+    }
     return { id, name: info.name, purpose: info.purpose[language], delivery: info.delivery[language], versions, arches: [...arches], sources };
   });
 }

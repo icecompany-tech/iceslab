@@ -1,3 +1,4 @@
+import { payloadRecipes } from '../core-releases/install-recipes.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { DnsEditorBody } from './nodes.dns-schema.js';
@@ -96,6 +97,7 @@ export async function nodesRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/nodes', auth, async (request, reply) => {
     const input = CreateNodeSchema.parse(request.body);
+    if (input.coreRecipes && (request.apiToken || request.admin?.role !== 'admin')) return reply.code(403).send({ error: 'ADMIN_SESSION_REQUIRED' });
     try {
       const node = await nodesService.createNode(input, {
         panelUrl: publicUrlFromRequest(request),
@@ -205,7 +207,7 @@ export async function nodesRoutes(app: FastifyInstance): Promise<void> {
       token: tokenInfo.token,
       expiresAt: tokenInfo.expiresAt.toISOString(),
       ...(payloadOnly && !request.apiToken ? { payloadDownloadAvailable: true } : {}),
-      ...(await nodesService.installOf(panelUrl, tokenInfo.token, node.address, node.hardening, node.intendedEngines)),
+      ...(await nodesService.installOf(panelUrl, tokenInfo.token, node.address, node.hardening, node.intendedEngines, Boolean(payloadRecipes(raw.coreRecipes)['tproxy-server']))),
     });
   });
 
@@ -429,6 +431,7 @@ export async function nodesRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/nodes/:id', auth, async (request, reply) => {
     const params = NodeIdParamSchema.parse(request.params);
     const input = UpdateNodeSchema.parse(request.body);
+    if (input.coreRecipes && (request.apiToken || request.admin?.role !== 'admin')) return reply.code(403).send({ error: 'ADMIN_SESSION_REQUIRED' });
     // Э3 policy on a node: a change of policyId is a detach of the old one
     // and an attach of the new one, a row each; the rest of a node save is
     // not in wave 1.

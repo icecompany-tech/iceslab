@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 )
 
@@ -36,7 +38,13 @@ const (
 // 29.10: the snapshot is served as it is).
 func (p *Puller) Run(ctx context.Context) {
 	backoff := minBackoff
+	warned := false
 	for ctx.Err() == nil {
+		state := p.mirror.State()
+		if state.Expiring && !warned {
+			p.logger.Warn(warningMessage, "checkedAt", state.CheckedAt, "expiresAt", state.ExpiresAt)
+		}
+		warned = state.Expiring
 		if err := p.Once(ctx); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -62,7 +70,11 @@ func (p *Puller) Once(ctx context.Context) error {
 	}
 	// Said here, so the transport leaves the gzip body for Decode to check.
 	req.Header.Set("Accept-Encoding", "gzip")
-	if have := p.mirror.Fingerprint(); have != "" {
+	have, generation := p.mirror.pollBase()
+	nonce := uuid.NewString()
+	req.Header.Set(snapshot.ReadProofHeader, nonce)
+	started := p.mirror.clock.Now()
+	if have != "" {
 		req.Header.Set("If-None-Match", `"`+have+`"`)
 	}
 	res, err := p.client.Do(req)
@@ -70,24 +82,61 @@ func (p *Puller) Once(ctx context.Context) error {
 		return fmt.Errorf("snapshot: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
+	kind := publisherTime
+	if headers := res.Header.Values(snapshot.ReadProofHeader); len(headers) != 0 {
+		if len(headers) != 1 || headers[0] != nonce {
+			return ErrReadProofRequired
+		}
+		kind = readAfterRequest
+	}
 	switch res.StatusCode {
 	case http.StatusNotModified:
-		return nil
+		if have == "" || res.Header.Get("ETag") != `"`+have+`"` {
+			return errors.New("snapshot: 304 without matching build")
+		}
 	case http.StatusOK:
 	default:
 		detail, _ := io.ReadAll(io.LimitReader(res.Body, 300))
 		return fmt.Errorf("snapshot: HTTP %d: %s", res.StatusCode, detail)
 	}
-	fingerprint := strings.Trim(res.Header.Get("ETag"), `"`)
-	// The header says the format before a byte of the body is read: a newer api is
-	// an alarm, not a broken stream.
-	if f, err := strconv.Atoi(res.Header.Get(snapshot.FormatHeader)); err == nil && f != snapshot.FormatVersion {
-		unknown := fmt.Errorf("%w: %d, this build reads %d", snapshot.ErrUnknownFormat, f, snapshot.FormatVersion)
-		// Run waits before asking again when the api answers at once.
-		return p.mirror.Apply(fingerprint, snapshot.Snapshot{}, unknown)
+	tag := res.Header.Get("ETag")
+	fingerprint := strings.Trim(tag, `"`)
+	if headers := res.Header.Values(snapshot.FormatHeader); len(headers) != 0 {
+		f, err := strconv.Atoi(headers[0])
+		if len(headers) != 1 || err != nil {
+			return fmt.Errorf("%w: invalid snapshot format header", snapshot.ErrBroken)
+		}
+		if f != snapshot.FormatVersion {
+			unknown := fmt.Errorf("%w: %d, this build reads %d", snapshot.ErrUnknownFormat, f, snapshot.FormatVersion)
+			return p.mirror.install(fingerprint, snapshot.Snapshot{}, unknown, started, kind, &generation)
+		}
 	}
-	s, err := snapshot.Decode(res.Body)
-	if err := p.mirror.Apply(fingerprint, s, err); err != nil {
+	if res.StatusCode == http.StatusNotModified {
+		if kind == readAfterRequest {
+			return p.mirror.confirmAt(have, started, kind, &generation)
+		}
+		// A prior publisher cannot attest to a database read. Keep the original
+		// retention deadline in that case.
+		if stamp := res.Header.Get(snapshot.CheckedAtHeader); stamp != "" {
+			checked, err := time.Parse(time.RFC3339Nano, stamp)
+			if err != nil {
+				return errors.New("snapshot: invalid confirmation time")
+			}
+			return p.mirror.confirmAt(have, checked, kind, &generation)
+		}
+		return nil
+	}
+	if tag != `"`+fingerprint+`"` {
+		return fmt.Errorf("%w: expected a quoted entity tag", snapshot.ErrBroken)
+	}
+	s, err := snapshot.DecodeTagged(res.Body, fingerprint)
+	checked := s.BuiltAt
+	if kind == readAfterRequest {
+		checked = started
+	} else if stamp := res.Header.Get(snapshot.CheckedAtHeader); stamp != "" && err == nil {
+		checked, err = time.Parse(time.RFC3339Nano, stamp)
+	}
+	if err := p.mirror.install(fingerprint, s, err, checked, kind, &generation); err != nil {
 		return fmt.Errorf("snapshot: %w", err)
 	}
 	return nil

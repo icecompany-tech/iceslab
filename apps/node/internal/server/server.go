@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/atomicfile"
@@ -28,6 +30,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/connlog"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/firewall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
@@ -90,6 +93,9 @@ type Config struct {
 	// AddUser / RemoveUser out to all of them and merges Stats. May be empty
 	// (callback-only mode).
 	Adapters []core.CoreAdapter
+	// AWGAbsent proves the absence of both managed devices and their persisted
+	// files in the node namespace when no AWG verifier was registered.
+	AWGAbsent func() bool
 	// InboundsStorePath is where /applyInbounds persists the latest pushed
 	// state to disk so it survives node-agent restarts. Default
 	// `/etc/iceslab-node/inbounds.json`. Empty means in-memory only
@@ -156,7 +162,7 @@ type Server struct {
 	// on a request after 30 s and sends it again a second later, while the
 	// first is still going through the cores; two pushes interleaved could
 	// both stop the old chain process and both start one.
-	pushMu sync.Mutex
+	pushMu sync.RWMutex
 
 	// certsMu guards building cfg.Certs from the payload once.
 	certsMu sync.Mutex
@@ -165,6 +171,11 @@ type Server struct {
 	// the panel's inbound id. Nil until a push (or the restore) lands.
 	ownersMu sync.Mutex
 	owners   map[string]core.CoreAdapter
+
+	// accepted excludes inbounds refused by the most recent push (under pushMu).
+	confirmed atomic.Pointer[confirmedRoster]
+	accepted  map[string]core.CoreAdapter
+	revisions *userRevisionStore
 }
 
 // inboundsByAdapter groups the inbound ids an addUser names by the adapter
@@ -191,6 +202,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		cfg:       cfg,
+		revisions: newUserRevisionStore(cfg.InboundsStorePath),
 		logger:    cfg.Logger,
 		collector: metrics.New("/"),
 	}, nil
@@ -408,9 +420,24 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
-	mux.HandleFunc("/addUser", s.handleAddUser)
-	mux.HandleFunc("/addUsers", s.handleAddUsers)
-	mux.HandleFunc("/removeUser", s.handleRemoveUser)
+	mux.HandleFunc("/core-installations/", func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.Payload == nil {
+			writeError(w, 503, "INSTALLER_UNAVAILABLE", "missing enrollment")
+			return
+		}
+		coreinstall.Relay(w, r, s.cfg.Payload.NodeID)
+	})
+	mux.HandleFunc("/addUser", s.legacyUsers(s.handleAddUser))
+	mux.HandleFunc("/addUsers", s.legacyUsers(s.handleAddUsers))
+	mux.HandleFunc("/v2/addConfirmedUsers", s.handleConfirmedUsers)
+	mux.HandleFunc("/reconcileUser", s.handleReconcileUser)
+	mux.HandleFunc("/v2/reconcileUser", s.handleReconcileUser)
+	mux.HandleFunc("/entryDrawingState", s.handleEntryState)
+	mux.HandleFunc("/entryRosterEpoch", s.handleEntryRosterEpoch)
+	mux.HandleFunc("/reconcileEntryUser", s.handleEntryUser)
+	mux.HandleFunc("/v2/reconcileEntryUser", s.handleEntryUser)
+	mux.HandleFunc("/releaseEntryDrawing", s.handleReleaseEntry)
+	mux.HandleFunc("/removeUser", s.legacyUsers(s.handleRemoveUser))
 	mux.HandleFunc("/applyInbounds", s.handleApplyInbounds)
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/sessions", s.handleSessions)
@@ -774,13 +801,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 		reason = dto.ResolverDownReason
 	}
+	var installations *dto.CoreInstallations
+	if s.cfg.Payload != nil {
+		installations = coreinstall.Capability(r.Context(), s.cfg.Payload.NodeID)
+	}
 	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
-		Status: status,
-		Cores:  cores,
-		Chain:  chainStatus,
-		Arch:   core.MachineArch(),
-		Geo:    s.geoStatus(),
-		Reason: reason,
+		CoreInstallations: installations,
+		Status:            status,
+		Cores:             cores,
+		Chain:             chainStatus,
+		Arch:              core.MachineArch(),
+		Geo:               s.geoStatus(),
+		Reason:            reason,
 		// The cores the env declares, read now: a bootstrap run or a --remove
 		// since the agent started shows on the next healthcheck (E42).
 		DeclaredEngines: declaredEngines(s.cfg.EnvFile),
@@ -947,10 +979,8 @@ func (s *Server) handleAddUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.AddUsersResponse{Results: results})
 }
 
-// addUser puts one user onto the cores, and returns the names of the healthy
-// ones that refused (none: done).
-func (s *Server) addUser(req dto.AddUserRequest) []string {
-	coreUser := core.User{
+func asCoreUser(req dto.AddUserRequest) core.User {
+	return core.User{
 		UserID:              req.UserID,
 		ShortID:             req.ShortID,
 		Username:            req.Username,
@@ -965,6 +995,12 @@ func (s *Server) addUser(req dto.AddUserRequest) []string {
 		AnytlsPassword:      req.Credentials.AnytlsPassword,
 		ShadowtlsPassword:   req.Credentials.ShadowtlsPassword,
 	}
+}
+
+// addUser puts one user onto the cores, and returns the names of the healthy
+// ones that refused (none: done).
+func (s *Server) addUser(req dto.AddUserRequest) []string {
+	coreUser := asCoreUser(req)
 
 	// Best-effort fanout. A failure on a dormant adapter (no ApplyInbound
 	// received yet, not Healthy()) is logged at WARN and ignored, adapters
@@ -1105,7 +1141,20 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info(fmt.Sprintf("applyInbounds done in %d ms", time.Since(started).Milliseconds()),
 			"waitedMs", waited.Milliseconds(), "cores", pushedCores(req), "chain", req.Chain != nil)
 	}()
-	o := s.applyPushOutcome(ctx, req)
+	s.confirmed.Store(nil)
+	owned, ok := s.allowEntryPush(w, req)
+	if !ok {
+		return
+	}
+	o := s.applyPushKept(ctx, req, &keptBlocks{entryOwned: owned, stageWithdrawals: s.cfg.InboundsStorePath != ""})
+	if o.stageFailed {
+		writeError(w, http.StatusInternalServerError, "PERSIST_FAILED", "unable to persist pending inbound withdrawals")
+		return
+	}
+	if o.entryRefused {
+		entryUnavailable(w)
+		return
+	}
 	applied, failed, reasons := o.applied, o.failed, o.reasons
 
 	if s.cfg.InboundsStorePath != "" {
@@ -1118,7 +1167,7 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		// 22.10: it was written before, so a push the cores refused (and kept
 		// running the previous config through) became what the next agent
 		// restart came up on, with nothing left to fall back to.
-		before, after, err := s.persistAccepted(req, o)
+		before, after, err := s.persistAccepted(req, &o)
 		if err == nil {
 			s.closeDroppedPorts(ctx, before, after)
 		} else {
@@ -1134,11 +1183,21 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if o.awgRetirementPending {
+		s.replyAWGRetirement(w, req, !owned && failed == 0 && !o.rosterUnconfirmed)
+		return
+	}
 	if failed > 0 {
 		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
 			fmt.Sprintf("%d/%d inbounds failed to apply: %s",
 				failed, len(req.Inbounds), strings.Join(reasons, "; ")))
 		return
+	}
+	if owned {
+		if _, err := s.entryView(); err != nil {
+			entryUnavailable(w)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, dto.ApplyInboundsResponse{
 		OK:      true,
@@ -1187,8 +1246,12 @@ func (s *Server) applyPush(
 // pushOutcome is applyPush with the parts the cores refused named, which is
 // what persistAccepted needs to store only what they took.
 type pushOutcome struct {
-	applied, failed int
-	reasons         []string
+	rosterUnconfirmed    bool
+	stageFailed          bool
+	awgRetirementPending bool
+	entryRefused         bool // protected handover was unavailable before any inbound was applied
+	applied, failed      int
+	reasons              []string
 	// refused holds indexes into req.Inbounds whose adapter returned an error.
 	refused map[int]bool
 	// chainRefused: the chain block did not apply (or this agent runs no
@@ -1210,7 +1273,9 @@ type pushOutcome struct {
 // keptBlocks: on a restore, the policy and resolver of each core that kept an
 // older one (storeFile). Nil on a push from the panel.
 type keptBlocks struct {
-	policy, dns map[string]json.RawMessage
+	stageWithdrawals bool
+	entryOwned       bool
+	policy, dns      map[string]json.RawMessage
 }
 
 func (s *Server) applyPushOutcome(
@@ -1272,6 +1337,13 @@ func (s *Server) applyPushKept(
 		} else {
 			o.policyTaken = true
 		}
+	}
+
+	if kept.entryOwned && o.policyRefusedBy["xray@xray"] {
+		o.entryRefused = true
+		o.failed = 1
+		o.reasons = []string{"protected entry policy refused"}
+		return o
 	}
 
 	// The resolver, same timing and the same reasoning as the policy above: a
@@ -1351,6 +1423,14 @@ func (s *Server) applyPushKept(
 		reasons = append(reasons, "chain: this agent cannot run a chain process")
 	}
 
+	// A protected handover must never fall back to the transitional legacy drawing,
+	// including during boot before volatile adapter users have been restored.
+	if kept.entryOwned && req.Chain != nil && (!chainInForce || o.chainRefused || s.cfg.Chain.Status() == nil || !s.cfg.Chain.Status().Running) {
+		o.entryRefused = true
+		o.failed = 1
+		o.reasons = []string{"protected entry chain unavailable"}
+		return o
+	}
 	var cascadeFragments json.RawMessage
 	router := ""
 	// Set when the userCore block is malformed. Then NO adapter is told about a
@@ -1418,6 +1498,13 @@ func (s *Server) applyPushKept(
 			}
 		}
 		if err := cr.ApplyCascade(mine); err != nil {
+			o.rosterUnconfirmed = true
+			if kept.entryOwned && adapter.Name() == "xray" && adapter.Engine() == "xray" {
+				o.entryRefused = true
+				o.failed = 1
+				o.reasons = []string{"protected entry fragments refused"}
+				return o
+			}
 			s.logger.Error("adapter ApplyCascade failed", "core", adapter.Name(), "err", err)
 		}
 	}
@@ -1429,12 +1516,27 @@ func (s *Server) applyPushKept(
 	// has none at all: there the cores are meant to receive nil, and shouting
 	// about it would teach an operator to ignore the one line that matters.
 	if router != "" && !deliveredCascade {
+		o.rosterUnconfirmed = true
 		s.logger.Error("applyInbounds: no core on this node draws the cascade, the chain is NOT applied",
 			"engine", router)
 	}
 
 	// Which core each inbound goes to, settled before any of them is applied,
 	// so the cores this push does not name are known up front.
+	if kept.stageWithdrawals {
+		if err := s.stageAWGWithdrawals(req.Inbounds); err != nil {
+			s.logger.Error("persist pending inbound withdrawals", "err", err)
+			o.stageFailed = true
+			return o
+		}
+	}
+	previousOwners, previousAccepted := s.owners, s.accepted
+	defer func() {
+		if s.revisions != nil && (!maps.Equal(previousOwners, s.owners) || !maps.Equal(previousAccepted, s.accepted)) {
+			s.revisions.resetEpoch()
+		}
+	}()
+	s.accepted = make(map[string]core.CoreAdapter, len(req.Inbounds))
 	matchedBy := make([]core.CoreAdapter, len(req.Inbounds))
 	owners := make(map[string]core.CoreAdapter, len(req.Inbounds))
 	for i, ib := range req.Inbounds {
@@ -1464,7 +1566,7 @@ func (s *Server) applyPushKept(
 	// named, so a failure cannot idle it. Nor does a refused policy or
 	// resolver: they say nothing about which cores should run.
 	if !o.chainRefused && !o.userCoreRefused {
-		s.idleUnnamed(ctx, named)
+		s.idleUnnamed(ctx, named, &o)
 	}
 
 	// Dispatch each inbound to the matching adapter by protocol name. Adapters
@@ -1521,6 +1623,7 @@ func (s *Server) applyPushKept(
 			}
 			continue
 		}
+		s.accepted[ib.ID] = matched
 		// Open UFW for the inbound's port. Extracted into ensureInboundFirewall
 		// so the exact same logic also runs on boot (ensureFirewallFromStore),
 		// not only when a push lands.
@@ -1544,15 +1647,29 @@ func (s *Server) applyPushKept(
 		}
 		key := adapter.Name() + "|" + adapter.Engine()
 		if err := rec.RetainInbounds(keepByProtocol[key]); err != nil {
-			// Not fatal for the request: the inbounds that DID apply are live,
-			// and reporting this as a total failure would make the panel retry
-			// a push that already half-landed.
+			// A WireGuard binding can outlive this push on its interface.
+			// Let the panel retry even when another generation applied.
+			if adapter.Name() == "amneziawg" {
+				o.awgRetirementPending = true
+				s.idleMu.Lock()
+				delete(s.idle, adapter)
+				s.idleMu.Unlock()
+			} else {
+				o.rosterUnconfirmed = true
+			}
+			for id, owner := range s.accepted {
+				if owner == adapter {
+					delete(s.accepted, id)
+				}
+			}
 			s.logger.Error("adapter RetainInbounds failed", "core", adapter.Name(), "err", err)
 		}
 	}
 
 	if req.Geo != nil {
-		s.settleGeo(ctx, req.Geo, failed == 0)
+		if !s.settleGeo(ctx, req.Geo, failed == 0 && !o.awgRetirementPending) {
+			o.rosterUnconfirmed = true
+		}
 	}
 
 	// E49: whatever this push listens on over UDP stays off a hopping
@@ -1570,16 +1687,18 @@ func (s *Server) applyPushKept(
 // the push replaced restarts, and, when the push applied whole, the files it
 // did not name leave the directory (a push refused in part is not a fact
 // about what this node needs).
-func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) {
+func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) bool {
+	flushed := true
 	for _, adapter := range s.cfg.Adapters {
 		if gr, ok := adapter.(core.GeoReceiver); ok {
 			if err := gr.FlushGeo(ctx); err != nil {
+				flushed = false
 				s.logger.Error("adapter FlushGeo failed", "core", adapter.Name(), "err", err)
 			}
 		}
 	}
 	if !whole || s.cfg.Geo == nil {
-		return
+		return flushed
 	}
 	names := make([]string, 0, len(g.Files))
 	for _, f := range g.Files {
@@ -1592,6 +1711,7 @@ func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) {
 	s.geoMu.Lock()
 	s.geoVersion = &v
 	s.geoMu.Unlock()
+	return flushed
 }
 
 // adapterFor is the core an inbound goes to, nil when this node has none.
@@ -1619,7 +1739,7 @@ func (s *Server) adapterFor(ib dto.InboundDto) core.CoreAdapter {
 // idleUnnamed stops every registered core the applied push did not name and
 // remembers which, for /healthz. A stand-in for a core that is not installed
 // is skipped: it runs nothing and reports its own state.
-func (s *Server) idleUnnamed(ctx context.Context, named map[core.CoreAdapter]bool) {
+func (s *Server) idleUnnamed(ctx context.Context, named map[core.CoreAdapter]bool, o *pushOutcome) {
 	idle := make(map[core.CoreAdapter]bool, len(s.cfg.Adapters))
 	for _, adapter := range s.cfg.Adapters {
 		if named[adapter] || core.IsAbsent(adapter) {
@@ -1628,6 +1748,12 @@ func (s *Server) idleUnnamed(ctx context.Context, named map[core.CoreAdapter]boo
 		idle[adapter] = true
 		if id, ok := adapter.(core.Idler); ok {
 			if err := id.Idle(ctx); err != nil {
+				if adapter.Name() == "amneziawg" {
+					o.awgRetirementPending = true
+					delete(idle, adapter)
+				} else {
+					o.rosterUnconfirmed = true
+				}
 				s.logger.Error("adapter Idle failed", "core", adapter.Name(), "engine", adapter.Engine(), "err", err)
 			}
 		}
@@ -1811,7 +1937,7 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 		return
 	}
 	st, err := readStored(s.cfg.InboundsStorePath)
-	req := st.ApplyInboundsRequest
+	req := st.bootPush()
 	if err != nil {
 		if !os.IsNotExist(err) {
 			s.logger.Warn("restore from disk: cannot read the last push",
@@ -1819,7 +1945,7 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 		}
 		return
 	}
-	if len(req.Inbounds) == 0 {
+	if len(req.Inbounds) == 0 && !st.AWGRetirementPending {
 		return
 	}
 	// The files were checked when this push landed; a file gone since is said
@@ -1834,8 +1960,33 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 	// Each core back on the policy and resolver it ran, which for a core that
 	// refused the last push's is an older one (A-185).
 	s.pushMu.Lock()
-	o := s.applyPushKept(ctx, req, &keptBlocks{policy: st.PolicyByCore, dns: st.DnsByCore})
+	o := s.applyPushKept(ctx, req, &keptBlocks{policy: st.PolicyByCore, dns: st.DnsByCore, entryOwned: st.Entry != nil && st.Entry.Phase != "released"})
+	// A failed last-binding removal can leave an empty desired list. Replay
+	// it across restarts and clear its marker only after a confirmed stop.
+	if st.AWGRetirementPending {
+		s.checkAWGRetirement(&o)
+		if !o.awgRetirementPending {
+			// Boot replays the accepted state with its per-core exceptions.
+			// Clear just the marker, keeping every other stored field.
+			s.storeMu.Lock()
+			previous := st.Inbounds
+			st.ApplyInboundsRequest = req
+			st.AWGRetiringBindings = nil
+			st.AWGRetirementPending = false
+			err = writeStored(s.cfg.InboundsStorePath, st)
+			s.storeMu.Unlock()
+			if err != nil {
+				s.logger.Error("persist restored retirement status", "err", err)
+			} else {
+				s.closeDroppedPorts(ctx, previous, req.Inbounds)
+			}
+		}
+	}
 	s.pushMu.Unlock()
+	if o.awgRetirementPending {
+		s.logger.Warn("restored WireGuard retirement remains pending")
+		return
+	}
 	applied, failed, reasons := o.applied, o.failed, o.reasons
 	if failed > 0 {
 		s.logger.Error("restored from disk with failures",

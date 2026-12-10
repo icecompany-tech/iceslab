@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
@@ -47,6 +49,7 @@ type alerter interface {
 
 // Parts are what the handler is made of; a test brings its own.
 type Parts struct {
+	Redis    *redis.Client
 	Settings settings.Settings
 	Version  string
 	Logger   *slog.Logger
@@ -56,22 +59,31 @@ type Parts struct {
 	Client   clientip.Resolver
 }
 
-// NewHandler is the whole edge: liveness, gates, then own routes or the old backend.
-func NewHandler(p Parts) (http.Handler, error) {
+func edgeGates(p Parts) (*gate.Edge, cors.Policy, gate.ClientOf) {
+	return edgeGatesWithReadiness(p, nil)
+}
+func edgeGatesWithReadiness(p Parts, onUnavailable func(http.ResponseWriter, *http.Request) bool) (*gate.Edge, cors.Policy, gate.ClientOf) {
 	clientOf := func(r *http.Request) string {
 		return p.Client.From(r.RemoteAddr, r.Header.Values("X-Forwarded-For"))
 	}
 	policy := cors.New(p.Settings.CORSOrigins)
 	edge := gate.NewEdge(gate.EdgeOptions{
-		Headers:   policy.Apply,
-		Store:     p.Gates,
-		Alerts:    p.Alerts,
-		Countries: p.Settings.AdminAllowedCountries,
-		BanTTL:    p.Settings.HoneypotBanTTL,
-		ClientOf:  clientOf,
-		Routable:  clientip.IsPublicRoutable,
-		Logger:    p.Logger,
+		Headers:       policy.Apply,
+		OnUnavailable: onUnavailable,
+		Store:         p.Gates,
+		Alerts:        p.Alerts,
+		Countries:     p.Settings.AdminAllowedCountries,
+		BanTTL:        p.Settings.HoneypotBanTTL,
+		ClientOf:      clientOf,
+		Routable:      clientip.IsPublicRoutable,
+		Logger:        p.Logger,
 	})
+	return edge, policy, clientOf
+}
+
+// NewHandler is the whole edge: liveness, gates, then own routes or the old backend.
+func NewHandler(p Parts) (http.Handler, error) {
+	edge, policy, clientOf := edgeGates(p)
 	own := policy.Wrap(edge.Limit(ownRoutes(p)))
 	legacy := passthrough.New(p.Settings.TSBackend, clientOf, p.Logger)
 	// With the probe off nothing is served here yet, so the prefix is not special:
@@ -88,13 +100,17 @@ func NewHandler(p Parts) (http.Handler, error) {
 		}
 		legacy.ServeHTTP(w, r)
 	}))
+	return withLiveness(p.Version, gated), nil
+}
+
+func withLiveness(version string, gated http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == livenessPath {
-			httpjson.Write(w, http.StatusOK, map[string]any{"status": "ok", "version": p.Version})
+			httpjson.Write(w, http.StatusOK, map[string]any{"status": "ok", "version": version})
 			return
 		}
 		gated.ServeHTTP(w, r)
-	}), nil
+	})
 }
 
 // Spec is the API description the routes make, for the committed copy and the tests.
@@ -123,9 +139,39 @@ func apiConfig(version string) huma.Config {
 	cfg.SchemasPath = ""
 	cfg.CreateHooks = nil
 	// JSON as the old backend writes it, and only JSON.
-	cfg.Formats = map[string]huma.Format{"application/json": {Marshal: marshalJSON, Unmarshal: huma.DefaultJSONFormat.Unmarshal}}
+	// Huma resolves structured error types such as application/problem+json by suffix.
+	jsonFormat := huma.Format{Marshal: marshalJSON, Unmarshal: huma.DefaultJSONFormat.Unmarshal}
+	cfg.Formats = map[string]huma.Format{"application/json": jsonFormat, "json": jsonFormat}
 	cfg.DefaultFormat = "application/json"
+	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaName)
 	return cfg
+}
+
+// schemaName keeps the modules of the contexts apart: two of them may each have a
+// Policy. A type of internal/<context>/<module> is named Context, Module, Type; any
+// other keeps huma's name, so the committed description does not move.
+func schemaName(t reflect.Type, hint string) string {
+	name := huma.DefaultSchemaNamer(t, hint)
+	// A pointer, slice or map has no package of its own: the type it holds has.
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map {
+		t = t.Elem()
+	}
+	rest, ok := strings.CutPrefix(t.PkgPath(), "github.com/icecompany-tech/iceslab/apps/panel/internal/")
+	if !ok {
+		return name
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || parts[0] == "platform" || parts[0] == "kernel" || parts[0] == "app" {
+		return name
+	}
+	return upperFirst(parts[0]) + upperFirst(parts[1]) + name
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func ownRoutes(p Parts) http.Handler {

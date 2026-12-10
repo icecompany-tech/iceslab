@@ -140,7 +140,11 @@ export function startCronTasksWorker(): Worker {
           break;
         }
         case 'xray-release-import': {
-          await (await import('../core-releases/xray-import.js')).scanDueXray();
+          await (await import('../core-releases/xray-import.js')).scanDueManaged();
+          break;
+        }
+        case 'reconcile-core-installations': {
+          await (await import('../core-releases/installations.js')).reconcileInstallations();
           break;
         }
         case 'core-release-import': {

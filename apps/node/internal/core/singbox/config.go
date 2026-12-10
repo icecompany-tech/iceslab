@@ -589,7 +589,10 @@ func renderShadowsocksConfig(statsListen, ssmListen string, inbound InboundConfi
 		cfg.Services = []sbService{{Type: "ssm-api", Listen: host, ListenPort: p, Servers: map[string]string{"/": "ss-in"}}}
 		statsListen = ""
 	}
-	cfg.Inbounds = []sbInbound{in}
+	cfg.Inbounds = []sbInbound{}
+	if ssmListen != "" || len(sbUsers) > 0 || !strings.HasPrefix(inbound.Method, "2022-") {
+		cfg.Inbounds = append(cfg.Inbounds, in)
+	}
 
 	if statsListen != "" {
 		cfg.Experimental = &sbExperimental{

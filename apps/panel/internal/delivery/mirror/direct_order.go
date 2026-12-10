@@ -2,15 +2,45 @@ package mirror
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"unicode/utf16"
 )
 
-// orderDirectHosts mirrors generateSubscription for a pull without IP/topN.
-// Profiles appear in first eligible binding order. Within each profile a node
-// consumes one pool slot and keeps all of its bindings and hosts in SQL order.
+// topNDirectHosts chooses distinct nodes in catalog order, preferring an exact
+// match of the configured region. Fastify passes unknown load for every node,
+// so ties keep the binding order. Hosts on the retained nodes keep that order.
+func topNDirectHosts(hosts []*indexedHost, limit int, country string) []*indexedHost {
+	if limit <= 0 || limit >= len(hosts) {
+		return hosts
+	}
+	type rankedNode struct {
+		id      string
+		matches bool
+	}
+	seen := make(map[string]bool)
+	var ranked []rankedNode
+	for _, h := range hosts {
+		if !seen[h.NodeID] {
+			seen[h.NodeID] = true
+			ranked = append(ranked, rankedNode{h.NodeID, country != "" && h.RegionCode == country})
+		}
+	}
+	if limit >= len(ranked) {
+		return hosts
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].matches && !ranked[j].matches })
+	keep := make(map[string]bool, limit)
+	for _, n := range ranked[:limit] {
+		keep[n.id] = true
+	}
+	return slices.DeleteFunc(hosts, func(h *indexedHost) bool { return !keep[h.NodeID] })
+}
+
+// orderDirectHosts applies rendezvous to the selected, catalog-ordered hosts.
+// Profiles appear in first eligible binding order. Hosts of one node keep
+// their relative order and use a single entry pool slot.
 func orderDirectHosts(hosts []*indexedHost, userID string, limit int) []*indexedHost {
-	sort.Slice(hosts, func(i, j int) bool { return hosts[i].ordinal < hosts[j].ordinal })
 	var profiles []string
 	byProfile := make(map[string][]*indexedHost)
 	for _, h := range hosts {

@@ -404,6 +404,7 @@ export function observedCores(
   observedAt: string,
   arch?: CoreArch,
   chainEngine?: EngineName,
+  installer?: NodeCores['coreInstallations'],
 ): NodeCores {
   return {
     observedAt,
@@ -413,6 +414,10 @@ export function observedCores(
     // E46: legs on this node ride the chain process alone. A name outside
     // EngineName is not kept: the gate would compare it with nothing.
     ...(chainEngine && (ENGINE_NAMES as readonly string[]).includes(chainEngine) ? { chainEngine } : {}),
+    ...(installer?.version === 1 ? { coreInstallations: {
+      version: 1 as const,
+      ...(typeof installer.webVersion === 'string' && /^[a-f0-9]{40}$/.test(installer.webVersion) ? { webVersion: installer.webVersion } : {}),
+    } } : {}),
     cores: cores.map((c) => ({
       name: c.name,
       ...(c.engine !== undefined ? { engine: c.engine } : {}),
@@ -469,6 +474,8 @@ export function coresWorthWriting(
   if (JSON.stringify(stored.cores) !== JSON.stringify(fresh.cores)) return true;
   if (stored.arch !== fresh.arch) return true;
   if (stored.chainEngine !== fresh.chainEngine) return true;
+  if (stored.coreInstallations?.version !== fresh.coreInstallations?.version ||
+      stored.coreInstallations?.webVersion !== fresh.coreInstallations?.webVersion) return true;
   const storedAt = Date.parse(stored.observedAt);
   // NaN (missing or garbled stamp from an older build) counts as stale, so the
   // next poll repairs it instead of freezing forever.
@@ -572,7 +579,7 @@ async function checkOne(node: {
       unnamedDetail: verdict.message === UNNAMED_DEGRADED ? res : undefined,
       coreVersion,
       coreRestarts,
-      cores: observedCores(res.cores, new Date().toISOString(), res.arch, res.chainEngine),
+      cores: observedCores(res.cores, new Date().toISOString(), res.arch, res.chainEngine, res.coreInstallations),
       // `null` and `undefined` are different answers here: null is "the node
       // answered and has no chain", undefined never reaches this line because
       // an unreachable node returns from the catch below.
