@@ -109,7 +109,7 @@ func (s *Service) List(ctx context.Context) ([]Policy, error) {
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Policy, error) {
 	row, err := s.store.PolicyByID(ctx, id)
 	if errors.Is(err, ErrNoRow) {
-		return Policy{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Node policy %s not found", id))
+		return Policy{}, fmt.Errorf("get node policy: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Node policy %s not found", id)))
 	}
 	if err != nil {
 		return Policy{}, fmt.Errorf("node policy: %w", err)

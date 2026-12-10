@@ -11,6 +11,170 @@ import (
 	"github.com/google/uuid"
 )
 
+const addPolicyRule = `-- name: AddPolicyRule :exec
+INSERT INTO node_policy_rules(id,policy_id,position,enabled,match_domain,match_ip,match_port,match_protocol,match_network,action_kind,action_direction_id,updated_at)
+VALUES(gen_random_uuid(),$1,$2,$3,$4::text[],$5::text[],$6::text,$7::text[],$8::text,$9,$10::uuid,statement_timestamp())
+`
+
+type AddPolicyRuleParams struct {
+	PolicyID    uuid.UUID
+	Position    int32
+	Enabled     bool
+	Domains     []string
+	Ips         []string
+	Port        *string
+	Protocols   []string
+	Network     *string
+	ActionKind  string
+	DirectionID *uuid.UUID
+}
+
+func (q *Queries) AddPolicyRule(ctx context.Context, arg AddPolicyRuleParams) error {
+	_, err := q.db.Exec(ctx, addPolicyRule,
+		arg.PolicyID,
+		arg.Position,
+		arg.Enabled,
+		arg.Domains,
+		arg.Ips,
+		arg.Port,
+		arg.Protocols,
+		arg.Network,
+		arg.ActionKind,
+		arg.DirectionID,
+	)
+	return err
+}
+
+const clearPolicyRules = `-- name: ClearPolicyRules :exec
+DELETE FROM node_policy_rules WHERE policy_id= $1
+`
+
+func (q *Queries) ClearPolicyRules(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearPolicyRules, id)
+	return err
+}
+
+const deletePolicy = `-- name: DeletePolicy :exec
+DELETE FROM node_policies WHERE id= $1
+`
+
+func (q *Queries) DeletePolicy(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePolicy, id)
+	return err
+}
+
+const editPolicy = `-- name: EditPolicy :exec
+UPDATE node_policies SET name=coalesce($1::text,name),
+description=CASE WHEN $2::boolean THEN $3::text ELSE description END,
+updated_at=date_trunc('milliseconds',statement_timestamp()) WHERE id= $4
+`
+
+type EditPolicyParams struct {
+	Name           *string
+	SetDescription bool
+	Description    *string
+	ID             uuid.UUID
+}
+
+func (q *Queries) EditPolicy(ctx context.Context, arg EditPolicyParams) error {
+	_, err := q.db.Exec(ctx, editPolicy,
+		arg.Name,
+		arg.SetDescription,
+		arg.Description,
+		arg.ID,
+	)
+	return err
+}
+
+const insertPolicy = `-- name: InsertPolicy :one
+INSERT INTO node_policies(id,name,description,created_at,updated_at)
+VALUES(gen_random_uuid(),$1,$2::text,date_trunc('milliseconds',statement_timestamp()),date_trunc('milliseconds',statement_timestamp())) RETURNING id
+`
+
+type InsertPolicyParams struct {
+	Name        string
+	Description *string
+}
+
+func (q *Queries) InsertPolicy(ctx context.Context, arg InsertPolicyParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertPolicy, arg.Name, arg.Description)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAssignedNodes = `-- name: LockAssignedNodes :many
+SELECT id,name,warp_enabled, (deleted_at IS NOT NULL)::boolean AS removed
+FROM nodes WHERE policy_id= $1::uuid ORDER BY id FOR UPDATE
+`
+
+type LockAssignedNodesRow struct {
+	ID          uuid.UUID
+	Name        string
+	WarpEnabled bool
+	Removed     bool
+}
+
+func (q *Queries) LockAssignedNodes(ctx context.Context, id uuid.UUID) ([]LockAssignedNodesRow, error) {
+	rows, err := q.db.Query(ctx, lockAssignedNodes, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockAssignedNodesRow
+	for rows.Next() {
+		var i LockAssignedNodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.WarpEnabled,
+			&i.Removed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockPolicy = `-- name: LockPolicy :one
+SELECT name FROM node_policies WHERE id= $1 FOR UPDATE
+`
+
+func (q *Queries) LockPolicy(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockPolicy, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const lockPolicyDirections = `-- name: LockPolicyDirections :many
+SELECT id FROM cascade_directions WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE
+`
+
+func (q *Queries) LockPolicyDirections(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockPolicyDirections, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodeCounts = `-- name: NodeCounts :many
 SELECT policy_id, count(*) AS nodes
 FROM nodes
@@ -92,6 +256,42 @@ func (q *Queries) PolicyByID(ctx context.Context, id uuid.UUID) (NodePolicy, err
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const policyFitFailures = `-- name: PolicyFitFailures :many
+SELECT n.name AS node_name, r.action_kind, (legs.ct)::bigint AS leg_count
+FROM nodes n JOIN node_policy_rules r ON r.policy_id=n.policy_id
+LEFT JOIN cascade_directions d ON d.id=r.action_direction_id
+CROSS JOIN LATERAL (SELECT count(*) AS ct FROM cascade_links l WHERE l.cascade_id=d.cascade_id AND l.from_node_id=n.id AND l.direction_tag=d.tag) legs
+WHERE n.policy_id= $1::uuid AND n.deleted_at IS NULL AND r.enabled
+AND ((r.action_kind='warp' AND NOT n.warp_enabled) OR (r.action_kind='cascade' AND d.id IS NOT NULL AND legs.ct<>1))
+ORDER BY n.id,r.position,r.id LIMIT 1
+`
+
+type PolicyFitFailuresRow struct {
+	NodeName   string
+	ActionKind string
+	LegCount   int64
+}
+
+func (q *Queries) PolicyFitFailures(ctx context.Context, id uuid.UUID) ([]PolicyFitFailuresRow, error) {
+	rows, err := q.db.Query(ctx, policyFitFailures, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PolicyFitFailuresRow
+	for rows.Next() {
+		var i PolicyFitFailuresRow
+		if err := rows.Scan(&i.NodeName, &i.ActionKind, &i.LegCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const rules = `-- name: Rules :many
