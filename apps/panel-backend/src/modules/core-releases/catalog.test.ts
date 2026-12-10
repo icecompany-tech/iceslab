@@ -43,7 +43,7 @@ describe('core release catalogue', () => {
       const rows = reply.json<{ id: string; versions: string[]; delivery: string }[]>();
       expect(rows.map(r => r.id).sort()).toEqual(['amneziawg', 'hysteria', 'mieru', 'mtproto', 'naive', 'singbox', 'tproxy-server', 'xray']);
       expect(rows.find(r => r.id === 'amneziawg')?.versions).toHaveLength(2);
-      expect(rows.find(r => r.id === 'tproxy-server')?.delivery).toMatch(/недоступна|not available/);
+      expect(rows.find(r => r.id === 'tproxy-server')?.delivery).toBe(lang === 'ru' ? 'Установка комплекта из исходников' : 'Install the service kit from source');
     }
   });
   it('registers an external address, persists the draft, and sends the node its pinned URL and digest', async () => {
