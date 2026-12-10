@@ -313,6 +313,15 @@ sql:
 
   - engine: postgresql
     schema: db/public.sql
+    queries: internal/fleet/nodecreate/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/nodecreate/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
     queries: internal/fleet/nodeticket/queries.sql
     gen:
       go:

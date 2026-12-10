@@ -775,6 +775,12 @@ jobs:
 
       # The snapshot sqlc reads and the code it writes are committed; a schema
       # that moved without them is what this stops.
+      - name: Check the embedded node installation catalog
+        working-directory: apps/panel/internal/fleet/nodecreate
+        run: |
+          node --experimental-strip-types generate.mjs
+          git diff --exit-code -- builtins.json
+
       - name: The sqlc snapshot matches Prisma's schema
         working-directory: apps/panel-backend
         env:
