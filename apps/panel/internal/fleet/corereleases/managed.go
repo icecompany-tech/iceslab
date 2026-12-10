@@ -40,6 +40,7 @@ type mState struct {
 	Policy   sqlcgen.ManagedPolicyRow
 	Versions []mVersion
 	Entry    entry
+	PolicyPresent bool
 }
 
 func supported(id string) []string {

@@ -88,6 +88,7 @@ func lookup(ctx context.Context, q *sqlcgen.Queries, id string) (entry, error) {
 }
 func stateOf(ctx context.Context, q *sqlcgen.Queries, e entry) (mState, error) {
 	p, err := q.ManagedPolicy(ctx, e.ID)
+	present := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		p = defaults(e)
 	} else if err != nil {
@@ -97,7 +98,9 @@ func stateOf(ctx context.Context, q *sqlcgen.Queries, e entry) (mState, error) {
 	if err != nil {
 		return mState{}, errors.New("read catalog versions failed")
 	}
-	return managedState(e, p, r)
+	state, err := managedState(e, p, r)
+	state.PolicyPresent = present
+	return state, err
 }
 func (s *Store) Managed(ctx context.Context, id, arch string, choose, wizard bool) (obj, error) {
 	var out obj
@@ -121,7 +124,7 @@ func (s *Store) Managed(ctx context.Context, id, arch string, choose, wizard boo
 			out = selection(choices, rec, false)
 			return nil
 		}
-		if rec == nil {
+		if rec == nil && !state.PolicyPresent {
 			rec = new(static.Manifest[kind(id)].Pinned)
 		}
 		entries, e := q.WizardEntries(ctx, id)
