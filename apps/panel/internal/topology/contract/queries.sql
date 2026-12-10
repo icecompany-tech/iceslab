@@ -228,3 +228,32 @@ JOIN cascades c ON c.id=d.cascade_id WHERE d.outbound_id = @id::uuid ORDER BY d.
 -- name: NamedOutboundRedrawNodes :many
 SELECT DISTINCT n.node_id FROM cascade_directions d JOIN cascade_positions p ON p.cascade_id=d.cascade_id
 JOIN cascade_position_nodes n ON n.position_id=p.id WHERE d.outbound_id = @id::uuid ORDER BY n.node_id;
+
+-- name: ReceivingPortCascades :many
+-- Include older cascades whose link was stored only on a hop. The previous
+-- hop carries the listener for a chain, while an exit can carry its own link.
+WITH ordered_hops AS (
+ SELECT h.node_id,h.cascade_id,h.link_config,
+        lag(h.link_config) OVER (PARTITION BY h.cascade_id ORDER BY h.position) AS previous,
+        row_number() OVER (PARTITION BY h.cascade_id ORDER BY h.position) AS ord
+ FROM cascade_hops h
+ WHERE @port::int >= 24000 AND EXISTS (SELECT 1 FROM cascade_hops candidate
+   WHERE candidate.cascade_id=h.cascade_id AND candidate.node_id= @node_id::uuid)
+), cells AS (
+ SELECT l.cascade_id, l.config->>'protocol' AS cell, 1 AS source_order FROM cascade_links l
+ WHERE l.to_node_id= @node_id AND l.port= @port
+ UNION ALL
+ SELECT t.cascade_id,'hy2'::text AS cell, 2 AS source_order FROM cascade_tunnels t
+ WHERE t.to_node_id= @node_id AND t.port= @port
+ UNION ALL
+ SELECT h.cascade_id,h.previous->>'protocol' AS cell, 3 AS source_order FROM ordered_hops h
+ WHERE h.node_id= @node_id AND h.previous->'port'=to_jsonb(@port::int)
+ UNION ALL
+ SELECT h.cascade_id,h.link_config->>'protocol' AS cell, 3 AS source_order FROM ordered_hops h
+ WHERE h.node_id= @node_id AND h.ord>1 AND h.link_config->'port'=to_jsonb(@port::int)
+)
+SELECT c.name FROM cells x JOIN cascades c ON c.id=x.cascade_id
+WHERE CASE WHEN x.cell='shadowsocks' THEN @transport::text IN ('tcp','udp')
+           WHEN x.cell IN ('hy2','tuic') THEN @transport::text='udp'
+           ELSE @transport::text='tcp' END
+GROUP BY c.name ORDER BY min(x.source_order), c.name;

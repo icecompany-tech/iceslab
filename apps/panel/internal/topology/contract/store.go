@@ -291,3 +291,12 @@ func (s *store) enabledRules(ctx context.Context, policy uuid.UUID) ([]PolicyRul
 	}
 	return out, nil
 }
+
+// ReceivingPortCascades returns the cascades that claim this socket on its receiving node.
+func (r *Reader) ReceivingPortCascades(ctx context.Context, id uuid.UUID, port int32, transport string) ([]string, error) {
+	rows, err := r.store.queries.ReceivingPortCascades(ctx, sqlcgen.ReceivingPortCascadesParams{NodeID: id, Port: port, Transport: transport})
+	if err != nil {
+		return nil, fmt.Errorf("read cascade port owners: %w", err)
+	}
+	return rows, nil
+}
