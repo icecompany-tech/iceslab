@@ -33,8 +33,8 @@ type EngineNeed struct {
 	Cascades []CascadeRef `json:"cascades"`
 }
 
-// Node is a node as the list and GET by id give it (nodes.mapper.ts:38-225).
-type Node struct {
+// PublicNode is the common operator response returned by node reads and creation.
+type PublicNode struct {
 	ID                    uuid.UUID         `json:"id"`
 	Name                  string            `json:"name"`
 	Address               string            `json:"address"`
@@ -70,9 +70,14 @@ type Node struct {
 	AwgProtocol           *int              `json:"awgProtocol"`
 	CreatedAt             string            `json:"createdAt"`
 	UpdatedAt             string            `json:"updatedAt"`
-	HiddenByCascade       *Hiding           `json:"hiddenByCascade"`
-	CascadeNeedsEngines   []EngineNeed      `json:"cascadeNeedsEngines"`
-	GeoIntended           *geosets.Intended `json:"geoIntended"`
+}
+
+// Node includes the extra fields computed for list and detail reads.
+type Node struct {
+	PublicNode
+	HiddenByCascade     *Hiding           `json:"hiddenByCascade"`
+	CascadeNeedsEngines []EngineNeed      `json:"cascadeNeedsEngines"`
+	GeoIntended         *geosets.Intended `json:"geoIntended"`
 }
 
 // fields are NODE_DTO_FIELDS (nodes.mapper.ts:243-257).
@@ -257,7 +262,7 @@ func configSync(node fleet.NodeRow, sync provisioning.NodeSync) ConfigSync {
 func dto(r fleet.NodeRow, sync provisioning.NodeSync, policy *uuid.UUID, counts map[string]int) Node {
 	intended := intendedEngines(r)
 	config := configSync(r, sync)
-	n := Node{
+	n := Node{PublicNode: PublicNode{
 		ID: r.ID, Name: r.Name, Address: r.Address, Protocol: r.Protocol, CountryCode: r.CountryCode, Status: r.Status,
 		LastStatusMessage: r.LastStatusMessage, CoreRestarts: raw(r.CoreRestarts), CoreVersion: r.CoreVersion,
 		LastInboundSyncAt: config.LastInboundSyncAt, ConfigSync: config,
@@ -268,7 +273,7 @@ func dto(r fleet.NodeRow, sync provisioning.NodeSync, policy *uuid.UUID, counts 
 		DNS: raw(r.DNS), Cores: coresWithNeededBy(r.Cores, counts), CoreVersions: coreVersions(r.CoreVersions),
 		Geo: raw(r.Geo), HysteriaTLS: hysteriaTLS(r.HysteriaTLS), AwgProtocol: awgProtocol(r.Cores),
 		CreatedAt: httpjson.ISO(r.CreatedAt), UpdatedAt: httpjson.ISO(r.UpdatedAt),
-		CascadeNeedsEngines: []EngineNeed{},
+	}, CascadeNeedsEngines: []EngineNeed{},
 	}
 	if r.LastStatusChange != nil {
 		s := httpjson.ISO(*r.LastStatusChange)
@@ -299,4 +304,9 @@ func needsOf(list []topology.EngineNeed) []EngineNeed {
 		out = append(out, EngineNeed{Engine: e.Engine, Cascades: refs})
 	}
 	return out
+}
+
+// CreatedNode projects a newly inserted row before the asynchronous sync runs.
+func CreatedNode(row fleet.NodeRow) PublicNode {
+	return dto(row, provisioning.NodeSync{}, nil, nil).PublicNode
 }

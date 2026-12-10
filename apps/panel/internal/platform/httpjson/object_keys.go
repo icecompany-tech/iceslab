@@ -8,6 +8,24 @@ import (
 	"strconv"
 )
 
+// ParsedJSON returns the original object bytes for schema validation, preserving
+// property order. Non-object values use their parsed JSON representation.
+// An unframed empty request is represented by an empty slice.
+func ParsedJSON(ctx context.Context) ([]byte, bool) {
+	p, ok := ctx.Value(parsedBodyKey{}).(parsedBody)
+	if !ok {
+		return nil, false
+	}
+	if p.object != nil {
+		return bytes.Clone(p.object), true
+	}
+	if _, absent := p.value.(AbsentBody); absent {
+		return nil, true
+	}
+	b, err := json.Marshal(p.value)
+	return b, err == nil
+}
+
 // ParsedObjectKeys returns Object.keys order for schema errors involving extra fields.
 // Order is needed only when a strict object has rejected more than one field.
 func ParsedObjectKeys(ctx context.Context) []string {
