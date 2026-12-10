@@ -119,7 +119,17 @@ func nodeUsages() []x509.ExtKeyUsage {
 
 func caUsable(root identity, now time.Time) bool {
 	c := root.cert
-	return c.IsCA && c.KeyUsage&x509.KeyUsageCertSign != 0 && c.CheckSignatureFrom(c) == nil && !now.Before(c.NotBefore) && now.Before(c.NotAfter)
+	// CheckSignatureFrom enforces keyCertSign on a nonzero KeyUsage. An
+	// explicitly empty extension is invalid; the same parsed zero is also
+	// used for legacy trust anchors without the optional extension.
+	if c.KeyUsage == 0 {
+		for _, ext := range c.Extensions {
+			if ext.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 15}) {
+				return false
+			}
+		}
+	}
+	return c.IsCA && len(c.UnhandledCriticalExtensions) == 0 && c.CheckSignatureFrom(c) == nil && !now.Before(c.NotBefore) && now.Before(c.NotAfter)
 }
 
 func clientUsable(root, client identity, now time.Time) bool {
