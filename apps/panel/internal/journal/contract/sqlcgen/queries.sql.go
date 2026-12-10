@@ -68,6 +68,18 @@ func (q *Queries) LastSuccessfulLogin(ctx context.Context, adminID uuid.UUID) (t
 	return at, err
 }
 
+const pruneAdminAudit = `-- name: PruneAdminAudit :execrows
+DELETE FROM admin_audit_events WHERE at < $1::timestamptz
+`
+
+func (q *Queries) PruneAdminAudit(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneAdminAudit, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const summarizeLoginRefusals = `-- name: SummarizeLoginRefusals :exec
 INSERT INTO admin_audit_events
     (at,actor_kind,actor_label,action,target_kind,target_label,outcome,detail,source_network)

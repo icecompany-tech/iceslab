@@ -121,3 +121,27 @@ func (q *Queries) LastRequest(ctx context.Context, userID uuid.UUID) ([]LastRequ
 	}
 	return items, nil
 }
+
+const pruneSubscriptionEvents = `-- name: PruneSubscriptionEvents :execrows
+DELETE FROM subscription_events WHERE created_at < $1::timestamptz
+`
+
+func (q *Queries) PruneSubscriptionEvents(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneSubscriptionEvents, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneSubscriptionRequests = `-- name: PruneSubscriptionRequests :execrows
+DELETE FROM subscription_request_history WHERE requested_at < $1::timestamptz
+`
+
+func (q *Queries) PruneSubscriptionRequests(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneSubscriptionRequests, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

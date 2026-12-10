@@ -207,3 +207,13 @@ func (w *Writer) LastSuccessfulLogin(ctx context.Context, adminID uuid.UUID) (*t
 	}
 	return &at, nil
 }
+
+// PruneAdminAudit applies the scheduled retention window to admin_audit_events.
+func PruneAdminAudit(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-365 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneAdminAudit(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune admin_audit_events: %w", err)
+	}
+	return n, nil
+}

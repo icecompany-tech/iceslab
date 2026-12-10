@@ -186,3 +186,6 @@ UPDATE nodes AS n SET
  updated_at=CASE WHEN @changed::boolean OR n.status <> @status OR n.last_status_message IS DISTINCT FROM sqlc.narg(message)::text
  THEN @observed_at::timestamptz ELSE n.updated_at END
 WHERE n.id = @id AND n.address = @address AND n.xmin::text = @row_version::text AND n.deleted_at IS NULL AND n.status<>'disabled';
+
+-- name: PruneBootstrapTokens :execrows
+DELETE FROM node_bootstrap_tokens WHERE expires_at < sqlc.arg(cutoff)::timestamptz OR consumed_at IS NOT NULL;

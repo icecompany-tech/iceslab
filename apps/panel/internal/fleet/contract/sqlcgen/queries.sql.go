@@ -957,6 +957,18 @@ func (q *Queries) PolicyDrawn(ctx context.Context, id uuid.UUID) ([][]byte, erro
 	return items, nil
 }
 
+const pruneBootstrapTokens = `-- name: PruneBootstrapTokens :execrows
+DELETE FROM node_bootstrap_tokens WHERE expires_at < $1::timestamptz OR consumed_at IS NOT NULL
+`
+
+func (q *Queries) PruneBootstrapTokens(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneBootstrapTokens, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordInboundChain = `-- name: RecordInboundChain :exec
 UPDATE nodes SET chain_sent_at = $1::timestamptz
 WHERE id = $2::uuid

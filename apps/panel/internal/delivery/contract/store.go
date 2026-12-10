@@ -57,3 +57,23 @@ func (s *store) rules(ctx context.Context) ([]RuleRow, error) {
 	}
 	return out, nil
 }
+
+// PruneSubscriptionRequests applies the scheduled retention window to subscription_request_history.
+func PruneSubscriptionRequests(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-RequestRetentionDays * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneSubscriptionRequests(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune subscription_request_history: %w", err)
+	}
+	return n, nil
+}
+
+// PruneSubscriptionEvents applies the scheduled retention window to subscription_events.
+func PruneSubscriptionEvents(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-180 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneSubscriptionEvents(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune subscription_events: %w", err)
+	}
+	return n, nil
+}

@@ -439,3 +439,13 @@ func RecordPollHealth(ctx context.Context, tx pgx.Tx, n PollNode, h *PollHealth,
 	}
 	return count == 1, nil
 }
+
+// PruneBootstrapTokens applies the scheduled retention window to node_bootstrap_tokens.
+func PruneBootstrapTokens(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond)
+	n, err := sqlcgen.New(db).PruneBootstrapTokens(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune node_bootstrap_tokens: %w", err)
+	}
+	return n, nil
+}

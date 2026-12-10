@@ -15,3 +15,9 @@ SELECT name, ua_pattern, format, template_name
 FROM subscription_response_rules
 WHERE enabled
 ORDER BY priority, created_at, id;
+
+-- name: PruneSubscriptionRequests :execrows
+DELETE FROM subscription_request_history WHERE requested_at < sqlc.arg(cutoff)::timestamptz;
+
+-- name: PruneSubscriptionEvents :execrows
+DELETE FROM subscription_events WHERE created_at < sqlc.arg(cutoff)::timestamptz;

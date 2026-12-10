@@ -21,3 +21,6 @@ SELECT at FROM admin_audit_events
 WHERE action='auth.login' AND outcome='ok' AND actor_kind='admin' AND target_kind='admin'
   AND actor_id=sqlc.arg(admin_id)::uuid AND target_id=sqlc.arg(admin_id)::uuid
 ORDER BY at DESC LIMIT 1;
+
+-- name: PruneAdminAudit :execrows
+DELETE FROM admin_audit_events WHERE at < sqlc.arg(cutoff)::timestamptz;
