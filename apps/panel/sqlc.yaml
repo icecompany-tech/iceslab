@@ -310,3 +310,12 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/access/tokens/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/nodeticket/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/nodeticket/sqlcgen
