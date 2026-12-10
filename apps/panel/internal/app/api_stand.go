@@ -15,6 +15,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/journal/audit"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
@@ -69,6 +70,8 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 	}
 	clock := kernel.SystemClock{}
 	windows := dashboard.NewWindows(clock.Now())
+	nodeIP := newInstallPanelIP(cfg.PanelPublicIP)
+	nodeWriter := nodecreate.NewWriter(pool, nodeMaterials{version: p.Version, email: cfg.ACMEEmail, clock: clock}, writers)
 	readsAndWrites := operatorRoutes(pool, p.Redis, kernel.SystemClock{}, agent, p.Version, p.Auth, func(api huma.API) {
 		public := publicOperatorRoutes(api)
 		health.register(public)
@@ -100,6 +103,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
+		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		routingpresets.RegisterWrites(operations, routingpresets.NewWriter(pool, subscribers.PresetReferences{}))
@@ -110,6 +114,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 	if err := registerOperatorSessions(readsAndWrites, p, pool, cfg, clientIP); err != nil {
 		return nil, err
 	}
+	registerNodeRedeem(readsAndWrites, p, pool, cfg, clientIP)
 	gated := edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.RouteLimits(readsAndWrites, readsAndWrites.Handles)))
 	return withLiveness(p.Version, measureDashboard(windows, readsAndWrites, gated)), nil
 }

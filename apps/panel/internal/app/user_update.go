@@ -97,8 +97,9 @@ func registerUserWrites(api huma.API, writer userManagementWriter) {
 
 type operatorWriters struct {
 	*users.UserWriter
-	squads *squads.Writer
-	nodes  *membership.Queue
+	squads        *squads.Writer
+	nodes         *membership.Queue
+	notifications *webhooks.Queue
 }
 
 func newUserManagementWriter(pool *pgxpool.Pool, notify settings.Notifications, logger *slog.Logger) (*operatorWriters, error) {
@@ -111,5 +112,5 @@ func newUserManagementWriter(pool *pgxpool.Pool, notify settings.Notifications, 
 		return nil, fmt.Errorf("initialize notifications: %w", err)
 	}
 	effects := userUpdateEffects{nodes: nodes, notifications: notifications, logger: logger}
-	return &operatorWriters{UserWriter: users.NewUserWriter(pool, effects, kernel.SystemClock{}), squads: squads.NewWriter(pool, nodes), nodes: nodes}, nil
+	return &operatorWriters{UserWriter: users.NewUserWriter(pool, effects, kernel.SystemClock{}), squads: squads.NewWriter(pool, nodes), nodes: nodes, notifications: notifications}, nil
 }

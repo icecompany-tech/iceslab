@@ -124,6 +124,12 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 	}
 	call("GET", "/api/auth/me", "", false, 401)
 	call("GET", "/api/regions", "", false, 401)
+	call("POST", "/api/nodes", "{}", false, 401)
+	call("POST", "/api/nodes", "{}", true, 400)
+	call("POST", "/api/nodes", `{"name":"Created","address":"192.0.2.131","coreRecipes":{}}`, true, 403)
+	// No canonical panel origin in this fixture. Never put the raw request host in a payload.
+	call("POST", "/api/nodes", `{"name":"Created","address":"192.0.2.131"}`, true, 503)
+
 	call("GET", "/api/system/version", "", false, 401)
 	call("GET", "/api/users/by-username/"+name, "", true, 404)
 	call("GET", "/api/users/"+id.String()+"/endpoints", "", true, 404)
