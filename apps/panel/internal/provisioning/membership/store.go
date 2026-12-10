@@ -874,6 +874,23 @@ func (q *Queue) EnqueueInboundSync(ctx context.Context, tx pgx.Tx, node uuid.UUI
 	return nil
 }
 
+// EnqueueExistingInboundSync retries an already-recorded desired revision
+// without incrementing it. Health polling calls this only while the node is
+// reachable and its desired revision is still ahead of the applied revision.
+func (q *Queue) EnqueueExistingInboundSync(ctx context.Context, tx pgx.Tx, node uuid.UUID, revision int64) error {
+	if revision <= 0 {
+		return nil
+	}
+	opts := liveNodeJobOptions()
+	opts.Queue = inboundSyncQueue
+	opts.MaxAttempts = 3
+	_, err := q.client.InsertTx(ctx, tx, inboundSync{NodeID: node, RequestedRevision: revision}, &opts)
+	if err != nil {
+		return fmt.Errorf("queue existing desired inbound revision: %w", err)
+	}
+	return nil
+}
+
 // Normal membership and epoch recovery take a shared lock before subscriber
 // locks. A full push holds the exclusive side through the final receipt.
 func lockInboundDelivery(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, exclusive bool) error {
