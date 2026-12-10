@@ -64,7 +64,8 @@ export async function bootstrapCa(): Promise<CertBundle> {
   // single DB row is always self-consistent. Existing rows from before
   // S6 lazily backfill via getPanelClientCert() below.
   const panelClient = await generatePanelClientCert(ca);
-  await prisma.keygenCa.create({
+  const inserted = await prisma.keygenCa.createMany({
+    skipDuplicates: true,
     data: {
       id: SINGLETON_ID,
       certPem: ca.certPem,
@@ -73,6 +74,11 @@ export async function bootstrapCa(): Promise<CertBundle> {
       panelClientKeyPem: panelClient.privateKeyPem,
     },
   });
+  if (inserted.count === 0) {
+    // Another initializer committed its own CA and panel client first.
+    const winner = await prisma.keygenCa.findUniqueOrThrow({ where: { id: SINGLETON_ID } });
+    return { certPem: winner.certPem, privateKeyPem: winner.privateKeyPem };
+  }
   // CA generation only happens on first-ever panel boot OR after a manual
   // `keygen_ca` wipe, both are events admins want to know about. (A surprise
   // CA bootstrap = panel DB got wiped without anyone meaning to, every node
@@ -102,16 +108,30 @@ export async function getPanelClientCert(): Promise<CertBundle> {
       privateKeyPem: row.panelClientKeyPem,
     };
   }
-  // Backfill: only happens once per upgraded install.
+  if (!row || row.panelClientCertPem !== null || row.panelClientKeyPem !== null) {
+    throw new Error('Incomplete panel client identity');
+  }
+  // Only an entirely absent pre-S6 pair can be initialized. Keep the winner's
+  // pin when Fastify and a Go writer issue installation materials concurrently.
   const panelClient = await generatePanelClientCert(ca);
-  await prisma.keygenCa.update({
-    where: { id: SINGLETON_ID },
+  const installed = await prisma.keygenCa.updateMany({
+    where: {
+      id: SINGLETON_ID,
+      certPem: ca.certPem,
+      panelClientCertPem: null,
+      panelClientKeyPem: null,
+    },
     data: {
       panelClientCertPem: panelClient.certPem,
       panelClientKeyPem: panelClient.privateKeyPem,
     },
   });
-  return panelClient;
+  if (installed.count === 1) return panelClient;
+  const winner = await prisma.keygenCa.findUnique({ where: { id: SINGLETON_ID } });
+  if (winner?.certPem === ca.certPem && winner.panelClientCertPem && winner.panelClientKeyPem) {
+    return { certPem: winner.panelClientCertPem, privateKeyPem: winner.panelClientKeyPem };
+  }
+  throw new Error('Panel client identity changed during initialization');
 }
 
 /**

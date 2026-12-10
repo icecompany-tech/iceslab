@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import {
   bootstrapCa,
+  getPanelClientCert,
   issueNodeCert,
   encodeNodePayload,
   decodeNodePayload,
@@ -33,6 +34,28 @@ describe('bootstrapCa', () => {
     const second = await bootstrapCa();
     expect(second.certPem).toEqual(first.certPem);
     expect(second.privateKeyPem).toEqual(first.privateKeyPem);
+  });
+
+  it('all simultaneous issuers observe the persisted CA and one legacy client pin', async () => {
+    const roots = await Promise.all([bootstrapCa(), bootstrapCa(), bootstrapCa()]);
+    const row = await prisma.keygenCa.findUniqueOrThrow({ where: { id: 1 } });
+    expect(roots.every((r) => r.certPem === row.certPem && r.privateKeyPem === row.privateKeyPem)).toBe(true);
+    await prisma.keygenCa.update({
+      where: { id: 1 },
+      data: { panelClientCertPem: null, panelClientKeyPem: null },
+    });
+    const clients = await Promise.all([getPanelClientCert(), getPanelClientCert(), getPanelClientCert()]);
+    const stored = await prisma.keygenCa.findUniqueOrThrow({ where: { id: 1 } });
+    expect(clients.every((r) => r.certPem === stored.panelClientCertPem && r.privateKeyPem === stored.panelClientKeyPem)).toBe(true);
+    expect(stored.certPem === row.certPem && stored.privateKeyPem === row.privateKeyPem).toBe(true);
+  });
+
+  it('keeps a partial panel identity unchanged and refuses to mint a new pin', async () => {
+    await bootstrapCa();
+    const row = await prisma.keygenCa.update({ where: { id: 1 }, data: { panelClientKeyPem: null } });
+    await expect(getPanelClientCert()).rejects.toThrow('Incomplete panel client identity');
+    const stored = await prisma.keygenCa.findUniqueOrThrow({ where: { id: 1 } });
+    expect(stored.panelClientCertPem === row.panelClientCertPem && stored.panelClientKeyPem === null).toBe(true);
   });
 
   it('persists exactly one row in keygen_ca', async () => {
