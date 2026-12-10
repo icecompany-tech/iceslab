@@ -330,7 +330,7 @@ func TestTheRemoveRefusalAndTheProcessProbe(t *testing.T) {
 // "already on the wanted version" exit used to leave the node exactly as
 // unwired as before.
 func TestEveryBootstrapEndsThroughTheEnvBlock(t *testing.T) {
-	for _, name := range bootstraps {
+	for core, name := range bootstraps {
 		script := readScript(t, name)
 		if !strings.Contains(script, `. "$(dirname "${BASH_SOURCE[0]}")/lib/node-env.sh"`) {
 			t.Errorf("%s does not source lib/node-env.sh", name)
@@ -343,26 +343,92 @@ func TestEveryBootstrapEndsThroughTheEnvBlock(t *testing.T) {
 			if strings.TrimSpace(l) != "exit 0" {
 				continue
 			}
-			// Check the containing top-level branch. Catalogue installs can
-			// record a receipt after wiring the verified binary.
-			start := i - 1
-			for start >= 0 && !strings.HasPrefix(lines[start], "if ") {
-				start--
-			}
-			if start < 0 {
-				t.Fatalf("%s:%d: unexpected top-level exit", name, i+1)
-			}
-			guard := lines[start]
-			block := strings.Join(lines[start:i], "\n")
-			if strings.Contains(guard, "--print-default-recipe") || guard == "if [[ $probe == 1 ]]; then" {
-				continue // Read-only queries must leave the installation untouched.
-			}
-			if !strings.Contains(block, "node_env_done ") && !strings.Contains(block, "\n  finish") && !strings.Contains(block, "\n    finish") && !strings.Contains(block, "\n    wire_env") {
+			if !bootstrapExitWired(lines[:i], core) {
 				t.Errorf("%s:%d exits 0 without wiring the core in", name, i+1)
 			}
 		}
 		if strings.Count(script, "node_env_done ")+strings.Count(script, "\nfinish\n")+strings.Count(script, "  finish\n") < 1 {
 			t.Errorf("%s never calls node_env_done", name)
 		}
+	}
+}
+
+// Follow the multiline if/else conventions in the bootstrap scripts. A call in
+// a completed conditional counts only when every arm called it. Inline
+// conditionals are not proof of an unconditional write.
+func bootstrapExitWired(prefix []string, core string) bool {
+	start := len(prefix) - 1
+	for ; start >= 0; start-- {
+		if prefix[start] == "fi" || prefix[start] == "else" {
+			return false
+		}
+		if strings.HasPrefix(prefix[start], "if ") {
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	switch prefix[start] {
+	case `if [[ "${1:-}" == --print-default-recipe && $# == 1 ]]; then`, "if [[ $probe == 1 ]]; then":
+		return true
+	}
+	type branch struct {
+		before, previousArms, hasElse bool
+	}
+	var branches []branch
+	wired := false
+	for _, raw := range prefix[start+1:] {
+		line := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(line, "if "):
+			if strings.HasSuffix(line, "; fi") {
+				continue
+			}
+			if line == "if ! node_env_done "+core+"; then" {
+				wired = true // The condition runs on either outcome.
+			}
+			branches = append(branches, branch{before: wired, previousArms: true})
+		case line == "else" || strings.HasPrefix(line, "elif "):
+			if len(branches) == 0 {
+				return false
+			}
+			b := &branches[len(branches)-1]
+			b.previousArms = b.previousArms && wired
+			b.hasElse = line == "else"
+			wired = b.before
+		case line == "fi":
+			if len(branches) == 0 {
+				return false
+			}
+			b := branches[len(branches)-1]
+			branches = branches[:len(branches)-1]
+			wired = b.before || (b.previousArms && b.hasElse && wired)
+		case line == "finish" || line == "node_env_done "+core || (core == "mtproto" && line == "wire_env"):
+			wired = true
+		}
+	}
+	return wired
+}
+
+func TestBootstrapExitWiringGuards(t *testing.T) {
+	query := "if [[ $probe == 1 ]]; then\n  printf 'version'\n"
+	mtg := "if [[ -f receipt ]]; then\n  if agent_uses_build; then\n    wire_env\n  else\n    prepare_restart\n    wire_env\n    activate\n  fi\n"
+	for _, tc := range []struct {
+		name, code string
+		want       bool
+	}{
+		{"probe", query, true},
+		{"after probe", query + "fi\n", false},
+		{"after recipe", `if [[ "${1:-}" == --print-default-recipe && $# == 1 ]]; then` + "\n  printf recipe\nfi\n", false},
+		{"both mtg arms", mtg, true},
+		{"already running omits wiring", strings.Replace(mtg, "    wire_env\n  else", "  else", 1), false},
+		{"activation omits wiring", strings.Replace(mtg, "    wire_env\n    activate", "    activate", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bootstrapExitWired(strings.Split(tc.code, "\n"), "mtproto"); got != tc.want {
+				t.Errorf("wired = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
