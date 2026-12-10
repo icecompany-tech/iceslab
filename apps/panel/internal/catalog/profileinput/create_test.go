@@ -9,7 +9,12 @@ import (
 )
 
 func TestFastifyCreate(t *testing.T) {
-	raw, err := os.ReadFile("testdata/create.json")
+	checkFastifyCreate(t, "testdata/create.json")
+}
+func TestUnicodeBoundaries(t *testing.T) { checkFastifyCreate(t, "testdata/unicode.json") }
+func checkFastifyCreate(t *testing.T, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

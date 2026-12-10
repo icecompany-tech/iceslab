@@ -7,7 +7,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
-	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type Issue map[string]any
@@ -196,7 +196,7 @@ func limit(which string, n int, inc bool) constraint {
 		word, unit := "be", ""
 		switch x := v.(type) {
 		case string:
-			val = float64(len(utf16.Encode([]rune(x))))
+			val = float64(utf8.RuneCountInString(x))
 			word, unit = "have", " characters"
 		case []any:
 			val = float64(len(x))

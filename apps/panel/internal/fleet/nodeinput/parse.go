@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type Create struct {
@@ -218,7 +218,7 @@ func str(min, max int, pattern string) rule {
 			c.wrong(p, "string", v)
 			return nil
 		}
-		n := len(utf16.Encode([]rune(s)))
+		n := utf8.RuneCountInString(s)
 		f := field(p)
 		msgs := map[string][3]string{"name": {"Name is required", "Name too long", "Name may contain letters, digits, dot, underscore, hyphen"}, "domain": {"", "", "Domain must be a bare FQDN (no scheme, no port)"}}
 		if len(p) == 1 && f == "address" {
