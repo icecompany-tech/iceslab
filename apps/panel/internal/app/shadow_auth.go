@@ -38,6 +38,8 @@ const (
 	observationSession
 	templateHistorySession
 	tokenManagementSession
+	coreReleaseAdmin
+	coreReleaseSession
 )
 
 func authenticatedGroup(api huma.API, caller verifier, parseBody func(huma.Context, func(huma.Context)), policy sessionPolicy) *huma.Group {
@@ -55,6 +57,10 @@ func authenticatedGroup(api huma.API, caller verifier, parseBody func(huma.Conte
 		principal, refusal := caller.Verify(req.Context(), auth.CredentialsOf(req))
 		if refusal != nil {
 			httpjson.Write(w, auth.StatusOf(refusal), refusalError{refusal})
+			return
+		}
+		if (policy == coreReleaseAdmin || policy == coreReleaseSession) && (principal.Token != nil || (policy == coreReleaseAdmin && principal.Role != "admin")) {
+			httpjson.Write(w, 403, map[string]string{"error": "ADMIN_SESSION_REQUIRED"})
 			return
 		}
 		if policy == tokenManagementSession && principal.Token != nil {

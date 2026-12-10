@@ -373,6 +373,14 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/metering/contract/statspoll/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/profilehistory/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/profilehistory/sqlcgen
 
   - engine: postgresql
     schema:
@@ -386,9 +394,36 @@ sql:
         out: internal/subscribers/users/resetwindow/sqlcgen
   - engine: postgresql
     schema: db/public.sql
-    queries: internal/catalog/profilehistory/queries.sql
+    queries: internal/catalog/recipes/queries.sql
     gen:
       go:
         <<: *reads
         omit_unused_structs: true
-        out: internal/catalog/profilehistory/sqlcgen
+        out: internal/catalog/recipes/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/corereleases/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/corereleases/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/geosets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/routing/geosets/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/subscribers/00002_orphan_reconcile_receipts.sql
+    queries: internal/subscribers/users/orphan/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/users/orphan/sqlcgen
