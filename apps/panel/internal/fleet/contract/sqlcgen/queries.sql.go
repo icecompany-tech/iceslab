@@ -43,6 +43,80 @@ func (q *Queries) Addresses(ctx context.Context, ids []uuid.UUID) ([]AddressesRo
 	return items, nil
 }
 
+const applyHealthPoll = `-- name: ApplyHealthPoll :execrows
+UPDATE nodes AS n SET
+ last_status_change=CASE WHEN n.status <> $1 THEN $2::timestamptz ELSE n.last_status_change END,
+ status = $1,last_status_message=$3::text,
+ core_version=COALESCE($4::text,n.core_version),
+ core_restarts=COALESCE($5::jsonb,n.core_restarts),
+ cores=COALESCE($6::jsonb,n.cores),
+ chain_status=CASE WHEN $7::boolean THEN $8::jsonb ELSE n.chain_status END,
+ geo=CASE WHEN $9::boolean THEN $10::jsonb ELSE n.geo END,
+ policy_drawn=COALESCE($11::jsonb,n.policy_drawn),
+ cert_not_after=COALESCE($12::timestamptz,n.cert_not_after),
+ cert_from_handshake=CASE WHEN $12::timestamptz IS NOT NULL THEN $13::boolean ELSE n.cert_from_handshake END,
+ intended_engines=CASE WHEN $14::boolean THEN $15::text[] ELSE n.intended_engines END,
+ protocol=CASE WHEN $14::boolean THEN $16::text ELSE n.protocol END,
+ singbox_engine=CASE WHEN $14::boolean THEN $17::boolean ELSE n.singbox_engine END,
+ updated_at=CASE WHEN $18::boolean OR n.status <> $1 OR n.last_status_message IS DISTINCT FROM $3::text
+ THEN $2::timestamptz ELSE n.updated_at END
+WHERE n.id = $19 AND n.address = $20 AND n.xmin::text = $21::text AND n.deleted_at IS NULL AND n.status<>'disabled'
+`
+
+type ApplyHealthPollParams struct {
+	Status        string
+	ObservedAt    time.Time
+	Message       *string
+	CoreVersion   *string
+	Restarts      []byte
+	Inventory     []byte
+	Reachable     bool
+	Chain         []byte
+	ReplaceGeo    bool
+	Geo           []byte
+	Policy        []byte
+	CertEnd       *time.Time
+	Handshake     bool
+	ReplaceIntent bool
+	Intended      []string
+	Protocol      string
+	Singbox       bool
+	Changed       bool
+	ID            uuid.UUID
+	Address       string
+	RowVersion    string
+}
+
+func (q *Queries) ApplyHealthPoll(ctx context.Context, arg ApplyHealthPollParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyHealthPoll,
+		arg.Status,
+		arg.ObservedAt,
+		arg.Message,
+		arg.CoreVersion,
+		arg.Restarts,
+		arg.Inventory,
+		arg.Reachable,
+		arg.Chain,
+		arg.ReplaceGeo,
+		arg.Geo,
+		arg.Policy,
+		arg.CertEnd,
+		arg.Handshake,
+		arg.ReplaceIntent,
+		arg.Intended,
+		arg.Protocol,
+		arg.Singbox,
+		arg.Changed,
+		arg.ID,
+		arg.Address,
+		arg.RowVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createRegion = `-- name: CreateRegion :one
 INSERT INTO regions (name, code, created_at, updated_at)
 VALUES ($1, $2, date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp()))
@@ -173,6 +247,75 @@ func (q *Queries) HostCreationReservedOwners(ctx context.Context, arg HostCreati
 			return nil, err
 		}
 		items = append(items, owner)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPollNodes = `-- name: ListPollNodes :many
+SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
+ n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,
+ n.protocol,n.singbox_engine,n.intended_engines,n.core_restarts,n.cores,n.policy_drawn,n.geo,n.chain_status,n.core_version,n.cert_not_after,n.cert_from_handshake
+FROM nodes AS n WHERE n.deleted_at IS NULL AND n.status <> 'disabled' ORDER BY n.id
+`
+
+type ListPollNodesRow struct {
+	ID                          uuid.UUID
+	Address                     string
+	Status                      string
+	ChainExpected               bool
+	ConsumptionMultiplierTenths int32
+	AppliedRevision             int64
+	DesiredRevision             int64
+	RowVersion                  string
+	Protocol                    string
+	SingboxEngine               bool
+	IntendedEngines             []string
+	CoreRestarts                []byte
+	Cores                       []byte
+	PolicyDrawn                 []byte
+	Geo                         []byte
+	ChainStatus                 []byte
+	CoreVersion                 *string
+	CertNotAfter                *time.Time
+	CertFromHandshake           bool
+}
+
+func (q *Queries) ListPollNodes(ctx context.Context) ([]ListPollNodesRow, error) {
+	rows, err := q.db.Query(ctx, listPollNodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPollNodesRow
+	for rows.Next() {
+		var i ListPollNodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Address,
+			&i.Status,
+			&i.ChainExpected,
+			&i.ConsumptionMultiplierTenths,
+			&i.AppliedRevision,
+			&i.DesiredRevision,
+			&i.RowVersion,
+			&i.Protocol,
+			&i.SingboxEngine,
+			&i.IntendedEngines,
+			&i.CoreRestarts,
+			&i.Cores,
+			&i.PolicyDrawn,
+			&i.Geo,
+			&i.ChainStatus,
+			&i.CoreVersion,
+			&i.CertNotAfter,
+			&i.CertFromHandshake,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

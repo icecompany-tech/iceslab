@@ -366,3 +366,76 @@ func ReservedPortOwners(ctx context.Context, tx pgx.Tx, id uuid.UUID, port int, 
 	}
 	return owners, nil
 }
+
+// PollNodes snapshots every non-deleted, non-disabled node, including one whose last poll failed.
+func (n *Nodes) PollNodes(ctx context.Context) ([]PollNode, error) {
+	rows, err := n.store.queries.ListPollNodes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list poll nodes: %w", err)
+	}
+	out := make([]PollNode, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, PollNode{ID: r.ID, Address: r.Address, Status: r.Status, ChainExpected: r.ChainExpected, ConsumptionMultiplierTenths: r.ConsumptionMultiplierTenths, AppliedRevision: r.AppliedRevision, DesiredRevision: r.DesiredRevision, version: r.RowVersion, protocol: r.Protocol, singbox: r.SingboxEngine, intended: r.IntendedEngines, oldRestarts: r.CoreRestarts, oldCores: r.Cores, oldPolicy: r.PolicyDrawn, oldGeo: r.Geo, oldChain: r.ChainStatus, coreVersion: r.CoreVersion, certEnd: r.CertNotAfter, certFromHandshake: r.CertFromHandshake})
+	}
+	return out, nil
+}
+
+// RecordPollHealth consumes the database row version even on an unchanged observation.
+// A racing poll, address change or administrative disable makes the update a no-op.
+// Keep the resulting transition and its durable job in the caller's transaction.
+func RecordPollHealth(ctx context.Context, tx pgx.Tx, n PollNode, h *PollHealth, failure error, when time.Time) (bool, error) {
+	if n.version == "" || when.IsZero() || (h == nil) == (failure == nil) {
+		return false, errors.New("invalid node poll result")
+	}
+	p := sqlcgen.ApplyHealthPollParams{ID: n.ID, Address: n.Address, RowVersion: n.version, ObservedAt: when, Status: "unreachable"}
+	if h == nil {
+		msg := statusFailure(failure)
+		p.Message = &msg
+	} else {
+		if !h.validate() {
+			return false, ErrAgentUnconfirmed
+		}
+		p.Reachable = true
+		p.Status = h.State(n.ChainExpected)
+		p.Message = h.message(n.ChainExpected)
+		raw, e := h.inventory()
+		if e != nil {
+			return false, e
+		}
+		p.Inventory, _ = updatedDocument(raw, n.oldCores, when, true, false)
+		for _, a := range h.Cores {
+			if a.Name == "xray" {
+				if a.Version != "" && (n.coreVersion == nil || *n.coreVersion != a.Version) {
+					p.CoreVersion = &a.Version
+				}
+				break
+			}
+		}
+		if r := h.restart(); r != nil {
+			p.Restarts, _ = updatedDocument(document(r), n.oldRestarts, when, true, true)
+		}
+		if h.Chain != nil {
+			p.Chain = document(h.Chain)
+		}
+		p.Geo, p.ReplaceGeo = updatedDocument(document(h.Geo), n.oldGeo, when, false, false)
+		if h.Policy != nil {
+			p.Policy, _ = updatedDocument(document(h.Policy), n.oldPolicy, when, true, false)
+		}
+		p.Intended, p.Protocol, p.Singbox, p.ReplaceIntent = h.nextIntent(n)
+		end, e := time.Parse(time.RFC3339Nano, h.CertNotAfter)
+		fromTLS := e != nil
+		if fromTLS {
+			end = h.presentedUntil
+		}
+		if !end.IsZero() && (n.certEnd == nil || !end.Equal(*n.certEnd) || fromTLS != n.certFromHandshake) {
+			p.CertEnd = &end
+			p.Handshake = fromTLS
+		}
+		p.Changed = p.Inventory != nil || p.CoreVersion != nil || p.Restarts != nil || p.ReplaceGeo || p.Policy != nil || p.ReplaceIntent || p.CertEnd != nil || !samePollDocument(p.Chain, n.oldChain)
+	}
+	count, err := sqlcgen.New(tx).ApplyHealthPoll(ctx, p)
+	if err != nil {
+		return false, fmt.Errorf("store node health: %w", err)
+	}
+	return count == 1, nil
+}

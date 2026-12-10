@@ -334,6 +334,17 @@ func (t *UserTransport) requestAgent(ctx context.Context, nodeID uuid.UUID, meth
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// A stats reader can drain delta counters. Never let net/http replay its GET
+	// after a reused idle connection fails before returning response headers.
+	if path == "/stats" {
+		base, ok := client.Transport.(*http.Transport)
+		if !ok {
+			return nil, ErrAgentUnavailable
+		}
+		one := base.Clone()
+		one.DisableKeepAlives = true
+		client = &http.Client{Transport: one, CheckRedirect: client.CheckRedirect}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -656,4 +667,59 @@ func (t *UserTransport) AddInboundRoster(ctx context.Context, node uuid.UUID, us
 		}
 	}
 	return nil
+}
+
+// PollHealth verifies the server leaf and uses the client identity pinned by the installed agent.
+func (t *UserTransport) PollHealth(ctx context.Context, nodeID uuid.UUID) (PollHealth, error) {
+	var h PollHealth
+	cert, e := t.pollRead(ctx, nodeID, "/healthz", 2<<20, &h)
+	if e != nil {
+		return PollHealth{}, e
+	}
+	if !h.validate() {
+		return PollHealth{}, ErrAgentUnconfirmed
+	}
+	h.presentedUntil = cert
+	return h, nil
+}
+
+// PollStats reads once. Hold the metering lease before calling, even on an idle node.
+func (t *UserTransport) PollStats(ctx context.Context, nodeID uuid.UUID) (PollStats, error) {
+	var s pollStatsWire
+	_, e := t.pollRead(ctx, nodeID, "/stats", 64<<20, &s)
+	if e != nil {
+		return PollStats{}, e
+	}
+	return s.stats()
+}
+func (t *UserTransport) pollRead(ctx context.Context, id uuid.UUID, path string, limit int64, dst any) (time.Time, error) {
+	var end time.Time
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	res, e := t.requestAgent(ctx, id, http.MethodGet, path, nil)
+	if e != nil {
+		return end, e
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return end, &AgentError{Status: res.StatusCode, Message: fmt.Sprintf("HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))}
+	}
+	if res.ContentLength > limit {
+		return end, ErrAgentUnconfirmed
+	}
+	data, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if ctx.Err() != nil {
+		return end, fmt.Errorf("poll node: %w", ctx.Err())
+	}
+	budget := 16384
+	if path == "/stats" {
+		budget = 1 << 20
+	}
+	if e != nil || int64(len(data)) > limit || !utf8.Valid(data) || !withinPollBudget(data, budget) || json.Unmarshal(data, dst) != nil {
+		return end, ErrAgentUnconfirmed
+	}
+	if res.TLS == nil || len(res.TLS.VerifiedChains) == 0 || len(res.TLS.PeerCertificates) == 0 {
+		return end, ErrAgentUnconfirmed
+	}
+	return res.TLS.PeerCertificates[0].NotAfter, nil
 }

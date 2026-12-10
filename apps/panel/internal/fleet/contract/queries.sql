@@ -161,3 +161,28 @@ WHERE n.id = @node_id AND n.deleted_at IS NULL
  AND q.entry -> 'port' = to_jsonb(@port::integer)
  AND q.entry ->> 'transport' = @transport::text
 ORDER BY q.core_index, q.port_index;
+
+-- name: ListPollNodes :many
+SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
+ n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,
+ n.protocol,n.singbox_engine,n.intended_engines,n.core_restarts,n.cores,n.policy_drawn,n.geo,n.chain_status,n.core_version,n.cert_not_after,n.cert_from_handshake
+FROM nodes AS n WHERE n.deleted_at IS NULL AND n.status <> 'disabled' ORDER BY n.id;
+
+-- name: ApplyHealthPoll :execrows
+UPDATE nodes AS n SET
+ last_status_change=CASE WHEN n.status <> @status THEN @observed_at::timestamptz ELSE n.last_status_change END,
+ status = @status,last_status_message=sqlc.narg(message)::text,
+ core_version=COALESCE(sqlc.narg(core_version)::text,n.core_version),
+ core_restarts=COALESCE(sqlc.narg(restarts)::jsonb,n.core_restarts),
+ cores=COALESCE(sqlc.narg(inventory)::jsonb,n.cores),
+ chain_status=CASE WHEN @reachable::boolean THEN sqlc.narg(chain)::jsonb ELSE n.chain_status END,
+ geo=CASE WHEN @replace_geo::boolean THEN sqlc.narg(geo)::jsonb ELSE n.geo END,
+ policy_drawn=COALESCE(sqlc.narg(policy)::jsonb,n.policy_drawn),
+ cert_not_after=COALESCE(sqlc.narg(cert_end)::timestamptz,n.cert_not_after),
+ cert_from_handshake=CASE WHEN sqlc.narg(cert_end)::timestamptz IS NOT NULL THEN @handshake::boolean ELSE n.cert_from_handshake END,
+ intended_engines=CASE WHEN @replace_intent::boolean THEN @intended::text[] ELSE n.intended_engines END,
+ protocol=CASE WHEN @replace_intent::boolean THEN @protocol::text ELSE n.protocol END,
+ singbox_engine=CASE WHEN @replace_intent::boolean THEN @singbox::boolean ELSE n.singbox_engine END,
+ updated_at=CASE WHEN @changed::boolean OR n.status <> @status OR n.last_status_message IS DISTINCT FROM sqlc.narg(message)::text
+ THEN @observed_at::timestamptz ELSE n.updated_at END
+WHERE n.id = @id AND n.address = @address AND n.xmin::text = @row_version::text AND n.deleted_at IS NULL AND n.status<>'disabled';

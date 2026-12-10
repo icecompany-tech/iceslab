@@ -1,0 +1,290 @@
+package contract
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
+)
+
+func TestPollHTTPFacts(t *testing.T) {
+	pki := newTransportTestPKI(t)
+	s := `{"users":[{"userId":"qa","bytesIn":9007199254740993,"bytesOut":2,"cumulative":false},{"userId":"legacy","bytesIn":1,"bytesOut":2}],"uptime":1,"totalBytesIn":10,"totalBytesOut":2,"cumulative":true,"cores":[{"engine":"xray","protocol":"xray","noData":true}],"lingering":[]}`
+	h := `{"status":"ok","cores":[],"chain":{"running":false,"error":"not ready","reservedPorts":[]}}`
+	addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		payload := h
+		if r.URL.Path == "/stats" {
+			payload = s
+		}
+		_, _ = io.WriteString(w, payload)
+	})
+	tr, db := pki.transport(t, addr)
+	n := db.id
+	ctx := t.Context()
+	health, e := tr.PollHealth(ctx, n)
+	if e != nil || health.State(false) != "online" || health.State(true) != "degraded" || *health.message(true) != "chain-process: not ready" {
+		t.Fatalf("health %v", e)
+	}
+	stats, e := tr.PollStats(ctx, n)
+	if e != nil || len(stats.Users) != 2 || stats.Users[0].BytesIn != 9007199254740993 || stats.Users[0].Cumulative == nil || *stats.Users[0].Cumulative || stats.Users[1].Cumulative != nil || stats.Lingering == nil || !stats.Cores[0].NoData {
+		t.Fatalf("stats %v", e)
+	}
+	s = `{"users":[{"userId":"fault","bytesIn":-7}]}`
+	if _, e = tr.PollStats(ctx, n); !errors.Is(e, ErrAgentUnconfirmed) {
+		t.Fatal("negative counter accepted")
+	}
+	h = `{"status":"ok"}`
+	if _, e = tr.PollHealth(ctx, n); !errors.Is(e, ErrAgentUnconfirmed) {
+		t.Fatal("incomplete health accepted")
+	}
+	ctx2, cancel := context.WithTimeout(ctx, time.Millisecond)
+	defer cancel()
+	slow := pki.serve(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	other, db2 := pki.transport(t, slow)
+	if _, e = other.PollHealth(ctx2, db2.id); !errors.Is(e, context.DeadlineExceeded) {
+		t.Fatalf("deadline: %v", e)
+	}
+}
+func TestPollHealthCommit(t *testing.T) {
+	ctx := t.Context()
+	c := coreGateConn(t)
+	if _, e := c.Exec(ctx, "CREATE TEMP TABLE nodes (LIKE public.nodes INCLUDING ALL)"); e != nil {
+		t.Fatal(e)
+	}
+	id := uuid.New()
+	if _, e := c.Exec(ctx, `INSERT INTO nodes(id,name,address,status,heartbeat_secret,updated_at) VALUES($1,'qa','127.0.0.1','unknown',decode('00','hex'),now())`, id); e != nil {
+		t.Fatal(e)
+	}
+	node := func() PollNode {
+		t.Helper()
+		r, e := NewNodes(c).PollNodes(ctx)
+		if e != nil || len(r) != 1 {
+			t.Fatalf("list %v", e)
+		}
+		return r[0]
+	}
+	save := func(n PollNode, h *PollHealth, fail error, commit bool) bool {
+		t.Helper()
+		tx, e := c.Begin(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback(ctx)
+		ok, e := RecordPollHealth(ctx, tx, n, h, fail, time.Now().UTC())
+		if e != nil {
+			t.Fatal(e)
+		}
+		if commit {
+			if e = tx.Commit(ctx); e != nil {
+				t.Fatal(e)
+			}
+		}
+		return ok
+	}
+	h := PollHealth{}
+	if e := json.Unmarshal([]byte(`{"status":"degraded","cores":[{"name":"xray","engine":"xray","running":false,"version":"26.3.27","restarts":{"memory":1,"crash":5,"total":8}}],"declaredEngines":["singbox"],"chain":{"running":false,"reservedPorts":[]}}`), &h); e != nil {
+		t.Fatal(e)
+	}
+	n := node()
+	if !save(n, &h, nil, false) || node().Status != "unknown" {
+		t.Fatal("rollback")
+	}
+	if !save(n, &h, nil, true) || save(n, nil, ErrAgentUnconfirmed, true) {
+		t.Fatal("stale response")
+	}
+	n = node()
+	if n.Status != "degraded" || n.protocol != "singbox" || !n.singbox || n.coreVersion == nil || *n.coreVersion != "26.3.27" {
+		t.Fatal("projection did not advance")
+	}
+	var msg string
+	var count int
+	if e := c.QueryRow(ctx, "SELECT last_status_message,(core_restarts->>'total')::int FROM nodes").Scan(&msg, &count); e != nil || msg != "not running: xray" || count != 6 {
+		t.Fatal("message and restarts", e)
+	}
+	if !save(n, nil, ErrAgentUnconfirmed, true) {
+		t.Fatal("transport failure")
+	}
+	n = node()
+	if n.Status != "unreachable" || len(n.oldCores) == 0 || len(n.oldChain) == 0 {
+		t.Fatal("failed RPC lost previous facts")
+	}
+	h.Status = "ok"
+	h.Chain = nil
+	if !save(n, &h, nil, true) {
+		t.Fatal("recovery")
+	}
+	n = node()
+	if n.Status != "online" || len(n.oldChain) != 0 {
+		t.Fatal("missing chain on reachable agent was not cleared")
+	}
+	if _, e := c.Exec(ctx, "UPDATE nodes SET status='disabled' WHERE id=$1", id); e != nil {
+		t.Fatal(e)
+	}
+	if save(n, &h, nil, true) {
+		t.Fatal("overwrote disable")
+	}
+	ns, e := NewNodes(c).PollNodes(ctx)
+	if e != nil || len(ns) != 0 {
+		t.Fatal("scheduled disabled")
+	}
+}
+func TestPollSynthAgent(t *testing.T) {
+	bin := os.Getenv("SYNTH_AGENT")
+	if bin == "" {
+		t.Skip("requires the synth-agent test binary")
+	}
+	ctx := t.Context()
+	p := newTransportTestPKI(t)
+	pin := sha256.Sum256(p.panel.cert.Raw)
+	in := map[string]string{"nodeCertPem": p.agent.certPEM, "nodeKeyPem": p.agent.keyPEM, "caCertPem": p.ca.certPEM, "panelClientFingerprint": hex.EncodeToString(pin[:])}
+	payload, e := json.Marshal(in)
+	if e != nil {
+		t.Fatal(e)
+	}
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	path := filepath.Join(t.TempDir(), "test-fleet.json")
+	fleet, e := json.Marshal([]map[string]any{{"name": "test-node", "port": port, "payload": base64.RawURLEncoding.EncodeToString(payload)}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(path, fleet, 0600); e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command(bin, "-nodes", path, "-host", "127.0.0.1", "-bytes-per-poll", "1000", "-online", "1")
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	addr := net.JoinHostPort("localhost", strconv.Itoa(port))
+	tr, db := p.transport(t, addr)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		h, err := tr.PollHealth(ctx, db.id)
+		if err == nil {
+			if h.State(false) != "online" || len(h.Cores) != 1 {
+				t.Fatal("unexpected synth inventory")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("synth health failed", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	id := uuid.NewString()
+	// The legacy bulk endpoint on this agent uses every adapter for an unscoped user.
+	if e = tr.AddInboundRoster(ctx, db.id, []wire.AddUserRequest{{UserID: id, Username: "poll-fixture"}}, nil); e != nil {
+		t.Fatal("synth roster", e)
+	}
+	for i := int64(1); i <= 2; i++ {
+		s, err := tr.PollStats(ctx, db.id)
+		if err != nil || len(s.Users) != 1 {
+			t.Fatalf("synth stats %d, rows %d: %v", i, len(s.Users), err)
+		}
+		u := s.Users[0]
+		if u.UserID != id || u.BytesIn != i*100 || u.BytesOut != i*900 || u.Cumulative == nil || !*u.Cumulative || u.Engine != "xray" {
+			t.Fatalf("wrong synth counters for poll %d", i)
+		}
+	}
+	wrong := transportCert(t, &p.ca, x509.ExtKeyUsageClientAuth)
+	db.target.PanelClientCertPem = &wrong.certPEM
+	db.target.PanelClientKeyPem = &wrong.keyPEM
+	if _, e = tr.PollStats(ctx, db.id); e == nil {
+		t.Fatal("synth accepted wrong client pin")
+	}
+}
+
+func TestPollRejectsIncompleteBaseline(t *testing.T) {
+	const valid = `{"users":[{"userId":"q","bytesIn":3,"bytesOut":5}],"uptime":1,"totalBytesIn":3,"totalBytesOut":5}`
+	cases := []string{
+		strings.Replace(valid, `"bytesIn":3,`, "", 1),
+		strings.Replace(valid, `"bytesOut":5`, `"bytesOut":null`, 1),
+		strings.Replace(valid, `"bytesOut":5`, `"bytesOut":9223372036854775808`, 1),
+		strings.Replace(valid, `"totalBytesIn":3,`, "", 1),
+		strings.Replace(valid, `"uptime":1`, `"uptime":-1`, 1),
+		valid[:len(valid)-1] + `,"cores":[{"protocol":"xray","engine":"xray","bytesOut":4}]}`,
+	}
+	for i, data := range cases {
+		var w pollStatsWire
+		if e := json.Unmarshal([]byte(data), &w); e == nil {
+			if _, e = w.stats(); e == nil {
+				t.Fatalf("case %d accepted", i)
+			}
+		}
+	}
+	var w pollStatsWire
+	if e := json.Unmarshal([]byte(valid), &w); e != nil {
+		t.Fatal(e)
+	}
+	s, e := w.stats()
+	if e != nil || s.Users[0].Cumulative != nil || s.Lingering != nil {
+		t.Fatal("legacy response refused", e)
+	}
+}
+func TestPollStatsDoesNotReplayDrainedRead(t *testing.T) {
+	p := newTransportTestPKI(t)
+	var mu sync.Mutex
+	var addrs []string
+	address := p.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		addrs = append(addrs, r.RemoteAddr)
+		n := len(addrs)
+		mu.Unlock()
+		if n == 2 {
+			c, _, e := w.(http.Hijacker).Hijack()
+			if e != nil {
+				t.Error(e)
+			} else {
+				_ = c.Close()
+			}
+			return
+		}
+		_, _ = io.WriteString(w, `{"users":[],"uptime":1,"totalBytesIn":0,"totalBytesOut":0}`)
+	})
+	tr, db := p.transport(t, address)
+	if _, e := tr.PollStats(t.Context(), db.id); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := tr.PollStats(t.Context(), db.id); e == nil {
+		t.Fatal("drained read was retried")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(addrs) != 2 || addrs[0] == addrs[1] {
+		t.Fatal("expected two independent single-attempt connections")
+	}
+}
+
+func TestPollResponseBudget(t *testing.T) {
+	if !withinPollBudget([]byte(`{"label":"quoted \" [,","a":[1,{"b":[1,2]}]}`), 4) {
+		t.Fatal("escaped punctuation changed array count")
+	}
+	if withinPollBudget([]byte(`{"a":[null,null,null,null,null]}`), 4) {
+		t.Fatal("tiny values exceeded response budget")
+	}
+	if withinPollBudget([]byte(strings.Repeat("[", 129)+strings.Repeat("]", 129)), 10000) {
+		t.Fatal("excessive nesting")
+	}
+}
