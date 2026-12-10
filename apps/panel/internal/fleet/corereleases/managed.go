@@ -149,7 +149,7 @@ func managedState(e entry, p sqlcgen.ManagedPolicyRow, stored []sqlcgen.ManagedR
 			}
 		}
 	}
-	return mState{p, list, e}, nil
+	return mState{Policy: p, Versions: list, Entry: e}, nil
 }
 func (s mState) dto() (obj, error) {
 	p := s.Policy
