@@ -1615,7 +1615,10 @@ jobs:
             -addext 'subjectAltName=DNS:sub-origin' \
             -keyout "$certdir/key" -out "$certdir/ca.pem" 2>/dev/null
           docker run -d --name sub-origin --network proxy-net -v "$certdir:/tls:ro" node:22-alpine node -e \
-            "const fs=require('node:fs'); require('node:https').createServer({key:fs.readFileSync('/tls/key'),cert:fs.readFileSync('/tls/ca.pem')},(q,s)=>s.end('GO '+q.url)).listen(8443)"
+            "const fs=require('node:fs');
+             const server=require('node:https').createServer({key:fs.readFileSync('/tls/key'),cert:fs.readFileSync('/tls/ca.pem')},(q,s)=>s.end('GO '+q.url));
+             process.on('SIGUSR2',()=>{setInterval(()=>{},60000);server.close(()=>fs.writeFileSync('/tmp/https-closed',''));server.closeAllConnections()});
+             server.listen(8443)"
           docker run -d --name fe-go --network proxy-net -p 127.0.0.1:8083:80 \
             -e SUBSCRIPTION_GO_HOST=sub-origin:8443 \
             -v "$certdir/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro" iceslab-frontend:proxy
@@ -1627,7 +1630,14 @@ jobs:
             [[ "$(curl -fsS "http://127.0.0.1:8083$path")" == "GO $path" ]]
           done
           [[ "$(curl -fsS http://127.0.0.1:8083/api/regions)" == 'BACKEND /api/regions' ]]
-          docker stop sub-origin
+          # Keep the fixture's network address reachable. Removing the container
+          # can time out against a cached address (504) instead of refusing TCP (502).
+          docker kill --signal=USR2 sub-origin
+          for i in $(seq 1 10); do
+            if docker exec sub-origin test -f /tmp/https-closed; then break; fi
+            sleep 1
+          done
+          docker exec sub-origin test -f /tmp/https-closed
           [[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8083/sub/fixture)" == 502 ]]
           for i in $(seq 1 10); do
             docker logs fe-go >"$certdir/frontend.log" 2>&1
