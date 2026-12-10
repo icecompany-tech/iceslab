@@ -16,3 +16,12 @@ WHERE b.id = $1;
 
 -- name: PortsOnNode :many
 SELECT port FROM profile_node_bindings WHERE node_id = $1;
+-- name: LockReorderHosts :many
+SELECT id FROM hosts WHERE id = ANY(@ids::uuid[]) ORDER BY id FOR UPDATE;
+
+-- name: ReorderCatalogHosts :many
+UPDATE hosts AS h
+SET priority = (o.pos - 1)::integer, updated_at = date_trunc('milliseconds', statement_timestamp())
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS o(id,pos)
+WHERE h.id = o.id
+RETURNING h.*;

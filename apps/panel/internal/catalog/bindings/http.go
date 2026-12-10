@@ -98,3 +98,38 @@ func Register(api huma.API, s *Service) {
 		return &oneOutput{Body: b}, nil
 	})
 }
+
+// RegisterHostReorder uses the API's usual authentication and body parser.
+func RegisterHostReorder(api huma.API, s *HostOrder) {
+	ids := &huma.Schema{Type: "array", MinItems: new(1), MaxItems: new(64), Items: &huma.Schema{Type: "string", Format: "uuid"}}
+	body := &huma.Schema{Type: "object", Required: []string{"hostIds"}, Properties: map[string]*huma.Schema{"hostIds": ids}}
+	op := huma.Operation{
+		OperationID: "reorderHosts", Method: http.MethodPut, Path: "/api/hosts/reorder",
+		Summary: "Set priorities of the supplied hosts", Tags: []string{"hosts"},
+		RequestBody: &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: body}}},
+	}
+	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*reorderedHosts, error) {
+		v, ok := httpjson.ParsedBody(ctx)
+		if !ok {
+			return nil, hostOrderFailure()
+		}
+		ids, raw, bad := hostOrderIDs(v)
+		if bad != nil {
+			return nil, bad
+		}
+		hosts, err := s.reorder(ctx, ids, raw)
+		var missing *missingHost
+		if errors.As(err, &missing) {
+			return nil, httpjson.MissingID("Host", missing.id)
+		}
+		if err != nil {
+			return nil, hostOrderFailure()
+		}
+		out := &reorderedHosts{}
+		out.Body.Hosts = hosts
+		return out, nil
+	})
+}
+func hostOrderFailure() *httpjson.Answer {
+	return &httpjson.Answer{Status: 500, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
+}

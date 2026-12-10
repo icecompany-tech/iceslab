@@ -122,6 +122,30 @@ func (q *Queries) Bindings(ctx context.Context, arg BindingsParams) ([]BindingsR
 	return items, nil
 }
 
+const lockReorderHosts = `-- name: LockReorderHosts :many
+SELECT id FROM hosts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
+`
+
+func (q *Queries) LockReorderHosts(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockReorderHosts, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const portsOnNode = `-- name: PortsOnNode :many
 SELECT port FROM profile_node_bindings WHERE node_id = $1
 `
@@ -139,6 +163,56 @@ func (q *Queries) PortsOnNode(ctx context.Context, nodeID uuid.UUID) ([]int32, e
 			return nil, err
 		}
 		items = append(items, port)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reorderCatalogHosts = `-- name: ReorderCatalogHosts :many
+UPDATE hosts AS h
+SET priority = (o.pos - 1)::integer, updated_at = date_trunc('milliseconds', statement_timestamp())
+FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id,pos)
+WHERE h.id = o.id
+RETURNING h.source_id, h.id, h.binding_id, h.remark, h.priority, h.enabled, h.address_override, h.port_override, h.sni_override, h.host_header_override, h.path_override, h.fingerprint_override, h.alpn, h.allow_insecure, h.security_layer, h.disable_for_formats, h.server_description, h.is_hidden, h.created_at, h.updated_at, h.link_changed_at
+`
+
+func (q *Queries) ReorderCatalogHosts(ctx context.Context, ids []uuid.UUID) ([]Host, error) {
+	rows, err := q.db.Query(ctx, reorderCatalogHosts, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Host
+	for rows.Next() {
+		var i Host
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.ID,
+			&i.BindingID,
+			&i.Remark,
+			&i.Priority,
+			&i.Enabled,
+			&i.AddressOverride,
+			&i.PortOverride,
+			&i.SniOverride,
+			&i.HostHeaderOverride,
+			&i.PathOverride,
+			&i.FingerprintOverride,
+			&i.Alpn,
+			&i.AllowInsecure,
+			&i.SecurityLayer,
+			&i.DisableForFormats,
+			&i.ServerDescription,
+			&i.IsHidden,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LinkChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
