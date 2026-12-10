@@ -384,3 +384,11 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/subscribers/users/resetwindow/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/profilehistory/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/profilehistory/sqlcgen

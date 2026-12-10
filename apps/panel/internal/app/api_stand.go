@@ -13,6 +13,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilehistory"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
@@ -90,6 +91,10 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		preview.Register(operations, public, pagePreview)
 		templateStore := templates.New(pool)
 		templates.RegisterSamples(operations, templateStore)
+		profileArchive := profilehistory.New(pool)
+		profilehistory.RegisterReads(operations, profileArchive)
+		profilehistory.RegisterRestore(operations, profileArchive, profileEditEffects{hostDependencies{writers}})
+		profilehistory.RegisterUpdate(operations, profileArchive, profileEditEffects{hostDependencies{writers}})
 		templates.RegisterReads(operations, authenticatedGroup(api, p.Auth, nil, templateHistorySession), templateStore)
 		templates.RegisterWrites(operations, authenticatedGroup(api, p.Auth, httpjson.ParseBody, templateHistorySession), templateStore)
 		panelsettings.RegisterEdit(operations, func(ctx context.Context, edits []appsettings.Edit) error {

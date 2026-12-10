@@ -102,6 +102,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
 	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat})
 	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
+	river.AddWorker(workers, &profileUpdatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{queueName: {MaxWorkers: 4}},
 	})
@@ -162,6 +163,12 @@ func (q *Queue) EnqueueNodeStatusChanged(ctx context.Context, tx pgx.Tx, nodeID 
 func (q *Queue) EnqueueProfileCreated(ctx context.Context, tx pgx.Tx, profileID uuid.UUID) error {
 	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
 		return profileCreatedDelivery{profileCreatedData: profileCreatedData{ProfileID: profileID}, Recipient: id, SignatureRequired: q.signatureRequired}
+	})
+}
+
+func (q *Queue) EnqueueProfileUpdated(ctx context.Context, tx pgx.Tx, profileID uuid.UUID) error {
+	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
+		return profileUpdatedDelivery{profileCreatedData: profileCreatedData{ProfileID: profileID}, Recipient: id, SignatureRequired: q.signatureRequired}
 	})
 }
 

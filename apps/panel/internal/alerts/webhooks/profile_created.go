@@ -30,3 +30,17 @@ func (w *profileCreatedWorker) Work(ctx context.Context, j *river.Job[profileCre
 	a := j.Args
 	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, profileCreatedEvent, a.profileCreatedData)
 }
+
+type profileUpdatedDelivery profileCreatedDelivery
+
+func (profileUpdatedDelivery) Kind() string { return "profile_updated_notification" }
+
+type profileUpdatedWorker struct {
+	river.WorkerDefaults[profileUpdatedDelivery]
+	hooks *webhook.Sender
+}
+
+func (w *profileUpdatedWorker) Work(ctx context.Context, j *river.Job[profileUpdatedDelivery]) error {
+	a := j.Args
+	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, "profile.updated", a.profileCreatedData)
+}
