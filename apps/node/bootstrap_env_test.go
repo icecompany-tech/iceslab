@@ -343,8 +343,21 @@ func TestEveryBootstrapEndsThroughTheEnvBlock(t *testing.T) {
 			if strings.TrimSpace(l) != "exit 0" {
 				continue
 			}
-			before := strings.Join(lines[max(0, i-3):i], "\n")
-			if !strings.Contains(before, "node_env_done") && !strings.Contains(before, "finish") {
+			// Check the containing top-level branch. Catalogue installs can
+			// record a receipt after wiring the verified binary.
+			start := i - 1
+			for start >= 0 && !strings.HasPrefix(lines[start], "if ") {
+				start--
+			}
+			if start < 0 {
+				t.Fatalf("%s:%d: unexpected top-level exit", name, i+1)
+			}
+			guard := lines[start]
+			block := strings.Join(lines[start:i], "\n")
+			if strings.Contains(guard, "--print-default-recipe") || guard == "if [[ $probe == 1 ]]; then" {
+				continue // Read-only queries must leave the installation untouched.
+			}
+			if !strings.Contains(block, "node_env_done ") && !strings.Contains(block, "\n  finish") && !strings.Contains(block, "\n    finish") && !strings.Contains(block, "\n    wire_env") {
 				t.Errorf("%s:%d exits 0 without wiring the core in", name, i+1)
 			}
 		}
