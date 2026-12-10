@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/telegram"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/webhook"
 )
 
@@ -30,6 +31,37 @@ func (nodeCreatedDelivery) Kind() string { return "node_created_notification" }
 type nodeCreatedWorker struct {
 	river.WorkerDefaults[nodeCreatedDelivery]
 	hooks *webhook.Sender
+}
+
+type nodeStatusData struct {
+	NodeID uuid.UUID `json:"nodeId"`
+	From   string    `json:"from"`
+	To     string    `json:"to"`
+}
+type nodeStatusDelivery struct {
+	nodeStatusData
+	Recipient         string `json:"recipient"`
+	SignatureRequired bool   `json:"signatureRequired"`
+	Telegram          bool   `json:"telegram"`
+}
+
+func (nodeStatusDelivery) Kind() string { return "node_status_notification" }
+
+type nodeStatusWorker struct {
+	river.WorkerDefaults[nodeStatusDelivery]
+	hooks *webhook.Sender
+	chat  *telegram.Sender
+}
+
+func (w *nodeStatusWorker) Work(ctx context.Context, j *river.Job[nodeStatusDelivery]) error {
+	a := j.Args
+	if a.Telegram {
+		if a.From == "unknown" {
+			return nil
+		}
+		return w.chat.Send(ctx, fmt.Sprintf("Node status %s → %s (%s)", a.From, a.To, a.NodeID))
+	}
+	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, "node.status-changed", a.nodeStatusData)
 }
 
 func (w *nodeCreatedWorker) Work(ctx context.Context, j *river.Job[nodeCreatedDelivery]) error {

@@ -23,6 +23,7 @@ type Queue struct {
 	hooks             []string
 	signatureRequired bool
 	chatID            string
+	telegram          *telegram.Sender
 }
 
 func NewQueue(pool *pgxpool.Pool, cfg settings.Notifications, logger *slog.Logger) (*Queue, error) {
@@ -30,7 +31,7 @@ func NewQueue(pool *pgxpool.Pool, cfg settings.Notifications, logger *slog.Logge
 	for _, raw := range cfg.WebhookURLs {
 		hooks = append(hooks, webhook.DestinationID(raw))
 	}
-	q := &Queue{hooks: hooks, chatID: telegramID(cfg), signatureRequired: cfg.WebhookSecret != ""}
+	q := &Queue{hooks: hooks, chatID: telegramID(cfg), telegram: telegram.New(cfg.TelegramToken, cfg.TelegramChat, logger), signatureRequired: cfg.WebhookSecret != ""}
 	if len(hooks) == 0 && q.chatID == "" {
 		return q, nil
 	}
@@ -99,6 +100,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
+	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat})
 	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{queueName: {MaxWorkers: 4}},
@@ -133,6 +135,27 @@ func (q *Queue) EnqueueNodeCreated(ctx context.Context, tx pgx.Tx, nodeID uuid.U
 	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
 		return nodeCreatedDelivery{nodeCreatedData: nodeCreatedData{NodeID: nodeID, NodeName: nodeName}, Recipient: id, SignatureRequired: q.signatureRequired}
 	})
+}
+
+// EnqueueNodeStatusChanged writes only the transition and no health payload.
+func (q *Queue) EnqueueNodeStatusChanged(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, from, to string) error {
+	if from == to || len(q.hooks) == 0 {
+		if from == to || q.chatID == "" {
+			return nil
+		}
+	}
+	if err := q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
+		return nodeStatusDelivery{nodeStatusData: nodeStatusData{NodeID: nodeID, From: from, To: to}, Recipient: id, SignatureRequired: q.signatureRequired}
+	}); err != nil {
+		return err
+	}
+	if q.chatID != "" {
+		_, err := q.client.InsertTx(ctx, tx, nodeStatusDelivery{nodeStatusData: nodeStatusData{NodeID: nodeID, From: from, To: to}, Telegram: true}, &river.InsertOpts{Queue: queueName})
+		if err != nil {
+			return fmt.Errorf("enqueue node telegram notification: %w", err)
+		}
+	}
+	return nil
 }
 
 // EnqueueProfileCreated only accepts the ID that the Fastify event exposes.
