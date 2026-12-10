@@ -251,3 +251,22 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO group_profiles (group_id, profile_id)
 VALUES (sqlc.arg(squad_id)::uuid, sqlc.arg(profile_id)::uuid)
 ON CONFLICT (group_id, profile_id) DO NOTHING;
+
+-- name: PruneHWIDDevices :execrows
+DELETE FROM hwid_user_devices WHERE last_seen_at < sqlc.arg(cutoff)::timestamptz;
+
+-- name: SelectErasedUserBatch :many
+WITH batch AS MATERIALIZED (
+ SELECT u.id FROM users u WHERE u.deleted_at < @cutoff::timestamptz ORDER BY u.deleted_at,u.id LIMIT 500
+)
+SELECT u.id FROM users u JOIN batch b ON b.id=u.id WHERE u.deleted_at < @cutoff::timestamptz
+ORDER BY u.id FOR UPDATE OF u;
+
+-- name: RememberErasedUserSources :exec
+INSERT INTO erased_user_sources(source_id_sha256)
+SELECT encode(sha256(convert_to(source_id,'UTF8')),'hex') FROM users
+WHERE id = ANY(@ids::uuid[]) AND source_id IS NOT NULL
+ON CONFLICT (source_id_sha256) DO NOTHING;
+
+-- name: DeleteErasedUserBatch :execrows
+DELETE FROM users WHERE id = ANY(@ids::uuid[]) AND deleted_at < @cutoff::timestamptz;

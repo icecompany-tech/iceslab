@@ -243,6 +243,23 @@ func (q *Queries) CountActiveSubscriptions(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const deleteErasedUserBatch = `-- name: DeleteErasedUserBatch :execrows
+DELETE FROM users WHERE id = ANY($1::uuid[]) AND deleted_at < $2::timestamptz
+`
+
+type DeleteErasedUserBatchParams struct {
+	Ids    []uuid.UUID
+	Cutoff time.Time
+}
+
+func (q *Queries) DeleteErasedUserBatch(ctx context.Context, arg DeleteErasedUserBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteErasedUserBatch, arg.Ids, arg.Cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const ensureAllSquad = `-- name: EnsureAllSquad :exec
 INSERT INTO groups (id, name, description, updated_at)
 SELECT $1::uuid, CASE WHEN EXISTS (SELECT 1 FROM groups WHERE name = 'All')
@@ -700,6 +717,58 @@ func (q *Queries) ProfilesOfSquads(ctx context.Context, groupIds []uuid.UUID) ([
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pruneHWIDDevices = `-- name: PruneHWIDDevices :execrows
+DELETE FROM hwid_user_devices WHERE last_seen_at < $1::timestamptz
+`
+
+func (q *Queries) PruneHWIDDevices(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneHWIDDevices, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rememberErasedUserSources = `-- name: RememberErasedUserSources :exec
+INSERT INTO erased_user_sources(source_id_sha256)
+SELECT encode(sha256(convert_to(source_id,'UTF8')),'hex') FROM users
+WHERE id = ANY($1::uuid[]) AND source_id IS NOT NULL
+ON CONFLICT (source_id_sha256) DO NOTHING
+`
+
+func (q *Queries) RememberErasedUserSources(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, rememberErasedUserSources, ids)
+	return err
+}
+
+const selectErasedUserBatch = `-- name: SelectErasedUserBatch :many
+WITH batch AS MATERIALIZED (
+ SELECT u.id FROM users u WHERE u.deleted_at < $1::timestamptz ORDER BY u.deleted_at,u.id LIMIT 500
+)
+SELECT u.id FROM users u JOIN batch b ON b.id=u.id WHERE u.deleted_at < $1::timestamptz
+ORDER BY u.id FOR UPDATE OF u
+`
+
+func (q *Queries) SelectErasedUserBatch(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, selectErasedUserBatch, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ import (
 
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/sqlcgen"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
@@ -522,4 +523,55 @@ func (PresetReferences) ClearDeletedPresetUsers(ctx context.Context, tx pgx.Tx, 
 		return fmt.Errorf("clear deleted users' preset: %w", err)
 	}
 	return nil
+}
+
+// PruneHWIDDevices applies the scheduled retention window to hwid_user_devices.
+func PruneHWIDDevices(ctx context.Context, db sqlcgen.DBTX, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-90 * 24 * time.Hour)
+	n, err := sqlcgen.New(db).PruneHWIDDevices(ctx, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("prune hwid_user_devices: %w", err)
+	}
+	return n, nil
+}
+
+// PruneDeletedUsers erases users in separately committed batches. Tombstones,
+// snapshots outside the foreign-key graph and the user row change together.
+func PruneDeletedUsers(ctx context.Context, pool *pgxpool.Pool, now time.Time) (int64, error) {
+	cutoff := now.UTC().Truncate(time.Millisecond).Add(-30 * 24 * time.Hour)
+	var total int64
+	for {
+		var n int64
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			q := sqlcgen.New(tx)
+			ids, e := q.SelectErasedUserBatch(ctx, cutoff)
+			if e != nil {
+				return fmt.Errorf("select expired user rows: %w", e)
+			}
+			if len(ids) == 0 {
+				return nil
+			}
+			if e = q.RememberErasedUserSources(ctx, ids); e != nil {
+				return fmt.Errorf("remember erased sources: %w", e)
+			}
+			if e = metering.ForgetErasedUserSnapshots(ctx, tx, ids); e != nil {
+				return fmt.Errorf("erase personal metering rows: %w", e)
+			}
+			n, e = q.DeleteErasedUserBatch(ctx, sqlcgen.DeleteErasedUserBatchParams{Ids: ids, Cutoff: cutoff})
+			if e != nil {
+				return fmt.Errorf("erase user batch: %w", e)
+			}
+			if n != int64(len(ids)) {
+				return errors.New("erased user batch changed under row lock")
+			}
+			return nil
+		})
+		if err != nil {
+			return total, fmt.Errorf("prune deleted users: %w", err)
+		}
+		total += n
+		if n < 500 {
+			return total, nil
+		}
+	}
 }
