@@ -20,7 +20,8 @@ func yamlMarker(s, mark string) bool {
 }
 func templateDocument(body string) (*yaml.Node, error) {
 	doc, err := oneDoc(body)
-	if err == nil || !strings.HasPrefix(err.Error(), "yaml: unknown anchor '") {
+	var unbound *unboundYAMLAlias
+	if !errors.As(err, &unbound) {
 		return doc, err
 	}
 	lines := strings.Split(body, "\n")
@@ -99,17 +100,30 @@ func resetNodePosition(n *yaml.Node, extra int) {
 		resetNodePosition(ch, extra)
 	}
 }
+
+// The validator returns only editor diagnostics. Retain the special alias
+// diagnostic until the second parse can supply placeholders.
+type unboundYAMLAlias struct{ detail string }
+
+func (e *unboundYAMLAlias) Error() string { return e.detail }
+
+func documentSyntaxError(e error) error {
+	if strings.HasPrefix(e.Error(), "yaml: unknown anchor '") {
+		return &unboundYAMLAlias{detail: e.Error()}
+	}
+	return yamlProblem(e)
+}
 func oneDoc(body string) (*yaml.Node, error) {
 	dec := yaml.NewDecoder(strings.NewReader(body))
 	var doc yaml.Node
 	if e := dec.Decode(&doc); e != nil && !errors.Is(e, io.EOF) {
-		return nil, e
+		return nil, documentSyntaxError(e)
 	}
 	var extra yaml.Node
 	if e := dec.Decode(&extra); e == nil {
 		return nil, invalid("not valid YAML: Source contains multiple documents; please use YAML.parseAllDocuments()", extra.Line, extra.Column)
 	} else if !errors.Is(e, io.EOF) {
-		return nil, e
+		return nil, documentSyntaxError(e)
 	}
 	return &doc, nil
 }

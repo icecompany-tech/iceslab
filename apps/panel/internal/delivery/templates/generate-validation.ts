@@ -10,4 +10,3 @@ const fixtures = cases.map(({type,body})=>{
   throw new Error('unexpectedly valid test fixture');
 });
 writeFileSync(new URL('./testdata/validation.json',import.meta.url),JSON.stringify(fixtures,null,2)+'\n');
-
