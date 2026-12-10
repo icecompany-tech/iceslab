@@ -133,6 +133,11 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 			t.Fatal("unexpected template history refusal")
 		}
 	}
+	call("POST", "/api/hosts", "{}", false, 401)
+	call("POST", "/api/hosts", "{}", true, 400)
+	if got := call("POST", "/api/hosts", `{"remark":"fixture","bindingId":"80000000-0000-4000-8000-000000000001"}`, true, 404); !strings.Contains(got, "NOT_FOUND") {
+		t.Fatal("unexpected missing binding refusal")
+	}
 	call("POST", "/api/profiles/generate-keypair", "", false, 401)
 	for _, query := range []string{"", "?protocol=amneziawg", "?protocol=xray"} {
 		body := call("POST", "/api/profiles/generate-keypair"+query, "", true, 200)

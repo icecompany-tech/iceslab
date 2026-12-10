@@ -11,6 +11,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/panelsettings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/preview"
@@ -108,6 +109,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
+		registerCreateHost(operations, hostcreate.NewWriter(pool, hostDependencies{writers: writers}))
 		registerProfileKeypair(operations)
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
