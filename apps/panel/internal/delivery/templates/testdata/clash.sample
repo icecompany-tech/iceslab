@@ -1,0 +1,62 @@
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "+.local"
+  default-nameserver:
+    - 1.1.1.1
+    - 8.8.8.8
+  proxy-server-nameserver:
+    - 1.1.1.1
+    - 8.8.8.8
+  nameserver:
+    - https://1.1.1.1/dns-query
+    - https://dns.google/dns-query
+
+proxies:
+  - name: dry-run-1-xray
+    type: vless
+    server: node-1.example.com
+    port: 443
+    uuid: 11111111-1111-4111-8111-111111111111
+    network: tcp
+    tls: true
+    udp: true
+    servername: www.example.com
+    flow: xtls-rprx-vision
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: aWNlc2xhYi1kcnlydW4tcmVhbGl0eS1maXh0dXJlLTA
+      short-id: 0123abcd
+  - name: dry-run-2-xray
+    type: trojan
+    server: node-2.example.com
+    port: 443
+    password: 11111111-1111-4111-8111-111111111111
+    network: ws
+    tls: true
+    udp: true
+    servername: node-2.example.com
+    client-fingerprint: chrome
+    ws-opts:
+      path: /ws
+  - name: dry-run-3-hysteria
+    type: hysteria2
+    server: node-3.example.com
+    port: 443
+    password: dry-run
+
+proxy-groups:
+  - name: Auto
+    type: url-test
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+      - dry-run-1-xray
+      - dry-run-2-xray
+      - dry-run-3-hysteria
+
+rules:
+  - MATCH,Auto

@@ -1,0 +1,94 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.18.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "mixed"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "uuid": "11111111-1111-4111-8111-111111111111",
+      "flow": "xtls-rprx-vision",
+      "tag": "dry-run-1-xray",
+      "server": "node-1.example.com",
+      "server_port": 443,
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "aWNlc2xhYi1kcnlydW4tcmVhbGl0eS1maXh0dXJlLTA",
+          "short_id": "0123abcd"
+        }
+      }
+    },
+    {
+      "type": "trojan",
+      "password": "11111111-1111-4111-8111-111111111111",
+      "tag": "dry-run-2-xray",
+      "server": "node-2.example.com",
+      "server_port": 443,
+      "tls": {
+        "enabled": true,
+        "server_name": "node-2.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/ws"
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "dry-run-3-hysteria",
+      "server": "node-3.example.com",
+      "server_port": 443,
+      "password": "dry-run",
+      "tls": {
+        "enabled": true,
+        "server_name": "node-3.example.com",
+        "alpn": [
+          "h3"
+        ]
+      }
+    },
+    {
+      "type": "selector",
+      "tag": "Auto",
+      "outbounds": [
+        "dry-run-1-xray",
+        "dry-run-2-xray",
+        "dry-run-3-hysteria",
+        "direct"
+      ],
+      "default": "dry-run-1-xray"
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "final": "Auto",
+    "auto_detect_interface": true
+  }
+}
