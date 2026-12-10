@@ -6,4 +6,3 @@ const entries = Object.fromEntries(Object.entries(CORE_VERSIONS).map(([key,v]) =
  releases:v.releases.map(({version,tag,repo,assets,commit})=>({version,tag,repo,assets,commit}))
 }]));
 writeFileSync(new URL('builtins.json',import.meta.url),JSON.stringify(entries,null,2)+'\n');
-

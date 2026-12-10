@@ -30,4 +30,3 @@ SELECT jsonb_build_object(
 -- name: RedeemNode :one
 SELECT id,name,address,protocol,singbox_engine,intended_engines,hardening,core_versions,core_recipes,heartbeat_secret
 FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR SHARE;
-

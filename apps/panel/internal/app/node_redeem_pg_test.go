@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,7 +85,7 @@ func TestNetworkBootstrapRedeemOnPostgres(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	if !((statuses[0] == 200 && statuses[1] == 410) || (statuses[1] == 200 && statuses[0] == 410)) {
+	if !slices.Contains(statuses[:], 200) || !slices.Contains(statuses[:], 410) {
 		t.Fatalf("unexpected race statuses %v", statuses)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payloads[0] + payloads[1])
