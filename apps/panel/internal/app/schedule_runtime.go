@@ -227,19 +227,21 @@ func (a rotationAgent) ConfirmCertificate(ctx context.Context, id uuid.UUID, fp 
 }
 
 func (r *standScheduleRuntime) renewNodeCertificates(ctx context.Context, now time.Time) error {
-	rows, _, err := r.nodes.Page(ctx, fleet.NodeFilter{Status: new("online"), Page: 1, Limit: 1000})
-	if err != nil {
-		return err
-	}
 	deadline := now.Add(certRenewAhead)
-	for _, n := range rows {
-		if n.CertFromHandshake || n.CertNotAfter == nil || n.CertNotAfter.After(deadline) {
-			continue
+	for _, status := range []string{"online", "degraded"} {
+		rows, _, err := r.nodes.Page(ctx, fleet.NodeFilter{Status: &status, Page: 1, Limit: 1000})
+		if err != nil {
+			return err
 		}
-		tr := fleet.NewUserTransport(r.nodes)
-		rot := certrotation.Rotator{Store: rotationStore{r.nodes}, Issuer: rotationIssuer{r.pool}, Agent: rotationAgent{tr}}
-		if _, _, err := rot.Rotate(ctx, n.ID); err != nil {
-			r.logger.Warn("node certificate renewal failed", "node", n.Name, "error", err)
+		for _, n := range rows {
+			if n.CertFromHandshake || n.CertNotAfter == nil || n.CertNotAfter.After(deadline) {
+				continue
+			}
+			tr := fleet.NewUserTransport(r.nodes)
+			rot := certrotation.Rotator{Store: rotationStore{r.nodes}, Issuer: rotationIssuer{r.pool}, Agent: rotationAgent{tr}}
+			if _, _, err := rot.Rotate(ctx, n.ID); err != nil {
+				r.logger.Warn("node certificate renewal failed", "node", n.Name, "error", err)
+			}
 		}
 	}
 	return nil
