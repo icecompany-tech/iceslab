@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,8 @@ type Record struct {
 	CurrentReachable    *bool
 	CurrentVersion      *string
 	CurrentToolsVersion *string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 type Store struct{ db *pgxpool.Pool }
@@ -35,7 +38,7 @@ func (s *Store) ListNode(ctx context.Context, nodeID uuid.UUID, limit int32) ([]
 	if limit <= 0 || limit > 100 {
 		return nil, errors.New("invalid core installation history size")
 	}
-	rows, err := s.db.Query(ctx, `SELECT i.id,i.node_id,i.engine,i.intent,i.expires_at,i.status,i.accepted,i.reachable,i.version,i.tools_version,i.code,n.name,n.address,n.status FROM node_core_installations i JOIN nodes n ON n.id=i.node_id WHERE i.node_id=$1 AND n.deleted_at IS NULL ORDER BY i.created_at DESC,i.id DESC LIMIT $2`, nodeID, limit)
+	rows, err := s.db.Query(ctx, `SELECT i.id,i.node_id,i.engine,i.intent,i.expires_at,i.status,i.accepted,i.reachable,i.version,i.tools_version,i.code,n.name,n.address,n.status,i.created_at,i.updated_at FROM node_core_installations i JOIN nodes n ON n.id=i.node_id WHERE i.node_id=$1 AND n.deleted_at IS NULL ORDER BY i.created_at DESC,i.id DESC LIMIT $2`, nodeID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list node core installations: %w", err)
 	}
@@ -43,7 +46,7 @@ func (s *Store) ListNode(ctx context.Context, nodeID uuid.UUID, limit int32) ([]
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
+		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan node core installation: %w", err)
 		}
 		out = append(out, r)
@@ -56,7 +59,7 @@ func (s *Store) ListNode(ctx context.Context, nodeID uuid.UUID, limit int32) ([]
 
 func (s *Store) Get(ctx context.Context, nodeID, id uuid.UUID) (Record, bool, error) {
 	var r Record
-	err := s.db.QueryRow(ctx, `SELECT i.id,i.node_id,i.engine,i.intent,i.expires_at,i.status,i.accepted,i.reachable,i.version,i.tools_version,i.code,n.name,n.address,n.status FROM node_core_installations i JOIN nodes n ON n.id=i.node_id WHERE i.id=$1 AND i.node_id=$2 AND n.deleted_at IS NULL`, id, nodeID).Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus)
+	err := s.db.QueryRow(ctx, `SELECT i.id,i.node_id,i.engine,i.intent,i.expires_at,i.status,i.accepted,i.reachable,i.version,i.tools_version,i.code,n.name,n.address,n.status,i.created_at,i.updated_at FROM node_core_installations i JOIN nodes n ON n.id=i.node_id WHERE i.id=$1 AND i.node_id=$2 AND n.deleted_at IS NULL`, id, nodeID).Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Record{}, false, nil
 	}
@@ -74,7 +77,7 @@ func (s *Store) ListActive(ctx context.Context, limit int32) ([]Record, error) {
 	}
 	rows, err := s.db.Query(ctx, `
 SELECT i.id,i.node_id,i.engine,i.intent,i.ticket,i.expires_at,i.status,i.accepted,i.reachable,
-       i.version,i.tools_version,i.code,n.name,n.address,n.status
+       i.version,i.tools_version,i.code,n.name,n.address,n.status,i.created_at,i.updated_at
 FROM node_core_installations i
 JOIN nodes n ON n.id=i.node_id
 WHERE i.status IN ('queued','running') AND n.deleted_at IS NULL
@@ -87,7 +90,7 @@ LIMIT $1`, limit)
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.Ticket, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
+		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.Ticket, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan active core installation: %w", err)
 		}
 		out = append(out, r)

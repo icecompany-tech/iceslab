@@ -48,7 +48,7 @@ type BinaryRequest struct {
 type BinaryCreator func(context.Context, uuid.UUID, BinaryRequest, kernel.Principal) (BinaryCreateResult, error)
 
 func publicOperation(r Record) map[string]any {
-	out := map[string]any{"id": r.ID, "status": r.Status, "confirmedByAgent": r.Accepted, "version": r.CurrentVersion, "toolsVersion": r.CurrentToolsVersion, "code": r.Code, "agentReachable": r.CurrentReachable}
+	out := map[string]any{"id": r.ID, "status": r.Status, "confirmedByAgent": r.Accepted, "version": r.CurrentVersion, "toolsVersion": r.CurrentToolsVersion, "code": r.Code, "agentReachable": r.CurrentReachable, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt}
 	var intent map[string]any
 	if json.Unmarshal(r.Intent, &intent) == nil {
 		for k, v := range intent {
