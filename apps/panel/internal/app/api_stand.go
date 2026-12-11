@@ -20,6 +20,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/srr"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/templates"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
@@ -99,6 +100,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		coreCatalog := corereleases.New(pool)
 		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)
 		corereleases.RegisterWrites(authenticatedGroup(api, p.Auth, httpjson.ParseBody, coreReleaseAdmin), coreCatalog)
+		coreinstall.RegisterReads(operations, coreinstall.NewStore(pool))
 		corereleases.RegisterRecipeSelections(operations, pool)
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
 		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
