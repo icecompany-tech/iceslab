@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -139,4 +140,84 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 		return uuid.Nil, err
 	}
 	return id, nil
+}
+
+// UpdateFields changes only fields present in the request. Topology arrays are
+// deliberately rejected here until the v4 reconciliation path can preserve
+// direction identities and reissue material safely.
+func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update) error {
+	if w == nil || w.db == nil || id == uuid.Nil {
+		return ErrInvalidWrite
+	}
+	if len(in.Hops) > 0 || len(in.Positions) > 0 || len(in.Directions) > 0 {
+		return fmt.Errorf("topology update requires reconciliation")
+	}
+	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cascades WHERE id=$1 FOR UPDATE)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("lock cascade: %w", err)
+		}
+		if !exists {
+			return ErrNoRow
+		}
+		sets := make([]string, 0, 5)
+		args := []any{id}
+		add := func(column string, value any) {
+			args = append(args, value)
+			sets = append(sets, fmt.Sprintf("%s=$%d", column, len(args)))
+		}
+		if in.Name != "" {
+			add("name", in.Name)
+		}
+		if in.EnabledSet {
+			add("enabled", in.Enabled)
+		}
+		if in.ModeSet {
+			add("mode", in.Mode)
+		}
+		if in.HideHopsFromSubSet {
+			add("hide_hops_from_sub", in.HideHopsFromSub)
+		}
+		if in.AutoProfileSet {
+			add("auto_profile", in.AutoProfile)
+		}
+		if in.EntryPolicySet {
+			add("entry_policy_id", in.EntryPolicyID)
+		}
+		if len(sets) == 0 {
+			return nil
+		}
+		sets = append(sets, "updated_at=CURRENT_TIMESTAMP")
+		if _, err := tx.Exec(ctx, `UPDATE cascades SET `+strings.Join(sets, ",")+` WHERE id=$1`, args...); err != nil {
+			return fmt.Errorf("update cascade: %w", err)
+		}
+		if w.deps.Effects == nil {
+			return nil
+		}
+		rows, err := tx.Query(ctx, `SELECT node_id FROM cascade_hops WHERE cascade_id=$1 UNION SELECT node_id FROM cascade_position_nodes WHERE position_id IN (SELECT id FROM cascade_positions WHERE cascade_id=$1) UNION SELECT node_id FROM cascade_direction_nodes WHERE direction_id IN (SELECT id FROM cascade_directions WHERE cascade_id=$1)`, id)
+		if err != nil {
+			return fmt.Errorf("read cascade members: %w", err)
+		}
+		members := make([]uuid.UUID, 0, 8)
+		for rows.Next() {
+			var node uuid.UUID
+			if err := rows.Scan(&node); err != nil {
+				rows.Close()
+				return err
+			}
+			members = append(members, node)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
+		for _, node := range members {
+			if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
+				return fmt.Errorf("enqueue cascade sync: %w", err)
+			}
+		}
+		return nil
+	})
 }
