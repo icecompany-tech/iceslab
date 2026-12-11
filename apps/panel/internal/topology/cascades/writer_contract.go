@@ -81,5 +81,8 @@ type Writer struct {
 }
 
 func NewWriter(db *pgxpool.Pool, deps WriterDependencies) *Writer {
+	if deps.Gates == nil {
+		deps.Gates = BasicGates{}
+	}
 	return &Writer{db: db, deps: deps}
 }
