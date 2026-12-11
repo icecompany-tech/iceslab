@@ -116,4 +116,3 @@ func containsArch(arch string) bool {
 	}
 	return false
 }
-

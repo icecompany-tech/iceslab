@@ -21,7 +21,6 @@ func TestInstallSelectionArchAndRefusalContracts(t *testing.T) {
 		t.Fatalf("unexpected refusal: %#v", err)
 	}
 }
-
 func TestInstallSelectionBuiltinAssetURL(t *testing.T) {
 	v := mVersion{Version: "1.2.3", Tag: "v1.2.3", Repository: strPtr("owner/repo"), Assets: []mAsset{{Arch: "amd64", File: "tool-linux-amd64", SHA: strPtr("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"), Verified: true}}}
 	a := v.Assets[0]
