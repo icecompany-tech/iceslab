@@ -128,6 +128,8 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		return nil
 	case "core-release-import":
 		return corereleases.New(r.pool).ScanDue(ctx)
+	case "node-drawing-check":
+		return r.checkNodeDrawings(ctx)
 	case "node-cert-renew":
 		return r.renewNodeCertificates(ctx, slot)
 	case "node-healthcheck-poll":
@@ -168,6 +170,27 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 	default:
 		return errors.New("unknown scheduled operation")
 	}
+}
+
+// checkNodeDrawings repairs a missed inbound-sync enqueue without creating a
+// new revision. The desired revision is authoritative; the queue operation is
+// committed separately per node so one broken node cannot hide other repairs.
+func (r *standScheduleRuntime) checkNodeDrawings(ctx context.Context) error {
+	items, err := r.nodes.PollNodes(ctx)
+	if err != nil {
+		return fmt.Errorf("list nodes with stale drawings: %w", err)
+	}
+	return runScheduledItems(ctx, items, func(ctx context.Context, n fleet.PollNode) error {
+		if n.DesiredRevision <= n.AppliedRevision || r.writers == nil || r.writers.nodes == nil {
+			return nil
+		}
+		return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			if err := r.writers.nodes.EnqueueExistingInboundSync(ctx, tx, n.ID, n.DesiredRevision); err != nil {
+				return fmt.Errorf("queue stale drawing for %s: %w", n.ID, err)
+			}
+			return nil
+		})
+	})
 }
 
 const certRenewAhead = 30 * 24 * time.Hour
