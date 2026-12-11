@@ -47,6 +47,7 @@ func standSchedules() []scheduleSpec {
 		scheduleSpec{name: "prune-node-minute-traffic", calendar: "hour", minute: 5},
 		scheduleSpec{name: "geo-url-refresh", calendar: "ten"},
 		scheduleSpec{name: "reconcile-orphan-users", calendar: "ten"},
+		scheduleSpec{name: "core-release-import", calendar: "ten"},
 		scheduleSpec{name: "prune-history", calendar: "day", hour: 3, minute: 30},
 	)
 }

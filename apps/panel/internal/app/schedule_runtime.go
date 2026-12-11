@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/geosets"
@@ -121,6 +122,8 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 			return fmt.Errorf("reconcile orphan users: %w", err)
 		}
 		return nil
+	case "core-release-import":
+		return corereleases.New(r.pool).ScanDue(ctx)
 	case "node-healthcheck-poll":
 		ids, err := r.nodes.PollNodeIDs(ctx)
 		if err != nil {
