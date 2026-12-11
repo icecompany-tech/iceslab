@@ -38,4 +38,3 @@ func artifactURLForSelection(v mVersion, a mAsset) string {
 }
 
 func strPtr(v string) *string { return &v }
-
