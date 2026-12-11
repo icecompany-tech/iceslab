@@ -22,17 +22,18 @@ import (
 func TestStandScheduleCalendar(t *testing.T) {
 	base := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
 	all := []string{"node-healthcheck-poll", "node-stats-poll", "review-find-expired", "review-find-exceeded-traffic", "node-metrics-poll"}
+	torrent := "torrent-observations"
 	for _, tc := range []struct {
 		after, at time.Duration
 		want      []string
 	}{
 		{-time.Nanosecond, 0, all},
-		{0, 15 * time.Second, all[4:]},
+		{0, 15 * time.Second, append(all[4:], torrent)},
 		{30*time.Second - time.Nanosecond, 30 * time.Second, append(append([]string{}, all[:3]...), all[4:]...)},
-		{30 * time.Second, 45 * time.Second, all[3:]},
-		{45*time.Second - time.Nanosecond, 45 * time.Second, all[3:]},
-		{45 * time.Second, 60 * time.Second, append(append(append(append(append(append([]string{}, all...), "geo-url-refresh"), "reconcile-orphan-users"), "core-release-import"), "xray-release-import"), "node-drawing-check")},
-		{time.Minute, time.Minute + 15*time.Second, all[4:]},
+		{30 * time.Second, 45 * time.Second, append(append([]string{}, all[3:]...), torrent)},
+		{45*time.Second - time.Nanosecond, 45 * time.Second, append(append([]string{}, all[3:]...), torrent)},
+		{45 * time.Second, 60 * time.Second, append(append(append(append(append(append(append([]string{}, all...), "geo-url-refresh"), "reconcile-orphan-users"), "core-release-import"), "xray-release-import"), "node-drawing-check"), "reconcile-core-installations")},
+		{time.Minute, time.Minute + 15*time.Second, append(all[4:], torrent)},
 	} {
 		at, batch := nextScheduleBatch(base.Add(tc.after).In(time.FixedZone("offset", 9*3600)))
 		var got []string

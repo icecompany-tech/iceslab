@@ -121,6 +121,8 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		})
 	case "node-metrics-poll":
 		return r.enqueueMetrics(ctx)
+	case "torrent-observations":
+		return r.pollTorrentObservations(ctx)
 	case "geo-url-refresh":
 		if _, err := geosets.EnqueueDue(ctx, r.pool, slot); err != nil {
 			return fmt.Errorf("enqueue due geo sources: %w", err)

@@ -24,6 +24,7 @@ type scheduleRuntime interface {
 type scheduleSpec struct {
 	name         string
 	step         int
+	offset       int
 	calendar     string
 	minute, hour int
 }
@@ -52,6 +53,7 @@ func standSchedules() []scheduleSpec {
 		scheduleSpec{name: "node-drawing-check", calendar: "ten"},
 		scheduleSpec{name: "node-cert-renew", calendar: "day", hour: 4, minute: 0},
 		scheduleSpec{name: "reconcile-core-installations", calendar: "ten"},
+		scheduleSpec{name: "torrent-observations", step: 30, offset: 15},
 		scheduleSpec{name: "prune-history", calendar: "day", hour: 3, minute: 30},
 		scheduleSpec{name: "near-limits-digest", calendar: "day", hour: 9, minute: 0},
 	)
@@ -80,13 +82,13 @@ func (s scheduleSpec) next(after time.Time) time.Time {
 		return at
 	}
 	minute := after.Truncate(time.Minute)
-	for second := 0; second < 60; second += s.step {
+	for second := s.offset; second < 60; second += s.step {
 		at := minute.Add(time.Duration(second) * time.Second)
 		if at.After(after) {
 			return at
 		}
 	}
-	return minute.Add(time.Minute)
+	return minute.Add(time.Minute + time.Duration(s.offset)*time.Second)
 }
 
 type scheduledOperation struct {
