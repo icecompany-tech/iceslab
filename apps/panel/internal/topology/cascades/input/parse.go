@@ -26,12 +26,14 @@ var congestions = map[string]struct{}{"bbr": {}, "cubic": {}, "new_reno": {}}
 var underlays = map[string]struct{}{"direct": {}, "awg": {}}
 
 type Issue struct {
-	Code, Message string
-	Path          []any
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Path     []any  `json:"path"`
+	Expected string `json:"expected,omitempty"`
 }
 type ValidationError struct{ Issues []Issue }
 
-func (e *ValidationError) Error() string { return "invalid cascade input" }
+func (e *ValidationError) Error() string { return "Invalid input" }
 
 type LinkParams struct {
 	Congestion *string `json:"congestion,omitempty"`
@@ -88,18 +90,43 @@ func add(es *[]Issue, path []any, code, msg string) {
 }
 func rawObject(body []byte) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
-	d := json.NewDecoder(bytes.NewReader(body))
-	if err := d.Decode(&m); err != nil {
+	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
-	}
-	var extra any
-	if err := d.Decode(&extra); err == nil {
-		return nil, fmt.Errorf("trailing JSON")
 	}
 	if m == nil {
 		return nil, fmt.Errorf("object required")
 	}
 	return m, nil
+}
+
+func boolean(es *[]Issue, m map[string]json.RawMessage, key string, fallback bool) bool {
+	raw, present := m[key]
+	if !present {
+		return fallback
+	}
+	// rawObject has already validated each value as JSON.
+	var received string
+	switch raw[0] {
+	case 't':
+		return true
+	case 'f':
+		return false
+	case 'n':
+		received = "null"
+	case '"':
+		received = "string"
+	case '[':
+		received = "array"
+	case '{':
+		received = "object"
+	default:
+		received = "number"
+	}
+	*es = append(*es, Issue{
+		Code: "invalid_type", Expected: "boolean", Path: []any{key},
+		Message: "Invalid input: expected boolean, received " + received,
+	})
+	return fallback
 }
 func str(es *[]Issue, raw json.RawMessage, path []any, allowed map[string]struct{}) *string {
 	var v string
@@ -276,13 +303,13 @@ func direction(es *[]Issue, raw json.RawMessage, i int) Direction {
 	return d
 }
 
-func parse(body []byte, update bool) (Create, error) {
+func parse(body []byte, update bool) (Update, error) {
 	m, e := rawObject(body)
 	if e != nil {
-		return Create{}, &ValidationError{Issues: []Issue{{Code: "invalid_json", Message: "Invalid JSON", Path: nil}}}
+		return Update{}, &ValidationError{Issues: []Issue{{Code: "invalid_json", Message: "Invalid JSON", Path: []any{}}}}
 	}
 	var es []Issue
-	c := Create{Enabled: true, Mode: "chain", HideHopsFromSub: true}
+	c := Create{Mode: "chain"}
 	if v, ok := m["name"]; ok {
 		if x := str(&es, v, []any{"name"}, nil); x != nil {
 			c.Name = *x
@@ -293,13 +320,9 @@ func parse(body []byte, update bool) (Create, error) {
 	} else if !update {
 		add(&es, []any{"name"}, "invalid_type", "Invalid input: expected string")
 	}
-	for k, p := range map[string]*bool{"enabled": &c.Enabled, "hideHopsFromSub": &c.HideHopsFromSub, "autoProfile": &c.AutoProfile} {
-		if v, ok := m[k]; ok {
-			if json.Unmarshal(v, p) != nil {
-				add(&es, []any{k}, "invalid_type", "Invalid input: expected boolean")
-			}
-		}
-	}
+	c.Enabled = boolean(&es, m, "enabled", true)
+	c.HideHopsFromSub = boolean(&es, m, "hideHopsFromSub", true)
+	c.AutoProfile = boolean(&es, m, "autoProfile", false)
 	if v, ok := m["mode"]; ok {
 		if x := str(&es, v, []any{"mode"}, map[string]struct{}{"chain": {}, "balancer": {}}); x != nil {
 			c.Mode = *x
@@ -365,6 +388,10 @@ func parse(body []byte, update bool) (Create, error) {
 			}
 		}
 	}
+	var confirm bool
+	if update {
+		confirm = boolean(&es, m, "confirmEntryChange", false)
+	}
 	if (m["positions"] == nil) != (m["directions"] == nil) {
 		add(&es, []any{"positions"}, "custom", "positions and directions must be sent together")
 	}
@@ -372,27 +399,11 @@ func parse(body []byte, update bool) (Create, error) {
 		add(&es, []any{"hops"}, "custom", "hops, or positions + directions, is required")
 	}
 	if len(es) > 0 {
-		return Create{}, &ValidationError{Issues: es}
+		return Update{}, &ValidationError{Issues: es}
 	}
-	return c, nil
-}
-func Parse(body []byte) (Create, error) { return parse(body, false) }
-func ParseUpdate(body []byte) (Update, error) {
-	c, e := parse(body, true)
-	if e != nil {
-		return Update{}, e
-	}
-	m, e := rawObject(body)
-	if e != nil {
-		return Update{}, &ValidationError{Issues: []Issue{{Code: "invalid_json", Message: "Invalid JSON", Path: nil}}}
-	}
-	var raw struct {
-		Confirm *bool `json:"confirmEntryChange"`
-	}
-	_ = json.Unmarshal(body, &raw)
 	return Update{
 		Create:             c,
-		ConfirmEntryChange: raw.Confirm != nil && *raw.Confirm,
+		ConfirmEntryChange: confirm,
 		EnabledSet:         m["enabled"] != nil,
 		ModeSet:            m["mode"] != nil,
 		HideHopsFromSubSet: m["hideHopsFromSub"] != nil,
@@ -403,3 +414,10 @@ func ParseUpdate(body []byte) (Update, error) {
 		DirectionsSet:      m["directions"] != nil,
 	}, nil
 }
+
+func Parse(body []byte) (Create, error) {
+	out, err := parse(body, false)
+	return out.Create, err
+}
+
+func ParseUpdate(body []byte) (Update, error) { return parse(body, true) }

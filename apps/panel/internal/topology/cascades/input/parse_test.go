@@ -2,6 +2,7 @@ package input
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -104,5 +105,71 @@ func TestParseRejectsNullArraysAndTrailingJSON(t *testing.T) {
 		if _, err := Parse([]byte(body)); err == nil {
 			t.Fatalf("Parse(%s) error = nil", body)
 		}
+	}
+}
+
+func TestBooleanValidationIssues(t *testing.T) {
+	const createPrefix = `{"name":"test","hops":[{"nodeId":"28f98933-a129-40d6-986a-b7ddc4086a8a","position":0},{"nodeId":"23fa6dad-d24c-40b8-ad8f-47ba7ab9ea97","position":1}],`
+	for _, tc := range []struct{ value, kind string }{
+		{"null", "null"}, {"0", "number"}, {`"true"`, "string"}, {"{}", "object"}, {"[]", "array"},
+	} {
+		fields := `"enabled":` + tc.value + `,"hideHopsFromSub":` + tc.value +
+			`,"autoProfile":` + tc.value + `,"confirmEntryChange":` + tc.value + "}"
+		_, createErr := Parse([]byte(createPrefix + fields))
+		_, updateErr := ParseUpdate([]byte("{" + fields))
+		for _, op := range []struct {
+			name string
+			err  error
+			keys []string
+		}{
+			{"create", createErr, []string{"enabled", "hideHopsFromSub", "autoProfile"}},
+			{"update", updateErr, []string{"enabled", "hideHopsFromSub", "autoProfile", "confirmEntryChange"}},
+		} {
+			t.Run(op.name+"/"+tc.kind, func(t *testing.T) {
+				bad, ok := op.err.(*ValidationError)
+				if !ok {
+					t.Fatalf("error = %v, want validation error", op.err)
+				}
+				data, err := json.Marshal(bad.Issues)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []map[string]any
+				if err := json.Unmarshal(data, &got); err != nil {
+					t.Fatal(err)
+				}
+				var want []map[string]any
+				for _, key := range op.keys {
+					want = append(want, map[string]any{
+						"code": "invalid_type", "expected": "boolean", "path": []any{key},
+						"message": "Invalid input: expected boolean, received " + tc.kind,
+					})
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("issues = %s, want %v", data, want)
+				}
+			})
+		}
+	}
+}
+
+func TestConfirmEntryChangeUsesExactKey(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{}`, false},
+		{`{"confirmEntryChange":true}`, true},
+		{`{"ConfirmEntryChange":true}`, false},
+		{`{"confirmEntryChange":false,"ConfirmEntryChange":true}`, false},
+		{`{"confirmEntryChange":true,"ConfirmEntryChange":false}`, true},
+	} {
+		u, err := ParseUpdate([]byte(tc.body))
+		if err != nil || u.ConfirmEntryChange != tc.want {
+			t.Errorf("ParseUpdate(%s) confirmation = %t, err = %v, want %t", tc.body, u.ConfirmEntryChange, err, tc.want)
+		}
+	}
+	if _, err := ParseUpdate([]byte(`{"confirmEntryChange":true} garbage`)); err == nil {
+		t.Error("accepted confirmation followed by invalid JSON")
 	}
 }
