@@ -15,10 +15,13 @@ import (
 // the reconciler. Deleted nodes are deliberately excluded by ListActive.
 type Record struct {
 	Operation
-	NodeID     uuid.UUID
-	NodeName   string
-	NodeAddress string
-	NodeStatus string
+	NodeID             uuid.UUID
+	NodeName           string
+	NodeAddress        string
+	NodeStatus         string
+	CurrentReachable   *bool
+	CurrentVersion     *string
+	CurrentToolsVersion *string
 }
 
 type Store struct{ db *pgxpool.Pool }
@@ -46,7 +49,7 @@ LIMIT $1`, limit)
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.ExpiresAt, &r.Status, &r.Accepted, &r.Reachable, &r.Version, &r.ToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
+		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
 			return nil, fmt.Errorf("scan active core installation: %w", err)
 		}
 		out = append(out, r)
