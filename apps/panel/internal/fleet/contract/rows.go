@@ -51,6 +51,18 @@ func (n *Nodes) Live(ctx context.Context, id uuid.UUID) (NodeRow, bool, error) {
 	return n.store.live(ctx, id)
 }
 
+// RotationNode returns the minimal identity needed by certificate renewal.
+func (n *Nodes) RotationNode(ctx context.Context, id uuid.UUID) (NodeRow, bool, error) {
+	return n.store.live(ctx, id)
+}
+
+// SaveCertificate records a certificate only after the agent confirmed it on a
+// fresh mTLS connection.
+func (n *Nodes) SaveCertificate(ctx context.Context, id uuid.UUID, notAfter time.Time) error {
+	_, err := n.store.db.Exec(ctx, `UPDATE nodes SET cert_not_after=$2, cert_from_handshake=false, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, notAfter)
+	return err
+}
+
 // ChainSecret gives a node's chain secret, nil while none was minted; false when
 // there is no such node, deleted or not.
 func (n *Nodes) ChainSecret(ctx context.Context, id uuid.UUID) ([]byte, bool, error) {

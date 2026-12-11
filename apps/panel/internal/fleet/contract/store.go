@@ -17,10 +17,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
-type store struct{ queries *sqlcgen.Queries }
+type store struct {
+	queries *sqlcgen.Queries
+	db      sqlcgen.DBTX
+}
 
 // NewNodes reads Fleet's table.
-func NewNodes(db sqlcgen.DBTX) *Nodes { return &Nodes{store: &store{queries: sqlcgen.New(db)}} }
+func NewNodes(db sqlcgen.DBTX) *Nodes { return &Nodes{store: &store{queries: sqlcgen.New(db), db: db}} }
 
 func (n *Nodes) operatorIdentity(ctx context.Context, address string) (panelClientMaterial, error) {
 	row, err := n.store.queries.OperatorNodeIdentity(ctx, address)
