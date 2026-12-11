@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,12 +11,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/certrotation"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodematerial"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/geosets"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -124,6 +128,8 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		return nil
 	case "core-release-import":
 		return corereleases.New(r.pool).ScanDue(ctx)
+	case "node-cert-renew":
+		return r.renewNodeCertificates(ctx, slot)
 	case "node-healthcheck-poll":
 		ids, err := r.nodes.PollNodeIDs(ctx)
 		if err != nil {
@@ -162,6 +168,81 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 	default:
 		return errors.New("unknown scheduled operation")
 	}
+}
+
+const certRenewAhead = 30 * 24 * time.Hour
+
+type rotationStore struct{ nodes *fleet.Nodes }
+
+func (s rotationStore) Node(ctx context.Context, id uuid.UUID) (certrotation.Node, error) {
+	n, ok, err := s.nodes.Live(ctx, id)
+	if err != nil {
+		return certrotation.Node{}, err
+	}
+	if !ok {
+		return certrotation.Node{}, certrotation.ErrNotFound
+	}
+	return certrotation.Node{ID: n.ID, Name: n.Name, Address: n.Address}, nil
+}
+func (s rotationStore) SaveCertificate(ctx context.Context, id uuid.UUID, at time.Time) error {
+	return s.nodes.SaveCertificate(ctx, id, at)
+}
+
+type rotationIssuer struct{ pool *pgxpool.Pool }
+
+func (i rotationIssuer) Issue(ctx context.Context, n certrotation.Node, sans []string) (certrotation.Pair, error) {
+	tx, err := i.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return certrotation.Pair{}, err
+	}
+	defer tx.Rollback(ctx)
+	pair, err := nodematerial.IssueRotationCertificate(ctx, tx, n.Name, n.Address, sans)
+	if err != nil {
+		return certrotation.Pair{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return certrotation.Pair{}, err
+	}
+	return certrotation.Pair{CertPEM: pair.CertPEM, KeyPEM: pair.KeyPEM}, nil
+}
+
+type rotationAgent struct{ transport *fleet.UserTransport }
+
+func (a rotationAgent) PresentedCertificate(ctx context.Context, id uuid.UUID) (*x509.Certificate, error) {
+	return a.transport.PresentedCertificate(ctx, id)
+}
+func (a rotationAgent) RotateCertificate(ctx context.Context, id uuid.UUID, cert, key string) (certrotation.RotateReply, error) {
+	r, err := a.transport.RotateCertificate(ctx, id, cert, key)
+	if err != nil {
+		return certrotation.RotateReply{}, err
+	}
+	at, err := time.Parse(time.RFC3339, r.ConfirmBy)
+	if err != nil {
+		return certrotation.RotateReply{}, err
+	}
+	return certrotation.RotateReply{Fingerprint: r.Fingerprint, ConfirmBy: at}, nil
+}
+func (a rotationAgent) ConfirmCertificate(ctx context.Context, id uuid.UUID, fp string) error {
+	return a.transport.ConfirmCertificate(ctx, id, fp)
+}
+
+func (r *standScheduleRuntime) renewNodeCertificates(ctx context.Context, now time.Time) error {
+	rows, _, err := r.nodes.Page(ctx, fleet.NodeFilter{Status: new("online"), Page: 1, Limit: 1000})
+	if err != nil {
+		return err
+	}
+	deadline := now.Add(certRenewAhead)
+	for _, n := range rows {
+		if n.CertFromHandshake || n.CertNotAfter == nil || n.CertNotAfter.After(deadline) {
+			continue
+		}
+		tr := fleet.NewUserTransport(r.nodes)
+		rot := certrotation.Rotator{Store: rotationStore{r.nodes}, Issuer: rotationIssuer{r.pool}, Agent: rotationAgent{tr}}
+		if _, _, err := rot.Rotate(ctx, n.ID); err != nil {
+			r.logger.Warn("node certificate renewal failed", "node", n.Name, "error", err)
+		}
+	}
+	return nil
 }
 
 // RunNodeHealth reads a new row version at execution, after any queue delay.
