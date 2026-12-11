@@ -141,6 +141,9 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 			if err != nil {
 				return coreinstall.BinaryCreateResult{}, err
 			}
+			if record, ok, e := coreStore.Get(ctx, nodeID, result.ID); e == nil && ok {
+				result.CreatedAt, result.UpdatedAt = record.CreatedAt, record.UpdatedAt
+			}
 			_, _ = coreinstall.DispatchBinary(ctx, pool, agent, result)
 			return result, nil
 		})

@@ -32,6 +32,8 @@ type BinaryCreateResult struct {
 	ExpiresAt       time.Time
 	ExpectedVersion string
 	Existing        bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 func buildBinaryTicket(id, nodeID uuid.UUID, engine, arch string, selection corereleases.InstallSelection, issuedAt time.Time) (string, time.Time, error) {
