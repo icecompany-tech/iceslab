@@ -63,7 +63,9 @@ func RegisterUpdate(api huma.API, updater interface {
 		if err != nil {
 			var bad *input.ValidationError
 			if errors.As(err, &bad) {
-				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
+				answer := httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
+				answer.Body["issues"] = bad.Issues
+				return nil, answer
 			}
 			return nil, err
 		}

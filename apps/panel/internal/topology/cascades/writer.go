@@ -149,16 +149,15 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 	if w == nil || w.db == nil || id == uuid.Nil {
 		return ErrInvalidWrite
 	}
-	if len(in.Hops) > 0 || len(in.Positions) > 0 || len(in.Directions) > 0 {
+	if in.HopsSet || in.PositionsSet || in.DirectionsSet || len(in.Hops) > 0 || len(in.Positions) > 0 || len(in.Directions) > 0 {
 		return fmt.Errorf("topology update requires reconciliation")
 	}
 	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cascades WHERE id=$1 FOR UPDATE)`, id).Scan(&exists); err != nil {
-			return fmt.Errorf("lock cascade: %w", err)
-		}
-		if !exists {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
+		} else if err != nil {
+			return fmt.Errorf("lock cascade: %w", err)
 		}
 		sets := make([]string, 0, 5)
 		args := []any{id}
