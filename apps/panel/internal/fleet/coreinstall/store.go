@@ -18,6 +18,7 @@ type Record struct {
 	Operation
 	NodeID              uuid.UUID
 	Intent              json.RawMessage
+	Ticket              string
 	NodeName            string
 	NodeAddress         string
 	NodeStatus          string
@@ -72,7 +73,7 @@ func (s *Store) ListActive(ctx context.Context, limit int32) ([]Record, error) {
 		return nil, errors.New("invalid core installation batch size")
 	}
 	rows, err := s.db.Query(ctx, `
-SELECT i.id,i.node_id,i.engine,i.expires_at,i.status,i.accepted,i.reachable,
+SELECT i.id,i.node_id,i.engine,i.intent,i.ticket,i.expires_at,i.status,i.accepted,i.reachable,
        i.version,i.tools_version,i.code,n.name,n.address,n.status
 FROM node_core_installations i
 JOIN nodes n ON n.id=i.node_id
@@ -86,7 +87,7 @@ LIMIT $1`, limit)
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
+		if err := rows.Scan(&r.ID, &r.NodeID, &r.Engine, &r.Intent, &r.Ticket, &r.ExpiresAt, &r.Status, &r.Accepted, &r.CurrentReachable, &r.CurrentVersion, &r.CurrentToolsVersion, &r.Code, &r.NodeName, &r.NodeAddress, &r.NodeStatus); err != nil {
 			return nil, fmt.Errorf("scan active core installation: %w", err)
 		}
 		out = append(out, r)

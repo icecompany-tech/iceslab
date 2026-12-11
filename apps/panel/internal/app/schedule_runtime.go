@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/certrotation"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodematerial"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
@@ -34,6 +38,7 @@ type standScheduleRuntime struct {
 	mu        sync.Mutex
 	state     map[uuid.UUID]*statspoll.State
 	statsGate chan struct{}
+	coreInst  *coreinstall.Store
 }
 
 // RunStandScheduler serves only the explicit scheduler role on the stand.
@@ -48,7 +53,7 @@ func RunStandScheduler(ctx context.Context, pool *pgxpool.Pool, notify settings.
 	}
 	cache := redis.NewClient(options)
 	defer func() { _ = cache.Close() }()
-	r := &standScheduleRuntime{pool: pool, writers: writers, nodes: fleet.NewNodes(pool), meter: statspoll.NewWriter(pool), redis: cache, logger: logger, state: make(map[uuid.UUID]*statspoll.State), statsGate: make(chan struct{}, 1)}
+	r := &standScheduleRuntime{pool: pool, writers: writers, nodes: fleet.NewNodes(pool), meter: statspoll.NewWriter(pool), redis: cache, logger: logger, state: make(map[uuid.UUID]*statspoll.State), statsGate: make(chan struct{}, 1), coreInst: coreinstall.NewStore(pool)}
 	if err := RunScheduledWorker(ctx, pool, logger, r); err != nil {
 		return fmt.Errorf("stand scheduler: %w", err)
 	}
@@ -143,6 +148,8 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		return r.checkNodeDrawings(ctx)
 	case "node-cert-renew":
 		return r.renewNodeCertificates(ctx, slot)
+	case "reconcile-core-installations":
+		return r.reconcileCoreInstallations(ctx)
 	case "node-healthcheck-poll":
 		ids, err := r.nodes.PollNodeIDs(ctx)
 		if err != nil {
@@ -186,6 +193,62 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 // checkNodeDrawings repairs a missed inbound-sync enqueue without creating a
 // new revision. The desired revision is authoritative; the queue operation is
 // committed separately per node so one broken node cannot hide other repairs.
+func expectedCoreVersion(ticket string) string {
+	b, err := base64.RawURLEncoding.DecodeString(ticket)
+	if err != nil {
+		return ""
+	}
+	var v struct {
+		CoreVersions map[string]json.RawMessage `json:"coreVersions"`
+		Recipe       map[string]any             `json:"recipe"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return ""
+	}
+	for _, k := range []string{"caddy", "moduleTag", "commit"} {
+		if s, ok := v.Recipe[k].(string); ok {
+			return strings.TrimPrefix(s, "v")
+		}
+	}
+	for _, raw := range v.CoreVersions {
+		var x struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(raw, &x) == nil && x.Version != "" {
+			return strings.TrimPrefix(x.Version, "v")
+		}
+	}
+	return ""
+}
+
+func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) error {
+	if r.coreInst == nil {
+		return errors.New("core installation store unavailable")
+	}
+	rows, err := r.coreInst.ListActive(ctx, 32)
+	if err != nil {
+		return err
+	}
+	transport := fleet.NewUserTransport(r.nodes)
+	return runScheduledItems(ctx, rows, func(ctx context.Context, row coreinstall.Record) error {
+		jobID, err := uuid.Parse(row.ID)
+		if err != nil {
+			return fmt.Errorf("invalid core installation id: %w", err)
+		}
+		op := coreinstall.Operation{ID: row.ID, Engine: row.Engine, Status: row.Status, Accepted: row.Accepted, ExpiresAt: row.ExpiresAt, ExpectedVersion: expectedCoreVersion(row.Ticket)}
+		obs, callErr := transport.CoreInstallation(ctx, row.NodeID, jobID)
+		observation := coreinstall.Observation{}
+		if callErr != nil {
+			observation.MissingCode = "transport"
+		} else {
+			observation = coreinstall.Observation{ID: obs.ID, Engine: obs.Engine, Status: obs.Status, Version: obs.Version, ToolsVersion: obs.ToolsVersion, Code: obs.Code}
+		}
+		patch := coreinstall.Reconcile(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, false, time.Now().UTC())
+		_, err = r.coreInst.Apply(ctx, jobID, row.Status, row.Accepted, patch)
+		return err
+	})
+}
+
 func (r *standScheduleRuntime) checkNodeDrawings(ctx context.Context) error {
 	items, err := r.nodes.PollNodes(ctx)
 	if err != nil {
