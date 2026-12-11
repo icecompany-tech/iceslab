@@ -18,10 +18,15 @@ type contractEffects struct{}
 
 func (contractEffects) EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error { return nil }
 
+type contractGates struct{}
+
+func (contractGates) Validate(context.Context, pgx.Tx, TopologyMaterialRequest) error { return nil }
+
 func TestWriterDependenciesKeepMaterialAndEffectsTransactional(t *testing.T) {
 	var _ MaterialIssuer = contractIssuer{}
 	var _ WriteEffects = contractEffects{}
-	if NewWriter(nil, WriterDependencies{Materials: contractIssuer{}, Effects: contractEffects{}}) == nil {
+	var _ TopologyGates = contractGates{}
+	if NewWriter(nil, WriterDependencies{Gates: contractGates{}, Materials: contractIssuer{}, Effects: contractEffects{}}) == nil {
 		t.Fatal("NewWriter returned nil")
 	}
 }

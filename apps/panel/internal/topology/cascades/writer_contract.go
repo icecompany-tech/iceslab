@@ -57,10 +57,18 @@ type WriteEffects interface {
 	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
 }
 
+// TopologyGates owns cross-domain checks (node existence, core admission,
+// policy conflicts and port/cascade exclusivity). It runs in the writer
+// transaction before any topology row is inserted.
+type TopologyGates interface {
+	Validate(context.Context, pgx.Tx, TopologyMaterialRequest) error
+}
+
 // WriterDependencies are the explicit seams needed by the future cascade
 // writer. Keeping them here prevents a writer from reaching into Fleet or
 // provisioning tables through unowned SQL.
 type WriterDependencies struct {
+	Gates     TopologyGates
 	Materials MaterialIssuer
 	Effects   WriteEffects
 }

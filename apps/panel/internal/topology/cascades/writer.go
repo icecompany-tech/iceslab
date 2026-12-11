@@ -30,6 +30,12 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 	}
 	id := uuid.New()
 	err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		request := TopologyMaterialRequest{CascadeID: id, Mode: in.Mode, Positions: in.Positions, Directions: in.Directions, Hops: in.Hops}
+		if w.deps.Gates != nil {
+			if err := w.deps.Gates.Validate(ctx, tx, request); err != nil {
+				return fmt.Errorf("validate cascade topology: %w", err)
+			}
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cascades (id,name,enabled,mode,hide_hops_from_sub,auto_profile,entry_policy_id,updated_at,next_direction_tag) VALUES ($1,$2,$3,$4,$5,$6,$7,CURRENT_TIMESTAMP,$8)`, id, in.Name, in.Enabled, in.Mode, in.HideHopsFromSub, in.AutoProfile, in.EntryPolicyID, len(in.Directions)+1); err != nil {
 			return fmt.Errorf("insert cascade: %w", err)
 		}
@@ -81,7 +87,7 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 				}
 			}
 		}
-		materials, err := w.deps.Materials.Issue(ctx, tx, TopologyMaterialRequest{CascadeID: id, Mode: in.Mode, Positions: in.Positions, Directions: in.Directions, Hops: in.Hops})
+		materials, err := w.deps.Materials.Issue(ctx, tx, request)
 		if err != nil {
 			return fmt.Errorf("issue cascade material: %w", err)
 		}
