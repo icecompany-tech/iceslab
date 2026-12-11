@@ -2,6 +2,7 @@ package nodematerial
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/netip"
@@ -11,6 +12,32 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodematerial/sqlcgen"
 	"github.com/jackc/pgx/v5"
 )
+
+// SANNames returns the certificate's DNS and IP SANs in stable order without
+// duplicates, suitable for passing back to IssueRotationCertificate.
+func SANNames(cert *x509.Certificate) []string {
+	if cert == nil {
+		return nil
+	}
+	out := make([]string, 0, len(cert.DNSNames)+len(cert.IPAddresses))
+	seen := make(map[string]struct{}, cap(out))
+	for _, name := range cert.DNSNames {
+		if name != "" {
+			if _, ok := seen[name]; !ok {
+				seen[name] = struct{}{}
+				out = append(out, name)
+			}
+		}
+	}
+	for _, ip := range cert.IPAddresses {
+		name := ip.String()
+		if _, ok := seen[name]; !ok {
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 // IssueRotationCertificate creates a fresh node leaf under the stable panel
 // CA. The returned private key is ephemeral and must only be sent to the
