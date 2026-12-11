@@ -38,6 +38,21 @@ func ApplyEffects(ctx context.Context, tx pgx.Tx, result ProcessResult, disabler
 	out := EffectResult{}
 	for _, id := range ids {
 		decision := result.Decisions[id]
+		if sample, ok := result.Annotations[id]; ok {
+			if tx == nil {
+				return EffectResult{}, fmt.Errorf("annotate observation %s: missing transaction", id)
+			}
+			const q = `UPDATE torrent_samples
+SET action=$4, policy_threshold=$5, policy_window_hours=$6, observed_count=$7
+WHERE node_id=$1 AND sample_id=$2 AND user_id=$3`
+			tag, err := tx.Exec(ctx, q, sample.NodeID, sample.SampleID, sample.UserID, string(decision.Action), decision.Threshold, decision.WindowHours, decision.ObservedCount)
+			if err != nil {
+				return EffectResult{}, fmt.Errorf("annotate observation %s: %w", id, err)
+			}
+			if tag.RowsAffected() != 1 {
+				return EffectResult{}, fmt.Errorf("annotate observation %s: row not found", id)
+			}
+		}
 		if decision.ShouldDisable {
 			if disabler == nil {
 				return EffectResult{}, fmt.Errorf("disable observation user %s: missing disabler", id)
