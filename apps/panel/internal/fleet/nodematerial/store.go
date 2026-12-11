@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// PanelClientIdentity is the persisted mTLS identity used by panel-to-node
+// requests. The key is returned only to the caller and is never logged or
+// written by this package.
+type PanelClientIdentity = CertificatePair
+
+// ReadPanelClient reads and validates the existing panel client identity
+// without bootstrapping or mutating the authority row. Callers should keep the
+// returned key in memory only for the duration of the request.
+func ReadPanelClient(ctx context.Context, db sqlcgen.DBTX) (PanelClientIdentity, error) {
+	row, err := sqlcgen.New(db).CompleteAuthority(ctx)
+	if err != nil || row.PanelClientCertPem == nil || row.PanelClientKeyPem == nil {
+		return PanelClientIdentity{}, errors.New("panel client identity unavailable")
+	}
+	root, err := loadIdentity(row.CertPem, row.PrivateKeyPem)
+	if err != nil || !caUsable(root, time.Now()) {
+		return PanelClientIdentity{}, errors.New("panel authority unusable")
+	}
+	client, err := loadIdentity(*row.PanelClientCertPem, *row.PanelClientKeyPem)
+	if err != nil || !clientUsable(root, client, time.Now()) {
+		return PanelClientIdentity{}, errors.New("panel client identity unusable")
+	}
+	return PanelClientIdentity{CertPEM: client.pem, KeyPEM: client.keyPEM}, nil
+}
+
 // CertificatePair is the short-lived handoff used by rotateCert. Callers must
 // not persist it; the private key exists only for the request lifetime.
 type CertificatePair struct {
