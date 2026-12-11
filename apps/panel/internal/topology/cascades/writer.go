@@ -18,6 +18,49 @@ var ErrInvalidWrite = errors.New("invalid cascade write")
 
 const linkPortBase = 24000
 
+var cascadeMaterialProtocols = map[string]struct{}{
+	"vless": {}, "shadowsocks": {}, "hy2": {}, "tuic": {},
+}
+
+func validCascadePort(port int) bool { return port >= 1 && port <= 65535 }
+
+func validJSONConfig(raw []byte) bool {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return false
+	}
+	var object map[string]any
+	return json.Unmarshal(raw, &object) == nil && object != nil
+}
+
+func validateMaterials(materials TopologyMaterials) error {
+	seen := make(map[string]struct{}, len(materials.Links))
+	for _, link := range materials.Links {
+		if link.FromNodeID == uuid.Nil || link.ToNodeID == uuid.Nil || link.FromNodeID == link.ToNodeID || link.DirectionTag < 1 || link.DirectionTag > input.MaxDirectionTag || !validCascadePort(link.Port) || !validJSONConfig(link.Config) {
+			return ErrInvalidWrite
+		}
+		if _, ok := cascadeMaterialProtocols[link.Protocol]; !ok {
+			return fmt.Errorf("unsupported cascade material protocol %q", link.Protocol)
+		}
+		key := fmt.Sprintf("%s/%s/%d", link.FromNodeID, link.ToNodeID, link.DirectionTag)
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("duplicate cascade link material %s", key)
+		}
+		seen[key] = struct{}{}
+	}
+	seen = make(map[string]struct{}, len(materials.Tunnels))
+	for _, tunnel := range materials.Tunnels {
+		if tunnel.FromNodeID == uuid.Nil || tunnel.ToNodeID == uuid.Nil || tunnel.FromNodeID == tunnel.ToNodeID || tunnel.Index < 0 || !validCascadePort(tunnel.Port) || !validJSONConfig(tunnel.Config) {
+			return ErrInvalidWrite
+		}
+		key := fmt.Sprintf("%s/%s", tunnel.FromNodeID, tunnel.ToNodeID)
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("duplicate cascade tunnel material %s", key)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
 // Create persists the topology and all issuer-produced material atomically.
 // The issuer is called only after topology rows exist, so it may validate FKs
 // and derive credentials from the allocated cascade id. No event is published
@@ -92,18 +135,15 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 		if err != nil {
 			return fmt.Errorf("issue cascade material: %w", err)
 		}
+		if err := validateMaterials(materials); err != nil {
+			return fmt.Errorf("validate cascade material: %w", err)
+		}
 		for _, link := range materials.Links {
-			if link.FromNodeID == uuid.Nil || link.ToNodeID == uuid.Nil || link.Protocol == "" || len(link.Config) == 0 {
-				return ErrInvalidWrite
-			}
 			if _, err := tx.Exec(ctx, `INSERT INTO cascade_links (id,cascade_id,from_node_id,to_node_id,direction_tag,protocol,config,port) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), id, link.FromNodeID, link.ToNodeID, link.DirectionTag, link.Protocol, link.Config, link.Port); err != nil {
 				return fmt.Errorf("insert cascade link: %w", err)
 			}
 		}
 		for _, tunnel := range materials.Tunnels {
-			if tunnel.FromNodeID == uuid.Nil || tunnel.ToNodeID == uuid.Nil || len(tunnel.Config) == 0 {
-				return ErrInvalidWrite
-			}
 			if _, err := tx.Exec(ctx, `INSERT INTO cascade_tunnels (id,cascade_id,from_node_id,to_node_id,index,port,config) VALUES ($1,$2,$3,$4,$5,$6,$7)`, uuid.New(), id, tunnel.FromNodeID, tunnel.ToNodeID, tunnel.Index, tunnel.Port, tunnel.Config); err != nil {
 				return fmt.Errorf("insert cascade tunnel: %w", err)
 			}
