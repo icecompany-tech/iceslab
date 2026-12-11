@@ -99,6 +99,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		coreCatalog := corereleases.New(pool)
 		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)
 		corereleases.RegisterWrites(authenticatedGroup(api, p.Auth, httpjson.ParseBody, coreReleaseAdmin), coreCatalog)
+		corereleases.RegisterRecipeSelections(operations, pool)
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
 		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
 		templateStore := templates.New(pool)
