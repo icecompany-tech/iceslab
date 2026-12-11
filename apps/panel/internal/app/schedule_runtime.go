@@ -239,13 +239,20 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 		}
 		op := coreinstall.Operation{ID: row.ID, Engine: row.Engine, Status: row.Status, Accepted: row.Accepted, ExpiresAt: row.ExpiresAt, ExpectedVersion: expectedCoreVersion(row.Ticket)}
 		obs, callErr := transport.CoreInstallation(ctx, row.NodeID, jobID)
+		if callErr != nil && row.Status == coreinstall.Queued && strings.Contains(callErr.Error(), "HTTP 404") {
+			_, dispatchErr := coreinstall.DispatchBinary(ctx, r.pool, transport, coreinstall.BinaryCreateResult{ID: jobID, NodeID: row.NodeID, Ticket: row.Ticket})
+			if dispatchErr == nil {
+				callErr = nil
+				obs = fleet.CoreInstallation{ID: row.ID, Engine: row.Engine, Status: coreinstall.Queued}
+			}
+		}
 		observation := coreinstall.Observation{}
 		if callErr != nil {
 			observation.MissingCode = "transport"
 		} else {
 			observation = coreinstall.Observation{ID: obs.ID, Engine: obs.Engine, Status: obs.Status, Version: obs.Version, ToolsVersion: obs.ToolsVersion, Code: obs.Code}
 		}
-		patch := coreinstall.Reconcile(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, false, time.Now().UTC())
+		patch := coreinstall.Reconcile(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, true, time.Now().UTC())
 		_, err = r.coreInst.Apply(ctx, jobID, row.Status, row.Accepted, patch)
 		return err
 	})
