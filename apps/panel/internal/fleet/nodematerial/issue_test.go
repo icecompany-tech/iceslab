@@ -100,6 +100,32 @@ func TestCertificateAndEnvelope(t *testing.T) {
 	}
 }
 
+func TestCertificateFromPayloadIsEphemeralPair(t *testing.T) {
+	now := time.Now()
+	root, err := generateAuthority(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := generateClient(root, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := build(demoInput(), root, client, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := CertificateFromPayload(payload)
+	if err != nil || pair.CertPEM == "" || pair.KeyPEM == "" {
+		t.Fatalf("pair: %#v, %v", pair, err)
+	}
+	if strings.Contains(pair.CertPEM, "PRIVATE KEY") {
+		t.Fatal("certificate field contains private key")
+	}
+	if _, err := tls.X509KeyPair([]byte(pair.CertPEM), []byte(pair.KeyPEM)); err != nil {
+		t.Fatalf("invalid ephemeral key pair: %v", err)
+	}
+}
+
 func TestPanelAuthorityLifecycle(t *testing.T) {
 	dsn := os.Getenv("PANEL_TEST_DATABASE_URL")
 	if dsn == "" {
