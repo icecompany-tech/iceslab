@@ -661,6 +661,27 @@ func (q *Queries) LiveNodes(ctx context.Context) ([]LiveNodesRow, error) {
 	return items, nil
 }
 
+const lockCoreInstallTarget = `-- name: LockCoreInstallTarget :one
+SELECT id,name,address,status
+FROM nodes
+WHERE id = $1 AND deleted_at IS NULL
+FOR UPDATE
+`
+
+type LockCoreInstallTargetRow struct {
+	ID      uuid.UUID
+	Name    string
+	Address string
+	Status  string
+}
+
+func (q *Queries) LockCoreInstallTarget(ctx context.Context, id uuid.UUID) (LockCoreInstallTargetRow, error) {
+	row := q.db.QueryRow(ctx, lockCoreInstallTarget, id)
+	var i LockCoreInstallTargetRow
+	err := row.Scan(&i.ID, &i.Name, &i.Address, &i.Status)
+	return i, err
+}
+
 const lockHostCreationNode = `-- name: LockHostCreationNode :one
 SELECT name FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `
@@ -1196,26 +1217,5 @@ func (q *Queries) UserTransportTarget(ctx context.Context, nodeID uuid.UUID) (Us
 		&i.PanelClientCertPem,
 		&i.PanelClientKeyPem,
 	)
-	return i, err
-}
-
-const lockCoreInstallTarget = `-- name: LockCoreInstallTarget :one
-SELECT id,name,address,status
-FROM nodes
-WHERE id = $1 AND deleted_at IS NULL
-FOR UPDATE
-`
-
-type LockCoreInstallTargetRow struct {
-	ID      uuid.UUID
-	Name    string
-	Address string
-	Status  string
-}
-
-func (q *Queries) LockCoreInstallTarget(ctx context.Context, id uuid.UUID) (LockCoreInstallTargetRow, error) {
-	row := q.db.QueryRow(ctx, lockCoreInstallTarget, id)
-	var i LockCoreInstallTargetRow
-	err := row.Scan(&i.ID, &i.Name, &i.Address, &i.Status)
 	return i, err
 }
