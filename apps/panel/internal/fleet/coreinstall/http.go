@@ -105,7 +105,18 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 		res, err := create(ctx, in.NodeID, req, p)
 		if err != nil {
 			var refusal *kernel.Refusal
-			if errors.As(err, &refusal) { return nil, httpjson.Refused(http.StatusConflict, refusal) }
+			if errors.As(err, &refusal) {
+				status := http.StatusConflict
+				switch refusal.Code {
+				case "NODE_NOT_FOUND":
+					status = http.StatusNotFound
+				case "NODE_UNREACHABLE":
+					status = http.StatusServiceUnavailable
+				case "VALIDATION_ERROR":
+					status = http.StatusBadRequest
+				}
+				return nil, httpjson.Refused(status, refusal)
+			}
 			return nil, huma.Error500InternalServerError("Internal server error")
 		}
 		return &createOutput{Body: map[string]any{"operation": map[string]any{"id":res.ID,"nodeId":res.NodeID,"engine":res.Engine,"release":req.Release,"status":res.Status,"ticket":res.Ticket,"expiresAt":res.ExpiresAt,"expectedVersion":res.ExpectedVersion}}}, nil
