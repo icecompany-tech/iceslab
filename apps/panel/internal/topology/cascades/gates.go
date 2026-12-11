@@ -9,6 +9,35 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// AllocateDirectionTags returns fresh monotonic tags. Existing tags are never
+// reused, which keeps already-issued client UUIDs bound to their old direction.
+func AllocateDirectionTags(next int, existing map[int]struct{}, count int) ([]int, int, error) {
+	if next < 1 {
+		next = 1
+	}
+	if count < 0 {
+		return nil, next, fmt.Errorf("negative direction count")
+	}
+	used := make(map[int]struct{}, len(existing)+count)
+	for tag := range existing {
+		used[tag] = struct{}{}
+	}
+	out := make([]int, 0, count)
+	for len(out) < count {
+		if next > 255 {
+			return nil, next, fmt.Errorf("direction tag range exhausted")
+		}
+		if _, ok := used[next]; ok {
+			next++
+			continue
+		}
+		out = append(out, next)
+		used[next] = struct{}{}
+		next++
+	}
+	return out, next, nil
+}
+
 // BasicGates performs database-local topology invariants. Fleet/Core/Policy
 // admission remains a separate gate and can be composed by the application.
 type BasicGates struct{}
