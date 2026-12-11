@@ -116,6 +116,11 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 			return fmt.Errorf("enqueue due geo sources: %w", err)
 		}
 		return nil
+	case "reconcile-orphan-users":
+		if _, err := r.writers.UserWriter.ReconcileOrphanUsers(ctx, slot); err != nil {
+			return fmt.Errorf("reconcile orphan users: %w", err)
+		}
+		return nil
 	case "node-healthcheck-poll":
 		ids, err := r.nodes.PollNodeIDs(ctx)
 		if err != nil {
