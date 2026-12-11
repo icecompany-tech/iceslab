@@ -35,7 +35,7 @@ type createInput struct {
 	NodeID uuid.UUID `path:"nodeId"`
 }
 type createOutput struct{ Body map[string]any }
-type binaryRequest struct {
+type BinaryRequest struct {
 	Engine    string    `json:"engine"`
 	Release   string    `json:"release"`
 	RequestID uuid.UUID `json:"requestId"`
@@ -45,7 +45,7 @@ type binaryRequest struct {
 // BinaryCreator is the application boundary around the transactional creator.
 // Keeping it as a callback lets the HTTP package remain independent of the
 // Fleet transport and makes malformed/auth tests cheap.
-type BinaryCreator func(context.Context, uuid.UUID, binaryRequest, kernel.Principal) (BinaryCreateResult, error)
+type BinaryCreator func(context.Context, uuid.UUID, BinaryRequest, kernel.Principal) (BinaryCreateResult, error)
 
 func publicOperation(r Record) map[string]any {
 	out := map[string]any{"id": r.ID, "status": r.Status, "confirmedByAgent": r.Accepted, "version": r.CurrentVersion, "toolsVersion": r.CurrentToolsVersion, "code": r.Code, "agentReachable": r.CurrentReachable}
@@ -93,7 +93,7 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 		if !ok || len(raw) == 0 {
 			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "request body is required"))
 		}
-		var req binaryRequest
+		var req BinaryRequest
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil || req.Engine == "" || req.Release == "" || req.RequestID == uuid.Nil || !req.Confirmed {

@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
@@ -64,7 +67,7 @@ func RunAPIStand(ctx context.Context, cfg settings.APIStand, notify settings.Not
 	})
 }
 
-func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers *operatorWriters, cfg settings.APIStand) (http.Handler, error) {
+func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, writers *operatorWriters, cfg settings.APIStand) (http.Handler, error) {
 	endpoints := UserEndpointsOptions{Origin: cfg.PublicOrigin, PathPrefix: cfg.PathPrefix}
 	health := readiness{
 		database: func(ctx context.Context) bool { return pool.Ping(ctx) == nil },
@@ -101,6 +104,34 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)
 		corereleases.RegisterWrites(authenticatedGroup(api, p.Auth, httpjson.ParseBody, coreReleaseAdmin), coreCatalog)
 		coreinstall.RegisterReads(operations, coreinstall.NewStore(pool))
+		coreStore := coreinstall.NewStore(pool)
+		coreinstall.RegisterCreate(operations, func(ctx context.Context, nodeID uuid.UUID, req coreinstall.BinaryRequest, principal kernel.Principal) (coreinstall.BinaryCreateResult, error) {
+			if agent == nil {
+				return coreinstall.BinaryCreateResult{}, errors.New("node transport unavailable")
+			}
+			health, err := agent.PollHealth(ctx, nodeID)
+			if err != nil {
+				return coreinstall.BinaryCreateResult{}, kernel.Refuse("NODE_UNREACHABLE", "node is unreachable")
+			}
+			if health.Arch == "" {
+				return coreinstall.BinaryCreateResult{}, kernel.Refuse("UNSUPPORTED_ARCH", "node architecture is unknown")
+			}
+			opID, err := uuid.Parse(principal.AdminID)
+			if err != nil {
+				return coreinstall.BinaryCreateResult{}, kernel.Refuse("ACTOR_REQUIRED", "operator identity is unavailable")
+			}
+			nodes := fleet.NewNodes(pool)
+			node, found, err := nodes.PollNode(ctx, nodeID)
+			if err != nil || !found {
+				return coreinstall.BinaryCreateResult{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
+			}
+			result, err := coreStore.CreateBinary(ctx, nodes, coreinstall.BinaryCreateInput{RequestID: req.RequestID, NodeID: nodeID, OperatorID: opID, Engine: req.Engine, Release: req.Release, Arch: health.Arch, Address: node.Address, IssuedAt: time.Now().UTC()}, corereleases.New(pool))
+			if err != nil {
+				return coreinstall.BinaryCreateResult{}, err
+			}
+			_, _ = coreinstall.DispatchBinary(ctx, pool, agent, result)
+			return result, nil
+		})
 		corereleases.RegisterRecipeSelections(operations, pool)
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
 		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
