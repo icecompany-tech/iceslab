@@ -28,9 +28,8 @@ type operationsOutput struct {
 }
 type operationOutput struct{ Body map[string]any }
 
-// CreateInput is the strict operator request for a binary installation. Recipe
-// requests are intentionally rejected by this endpoint until the recipe
-// resolver can produce the same verified artifact envelope.
+// CreateInput is the strict operator request for a binary or immutable recipe
+// installation.
 type createInput struct {
 	NodeID uuid.UUID `path:"nodeId"`
 }
