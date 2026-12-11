@@ -14,7 +14,8 @@ import (
 )
 
 func createTopology(id uuid.UUID, in input.Create) (TopologyMaterialRequest, error) {
-	req := TopologyMaterialRequest{CascadeID: id, Mode: in.Mode, Hops: in.Hops, Positions: in.Positions, Directions: slices.Clone(in.Directions)}
+	req := TopologyMaterialRequest{CascadeID: id, Mode: in.Mode, Enabled: in.Enabled, EntryPolicyID: in.EntryPolicyID,
+		Hops: in.Hops, Positions: in.Positions, Directions: slices.Clone(in.Directions)}
 	if len(in.Positions) == 0 && len(in.Hops) == 0 {
 		return TopologyMaterialRequest{}, ErrInvalidWrite
 	}
@@ -86,8 +87,8 @@ func topologyMembers(req TopologyMaterialRequest) []uuid.UUID {
 
 func insertTopology(ctx context.Context, q *sqlcgen.Queries, req TopologyMaterialRequest, in input.Create) error {
 	if err := q.InsertCascade(ctx, sqlcgen.InsertCascadeParams{
-		ID: req.CascadeID, Name: in.Name, Mode: req.Mode, Enabled: in.Enabled, HideHopsFromSub: in.HideHopsFromSub,
-		AutoProfile: in.AutoProfile, EntryPolicyID: in.EntryPolicyID, NextDirectionTag: int32(len(req.DirectionPlans) + 1),
+		ID: req.CascadeID, Name: in.Name, Mode: req.Mode, Enabled: req.Enabled, HideHopsFromSub: in.HideHopsFromSub,
+		AutoProfile: in.AutoProfile, EntryPolicyID: req.EntryPolicyID, NextDirectionTag: int32(len(req.DirectionPlans) + 1),
 	}); err != nil {
 		return fmt.Errorf("insert cascade: %w", err)
 	}

@@ -124,8 +124,10 @@ func TestCreateCascadeMaterialsPostgres(t *testing.T) {
 		return result
 	}
 	before := digest()
+	disabled := in
+	disabled.Enabled = false
 	var conflict *pgconn.PgError
-	if duplicate, err := w.Create(ctx, in); duplicate != uuid.Nil || !errors.As(err, &conflict) || conflict.ConstraintName != "cascades_name_key" {
+	if duplicate, err := w.Create(ctx, disabled); duplicate != uuid.Nil || !errors.As(err, &conflict) || conflict.ConstraintName != "cascades_name_key" {
 		t.Fatalf("duplicate did not report a name conflict: %v", err)
 	}
 	if !slices.Equal(before, digest()) {
@@ -138,7 +140,7 @@ func TestCreateCascadeMaterialsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := NewWriter(db, WriterDependencies{Effects: effects, Materials: foreignTunnelIssuer{kept}})
-	other := in
+	other := disabled
 	other.Name = name + "-other"
 	if otherID, err := bad.Create(ctx, other); otherID != uuid.Nil || !errors.Is(err, ErrInvalidWrite) {
 		t.Fatalf("expected foreign tunnel refusal, got %v", err)
@@ -147,7 +149,7 @@ func TestCreateCascadeMaterialsPostgres(t *testing.T) {
 	count(0, "SELECT count(*) FROM cascades WHERE name=$1", other.Name)
 	count(2, "SELECT count(*) FROM pg_temp.create_sync_fixture")
 
-	named := in
+	named := disabled
 	named.Name = name + "-named"
 	named.Directions = []input.Direction{{OutboundID: &outbound, LinkProtocol: &cell, LinkParams: in.Positions[0].LinkParams}}
 	namedID, err := w.Create(ctx, named)

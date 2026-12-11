@@ -40,6 +40,52 @@ func (q *Queries) AttachPositionNode(ctx context.Context, arg AttachPositionNode
 	return err
 }
 
+const cascadeBindingPortClaims = `-- name: CascadeBindingPortClaims :many
+SELECT b.node_id, n.name AS node_name, b.port, b.transport, p.name AS profile_name
+FROM profile_node_bindings b JOIN nodes n ON n.id = b.node_id JOIN profiles p ON p.id = b.profile_id
+WHERE b.node_id = ANY($1::uuid[]) AND b.port = ANY($2::int[])
+ORDER BY b.node_id, b.port, b.transport, p.name
+`
+
+type CascadeBindingPortClaimsParams struct {
+	NodeIds []uuid.UUID
+	Ports   []int32
+}
+
+type CascadeBindingPortClaimsRow struct {
+	NodeID      uuid.UUID
+	NodeName    string
+	Port        int32
+	Transport   string
+	ProfileName string
+}
+
+func (q *Queries) CascadeBindingPortClaims(ctx context.Context, arg CascadeBindingPortClaimsParams) ([]CascadeBindingPortClaimsRow, error) {
+	rows, err := q.db.Query(ctx, cascadeBindingPortClaims, arg.NodeIds, arg.Ports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CascadeBindingPortClaimsRow
+	for rows.Next() {
+		var i CascadeBindingPortClaimsRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.NodeName,
+			&i.Port,
+			&i.Transport,
+			&i.ProfileName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cascadeByID = `-- name: CascadeByID :one
 SELECT id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, created_at, updated_at
 FROM cascades
@@ -75,6 +121,37 @@ func (q *Queries) CascadeByID(ctx context.Context, id uuid.UUID) (CascadeByIDRow
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const cascadeMemberIDs = `-- name: CascadeMemberIDs :many
+SELECT h.node_id FROM cascade_hops h WHERE h.cascade_id = $1
+UNION
+SELECT n.node_id FROM cascade_position_nodes n JOIN cascade_positions p ON p.id = n.position_id
+WHERE p.cascade_id = $1
+UNION
+SELECT n.node_id FROM cascade_direction_nodes n JOIN cascade_directions d ON d.id = n.direction_id
+WHERE d.cascade_id = $1
+ORDER BY node_id
+`
+
+func (q *Queries) CascadeMemberIDs(ctx context.Context, cascadeID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cascadeMemberIDs, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const cascades = `-- name: Cascades :many
@@ -125,6 +202,47 @@ func (q *Queries) Cascades(ctx context.Context) ([]CascadesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const conflictingCascadeMembership = `-- name: ConflictingCascadeMembership :one
+WITH members AS (
+  SELECT cascade_id, node_id FROM cascade_hops WHERE node_id = ANY($2::uuid[])
+  UNION
+  SELECT p.cascade_id, n.node_id FROM cascade_position_nodes n
+  JOIN cascade_positions p ON p.id = n.position_id WHERE n.node_id = ANY($2::uuid[])
+  UNION
+  SELECT d.cascade_id, n.node_id FROM cascade_direction_nodes n
+  JOIN cascade_directions d ON d.id = n.direction_id WHERE n.node_id = ANY($2::uuid[])
+)
+SELECT c.id AS cascade_id, c.name AS cascade_name, n.id AS node_id, n.name AS node_name
+FROM members m JOIN cascades c ON c.id = m.cascade_id JOIN nodes n ON n.id = m.node_id
+WHERE c.enabled AND c.id <> $1
+ORDER BY c.created_at, c.id, array_position($2::uuid[], n.id)
+LIMIT 1
+`
+
+type ConflictingCascadeMembershipParams struct {
+	CascadeID uuid.UUID
+	NodeIds   []uuid.UUID
+}
+
+type ConflictingCascadeMembershipRow struct {
+	CascadeID   uuid.UUID
+	CascadeName string
+	NodeID      uuid.UUID
+	NodeName    string
+}
+
+func (q *Queries) ConflictingCascadeMembership(ctx context.Context, arg ConflictingCascadeMembershipParams) (ConflictingCascadeMembershipRow, error) {
+	row := q.db.QueryRow(ctx, conflictingCascadeMembership, arg.CascadeID, arg.NodeIds)
+	var i ConflictingCascadeMembershipRow
+	err := row.Scan(
+		&i.CascadeID,
+		&i.CascadeName,
+		&i.NodeID,
+		&i.NodeName,
+	)
+	return i, err
 }
 
 const directions = `-- name: Directions :many
@@ -439,6 +557,43 @@ func (q *Queries) Links(ctx context.Context, cascadeIds []uuid.UUID) ([]LinksRow
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCascadeEntryPolicy = `-- name: LockCascadeEntryPolicy :one
+SELECT id FROM route_policies WHERE id = $1 FOR KEY SHARE
+`
+
+func (q *Queries) LockCascadeEntryPolicy(ctx context.Context, policyID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockCascadeEntryPolicy, policyID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockCascadeNodes = `-- name: LockCascadeNodes :many
+SELECT id FROM nodes
+WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+ORDER BY id FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockCascadeNodes(ctx context.Context, nodeIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockCascadeNodes, nodeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

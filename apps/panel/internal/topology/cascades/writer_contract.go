@@ -18,6 +18,8 @@ import (
 type TopologyMaterialRequest struct {
 	CascadeID      uuid.UUID
 	Mode           string
+	Enabled        bool
+	EntryPolicyID  *uuid.UUID
 	Positions      []input.Position
 	Directions     []input.Direction
 	DirectionPlans []DirectionPlan

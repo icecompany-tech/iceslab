@@ -95,3 +95,43 @@ VALUES (@id, @cascade_id, @from_node_id, @to_node_id, @direction_tag, @protocol,
 -- name: InsertTunnelMaterial :exec
 INSERT INTO cascade_tunnels (id, cascade_id, from_node_id, to_node_id, "index", port, config)
 VALUES (@id, @cascade_id, @from_node_id, @to_node_id, @index, @port, @config);
+
+-- name: LockCascadeNodes :many
+SELECT id FROM nodes
+WHERE id = ANY(@node_ids::uuid[]) AND deleted_at IS NULL
+ORDER BY id FOR NO KEY UPDATE;
+
+-- name: LockCascadeEntryPolicy :one
+SELECT id FROM route_policies WHERE id = @policy_id FOR KEY SHARE;
+
+-- name: ConflictingCascadeMembership :one
+WITH members AS (
+  SELECT cascade_id, node_id FROM cascade_hops WHERE node_id = ANY(@node_ids::uuid[])
+  UNION
+  SELECT p.cascade_id, n.node_id FROM cascade_position_nodes n
+  JOIN cascade_positions p ON p.id = n.position_id WHERE n.node_id = ANY(@node_ids::uuid[])
+  UNION
+  SELECT d.cascade_id, n.node_id FROM cascade_direction_nodes n
+  JOIN cascade_directions d ON d.id = n.direction_id WHERE n.node_id = ANY(@node_ids::uuid[])
+)
+SELECT c.id AS cascade_id, c.name AS cascade_name, n.id AS node_id, n.name AS node_name
+FROM members m JOIN cascades c ON c.id = m.cascade_id JOIN nodes n ON n.id = m.node_id
+WHERE c.enabled AND c.id <> @cascade_id
+ORDER BY c.created_at, c.id, array_position(@node_ids::uuid[], n.id)
+LIMIT 1;
+
+-- name: CascadeMemberIDs :many
+SELECT h.node_id FROM cascade_hops h WHERE h.cascade_id = @cascade_id
+UNION
+SELECT n.node_id FROM cascade_position_nodes n JOIN cascade_positions p ON p.id = n.position_id
+WHERE p.cascade_id = @cascade_id
+UNION
+SELECT n.node_id FROM cascade_direction_nodes n JOIN cascade_directions d ON d.id = n.direction_id
+WHERE d.cascade_id = @cascade_id
+ORDER BY node_id;
+
+-- name: CascadeBindingPortClaims :many
+SELECT b.node_id, n.name AS node_name, b.port, b.transport, p.name AS profile_name
+FROM profile_node_bindings b JOIN nodes n ON n.id = b.node_id JOIN profiles p ON p.id = b.profile_id
+WHERE b.node_id = ANY(@node_ids::uuid[]) AND b.port = ANY(@ports::int[])
+ORDER BY b.node_id, b.port, b.transport, p.name;

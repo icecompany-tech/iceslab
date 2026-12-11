@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -118,6 +117,26 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		} else if err != nil {
 			return fmt.Errorf("lock cascade: %w", err)
 		}
+		q := sqlcgen.New(tx)
+		var members []uuid.UUID
+		if in.EnabledSet && in.Enabled {
+			var err error
+			members, err = q.CascadeMemberIDs(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read cascade members: %w", err)
+			}
+			if err := lockCascadeNodes(ctx, q, members); err != nil {
+				return err
+			}
+			if err := checkCascadeExclusivity(ctx, q, id, members); err != nil {
+				return err
+			}
+		}
+		if in.EntryPolicySet {
+			if err := checkEntryPolicy(ctx, q, in.EntryPolicyID); err != nil {
+				return err
+			}
+		}
 		sets := make([]string, 0, 5)
 		args := []any{id}
 		add := func(column string, value any) {
@@ -152,25 +171,13 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		if w.deps.Effects == nil {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT node_id FROM cascade_hops WHERE cascade_id=$1 UNION SELECT node_id FROM cascade_position_nodes WHERE position_id IN (SELECT id FROM cascade_positions WHERE cascade_id=$1) UNION SELECT node_id FROM cascade_direction_nodes WHERE direction_id IN (SELECT id FROM cascade_directions WHERE cascade_id=$1)`, id)
-		if err != nil {
-			return fmt.Errorf("read cascade members: %w", err)
-		}
-		members := make([]uuid.UUID, 0, 8)
-		for rows.Next() {
-			var node uuid.UUID
-			if err := rows.Scan(&node); err != nil {
-				rows.Close()
-				return err
+		if members == nil {
+			var err error
+			members, err = q.CascadeMemberIDs(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read cascade members: %w", err)
 			}
-			members = append(members, node)
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
 		for _, node := range members {
 			if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
 				return fmt.Errorf("enqueue cascade sync: %w", err)

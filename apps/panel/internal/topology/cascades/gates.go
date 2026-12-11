@@ -2,11 +2,14 @@ package cascades
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
 
 // AllocateDirectionTags returns fresh monotonic tags. Existing tags are never
@@ -38,70 +41,167 @@ func AllocateDirectionTags(next int, existing map[int]struct{}, count int) ([]in
 	return out, next, nil
 }
 
-// BasicGates performs database-local topology invariants. Fleet/Core/Policy
-// admission remains a separate gate and can be composed by the application.
+// BasicGates validates persisted topology facts. Agent capability checks can
+// compose it without changing the transaction or lock order.
 type BasicGates struct{}
 
 func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialRequest) error {
-	nodes := make(map[uuid.UUID]struct{})
-	positions := make(map[int]struct{})
-	for _, h := range req.Hops {
-		if h.NodeID == uuid.Nil {
-			return fmt.Errorf("hop has empty node id")
-		}
-		if _, ok := nodes[h.NodeID]; ok {
-			return fmt.Errorf("duplicate node %s", h.NodeID)
-		}
-		nodes[h.NodeID] = struct{}{}
+	ports, err := plannedReceivingSockets(req)
+	if err != nil {
+		return err
 	}
-	for _, p := range req.Positions {
-		if _, ok := positions[p.Position]; ok {
-			return fmt.Errorf("duplicate position %d", p.Position)
-		}
-		positions[p.Position] = struct{}{}
-		if p.Position < 0 {
-			return fmt.Errorf("negative position %d", p.Position)
-		}
-		for _, id := range p.NodeIDs {
-			if id == uuid.Nil {
-				return fmt.Errorf("position has empty node id")
-			}
-			nodes[id] = struct{}{}
-		}
-	}
-	if len(req.Positions) > 0 {
-		ordered := make([]int, 0, len(positions))
-		for p := range positions {
-			ordered = append(ordered, p)
-		}
-		sort.Ints(ordered)
-		for i, p := range ordered {
-			if p != i {
-				return fmt.Errorf("positions must start at zero and be contiguous")
-			}
-		}
-	}
-	for _, d := range req.Directions {
-		for _, id := range d.NodeIDs {
-			if id == uuid.Nil {
-				return fmt.Errorf("direction has empty node id")
-			}
-			nodes[id] = struct{}{}
-		}
-	}
+	nodes := topologyMembers(req)
+	q := sqlcgen.New(tx)
 	if len(nodes) == 0 {
-		return fmt.Errorf("topology has no nodes")
+		return fmt.Errorf("%w: topology has no nodes", ErrInvalidWrite)
 	}
-	ids := make([]uuid.UUID, 0, len(nodes))
-	for id := range nodes {
-		ids = append(ids, id)
+	if err := lockCascadeNodes(ctx, q, nodes); err != nil {
+		return err
 	}
-	var found int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM nodes WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`, ids).Scan(&found); err != nil {
+	if err := checkBindingSockets(ctx, q, ports); err != nil {
+		return err
+	}
+	if err := checkEntryPolicy(ctx, q, req.EntryPolicyID); err != nil {
+		return err
+	}
+	if req.Enabled {
+		return checkCascadeExclusivity(ctx, q, req.CascadeID, nodes)
+	}
+	return nil
+}
+
+func lockCascadeNodes(ctx context.Context, q *sqlcgen.Queries, nodes []uuid.UUID) error {
+	found, err := q.LockCascadeNodes(ctx, nodes)
+	if err != nil {
 		return fmt.Errorf("check cascade nodes: %w", err)
 	}
-	if found != len(ids) {
-		return fmt.Errorf("cascade references missing or deleted node")
+	if len(found) != len(nodes) {
+		return fmt.Errorf("%w: cascade references missing or deleted node", ErrInvalidWrite)
+	}
+	return nil
+}
+
+type EntryPolicyNotFoundError struct{ PolicyID uuid.UUID }
+
+func (e *EntryPolicyNotFoundError) Error() string {
+	return fmt.Sprintf("route policy %s does not exist, so it cannot be this cascade's entry policy", e.PolicyID)
+}
+
+func checkEntryPolicy(ctx context.Context, q *sqlcgen.Queries, policy *uuid.UUID) error {
+	if policy == nil {
+		return nil
+	}
+	if _, err := q.LockCascadeEntryPolicy(ctx, *policy); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &EntryPolicyNotFoundError{PolicyID: *policy}
+		}
+		return fmt.Errorf("check cascade entry policy: %w", err)
+	}
+	return nil
+}
+
+type NodeInOtherCascadeError struct {
+	NodeID, CascadeID     uuid.UUID
+	NodeName, CascadeName string
+}
+
+func (e *NodeInOtherCascadeError) Error() string {
+	return fmt.Sprintf("node %q is already in the enabled cascade %q", e.NodeName, e.CascadeName)
+}
+
+// Lock the affected nodes before checking ownership. At Read Committed this
+// separate statement sees a competing cascade committed while the locks waited.
+func checkCascadeExclusivity(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, nodes []uuid.UUID) error {
+	row, err := q.ConflictingCascadeMembership(ctx, sqlcgen.ConflictingCascadeMembershipParams{CascadeID: id, NodeIds: nodes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check cascade ownership: %w", err)
+	}
+	return &NodeInOtherCascadeError{NodeID: row.NodeID, NodeName: row.NodeName, CascadeID: row.CascadeID, CascadeName: row.CascadeName}
+}
+
+type receivingSocket struct {
+	node      uuid.UUID
+	port      int32
+	transport string
+}
+
+type BindingPortConflict struct {
+	NodeID      uuid.UUID
+	NodeName    string
+	Port        int32
+	Transport   string
+	ProfileName string
+}
+
+type LinkPortInUseError struct{ Conflicts []BindingPortConflict }
+
+func (e *LinkPortInUseError) Error() string {
+	items := make([]string, 0, len(e.Conflicts))
+	for _, conflict := range e.Conflicts {
+		items = append(items, fmt.Sprintf("node %q port %d/%s (profile %q)", conflict.NodeName, conflict.Port, strings.ToUpper(conflict.Transport), conflict.ProfileName))
+	}
+	return "cascade link ports already held by profiles: " + strings.Join(items, "; ")
+}
+
+func plannedReceivingSockets(req TopologyMaterialRequest) (map[receivingSocket]struct{}, error) {
+	legs, err := planLegs(req.Positions, req.DirectionPlans)
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := planLegacyLegs(req.Mode, req.Hops)
+	if err != nil {
+		return nil, err
+	}
+	sockets := make(map[receivingSocket]struct{})
+	reserve := func(node uuid.UUID, port int, cell string) {
+		// LINK_CELL_TRANSPORTS: SS2022 listens on both transports.
+		if cell == "vless" || cell == "shadowsocks" {
+			sockets[receivingSocket{node, int32(port), "tcp"}] = struct{}{}
+		}
+		if cell != "vless" {
+			sockets[receivingSocket{node, int32(port), "udp"}] = struct{}{}
+		}
+	}
+	for _, leg := range legs {
+		reserve(leg.key.pair.to, leg.port, leg.cell)
+	}
+	for _, leg := range legacy {
+		reserve(leg.pair.to, leg.port, leg.cell)
+	}
+	return sockets, nil
+}
+
+func checkTunnelBindingSockets(ctx context.Context, q *sqlcgen.Queries, tunnels []TunnelMaterial) error {
+	sockets := make(map[receivingSocket]struct{}, len(tunnels))
+	for _, tunnel := range tunnels {
+		sockets[receivingSocket{tunnel.ToNodeID, int32(tunnel.Port), "udp"}] = struct{}{}
+	}
+	return checkBindingSockets(ctx, q, sockets)
+}
+
+func checkBindingSockets(ctx context.Context, q *sqlcgen.Queries, wanted map[receivingSocket]struct{}) error {
+	if len(wanted) == 0 {
+		return nil
+	}
+	nodes, ports := make([]uuid.UUID, 0, len(wanted)), make([]int32, 0, len(wanted))
+	for socket := range wanted {
+		nodes, ports = append(nodes, socket.node), append(ports, socket.port)
+	}
+	rows, err := q.CascadeBindingPortClaims(ctx, sqlcgen.CascadeBindingPortClaimsParams{NodeIds: nodes, Ports: ports})
+	if err != nil {
+		return fmt.Errorf("check cascade receiving ports: %w", err)
+	}
+	var conflicts []BindingPortConflict
+	for _, row := range rows {
+		if _, matches := wanted[receivingSocket{row.NodeID, row.Port, row.Transport}]; matches {
+			conflicts = append(conflicts, BindingPortConflict(row))
+		}
+	}
+	if len(conflicts) != 0 {
+		return &LinkPortInUseError{Conflicts: conflicts}
 	}
 	return nil
 }

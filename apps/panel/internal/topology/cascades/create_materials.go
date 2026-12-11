@@ -17,6 +17,9 @@ func saveCreatedMaterials(ctx context.Context, q *sqlcgen.Queries, req TopologyM
 	if err := checkCreateCoverage(req, materials); err != nil {
 		return err
 	}
+	if err := checkTunnelBindingSockets(ctx, q, materials.Tunnels); err != nil {
+		return err
+	}
 	if len(materials.DroppedTunnelIDs) > 0 {
 		n, err := q.DropTunnelMaterials(ctx, sqlcgen.DropTunnelMaterialsParams{CascadeID: req.CascadeID, DroppedIds: materials.DroppedTunnelIDs})
 		if err != nil {
