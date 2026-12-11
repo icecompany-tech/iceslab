@@ -1,7 +1,7 @@
 // National colours, not the panel's palette: the one place in code with literal hex, by the
 // exception named in eslint.config.js (codex F6).
 export interface FlagShape {
-  kind: 'h' | 'v' | 'cross' | 'kz'
+  kind: 'h' | 'v' | 'cross' | 'kz' | 'us'
   colors: readonly string[]
 }
 
@@ -10,6 +10,7 @@ const v = (...colors: string[]): FlagShape => ({ kind: 'v', colors })
 const cross = (field: string, bar: string): FlagShape => ({ kind: 'cross', colors: [field, bar] })
 // Board ui/Flag: the field, the sun and the hoist ornament as a bar of the sun's colour.
 const kz = (field: string, sun: string): FlagShape => ({ kind: 'kz', colors: [field, sun] })
+const us = (red: string, white: string, blue: string): FlagShape => ({ kind: 'us', colors: [red, white, blue] })
 
 export const FLAGS: Readonly<Record<string, FlagShape>> = {
   AM: h('#D90012', '#0033A0', '#F2A800'),
@@ -36,4 +37,5 @@ export const FLAGS: Readonly<Record<string, FlagShape>> = {
   RU: h('#FFFFFF', '#0039A6', '#D52B1E'),
   SE: cross('#006AA7', '#FECC02'),
   UA: h('#0057B7', '#FFD700'),
+  US: us('#B22234', '#FFFFFF', '#3C3B6E'),
 }
