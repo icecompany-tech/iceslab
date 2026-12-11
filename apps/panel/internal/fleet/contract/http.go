@@ -51,6 +51,59 @@ type UserTransport struct {
 	pinned   *inboundAgentTarget
 }
 
+type RotateCertificateResponse struct {
+	OK          bool   `json:"ok"`
+	Fingerprint string `json:"fingerprint"`
+	ConfirmBy   string `json:"confirmBy"`
+}
+
+// RotateCertificate asks an agent to stage a new server certificate. The
+// caller must confirm it over a fresh mTLS connection before ConfirmBy.
+func (t *UserTransport) RotateCertificate(ctx context.Context, nodeID uuid.UUID, certPEM, keyPEM string) (RotateCertificateResponse, error) {
+	if certPEM == "" || keyPEM == "" {
+		return RotateCertificateResponse{}, errInvalidUserCommand
+	}
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/rotateCert", struct {
+		CertPEM string `json:"certPem"`
+		KeyPEM  string `json:"keyPem"`
+	}{certPEM, keyPEM})
+	if err != nil {
+		return RotateCertificateResponse{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return RotateCertificateResponse{}, ErrAgentUnsupported
+	}
+	if res.StatusCode != http.StatusOK {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	var out RotateCertificateResponse
+	if json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&out) != nil || !out.OK || len(out.Fingerprint) != 64 || out.ConfirmBy == "" {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func (t *UserTransport) ConfirmCertificate(ctx context.Context, nodeID uuid.UUID, fingerprint string) error {
+	if len(fingerprint) != 64 || strings.Trim(fingerprint, "0123456789abcdef") != "" {
+		return errInvalidUserCommand
+	}
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/rotateCert/confirm", struct {
+		Fingerprint string `json:"fingerprint"`
+	}{fingerprint})
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return ErrAgentUnsupported
+	}
+	if res.StatusCode != http.StatusOK {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
 type panelClientMaterial struct{ ca, cert, key string }
 
 type inboundAgentTarget struct {
