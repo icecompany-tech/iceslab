@@ -6,37 +6,11 @@
 // fingerprint read.
 package chainconfig
 
-// Reality is a vless leg's REALITY block: the receiving side holds the private key,
-// the dialling side presents the public one.
-type Reality struct {
-	PrivateKey string `json:"privateKey"`
-	PublicKey  string `json:"publicKey"`
-	ShortID    string `json:"shortId"`
-	ServerName string `json:"serverName"`
-	Dest       string `json:"dest"`
-}
+import "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 
-// LinkTLS is the pair a QUIC leg's receiving end presents and its dialling end pins.
-type LinkTLS struct {
-	CertPem string `json:"certPem"`
-	KeyPem  string `json:"keyPem"`
-}
-
-// LinkCred is a leg's credential, one of four cells by Protocol: vless, shadowsocks,
-// hy2, tuic (cascade.config.ts, LinkCred).
-type LinkCred struct {
-	Protocol     string   `json:"protocol"`
-	Port         int      `json:"port"`
-	UUID         string   `json:"uuid,omitempty"`
-	Reality      *Reality `json:"reality,omitempty"`
-	Psk          string   `json:"psk,omitempty"`
-	Method       string   `json:"method,omitempty"`
-	AuthPassword string   `json:"authPassword,omitempty"`
-	ObfsPassword string   `json:"obfsPassword,omitempty"`
-	TLS          *LinkTLS `json:"tls,omitempty"`
-	Password     string   `json:"password,omitempty"`
-	Congestion   string   `json:"congestion,omitempty"`
-}
+type Reality = linkmaterial.Reality
+type LinkTLS = linkmaterial.LinkTLS
+type LinkCred = linkmaterial.LinkCred
 
 // LegOut is a leg out of this node towards the next hop, carrying one direction.
 type LegOut struct {

@@ -4,35 +4,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 )
 
-// TunnelEnd is one end's key pair.
-type TunnelEnd struct {
-	PrivateKey string `json:"privateKey"`
-	PublicKey  string `json:"publicKey"`
-}
-
-// Obfuscation is a leg tunnel's AmneziaWG 1.x obfuscation, every field set.
-type Obfuscation struct {
-	Jc   int64 `json:"jc"`
-	Jmin int64 `json:"jmin"`
-	Jmax int64 `json:"jmax"`
-	S1   int64 `json:"s1"`
-	S2   int64 `json:"s2"`
-	S3   int64 `json:"s3"`
-	S4   int64 `json:"s4"`
-	H1   int64 `json:"h1"`
-	H2   int64 `json:"h2"`
-	H3   int64 `json:"h3"`
-	H4   int64 `json:"h4"`
-}
-
-// TunnelCred is what a cascade tunnel's config holds.
-type TunnelCred struct {
-	From        TunnelEnd   `json:"from"`
-	To          TunnelEnd   `json:"to"`
-	Obfuscation Obfuscation `json:"obfuscation"`
-}
+type TunnelEnd = linkmaterial.TunnelEnd
+type Obfuscation = linkmaterial.Obfuscation
+type TunnelCred = linkmaterial.TunnelCred
 
 // Tunnel is a stored leg tunnel as the renderer takes it.
 type Tunnel struct {

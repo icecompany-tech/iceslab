@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 )
 
 // Obj is a JSON object of the config.
@@ -22,7 +24,7 @@ const (
 	tproxyPort     = 25000
 	tproxyInTag    = "in-tproxy"
 	autoTag        = 0
-	linkTLSName    = "link.iceslab.local"
+	linkTLSName    = linkmaterial.TLSName
 	legDNSTag      = "leg-dns"
 	warpPublicKey  = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
 	warpEndpoint   = "162.159.192.1:2408"

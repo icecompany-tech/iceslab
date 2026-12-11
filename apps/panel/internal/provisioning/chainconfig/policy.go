@@ -1,7 +1,6 @@
 package chainconfig
 
 import (
-	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/names"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 )
 
 // geoDirOnNode is GEO_DIR_ON_NODE (packages/shared/src/geo.ts:49).
@@ -283,117 +283,8 @@ func NodePolicyOf(rules []NodePolicyRule) ([]map[string]any, []RuleSet, bool) {
 	return out, sets.sorted(), usesWarp
 }
 
-// ParseLinkCred is parseLinkCred (cascade.config.ts:836-905): a stored leg credential,
-// nil when it is not whole.
-func ParseLinkCred(raw []byte) *LinkCred {
-	var o map[string]any
-	if json.Unmarshal(raw, &o) != nil || o == nil {
-		return nil
-	}
-	port, ok := o["port"].(float64)
-	if !ok {
-		return nil
-	}
-	str := func(m map[string]any, k string) (string, bool) {
-		s, ok := m[k].(string)
-		return s, ok
-	}
-	c := &LinkCred{Port: int(port)}
-	tlsOf := func() *LinkTLS {
-		t, ok := o["tls"].(map[string]any)
-		if !ok {
-			return nil
-		}
-		cert, ok1 := str(t, "certPem")
-		key, ok2 := str(t, "keyPem")
-		if !ok1 || !ok2 || cert == "" || key == "" {
-			return nil
-		}
-		return &LinkTLS{CertPem: cert, KeyPem: key}
-	}
-	switch o["protocol"] {
-	case "shadowsocks":
-		psk, ok1 := str(o, "psk")
-		method, ok2 := str(o, "method")
-		if !ok1 || !ok2 {
-			return nil
-		}
-		c.Protocol, c.Psk, c.Method = "shadowsocks", psk, method
-		return c
-	case "hy2":
-		auth, ok1 := str(o, "authPassword")
-		obfs, ok2 := str(o, "obfsPassword")
-		t := tlsOf()
-		if !ok1 || !ok2 || t == nil {
-			return nil
-		}
-		c.Protocol, c.AuthPassword, c.ObfsPassword, c.TLS = "hy2", auth, obfs, t
-		return c
-	case "tuic":
-		uuid, ok1 := str(o, "uuid")
-		password, ok2 := str(o, "password")
-		t := tlsOf()
-		if !ok1 || !ok2 || t == nil {
-			return nil
-		}
-		congestion, _ := str(o, "congestion")
-		if !slices.Contains([]string{"bbr", "cubic", "new_reno"}, congestion) {
-			congestion = "bbr"
-		}
-		c.Protocol, c.UUID, c.Password, c.Congestion, c.TLS = "tuic", uuid, password, congestion, t
-		return c
-	}
-	uuid, ok := str(o, "uuid")
-	if !ok {
-		return nil
-	}
-	c.Protocol, c.UUID = "vless", uuid
-	if r, ok := o["reality"].(map[string]any); ok {
-		priv, a := str(r, "privateKey")
-		pub, b := str(r, "publicKey")
-		short, d := str(r, "shortId")
-		name, e := str(r, "serverName")
-		dest, f := str(r, "dest")
-		if a && b && d && e && f {
-			c.Reality = &Reality{PrivateKey: priv, PublicKey: pub, ShortID: short, ServerName: name, Dest: dest}
-		}
-	}
-	return c
-}
+// ParseLinkCred parses the stored credential of a cascade leg.
+func ParseLinkCred(raw []byte) *LinkCred { return linkmaterial.ParseLinkCred(raw) }
 
-// ParseTunnelCred is parseTunnelCred (cascade-tunnel.ts:136-152): nil when not whole.
-func ParseTunnelCred(raw []byte) *TunnelCred {
-	var o map[string]any
-	if json.Unmarshal(raw, &o) != nil || o == nil {
-		return nil
-	}
-	end := func(v any) *TunnelEnd {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		priv, a := m["privateKey"].(string)
-		pub, b := m["publicKey"].(string)
-		if !a || !b {
-			return nil
-		}
-		return &TunnelEnd{PrivateKey: priv, PublicKey: pub}
-	}
-	from, to := end(o["from"]), end(o["to"])
-	ob, ok := o["obfuscation"].(map[string]any)
-	if from == nil || to == nil || !ok {
-		return nil
-	}
-	nums := map[string]int64{}
-	for _, k := range []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"} {
-		n, ok := ob[k].(float64)
-		if !ok {
-			return nil
-		}
-		nums[k] = int64(n)
-	}
-	return &TunnelCred{From: *from, To: *to, Obfuscation: Obfuscation{
-		Jc: nums["jc"], Jmin: nums["jmin"], Jmax: nums["jmax"], S1: nums["s1"], S2: nums["s2"], S3: nums["s3"],
-		S4: nums["s4"], H1: nums["h1"], H2: nums["h2"], H3: nums["h3"], H4: nums["h4"],
-	}}
-}
+// ParseTunnelCred parses the stored credential of an AWG leg tunnel.
+func ParseTunnelCred(raw []byte) *TunnelCred { return linkmaterial.ParseTunnelCred(raw) }
