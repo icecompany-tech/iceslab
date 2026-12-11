@@ -15,6 +15,8 @@ import (
 
 var ErrInvalidWrite = errors.New("invalid cascade write")
 
+const linkPortBase = 24000
+
 // Create persists the topology and all issuer-produced material atomically.
 // The issuer is called only after topology rows exist, so it may validate FKs
 // and derive credentials from the allocated cascade id. No event is published
@@ -38,6 +40,10 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 				}
 			}
 		} else {
+			directionPort := linkPortBase
+			if len(in.Positions) > 1 {
+				directionPort += len(in.Positions) - 1
+			}
 			for _, p := range in.Positions {
 				positionID := uuid.New()
 				params, err := json.Marshal(p.LinkParams)
@@ -65,7 +71,7 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 				if d.LinkParams == nil {
 					params = nil
 				}
-				if _, err := tx.Exec(ctx, `INSERT INTO cascade_directions (id,cascade_id,tag,country_code,link_protocol,link_params,outbound_id) VALUES ($1,$2,$3,$4,$5,$6,$7)`, directionID, id, tag+1, d.CountryCode, d.LinkProtocol, params, d.OutboundID); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO cascade_directions (id,cascade_id,tag,country_code,link_protocol,link_params,link_port,outbound_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, directionID, id, tag+1, d.CountryCode, d.LinkProtocol, params, directionPort, d.OutboundID); err != nil {
 					return fmt.Errorf("insert cascade direction: %w", err)
 				}
 				for _, nodeID := range d.NodeIDs {
