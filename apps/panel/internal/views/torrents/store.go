@@ -41,6 +41,13 @@ func getPolicy(ctx context.Context, db settings.DBTX) (Policy, time.Time, error)
 	p, err := savedPolicy(rows[0].Value)
 	return p, rows[0].UpdatedAt.UTC().Truncate(time.Millisecond), err
 }
+
+// LoadPolicy exposes the scheduler's read-only snapshot of the recording
+// policy. Callers that perform observations must use this value inside their
+// own transaction when they need a single decision snapshot.
+func LoadPolicy(ctx context.Context, db settings.DBTX) (Policy, time.Time, error) {
+	return getPolicy(ctx, db)
+}
 func (s *Service) save(ctx context.Context, input Policy, confirm bool) (bool, error) {
 	blocked := false
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
