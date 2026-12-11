@@ -36,13 +36,6 @@ var recipeTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?$`)
 var recipeSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func RegisterRecipeSelections(api huma.API, db *pgxpool.Pool) {
-	huma.Register(api, huma.Operation{OperationID: "coreReleaseRecipeDetail", Method: http.MethodGet, Path: base + "/{engine}/recipe"}, func(_ context.Context, in *recipePath) (*recipeReply, error) {
-		b, ok := RecipeDetail(in.Engine)
-		if !ok {
-			return nil, huma.Error400BadRequest("invalid engine")
-		}
-		return &recipeReply{Body: b}, nil
-	})
 	huma.Register(api, huma.Operation{OperationID: "nodeCoreRecipeSelection", Method: http.MethodGet, Path: "/api/nodes/{nodeId}/core-recipe-selections/{engine}"}, func(ctx context.Context, in *recipePath) (*recipeReply, error) {
 		if !knownRecipe(in.Engine) {
 			return nil, huma.Error400BadRequest("invalid engine")
