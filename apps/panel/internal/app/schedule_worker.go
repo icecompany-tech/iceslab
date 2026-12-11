@@ -45,6 +45,7 @@ func standSchedules() []scheduleSpec {
 		scheduleSpec{name: "reset-traffic-weekly", calendar: "monday", minute: 15},
 		scheduleSpec{name: "reset-traffic-monthly", calendar: "first", minute: 20},
 		scheduleSpec{name: "prune-node-minute-traffic", calendar: "hour", minute: 5},
+		scheduleSpec{name: "geo-url-refresh", calendar: "ten"},
 		scheduleSpec{name: "prune-history", calendar: "day", hour: 3, minute: 30},
 	)
 }
@@ -53,6 +54,9 @@ func standSchedules() []scheduleSpec {
 // */45 means :00, :45, :00, not a series separated by 45 seconds.
 func (s scheduleSpec) next(after time.Time) time.Time {
 	after = after.UTC()
+	if s.calendar == "ten" {
+		return after.Truncate(10 * time.Minute).Add(10 * time.Minute)
+	}
 	if s.calendar == "hour" {
 		at := after.Truncate(time.Hour).Add(time.Duration(s.minute) * time.Minute)
 		if !at.After(after) {

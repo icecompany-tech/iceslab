@@ -31,7 +31,7 @@ func TestStandScheduleCalendar(t *testing.T) {
 		{30*time.Second - time.Nanosecond, 30 * time.Second, append(append([]string{}, all[:3]...), all[4:]...)},
 		{30 * time.Second, 45 * time.Second, all[3:]},
 		{45*time.Second - time.Nanosecond, 45 * time.Second, all[3:]},
-		{45 * time.Second, 60 * time.Second, all},
+		{45 * time.Second, 60 * time.Second, append(append([]string{}, all...), "geo-url-refresh")},
 		{time.Minute, time.Minute + 15*time.Second, all[4:]},
 	} {
 		at, batch := nextScheduleBatch(base.Add(tc.after).In(time.FixedZone("offset", 9*3600)))

@@ -13,6 +13,7 @@ import (
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/geosets"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -110,6 +111,11 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		})
 	case "node-metrics-poll":
 		return r.enqueueMetrics(ctx)
+	case "geo-url-refresh":
+		if _, err := geosets.EnqueueDue(ctx, r.pool, slot); err != nil {
+			return fmt.Errorf("enqueue due geo sources: %w", err)
+		}
+		return nil
 	case "node-healthcheck-poll":
 		ids, err := r.nodes.PollNodeIDs(ctx)
 		if err != nil {
