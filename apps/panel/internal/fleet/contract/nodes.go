@@ -5,13 +5,56 @@ package contract
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/sqlcgen"
 )
 
 // Nodes answers the questions about nodes the contexts above may ask.
 type Nodes struct{ store *store }
+
+var (
+	ErrCoreInstallNodeNotFound = errors.New("core install node not found")
+	ErrCoreInstallNodeDisabled = errors.New("core install node disabled")
+	ErrCoreInstallNodeChanged = errors.New("core install node changed")
+)
+
+// CoreInstallTarget is the locked node identity used while creating an
+// installation ticket. The caller must perform network readiness checks before
+// opening its write transaction and then lock/recheck this target immediately
+// before inserting the ticket.
+type CoreInstallTarget struct {
+	ID      uuid.UUID
+	Name    string
+	Address string
+	Status  string
+}
+
+// LockCoreInstallTarget locks a live node row and distinguishes the refusal
+// cases needed by the operator API. expectedAddress, when non-empty, fences a
+// health response against an address change between the network probe and the
+// write transaction.
+func (n *Nodes) LockCoreInstallTarget(ctx context.Context, tx pgx.Tx, id uuid.UUID, expectedAddress string) (CoreInstallTarget, error) {
+	row, err := sqlcgen.New(tx).LockCoreInstallTarget(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CoreInstallTarget{}, ErrCoreInstallNodeNotFound
+	}
+	if err != nil {
+		return CoreInstallTarget{}, fmt.Errorf("lock core install target: %w", err)
+	}
+	if row.Status == "disabled" {
+		return CoreInstallTarget{}, ErrCoreInstallNodeDisabled
+	}
+	if expectedAddress != "" && row.Address != expectedAddress {
+		return CoreInstallTarget{}, ErrCoreInstallNodeChanged
+	}
+	return CoreInstallTarget{ID: row.ID, Name: row.Name, Address: row.Address, Status: row.Status}, nil
+}
 
 // Names gives the name of each node asked about, deleted ones too: a cascade still
 // names the hop it stood on.

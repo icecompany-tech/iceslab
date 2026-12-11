@@ -202,3 +202,9 @@ FROM nodes AS n WHERE n.deleted_at IS NULL AND n.status <> 'disabled' AND n.id =
 
 -- name: ListPollNodeIDs :many
 SELECT id FROM nodes WHERE deleted_at IS NULL AND status <> 'disabled' ORDER BY id;
+
+-- name: LockCoreInstallTarget :one
+SELECT id,name,address,status
+FROM nodes
+WHERE id = @id AND deleted_at IS NULL
+FOR UPDATE;
