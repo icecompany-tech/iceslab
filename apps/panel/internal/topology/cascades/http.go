@@ -3,10 +3,13 @@ package cascades
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
@@ -147,4 +150,73 @@ func RegisterDelete(api huma.API, s deleteService) {
 		}
 		return &struct{}{}, nil
 	})
+}
+
+// RegisterCreate runs after authentication, HTTP body parsing and write-scope checks.
+func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, string, *Cascade, error)) {
+	op := huma.Operation{OperationID: "createCascade", Method: http.MethodPost, Path: "/api/cascades",
+		DefaultStatus: http.StatusCreated, Summary: "Create a cascade", Tags: []string{"cascades"}}
+	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
+	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*oneOutput, error) {
+		raw, _ := httpjson.ParsedJSON(ctx)
+		in, err := input.Parse(raw)
+		if err != nil {
+			var bad *input.ValidationError
+			if !errors.As(err, &bad) {
+				return nil, fmt.Errorf("parse cascade creation: %w", err)
+			}
+			answer := httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
+			answer.Body["issues"] = bad.Issues
+			return nil, answer
+		}
+		created, err := writer.CreateAndRead(ctx, in)
+		if err != nil {
+			reply := createFailure(in.Name, err)
+			audit(ctx, in.Name, nil, reply)
+			return nil, reply
+		}
+		audit(ctx, in.Name, &created, nil)
+		return &oneOutput{Body: created}, nil
+	})
+}
+
+func createFailure(name string, err error) error {
+	var capability *CapabilityError
+	var policy *EntryPolicyNotFoundError
+	var occupied *NodeInOtherCascadeError
+	var ports *LinkPortInUseError
+	var invalid *invalidCreateInput
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &capability):
+		return &httpjson.Answer{Status: capability.Status, Body: capability.Body}
+	case errors.As(err, &policy):
+		return &httpjson.Answer{Status: http.StatusBadRequest, Body: map[string]any{
+			"error": "ENTRY_POLICY_NOT_FOUND", "policyId": policy.PolicyID,
+			"message": fmt.Sprintf("Route policy %s does not exist, so it cannot be this cascade's entry policy", policy.PolicyID),
+		}}
+	case errors.As(err, &occupied):
+		return &httpjson.Answer{Status: http.StatusConflict, Body: map[string]any{
+			"error":    "NODE_IN_OTHER_CASCADE",
+			"message":  fmt.Sprintf("Node \"%s\" is already in the enabled cascade \"%s\". A node carries one enabled cascade: take it out of that one, or switch that one off, then save again.", occupied.NodeName, occupied.CascadeName),
+			"nodeName": occupied.NodeName, "cascadeId": occupied.CascadeID, "cascadeName": occupied.CascadeName,
+		}}
+	case errors.As(err, &ports):
+		conflicts := make([]map[string]any, 0, len(ports.Conflicts))
+		var names []string
+		for _, p := range ports.Conflicts {
+			conflicts = append(conflicts, map[string]any{"nodeName": p.NodeName, "port": p.Port, "transport": p.Transport, "profileName": p.ProfileName})
+			names = append(names, fmt.Sprintf("node \"%s\" port %d/%s (profile \"%s\")", p.NodeName, p.Port, strings.ToUpper(p.Transport), p.ProfileName))
+		}
+		return &httpjson.Answer{Status: http.StatusConflict, Body: map[string]any{
+			"error": "LINK_PORT_IN_USE", "conflicts": conflicts,
+			"message": "The inter-hop link ports this cascade needs are already taken: " + strings.Join(names, "; ") + ". Link ports are assigned automatically from 24000 up; move those profiles to another port and save again.",
+		}}
+	case errors.As(err, &invalid):
+		return &httpjson.Answer{Status: http.StatusBadRequest, Body: map[string]any{"error": "INVALID", "message": invalid.Error()}}
+	case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.TableName == "cascades" && pgErr.ConstraintName == "cascades_name_key":
+		return &httpjson.Answer{Status: http.StatusConflict, Body: map[string]any{"error": "CONFLICT", "message": fmt.Sprintf("Cascade name \"%s\" is already in use", name)}}
+	default:
+		return err
+	}
 }
