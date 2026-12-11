@@ -1,0 +1,63 @@
+package cascades
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
+)
+
+// TopologyMaterialRequest is the boundary between topology validation and the
+// owner that mints link credentials. It contains no client-provided secrets.
+// The issuer must run inside the caller's transaction and return immutable
+// configs for cascade_links/cascade_tunnels.
+type TopologyMaterialRequest struct {
+	CascadeID  uuid.UUID
+	Mode       string
+	Positions  []input.Position
+	Directions []input.Direction
+	Hops       []input.Hop
+}
+
+// TopologyMaterials are server-generated credentials/config fragments. They
+// are intentionally opaque to the HTTP layer and must never be logged.
+type TopologyMaterials struct {
+	Links   []json.RawMessage
+	Tunnels []json.RawMessage
+}
+
+// MaterialIssuer validates the requested topology against installed engines
+// and mints REALITY/AWG/link material in the same transaction as the rows.
+// Implementations must not perform network I/O or commit the transaction.
+type MaterialIssuer interface {
+	Issue(context.Context, pgx.Tx, TopologyMaterialRequest) (TopologyMaterials, error)
+}
+
+// WriteEffects is the post-row side of a topology write. Effects are queued in
+// the same transaction; the caller publishes no external event before commit.
+type WriteEffects interface {
+	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+}
+
+// WriterDependencies are the explicit seams needed by the future cascade
+// writer. Keeping them here prevents a writer from reaching into Fleet or
+// provisioning tables through unowned SQL.
+type WriterDependencies struct {
+	Materials MaterialIssuer
+	Effects   WriteEffects
+}
+
+// Writer is the future transaction-bound cascade writer. Creation is kept out
+// of this contract until the topology owner supplies its validation gates.
+type Writer struct {
+	db   *pgxpool.Pool
+	deps WriterDependencies
+}
+
+func NewWriter(db *pgxpool.Pool, deps WriterDependencies) *Writer {
+	return &Writer{db: db, deps: deps}
+}
