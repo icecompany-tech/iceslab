@@ -57,6 +57,22 @@ type RotateCertificateResponse struct {
 	ConfirmBy   string `json:"confirmBy"`
 }
 
+// PresentedCertificate returns the leaf observed on a live mTLS connection.
+// The certificate is returned in memory only; callers must not persist it.
+func (t *UserTransport) PresentedCertificate(ctx context.Context, nodeID uuid.UUID) (*x509.Certificate, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/healthz", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
+		return nil, ErrAgentUnconfirmed
+	}
+	leaf := res.TLS.PeerCertificates[0]
+	copyLeaf := *leaf
+	return &copyLeaf, nil
+}
+
 // RotateCertificate asks an agent to stage a new server certificate. The
 // caller must confirm it over a fresh mTLS connection before ConfirmBy.
 func (t *UserTransport) RotateCertificate(ctx context.Context, nodeID uuid.UUID, certPEM, keyPEM string) (RotateCertificateResponse, error) {
