@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -96,4 +97,52 @@ func (s *DBStore) Parts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Par
 		})
 	}
 	return out, nil
+}
+
+func (StoredMaterialIssuer) Issue(ctx context.Context, tx pgx.Tx, req TopologyMaterialRequest) (TopologyMaterials, error) {
+	if tx == nil || req.CascadeID == uuid.Nil || len(req.DirectionPlans) != len(req.Directions) {
+		return TopologyMaterials{}, ErrInvalidWrite
+	}
+	for i, plan := range req.DirectionPlans {
+		if !reflect.DeepEqual(req.Directions[i], plan.Input) || (plan.Input.ID != nil && *plan.Input.ID != plan.ID) {
+			return TopologyMaterials{}, fmt.Errorf("%w: material direction differs from admitted direction", ErrInvalidWrite)
+		}
+	}
+	q := sqlcgen.New(tx)
+	legs, err := planLegs(req.Positions, req.DirectionPlans)
+	if err != nil {
+		return TopologyMaterials{}, fmt.Errorf("plan cascade legs: %w", err)
+	}
+	legacy, err := planLegacyLegs(req.Mode, req.Hops)
+	if err != nil {
+		return TopologyMaterials{}, fmt.Errorf("plan legacy cascade legs: %w", err)
+	}
+	if len(req.Positions) == 0 && len(legacy) == 0 {
+		return TopologyMaterials{}, ErrInvalidWrite
+	}
+
+	stored, err := readLinkMaterials(ctx, q, req.CascadeID)
+	if err != nil {
+		return TopologyMaterials{}, err
+	}
+	links, err := issueLinkMaterials(legs, stored)
+	if err != nil {
+		return TopologyMaterials{}, err
+	}
+	var hops []HopMaterial
+	if len(legacy) > 0 {
+		savedHops, err := readLegacyMaterials(ctx, q, req.CascadeID)
+		if err != nil {
+			return TopologyMaterials{}, err
+		}
+		hops, err = issueHopMaterials(legacy, savedHops)
+		if err != nil {
+			return TopologyMaterials{}, err
+		}
+	}
+	tunnels, dropped, err := issueTunnelMaterials(ctx, q, req.CascadeID, legs)
+	if err != nil {
+		return TopologyMaterials{}, err
+	}
+	return TopologyMaterials{Hops: hops, Links: links, Tunnels: tunnels, DroppedTunnelIDs: dropped}, nil
 }

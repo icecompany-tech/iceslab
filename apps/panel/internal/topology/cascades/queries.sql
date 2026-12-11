@@ -39,3 +39,22 @@ SELECT cascade_id, from_node_id, to_node_id, direction_tag
 FROM cascade_links
 WHERE cascade_id = ANY(@cascade_ids::uuid[])
 ORDER BY cascade_id, direction_tag, from_node_id, to_node_id;
+
+-- name: MaterialHops :many
+SELECT c.mode, h.node_id, h.position, h.link_config FROM cascade_hops h
+JOIN cascades c ON c.id = h.cascade_id WHERE h.cascade_id = @cascade_id ORDER BY h.position;
+
+-- name: MaterialLinks :many
+SELECT from_node_id, to_node_id, direction_tag, config FROM cascade_links
+WHERE cascade_id = @cascade_id ORDER BY direction_tag, from_node_id, to_node_id;
+
+-- name: MaterialTunnels :many
+SELECT id, from_node_id, to_node_id, "index", port, config FROM cascade_tunnels
+WHERE cascade_id = @cascade_id ORDER BY "index";
+
+-- name: LockTunnelIndexes :exec
+SELECT pg_advisory_xact_lock(hashtext('cascade-tunnel-index'));
+
+-- name: UsedTunnelIndexes :many
+SELECT "index" FROM cascade_tunnels
+WHERE NOT (id=ANY(COALESCE(@dropped_ids::uuid[], '{}'::uuid[]))) ORDER BY "index";

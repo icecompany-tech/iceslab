@@ -16,18 +16,29 @@ import (
 // The issuer must run inside the caller's transaction and return immutable
 // configs for cascade_links/cascade_tunnels.
 type TopologyMaterialRequest struct {
-	CascadeID  uuid.UUID
-	Mode       string
-	Positions  []input.Position
-	Directions []input.Direction
-	Hops       []input.Hop
+	CascadeID      uuid.UUID
+	Mode           string
+	Positions      []input.Position
+	Directions     []input.Direction
+	DirectionPlans []DirectionPlan
+	Hops           []input.Hop
 }
 
 // TopologyMaterials are server-generated credentials/config fragments. They
 // are intentionally opaque to the HTTP layer and must never be logged.
 type TopologyMaterials struct {
-	Links   []LinkMaterial
-	Tunnels []TunnelMaterial
+	Hops  []HopMaterial
+	Links []LinkMaterial
+	// Existing tunnels that still match are kept in place. Tunnels contains
+	// inserts, which must follow deletion of DroppedTunnelIDs.
+	Tunnels          []TunnelMaterial
+	DroppedTunnelIDs []uuid.UUID
+}
+
+type HopMaterial struct {
+	NodeID   uuid.UUID
+	Position int
+	Config   json.RawMessage
 }
 
 type LinkMaterial struct {
@@ -44,8 +55,10 @@ type TunnelMaterial struct {
 	Config               json.RawMessage
 }
 
-// MaterialIssuer validates the requested topology against installed engines
-// and mints REALITY/AWG/link material in the same transaction as the rows.
+// MaterialIssuer issues credentials for a resolved topology. On update the
+// caller must hold the cascade lock and call Issue with the old topology and
+// material rows still visible so compatible credentials can be retained.
+// Engine admission and receiving port checks belong to the writer's gates.
 // Implementations must not perform network I/O or commit the transaction.
 type MaterialIssuer interface {
 	Issue(context.Context, pgx.Tx, TopologyMaterialRequest) (TopologyMaterials, error)

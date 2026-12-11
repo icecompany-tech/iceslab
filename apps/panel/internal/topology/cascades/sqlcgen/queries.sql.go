@@ -231,6 +231,130 @@ func (q *Queries) Links(ctx context.Context, cascadeIds []uuid.UUID) ([]LinksRow
 	return items, nil
 }
 
+const lockTunnelIndexes = `-- name: LockTunnelIndexes :exec
+SELECT pg_advisory_xact_lock(hashtext('cascade-tunnel-index'))
+`
+
+func (q *Queries) LockTunnelIndexes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockTunnelIndexes)
+	return err
+}
+
+const materialHops = `-- name: MaterialHops :many
+SELECT c.mode, h.node_id, h.position, h.link_config FROM cascade_hops h
+JOIN cascades c ON c.id = h.cascade_id WHERE h.cascade_id = $1 ORDER BY h.position
+`
+
+type MaterialHopsRow struct {
+	Mode       string
+	NodeID     uuid.UUID
+	Position   int32
+	LinkConfig []byte
+}
+
+func (q *Queries) MaterialHops(ctx context.Context, cascadeID uuid.UUID) ([]MaterialHopsRow, error) {
+	rows, err := q.db.Query(ctx, materialHops, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MaterialHopsRow
+	for rows.Next() {
+		var i MaterialHopsRow
+		if err := rows.Scan(
+			&i.Mode,
+			&i.NodeID,
+			&i.Position,
+			&i.LinkConfig,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const materialLinks = `-- name: MaterialLinks :many
+SELECT from_node_id, to_node_id, direction_tag, config FROM cascade_links
+WHERE cascade_id = $1 ORDER BY direction_tag, from_node_id, to_node_id
+`
+
+type MaterialLinksRow struct {
+	FromNodeID   uuid.UUID
+	ToNodeID     uuid.UUID
+	DirectionTag int32
+	Config       []byte
+}
+
+func (q *Queries) MaterialLinks(ctx context.Context, cascadeID uuid.UUID) ([]MaterialLinksRow, error) {
+	rows, err := q.db.Query(ctx, materialLinks, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MaterialLinksRow
+	for rows.Next() {
+		var i MaterialLinksRow
+		if err := rows.Scan(
+			&i.FromNodeID,
+			&i.ToNodeID,
+			&i.DirectionTag,
+			&i.Config,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const materialTunnels = `-- name: MaterialTunnels :many
+SELECT id, from_node_id, to_node_id, "index", port, config FROM cascade_tunnels
+WHERE cascade_id = $1 ORDER BY "index"
+`
+
+type MaterialTunnelsRow struct {
+	ID         uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+	Index      int32
+	Port       int32
+	Config     []byte
+}
+
+func (q *Queries) MaterialTunnels(ctx context.Context, cascadeID uuid.UUID) ([]MaterialTunnelsRow, error) {
+	rows, err := q.db.Query(ctx, materialTunnels, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MaterialTunnelsRow
+	for rows.Next() {
+		var i MaterialTunnelsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FromNodeID,
+			&i.ToNodeID,
+			&i.Index,
+			&i.Port,
+			&i.Config,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const positions = `-- name: Positions :many
 SELECT p.id, p.cascade_id, p.position, p.entry_protocol, p.link_protocol, p.link_params,
        ARRAY(SELECT n.node_id FROM cascade_position_nodes n WHERE n.position_id = p.id ORDER BY n.node_id)::uuid[] AS node_ids
@@ -311,6 +435,31 @@ func (q *Queries) Tunnels(ctx context.Context, cascadeIds []uuid.UUID) ([]Tunnel
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usedTunnelIndexes = `-- name: UsedTunnelIndexes :many
+SELECT "index" FROM cascade_tunnels
+WHERE NOT (id=ANY(COALESCE($1::uuid[], '{}'::uuid[]))) ORDER BY "index"
+`
+
+func (q *Queries) UsedTunnelIndexes(ctx context.Context, droppedIds []uuid.UUID) ([]int32, error) {
+	rows, err := q.db.Query(ctx, usedTunnelIndexes, droppedIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var index int32
+		if err := rows.Scan(&index); err != nil {
+			return nil, err
+		}
+		items = append(items, index)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
