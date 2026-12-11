@@ -1,6 +1,17 @@
 package observations
 
-import "testing"
+import (
+	"github.com/google/uuid"
+	"testing"
+)
+
+func TestFilterReach(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	got := FilterReach([]Sample{{ID: "a", UserID: a}, {ID: "b", UserID: b}}, map[uuid.UUID]bool{a: true})
+	if len(got) != 1 || got[0].UserID != a {
+		t.Fatalf("unexpected reach filter: %#v", got)
+	}
+}
 
 func TestDecideThresholdActions(t *testing.T) {
 	for _, tc := range []struct {
