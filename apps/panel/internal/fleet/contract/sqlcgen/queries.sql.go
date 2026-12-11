@@ -730,6 +730,44 @@ func (q *Queries) MembershipNodes(ctx context.Context, nodeID *uuid.UUID) ([]Mem
 	return items, nil
 }
 
+const nodeCascadeCapabilities = `-- name: NodeCascadeCapabilities :many
+SELECT id, name, cores, chain_status
+FROM nodes
+WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+`
+
+type NodeCascadeCapabilitiesRow struct {
+	ID          uuid.UUID
+	Name        string
+	Cores       []byte
+	ChainStatus []byte
+}
+
+func (q *Queries) NodeCascadeCapabilities(ctx context.Context, ids []uuid.UUID) ([]NodeCascadeCapabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, nodeCascadeCapabilities, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NodeCascadeCapabilitiesRow
+	for rows.Next() {
+		var i NodeCascadeCapabilitiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Cores,
+			&i.ChainStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodeChainSecret = `-- name: NodeChainSecret :many
 SELECT chain_secret
 FROM nodes

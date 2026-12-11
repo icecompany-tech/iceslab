@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
 
@@ -41,8 +43,7 @@ func AllocateDirectionTags(next int, existing map[int]struct{}, count int) ([]in
 	return out, next, nil
 }
 
-// BasicGates validates persisted topology facts. Agent capability checks can
-// compose it without changing the transaction or lock order.
+// BasicGates validates persisted topology and agent capability facts.
 type BasicGates struct{}
 
 func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialRequest) error {
@@ -55,10 +56,29 @@ func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialR
 	if len(nodes) == 0 {
 		return fmt.Errorf("%w: topology has no nodes", ErrInvalidWrite)
 	}
+	outboundIDs := directionOutbounds(req)
+	outboundTypes, err := lockDirectionOutbounds(ctx, tx, outboundIDs)
+	if err != nil {
+		return err
+	}
 	if err := lockCascadeNodes(ctx, q, nodes); err != nil {
 		return err
 	}
+	if err := checkOutboundTypes(outboundIDs, outboundTypes); err != nil {
+		return err
+	}
+	facts, err := fleet.NewNodes(tx).CascadeCapabilities(ctx, nodes)
+	if err != nil {
+		return fmt.Errorf("read cascade capabilities: %w", err)
+	}
+	capabilities := cascadeCapabilities(facts)
+	if err := capabilities.checkEntryAndExits(req, len(outboundIDs) != 0); err != nil {
+		return err
+	}
 	if err := checkBindingSockets(ctx, q, ports); err != nil {
+		return err
+	}
+	if err := capabilities.checkLegs(req); err != nil {
 		return err
 	}
 	if err := checkEntryPolicy(ctx, q, req.EntryPolicyID); err != nil {
@@ -68,6 +88,19 @@ func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialR
 		return checkCascadeExclusivity(ctx, q, req.CascadeID, nodes)
 	}
 	return nil
+}
+
+func lockDirectionOutbounds(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// The Routing writer locks the outbound before enqueuing pushes for its
+	// nodes. Take the outbound locks first here as well.
+	outboundTypes, err := routing.LockOutboundTypes(ctx, tx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("check cascade outbounds: %w", err)
+	}
+	return outboundTypes, nil
 }
 
 func lockCascadeNodes(ctx context.Context, q *sqlcgen.Queries, nodes []uuid.UUID) error {

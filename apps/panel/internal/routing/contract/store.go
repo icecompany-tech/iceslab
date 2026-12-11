@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract/sqlcgen"
@@ -106,6 +107,20 @@ func (s *geoStore) versions(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 // NewOutbounds reads the named outbounds for a render.
 func NewOutbounds(db sqlcgen.DBTX) *Outbounds {
 	return &Outbounds{store: &geoStore{queries: sqlcgen.New(db)}}
+}
+
+// LockOutboundTypes holds the requested outbound types stable while the caller
+// adds references to them. Only the types and IDs are read.
+func LockOutboundTypes(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	rows, err := sqlcgen.New(tx).LockOutboundTypes(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("lock named outbound types: %w", err)
+	}
+	types := make(map[uuid.UUID]string, len(rows))
+	for _, row := range rows {
+		types[row.ID] = row.Type
+	}
+	return types, nil
 }
 
 func (s *geoStore) outboundsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]RawOutbound, error) {

@@ -10,11 +10,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
 
 var ErrInvalidWrite = errors.New("invalid cascade write")
+
+// invalidCreateInput identifies operator input rejected before persistence.
+// A malformed material result or a failed enqueue remains a server failure.
+type invalidCreateInput struct{ cause error }
+
+func (e *invalidCreateInput) Error() string { return e.cause.Error() }
+func (e *invalidCreateInput) Unwrap() error { return e.cause }
 
 const linkPortBase = 24000
 
@@ -64,16 +73,32 @@ func validateMaterials(materials TopologyMaterials) error {
 // Create stores the resolved directions, link material and sync jobs in the same
 // transaction. A retry of a committed creation hits the unique cascade name.
 func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error) {
+	return w.create(ctx, in, nil)
+}
+
+// CreateAndRead reads the operator DTO before releasing the write transaction.
+func (w *Writer) CreateAndRead(ctx context.Context, in input.Create) (Cascade, error) {
+	var result Cascade
+	if _, err := w.create(ctx, in, &result); err != nil {
+		return Cascade{}, err
+	}
+	return result, nil
+}
+
+func (w *Writer) create(ctx context.Context, in input.Create, result *Cascade) (uuid.UUID, error) {
 	if w == nil || w.db == nil || w.deps.Materials == nil || w.deps.Effects == nil || in.Name == "" {
 		return uuid.Nil, ErrInvalidWrite
 	}
 	id := uuid.New()
 	request, err := createTopology(id, in)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, &invalidCreateInput{cause: err}
 	}
 	err = pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := w.deps.Gates.Validate(ctx, tx, request); err != nil {
+			if errors.Is(err, ErrInvalidWrite) {
+				return &invalidCreateInput{cause: err}
+			}
 			return fmt.Errorf("validate cascade topology: %w", err)
 		}
 		q := sqlcgen.New(tx)
@@ -91,6 +116,13 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 			if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
 				return fmt.Errorf("enqueue cascade sync: %w", err)
 			}
+		}
+		if result != nil {
+			created, err := New(NewDBStore(tx), fleet.NewNodes(tx), routing.RoutePolicies(tx)).Get(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read created cascade: %w", err)
+			}
+			*result = created
 		}
 		return nil
 	})

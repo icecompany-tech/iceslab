@@ -29,3 +29,10 @@ WHERE id = ANY(@ids::uuid[]);
 SELECT id, type, config
 FROM named_outbounds
 WHERE id = ANY(@ids::uuid[]);
+
+-- name: LockOutboundTypes :many
+SELECT id, type
+FROM named_outbounds
+WHERE id = ANY(@ids::uuid[])
+ORDER BY id
+FOR SHARE;

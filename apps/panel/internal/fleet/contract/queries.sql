@@ -32,6 +32,11 @@ WHERE id = ANY(@ids::uuid[]);
 SELECT id, (deleted_at IS NOT NULL)::boolean AS deleted, cores
 FROM nodes
 WHERE id = ANY(@ids::uuid[]);
+
+-- name: NodeCascadeCapabilities :many
+SELECT id, name, cores, chain_status
+FROM nodes
+WHERE id = ANY(@ids::uuid[]) AND deleted_at IS NULL;
 -- name: NodeLinkStamps :many
 SELECT id, link_changed_at
 FROM nodes

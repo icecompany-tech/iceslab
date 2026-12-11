@@ -162,6 +162,39 @@ func (q *Queries) GeoVersions(ctx context.Context, ids []uuid.UUID) ([]GeoVersio
 	return items, nil
 }
 
+const lockOutboundTypes = `-- name: LockOutboundTypes :many
+SELECT id, type
+FROM named_outbounds
+WHERE id = ANY($1::uuid[])
+ORDER BY id
+FOR SHARE
+`
+
+type LockOutboundTypesRow struct {
+	ID   uuid.UUID
+	Type string
+}
+
+func (q *Queries) LockOutboundTypes(ctx context.Context, ids []uuid.UUID) ([]LockOutboundTypesRow, error) {
+	rows, err := q.db.Query(ctx, lockOutboundTypes, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockOutboundTypesRow
+	for rows.Next() {
+		var i LockOutboundTypesRow
+		if err := rows.Scan(&i.ID, &i.Type); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const outboundsByID = `-- name: OutboundsByID :many
 SELECT id, type, config
 FROM named_outbounds

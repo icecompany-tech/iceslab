@@ -72,7 +72,8 @@ func TestCreateCascadeMaterialsPostgres(t *testing.T) {
 	for _, node := range []uuid.UUID{a, b} {
 		exec("INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,$3,'fixture',now())", node, node.String(), node.String()+".test")
 	}
-	exec("INSERT INTO named_outbounds(id,name,type,config,updated_at) VALUES($1,$2,'direct','{}',now())", outbound, outbound.String())
+	exec("INSERT INTO named_outbounds(id,name,type,config,updated_at) VALUES($1,$2,'socks',$3,now())",
+		outbound, outbound.String(), []byte(`{"server":"exit.test","port":1080}`))
 	count := func(want int, sql string, args ...any) {
 		t.Helper()
 		var got int
