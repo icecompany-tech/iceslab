@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -109,7 +110,12 @@ func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error)
 					members[n] = struct{}{}
 				}
 			}
+			nodes := make([]uuid.UUID, 0, len(members))
 			for nodeID := range members {
+				nodes = append(nodes, nodeID)
+			}
+			sort.Slice(nodes, func(i, j int) bool { return nodes[i].String() < nodes[j].String() })
+			for _, nodeID := range nodes {
 				if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, nodeID); err != nil {
 					return fmt.Errorf("enqueue cascade sync: %w", err)
 				}
