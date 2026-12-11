@@ -78,7 +78,10 @@ func (t *UserTransport) RotateCertificate(ctx context.Context, nodeID uuid.UUID,
 		return RotateCertificateResponse{}, ErrAgentUnconfirmed
 	}
 	var out RotateCertificateResponse
-	if json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&out) != nil || !out.OK || len(out.Fingerprint) != 64 || out.ConfirmBy == "" {
+	if json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&out) != nil || !out.OK || len(out.Fingerprint) != 64 || strings.Trim(out.Fingerprint, "0123456789abcdef") != "" || out.ConfirmBy == "" {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	if _, err := time.Parse(time.RFC3339, out.ConfirmBy); err != nil {
 		return RotateCertificateResponse{}, ErrAgentUnconfirmed
 	}
 	return out, nil
