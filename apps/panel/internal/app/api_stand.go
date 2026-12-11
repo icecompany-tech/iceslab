@@ -41,6 +41,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/devices"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/nodepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/dashboard"
@@ -150,6 +151,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		corereleases.RegisterRecipeSelections(operations, pool)
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
 		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
+		cascades.RegisterDelete(operations, cascades.NewDeleteWriter(pool, hostDependencies{writers: writers}))
 		templateStore := templates.New(pool)
 		templates.RegisterSamples(operations, templateStore)
 		profileArchive := profilehistory.New(pool)

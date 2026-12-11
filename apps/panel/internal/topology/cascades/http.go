@@ -35,6 +35,10 @@ type readService interface {
 	Get(context.Context, uuid.UUID) (Cascade, error)
 }
 
+type deleteService interface {
+	Delete(context.Context, uuid.UUID) error
+}
+
 // Register adds the module's routes.
 func Register(api huma.API, s readService) {
 	huma.Register(api, huma.Operation{
@@ -69,5 +73,35 @@ func Register(api huma.API, s readService) {
 			return nil, err
 		}
 		return &oneOutput{Body: cascade}, nil
+	})
+}
+
+// RegisterDelete adds the destructive cascade operation to the authenticated
+// operator group. It deliberately maps policy references before generic errors
+// so the UI can name the conflicting policies.
+func RegisterDelete(api huma.API, s deleteService) {
+	huma.Register(api, huma.Operation{
+		OperationID:   "deleteCascade",
+		Method:        http.MethodDelete,
+		Path:          "/api/cascades/{id}",
+		DefaultStatus: http.StatusNoContent,
+		Tags:          []string{"cascades"},
+	}, func(ctx context.Context, in *oneInput) (*struct{}, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
+		}
+		err := s.Delete(ctx, id)
+		var conflict *DirectionInUseError
+		if errors.As(err, &conflict) {
+			return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("DIRECTION_IN_USE_BY_POLICY", conflict.Error()))
+		}
+		if errors.Is(err, ErrNoRow) {
+			return nil, httpjson.MissingID("Cascade", in.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &struct{}{}, nil
 	})
 }
