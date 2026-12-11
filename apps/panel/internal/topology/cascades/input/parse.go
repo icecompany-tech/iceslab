@@ -1,0 +1,362 @@
+// Package input parses the operator-facing cascade payload. It intentionally
+// stops before database/topology checks; those belong to the topology owner.
+package input
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+const (
+	MaxPath         = 5
+	MaxPositions    = MaxPath - 1
+	MaxHops         = 5
+	MaxDirectionTag = 255
+	MaxLinks        = 64
+)
+
+var protocols = map[string]struct{}{"xray": {}, "hysteria": {}, "amneziawg": {}, "naive": {}, "shadowsocks": {}, "mtproto": {}, "mieru": {}}
+var cells = map[string]struct{}{"vless": {}, "shadowsocks": {}, "hy2": {}, "tuic": {}, "xray": {}}
+var congestions = map[string]struct{}{"bbr": {}, "cubic": {}, "new_reno": {}}
+var underlays = map[string]struct{}{"direct": {}, "awg": {}}
+
+type Issue struct {
+	Code, Message string
+	Path          []any
+}
+type ValidationError struct{ Issues []Issue }
+
+func (e *ValidationError) Error() string { return "invalid cascade input" }
+
+type LinkParams struct {
+	Congestion *string `json:"congestion,omitempty"`
+	Underlay   *string `json:"underlay,omitempty"`
+}
+type Hop struct {
+	NodeID        uuid.UUID `json:"nodeId"`
+	Position      int       `json:"position"`
+	EntryProtocol *string   `json:"entryProtocol,omitempty"`
+	LinkProtocol  *string   `json:"linkProtocol,omitempty"`
+}
+type Position struct {
+	NodeIDs       []uuid.UUID `json:"nodeIds"`
+	Position      int         `json:"position"`
+	EntryProtocol *string     `json:"entryProtocol,omitempty"`
+	LinkProtocol  *string     `json:"linkProtocol,omitempty"`
+	LinkParams    *LinkParams `json:"linkParams"`
+}
+type Direction struct {
+	ID           *uuid.UUID  `json:"id,omitempty"`
+	CountryCode  *string     `json:"countryCode,omitempty"`
+	NodeIDs      []uuid.UUID `json:"nodeIds,omitempty"`
+	OutboundID   *uuid.UUID  `json:"outboundId,omitempty"`
+	LinkProtocol *string     `json:"linkProtocol,omitempty"`
+	LinkParams   *LinkParams `json:"linkParams"`
+}
+
+type Create struct {
+	Name            string      `json:"name"`
+	Enabled         bool        `json:"enabled"`
+	Mode            string      `json:"mode"`
+	HideHopsFromSub bool        `json:"hideHopsFromSub"`
+	AutoProfile     bool        `json:"autoProfile"`
+	EntryPolicyID   *uuid.UUID  `json:"entryPolicyId,omitempty"`
+	Hops            []Hop       `json:"hops,omitempty"`
+	Positions       []Position  `json:"positions,omitempty"`
+	Directions      []Direction `json:"directions,omitempty"`
+}
+type Update struct {
+	Create
+	ConfirmEntryChange bool `json:"confirmEntryChange,omitempty"`
+}
+
+func add(es *[]Issue, path []any, code, msg string) {
+	*es = append(*es, Issue{Code: code, Message: msg, Path: path})
+}
+func rawObject(body []byte) (map[string]json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	d := json.NewDecoder(bytes.NewReader(body))
+	if err := d.Decode(&m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, fmt.Errorf("object required")
+	}
+	return m, nil
+}
+func str(es *[]Issue, raw json.RawMessage, path []any, allowed map[string]struct{}) *string {
+	var v string
+	if json.Unmarshal(raw, &v) != nil {
+		add(es, path, "invalid_type", "Invalid input: expected string")
+		return nil
+	}
+	if allowed != nil {
+		if _, ok := allowed[v]; !ok {
+			add(es, path, "invalid_value", "Invalid option")
+			return nil
+		}
+	}
+	return &v
+}
+func uuidVal(es *[]Issue, raw json.RawMessage, path []any) *uuid.UUID {
+	var v string
+	if json.Unmarshal(raw, &v) != nil {
+		add(es, path, "invalid_type", "Invalid input: expected UUID")
+		return nil
+	}
+	id, e := uuid.Parse(v)
+	if e != nil {
+		add(es, path, "invalid_format", "Invalid UUID")
+		return nil
+	}
+	return &id
+}
+func integer(es *[]Issue, raw json.RawMessage, path []any) (int, bool) {
+	var n json.Number
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&n); err != nil {
+		add(es, path, "invalid_type", "Invalid input: expected integer")
+		return 0, false
+	}
+	i, err := strconv.ParseInt(n.String(), 10, 32)
+	if err != nil || strconv.FormatInt(i, 10) != n.String() {
+		add(es, path, "invalid_type", "Invalid input: expected integer")
+		return 0, false
+	}
+	return int(i), true
+}
+func params(es *[]Issue, raw json.RawMessage, path []any) *LinkParams {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	m, e := rawObject(raw)
+	if e != nil {
+		add(es, path, "invalid_type", "Invalid input: expected object")
+		return nil
+	}
+	p := &LinkParams{}
+	for k, v := range m {
+		switch k {
+		case "congestion":
+			p.Congestion = str(es, v, append(path, k), congestions)
+		case "underlay":
+			p.Underlay = str(es, v, append(path, k), underlays)
+		default:
+			add(es, append(path, k), "unrecognized_keys", "Unrecognized key")
+		}
+	}
+	return p
+}
+func ids(es *[]Issue, raw json.RawMessage, path []any) []uuid.UUID {
+	var a []json.RawMessage
+	if json.Unmarshal(raw, &a) != nil {
+		add(es, path, "invalid_type", "Invalid input: expected array")
+		return nil
+	}
+	out := make([]uuid.UUID, 0, len(a))
+	for i, v := range a {
+		if id := uuidVal(es, v, append(path, i)); id != nil {
+			out = append(out, *id)
+		}
+	}
+	return out
+}
+
+func hop(es *[]Issue, raw json.RawMessage, i int) Hop {
+	var h Hop
+	m, e := rawObject(raw)
+	p := []any{"hops", i}
+	if e != nil {
+		add(es, p, "invalid_type", "Invalid input: expected object")
+		return h
+	}
+	if v, ok := m["nodeId"]; ok {
+		if id := uuidVal(es, v, append(p, "nodeId")); id != nil {
+			h.NodeID = *id
+		}
+	} else {
+		add(es, append(p, "nodeId"), "invalid_type", "Invalid input: expected UUID")
+	}
+	if v, ok := m["position"]; ok {
+		h.Position, _ = integer(es, v, append(p, "position"))
+	} else {
+		add(es, append(p, "position"), "invalid_type", "Invalid input: expected integer")
+	}
+	if v, ok := m["entryProtocol"]; ok {
+		h.EntryProtocol = str(es, v, append(p, "entryProtocol"), protocols)
+	}
+	if v, ok := m["linkProtocol"]; ok {
+		h.LinkProtocol = str(es, v, append(p, "linkProtocol"), cells)
+	}
+	return h
+}
+func position(es *[]Issue, raw json.RawMessage, i int) Position {
+	var p Position
+	m, e := rawObject(raw)
+	path := []any{"positions", i}
+	if e != nil {
+		add(es, path, "invalid_type", "Invalid input: expected object")
+		return p
+	}
+	if v, ok := m["nodeIds"]; ok {
+		p.NodeIDs = ids(es, v, append(path, "nodeIds"))
+		if len(p.NodeIDs) == 0 {
+			add(es, append(path, "nodeIds"), "too_small", "Too small: expected array to have >=1 items")
+		}
+	} else {
+		add(es, append(path, "nodeIds"), "invalid_type", "Invalid input: expected array")
+	}
+	if v, ok := m["position"]; ok {
+		p.Position, _ = integer(es, v, append(path, "position"))
+	} else {
+		add(es, append(path, "position"), "invalid_type", "Invalid input: expected integer")
+	}
+	if v, ok := m["entryProtocol"]; ok {
+		p.EntryProtocol = str(es, v, append(path, "entryProtocol"), protocols)
+	}
+	if v, ok := m["linkProtocol"]; ok {
+		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells)
+	}
+	if v, ok := m["linkParams"]; ok {
+		p.LinkParams = params(es, v, append(path, "linkParams"))
+	}
+	return p
+}
+func direction(es *[]Issue, raw json.RawMessage, i int) Direction {
+	var d Direction
+	m, e := rawObject(raw)
+	path := []any{"directions", i}
+	if e != nil {
+		add(es, path, "invalid_type", "Invalid input: expected object")
+		return d
+	}
+	if v, ok := m["id"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		d.ID = uuidVal(es, v, append(path, "id"))
+	}
+	if v, ok := m["countryCode"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		d.CountryCode = str(es, v, append(path, "countryCode"), nil)
+		if d.CountryCode != nil && (utf8.RuneCountInString(*d.CountryCode) != 2) {
+			add(es, append(path, "countryCode"), "invalid_length", "Country code must contain two characters")
+		}
+	}
+	if v, ok := m["nodeIds"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		d.NodeIDs = ids(es, v, append(path, "nodeIds"))
+	}
+	if v, ok := m["outboundId"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		d.OutboundID = uuidVal(es, v, append(path, "outboundId"))
+	}
+	if v, ok := m["linkProtocol"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells)
+	}
+	if v, ok := m["linkParams"]; ok {
+		d.LinkParams = params(es, v, append(path, "linkParams"))
+	}
+	return d
+}
+
+func parse(body []byte, update bool) (Create, error) {
+	m, e := rawObject(body)
+	if e != nil {
+		return Create{}, &ValidationError{Issues: []Issue{{Code: "invalid_json", Message: "Invalid JSON", Path: nil}}}
+	}
+	var es []Issue
+	c := Create{Enabled: true, Mode: "chain", HideHopsFromSub: true}
+	if v, ok := m["name"]; ok {
+		if x := str(&es, v, []any{"name"}, nil); x != nil {
+			c.Name = *x
+			if utf8.RuneCountInString(c.Name) < 1 || utf8.RuneCountInString(c.Name) > 64 {
+				add(&es, []any{"name"}, "invalid_length", "Name length is outside bounds")
+			}
+		}
+	} else if !update {
+		add(&es, []any{"name"}, "invalid_type", "Invalid input: expected string")
+	}
+	for k, p := range map[string]*bool{"enabled": &c.Enabled, "hideHopsFromSub": &c.HideHopsFromSub, "autoProfile": &c.AutoProfile} {
+		if v, ok := m[k]; ok {
+			if json.Unmarshal(v, p) != nil {
+				add(&es, []any{k}, "invalid_type", "Invalid input: expected boolean")
+			}
+		}
+	}
+	if v, ok := m["mode"]; ok {
+		if x := str(&es, v, []any{"mode"}, map[string]struct{}{"chain": {}, "balancer": {}}); x != nil {
+			c.Mode = *x
+		}
+	}
+	if v, ok := m["entryPolicyId"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		c.EntryPolicyID = uuidVal(&es, v, []any{"entryPolicyId"})
+	}
+	if v, ok := m["hops"]; ok {
+		var a []json.RawMessage
+		if json.Unmarshal(v, &a) != nil {
+			add(&es, []any{"hops"}, "invalid_type", "Invalid input: expected array")
+		} else {
+			if len(a) < 2 {
+				add(&es, []any{"hops"}, "too_small", "Too small: expected array to have >=2 items")
+			}
+			if len(a) > MaxHops {
+				add(&es, []any{"hops"}, "too_big", "Too big: expected array to have <=5 items")
+			}
+			for i, x := range a {
+				c.Hops = append(c.Hops, hop(&es, x, i))
+			}
+		}
+	}
+	if v, ok := m["positions"]; ok {
+		var a []json.RawMessage
+		if json.Unmarshal(v, &a) != nil {
+			add(&es, []any{"positions"}, "invalid_type", "Invalid input: expected array")
+		} else {
+			if len(a) < 1 {
+				add(&es, []any{"positions"}, "too_small", "Too small: expected array to have >=1 items")
+			}
+			if len(a) > MaxPositions {
+				add(&es, []any{"positions"}, "too_big", "Too big: expected array to have <=4 items")
+			}
+			for i, x := range a {
+				c.Positions = append(c.Positions, position(&es, x, i))
+			}
+		}
+	}
+	if v, ok := m["directions"]; ok {
+		var a []json.RawMessage
+		if json.Unmarshal(v, &a) != nil {
+			add(&es, []any{"directions"}, "invalid_type", "Invalid input: expected array")
+		} else {
+			if len(a) < 1 {
+				add(&es, []any{"directions"}, "too_small", "Too small: expected array to have >=1 items")
+			}
+			for i, x := range a {
+				c.Directions = append(c.Directions, direction(&es, x, i))
+			}
+		}
+	}
+	if (m["positions"] == nil) != (m["directions"] == nil) {
+		add(&es, []any{"positions"}, "custom", "positions and directions must be sent together")
+	}
+	if !update && m["hops"] == nil && (m["positions"] == nil || m["directions"] == nil) {
+		add(&es, []any{"hops"}, "custom", "hops, or positions + directions, is required")
+	}
+	if len(es) > 0 {
+		return Create{}, &ValidationError{Issues: es}
+	}
+	return c, nil
+}
+func Parse(body []byte) (Create, error) { return parse(body, false) }
+func ParseUpdate(body []byte) (Update, error) {
+	c, e := parse(body, true)
+	if e != nil {
+		return Update{}, e
+	}
+	var raw struct {
+		Confirm *bool `json:"confirmEntryChange"`
+	}
+	_ = json.Unmarshal(body, &raw)
+	return Update{Create: c, ConfirmEntryChange: raw.Confirm != nil && *raw.Confirm}, nil
+}
