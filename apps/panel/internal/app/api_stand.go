@@ -32,6 +32,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/namedoutbounds"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routingpresets"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/rulesets"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/devices"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
@@ -137,6 +138,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent fleet.Agent, writers 
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		routingpresets.RegisterWrites(operations, routingpresets.NewWriter(pool, subscribers.PresetReferences{}))
+		rulesets.Register(operations, rulesets.NewStore(pool))
 		namedoutbounds.RegisterWrites(operations, namedoutbounds.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		devices.Register(operations, deviceSession, devices.NewStore(pool, p.Settings.Snapshot.HWIDMaxDevices))
 	}, endpoints)
