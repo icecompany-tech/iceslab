@@ -45,6 +45,16 @@ type resources struct {
 	Manifest  map[string]component
 }
 
+// RecipeDetail returns the immutable install recipe contract for an engine.
+// The returned bytes are copied so callers cannot mutate the embedded catalog.
+func RecipeDetail(engine string) (json.RawMessage, bool) {
+	b, ok := static.Recipes[engine]
+	if !ok {
+		return nil, false
+	}
+	return append(json.RawMessage(nil), b...), true
+}
+
 //nolint:gochecknoglobals // Immutable manifest decoded once from the embedded versioned resource.
 var static = func() resources {
 	var r resources
