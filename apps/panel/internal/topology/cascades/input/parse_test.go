@@ -78,4 +78,25 @@ func TestParseUpdateAllowsPartialFields(t *testing.T) {
 	if u.Enabled || !u.ConfirmEntryChange {
 		t.Fatalf("unexpected update: %+v", u)
 	}
+	if !u.EnabledSet || u.ModeSet || u.HideHopsFromSubSet || u.AutoProfileSet || u.EntryPolicySet {
+		t.Fatalf("absent fields marked present: %+v", u)
+	}
+}
+
+func TestParseUpdateTracksPresence(t *testing.T) {
+	u, err := ParseUpdate([]byte(`{"enabled":false,"entryPolicyId":null}`))
+	if err != nil {
+		t.Fatalf("ParseUpdate() error = %v", err)
+	}
+	if !u.EnabledSet || !u.EntryPolicySet || u.Enabled {
+		t.Fatalf("presence/defaults lost: %+v", u)
+	}
+}
+
+func TestParseRejectsNullArraysAndTrailingJSON(t *testing.T) {
+	for _, body := range []string{`{"name":"x","hops":null}`, `{"name":"x","hops":[]} {}`} {
+		if _, err := Parse([]byte(body)); err == nil {
+			t.Fatalf("Parse(%s) error = nil", body)
+		}
+	}
 }

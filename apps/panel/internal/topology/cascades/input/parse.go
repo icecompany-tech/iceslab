@@ -73,6 +73,11 @@ type Create struct {
 type Update struct {
 	Create
 	ConfirmEntryChange bool `json:"confirmEntryChange,omitempty"`
+	EnabledSet         bool `json:"-"`
+	ModeSet            bool `json:"-"`
+	HideHopsFromSubSet bool `json:"-"`
+	AutoProfileSet     bool `json:"-"`
+	EntryPolicySet     bool `json:"-"`
 }
 
 func add(es *[]Issue, path []any, code, msg string) {
@@ -83,6 +88,10 @@ func rawObject(body []byte) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(body))
 	if err := d.Decode(&m); err != nil {
 		return nil, err
+	}
+	var extra any
+	if err := d.Decode(&extra); err == nil {
+		return nil, fmt.Errorf("trailing JSON")
 	}
 	if m == nil {
 		return nil, fmt.Errorf("object required")
@@ -154,6 +163,10 @@ func params(es *[]Issue, raw json.RawMessage, path []any) *LinkParams {
 	return p
 }
 func ids(es *[]Issue, raw json.RawMessage, path []any) []uuid.UUID {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		add(es, path, "invalid_type", "Invalid input: expected array")
+		return nil
+	}
 	var a []json.RawMessage
 	if json.Unmarshal(raw, &a) != nil {
 		add(es, path, "invalid_type", "Invalid input: expected array")
@@ -293,47 +306,59 @@ func parse(body []byte, update bool) (Create, error) {
 		c.EntryPolicyID = uuidVal(&es, v, []any{"entryPolicyId"})
 	}
 	if v, ok := m["hops"]; ok {
-		var a []json.RawMessage
-		if json.Unmarshal(v, &a) != nil {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			add(&es, []any{"hops"}, "invalid_type", "Invalid input: expected array")
 		} else {
-			if len(a) < 2 {
-				add(&es, []any{"hops"}, "too_small", "Too small: expected array to have >=2 items")
-			}
-			if len(a) > MaxHops {
-				add(&es, []any{"hops"}, "too_big", "Too big: expected array to have <=5 items")
-			}
-			for i, x := range a {
-				c.Hops = append(c.Hops, hop(&es, x, i))
+			var a []json.RawMessage
+			if json.Unmarshal(v, &a) != nil {
+				add(&es, []any{"hops"}, "invalid_type", "Invalid input: expected array")
+			} else {
+				if len(a) < 2 {
+					add(&es, []any{"hops"}, "too_small", "Too small: expected array to have >=2 items")
+				}
+				if len(a) > MaxHops {
+					add(&es, []any{"hops"}, "too_big", "Too big: expected array to have <=5 items")
+				}
+				for i, x := range a {
+					c.Hops = append(c.Hops, hop(&es, x, i))
+				}
 			}
 		}
 	}
 	if v, ok := m["positions"]; ok {
-		var a []json.RawMessage
-		if json.Unmarshal(v, &a) != nil {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			add(&es, []any{"positions"}, "invalid_type", "Invalid input: expected array")
 		} else {
-			if len(a) < 1 {
-				add(&es, []any{"positions"}, "too_small", "Too small: expected array to have >=1 items")
-			}
-			if len(a) > MaxPositions {
-				add(&es, []any{"positions"}, "too_big", "Too big: expected array to have <=4 items")
-			}
-			for i, x := range a {
-				c.Positions = append(c.Positions, position(&es, x, i))
+			var a []json.RawMessage
+			if json.Unmarshal(v, &a) != nil {
+				add(&es, []any{"positions"}, "invalid_type", "Invalid input: expected array")
+			} else {
+				if len(a) < 1 {
+					add(&es, []any{"positions"}, "too_small", "Too small: expected array to have >=1 items")
+				}
+				if len(a) > MaxPositions {
+					add(&es, []any{"positions"}, "too_big", "Too big: expected array to have <=4 items")
+				}
+				for i, x := range a {
+					c.Positions = append(c.Positions, position(&es, x, i))
+				}
 			}
 		}
 	}
 	if v, ok := m["directions"]; ok {
-		var a []json.RawMessage
-		if json.Unmarshal(v, &a) != nil {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			add(&es, []any{"directions"}, "invalid_type", "Invalid input: expected array")
 		} else {
-			if len(a) < 1 {
-				add(&es, []any{"directions"}, "too_small", "Too small: expected array to have >=1 items")
-			}
-			for i, x := range a {
-				c.Directions = append(c.Directions, direction(&es, x, i))
+			var a []json.RawMessage
+			if json.Unmarshal(v, &a) != nil {
+				add(&es, []any{"directions"}, "invalid_type", "Invalid input: expected array")
+			} else {
+				if len(a) < 1 {
+					add(&es, []any{"directions"}, "too_small", "Too small: expected array to have >=1 items")
+				}
+				for i, x := range a {
+					c.Directions = append(c.Directions, direction(&es, x, i))
+				}
 			}
 		}
 	}
@@ -354,9 +379,21 @@ func ParseUpdate(body []byte) (Update, error) {
 	if e != nil {
 		return Update{}, e
 	}
+	m, e := rawObject(body)
+	if e != nil {
+		return Update{}, &ValidationError{Issues: []Issue{{Code: "invalid_json", Message: "Invalid JSON", Path: nil}}}
+	}
 	var raw struct {
 		Confirm *bool `json:"confirmEntryChange"`
 	}
 	_ = json.Unmarshal(body, &raw)
-	return Update{Create: c, ConfirmEntryChange: raw.Confirm != nil && *raw.Confirm}, nil
+	return Update{
+		Create:             c,
+		ConfirmEntryChange: raw.Confirm != nil && *raw.Confirm,
+		EnabledSet:         m["enabled"] != nil,
+		ModeSet:            m["mode"] != nil,
+		HideHopsFromSubSet: m["hideHopsFromSub"] != nil,
+		AutoProfileSet:     m["autoProfile"] != nil,
+		EntryPolicySet:     m["entryPolicyId"] != nil,
+	}, nil
 }
