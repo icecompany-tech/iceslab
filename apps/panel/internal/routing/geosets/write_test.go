@@ -289,7 +289,11 @@ func TestDueGeoScheduleAndBuiltinPins(t *testing.T) {
 		due            bool
 	}{{"url", "verified", ago(24 * time.Hour), true}, {"url", "verified", ago(24*time.Hour - time.Millisecond), false}, {"url", "broken", ago(time.Hour), true}, {"url", "broken", ago(time.Hour - time.Millisecond), false}, {"url", "checking", nil, true}, {"upload", "verified", nil, false}, {"rule-url", "verified", nil, false}} {
 		id := uuid.New()
-		_, e := p.Exec(ctx, `INSERT INTO geo_sets(id,name,kind,source_type,status,refresh_hours,checked_at,updated_at) VALUES($1,$2,'geosite',$3,$4,24,$5,now())`, id, "qa-"+id.String()[:12], x.source, x.status, x.at)
+		ruleName := any(nil)
+		if x.source == "rule-url" {
+			ruleName = "qa-rule-" + id.String()[:12]
+		}
+		_, e := p.Exec(ctx, `INSERT INTO geo_sets(id,name,kind,source_type,rule_name,status,refresh_hours,checked_at,updated_at) VALUES($1,$2,'geosite',$3,$6,$4,24,$5,now())`, id, "qa-"+id.String()[:12], x.source, x.status, x.at, ruleName)
 		if e != nil {
 			t.Fatal(e)
 		}
