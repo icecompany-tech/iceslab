@@ -86,14 +86,16 @@ type WriterDependencies struct {
 	Effects   WriteEffects
 }
 
-// Writer is the future transaction-bound cascade writer. Creation is kept out
-// of this contract until the topology owner supplies its validation gates.
+// Writer persists operator changes and their inbound-sync jobs together.
 type Writer struct {
 	db   *pgxpool.Pool
 	deps WriterDependencies
 }
 
 func NewWriter(db *pgxpool.Pool, deps WriterDependencies) *Writer {
+	if deps.Materials == nil {
+		deps.Materials = StoredMaterialIssuer{}
+	}
 	if deps.Gates == nil {
 		deps.Gates = BasicGates{}
 	}

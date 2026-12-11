@@ -58,3 +58,40 @@ SELECT pg_advisory_xact_lock(hashtext('cascade-tunnel-index'));
 -- name: UsedTunnelIndexes :many
 SELECT "index" FROM cascade_tunnels
 WHERE NOT (id=ANY(COALESCE(@dropped_ids::uuid[], '{}'::uuid[]))) ORDER BY "index";
+
+-- name: InsertCascade :exec
+INSERT INTO cascades (id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, updated_at)
+VALUES (@id, @name, @enabled, @mode, @hide_hops_from_sub, @auto_profile, @entry_policy_id, @next_direction_tag, CURRENT_TIMESTAMP);
+
+-- name: InsertHop :exec
+INSERT INTO cascade_hops (id, cascade_id, node_id, position, entry_protocol, link_protocol)
+VALUES (@id, @cascade_id, @node_id, @position, @entry_protocol, @link_protocol);
+
+-- name: InsertPosition :exec
+INSERT INTO cascade_positions (id, cascade_id, position, entry_protocol, link_protocol, link_params)
+VALUES (@id, @cascade_id, @position, @entry_protocol, @link_protocol, @link_params);
+
+-- name: AttachPositionNode :exec
+INSERT INTO cascade_position_nodes (position_id, node_id) VALUES (@position_id, @node_id);
+
+-- name: InsertDirection :exec
+INSERT INTO cascade_directions (id, cascade_id, tag, country_code, outbound_id, link_protocol, link_params, link_port)
+VALUES (@id, @cascade_id, @tag, @country_code, @outbound_id, @link_protocol, @link_params, @link_port);
+
+-- name: AttachDirectionNode :exec
+INSERT INTO cascade_direction_nodes (direction_id, node_id) VALUES (@direction_id, @node_id);
+
+-- name: SetHopMaterial :execrows
+UPDATE cascade_hops SET link_config = @link_config
+WHERE cascade_id = @cascade_id AND position = @position AND node_id = @node_id;
+
+-- name: DropTunnelMaterials :execrows
+DELETE FROM cascade_tunnels WHERE cascade_id = @cascade_id AND id = ANY(@dropped_ids::uuid[]);
+
+-- name: InsertLinkMaterial :exec
+INSERT INTO cascade_links (id, cascade_id, from_node_id, to_node_id, direction_tag, protocol, config, port)
+VALUES (@id, @cascade_id, @from_node_id, @to_node_id, @direction_tag, @protocol, @config, @port);
+
+-- name: InsertTunnelMaterial :exec
+INSERT INTO cascade_tunnels (id, cascade_id, from_node_id, to_node_id, "index", port, config)
+VALUES (@id, @cascade_id, @from_node_id, @to_node_id, @index, @port, @config);

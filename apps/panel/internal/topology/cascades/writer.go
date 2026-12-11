@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
 
 var ErrInvalidWrite = errors.New("invalid cascade write")
@@ -61,123 +62,41 @@ func validateMaterials(materials TopologyMaterials) error {
 	return nil
 }
 
-// Create persists the topology and all issuer-produced material atomically.
-// The issuer is called only after topology rows exist, so it may validate FKs
-// and derive credentials from the allocated cascade id. No event is published
-// before the transaction commits.
+// Create stores the resolved directions, link material and sync jobs in the same
+// transaction. A retry of a committed creation hits the unique cascade name.
 func (w *Writer) Create(ctx context.Context, in input.Create) (uuid.UUID, error) {
-	if w == nil || w.db == nil || w.deps.Materials == nil || in.Name == "" {
-		return uuid.Nil, ErrInvalidWrite
-	}
-	if len(in.Hops) == 0 && (len(in.Positions) == 0 || len(in.Directions) == 0) {
+	if w == nil || w.db == nil || w.deps.Materials == nil || w.deps.Effects == nil || in.Name == "" {
 		return uuid.Nil, ErrInvalidWrite
 	}
 	id := uuid.New()
-	err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		request := TopologyMaterialRequest{CascadeID: id, Mode: in.Mode, Positions: in.Positions, Directions: in.Directions, Hops: in.Hops}
-		if w.deps.Gates != nil {
-			if err := w.deps.Gates.Validate(ctx, tx, request); err != nil {
-				return fmt.Errorf("validate cascade topology: %w", err)
-			}
+	request, err := createTopology(id, in)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	err = pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := w.deps.Gates.Validate(ctx, tx, request); err != nil {
+			return fmt.Errorf("validate cascade topology: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO cascades (id,name,enabled,mode,hide_hops_from_sub,auto_profile,entry_policy_id,updated_at,next_direction_tag) VALUES ($1,$2,$3,$4,$5,$6,$7,CURRENT_TIMESTAMP,$8)`, id, in.Name, in.Enabled, in.Mode, in.HideHopsFromSub, in.AutoProfile, in.EntryPolicyID, len(in.Directions)+1); err != nil {
-			return fmt.Errorf("insert cascade: %w", err)
-		}
-		if len(in.Hops) > 0 {
-			for _, h := range in.Hops {
-				if _, err := tx.Exec(ctx, `INSERT INTO cascade_hops (id,cascade_id,node_id,position,entry_protocol,link_protocol) VALUES ($1,$2,$3,$4,$5,$6)`, uuid.New(), id, h.NodeID, h.Position, h.EntryProtocol, h.LinkProtocol); err != nil {
-					return fmt.Errorf("insert cascade hop: %w", err)
-				}
-			}
-		} else {
-			directionPort := linkPortBase
-			if len(in.Positions) > 1 {
-				directionPort += len(in.Positions) - 1
-			}
-			for _, p := range in.Positions {
-				positionID := uuid.New()
-				params, err := json.Marshal(p.LinkParams)
-				if err != nil {
-					return fmt.Errorf("marshal position params: %w", err)
-				}
-				if p.LinkParams == nil {
-					params = nil
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO cascade_positions (id,cascade_id,position,entry_protocol,link_protocol,link_params) VALUES ($1,$2,$3,$4,$5,$6)`, positionID, id, p.Position, p.EntryProtocol, p.LinkProtocol, params); err != nil {
-					return fmt.Errorf("insert cascade position: %w", err)
-				}
-				for _, nodeID := range p.NodeIDs {
-					if _, err := tx.Exec(ctx, `INSERT INTO cascade_position_nodes (position_id,node_id) VALUES ($1,$2)`, positionID, nodeID); err != nil {
-						return fmt.Errorf("insert position node: %w", err)
-					}
-				}
-			}
-			for tag, d := range in.Directions {
-				directionID := uuid.New()
-				params, err := json.Marshal(d.LinkParams)
-				if err != nil {
-					return fmt.Errorf("marshal direction params: %w", err)
-				}
-				if d.LinkParams == nil {
-					params = nil
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO cascade_directions (id,cascade_id,tag,country_code,link_protocol,link_params,link_port,outbound_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, directionID, id, tag+1, d.CountryCode, d.LinkProtocol, params, directionPort, d.OutboundID); err != nil {
-					return fmt.Errorf("insert cascade direction: %w", err)
-				}
-				for _, nodeID := range d.NodeIDs {
-					if _, err := tx.Exec(ctx, `INSERT INTO cascade_direction_nodes (direction_id,node_id) VALUES ($1,$2)`, directionID, nodeID); err != nil {
-						return fmt.Errorf("insert direction node: %w", err)
-					}
-				}
-			}
+		q := sqlcgen.New(tx)
+		if err := insertTopology(ctx, q, request, in); err != nil {
+			return err
 		}
 		materials, err := w.deps.Materials.Issue(ctx, tx, request)
 		if err != nil {
 			return fmt.Errorf("issue cascade material: %w", err)
 		}
-		if err := validateMaterials(materials); err != nil {
-			return fmt.Errorf("validate cascade material: %w", err)
+		if err := saveCreatedMaterials(ctx, q, request, materials); err != nil {
+			return err
 		}
-		for _, link := range materials.Links {
-			if _, err := tx.Exec(ctx, `INSERT INTO cascade_links (id,cascade_id,from_node_id,to_node_id,direction_tag,protocol,config,port) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, uuid.New(), id, link.FromNodeID, link.ToNodeID, link.DirectionTag, link.Protocol, link.Config, link.Port); err != nil {
-				return fmt.Errorf("insert cascade link: %w", err)
-			}
-		}
-		for _, tunnel := range materials.Tunnels {
-			if _, err := tx.Exec(ctx, `INSERT INTO cascade_tunnels (id,cascade_id,from_node_id,to_node_id,index,port,config) VALUES ($1,$2,$3,$4,$5,$6,$7)`, uuid.New(), id, tunnel.FromNodeID, tunnel.ToNodeID, tunnel.Index, tunnel.Port, tunnel.Config); err != nil {
-				return fmt.Errorf("insert cascade tunnel: %w", err)
-			}
-		}
-		if w.deps.Effects != nil {
-			members := make(map[uuid.UUID]struct{})
-			for _, h := range in.Hops {
-				members[h.NodeID] = struct{}{}
-			}
-			for _, p := range in.Positions {
-				for _, n := range p.NodeIDs {
-					members[n] = struct{}{}
-				}
-			}
-			for _, d := range in.Directions {
-				for _, n := range d.NodeIDs {
-					members[n] = struct{}{}
-				}
-			}
-			nodes := make([]uuid.UUID, 0, len(members))
-			for nodeID := range members {
-				nodes = append(nodes, nodeID)
-			}
-			sort.Slice(nodes, func(i, j int) bool { return nodes[i].String() < nodes[j].String() })
-			for _, nodeID := range nodes {
-				if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, nodeID); err != nil {
-					return fmt.Errorf("enqueue cascade sync: %w", err)
-				}
+		for _, node := range topologyMembers(request) {
+			if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
+				return fmt.Errorf("enqueue cascade sync: %w", err)
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, fmt.Errorf("create cascade: %w", err)
 	}
 	return id, nil
 }

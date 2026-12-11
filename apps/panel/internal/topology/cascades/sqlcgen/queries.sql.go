@@ -12,6 +12,34 @@ import (
 	"github.com/google/uuid"
 )
 
+const attachDirectionNode = `-- name: AttachDirectionNode :exec
+INSERT INTO cascade_direction_nodes (direction_id, node_id) VALUES ($1, $2)
+`
+
+type AttachDirectionNodeParams struct {
+	DirectionID uuid.UUID
+	NodeID      uuid.UUID
+}
+
+func (q *Queries) AttachDirectionNode(ctx context.Context, arg AttachDirectionNodeParams) error {
+	_, err := q.db.Exec(ctx, attachDirectionNode, arg.DirectionID, arg.NodeID)
+	return err
+}
+
+const attachPositionNode = `-- name: AttachPositionNode :exec
+INSERT INTO cascade_position_nodes (position_id, node_id) VALUES ($1, $2)
+`
+
+type AttachPositionNodeParams struct {
+	PositionID uuid.UUID
+	NodeID     uuid.UUID
+}
+
+func (q *Queries) AttachPositionNode(ctx context.Context, arg AttachPositionNodeParams) error {
+	_, err := q.db.Exec(ctx, attachPositionNode, arg.PositionID, arg.NodeID)
+	return err
+}
+
 const cascadeByID = `-- name: CascadeByID :one
 SELECT id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, created_at, updated_at
 FROM cascades
@@ -149,6 +177,23 @@ func (q *Queries) Directions(ctx context.Context, cascadeIds []uuid.UUID) ([]Dir
 	return items, nil
 }
 
+const dropTunnelMaterials = `-- name: DropTunnelMaterials :execrows
+DELETE FROM cascade_tunnels WHERE cascade_id = $1 AND id = ANY($2::uuid[])
+`
+
+type DropTunnelMaterialsParams struct {
+	CascadeID  uuid.UUID
+	DroppedIds []uuid.UUID
+}
+
+func (q *Queries) DropTunnelMaterials(ctx context.Context, arg DropTunnelMaterialsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropTunnelMaterials, arg.CascadeID, arg.DroppedIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const hops = `-- name: Hops :many
 SELECT id, cascade_id, node_id, position, entry_protocol, link_protocol
 FROM cascade_hops
@@ -190,6 +235,176 @@ func (q *Queries) Hops(ctx context.Context, cascadeIds []uuid.UUID) ([]HopsRow, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const insertCascade = `-- name: InsertCascade :exec
+INSERT INTO cascades (id, name, enabled, mode, hide_hops_from_sub, auto_profile, entry_policy_id, next_direction_tag, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
+`
+
+type InsertCascadeParams struct {
+	ID               uuid.UUID
+	Name             string
+	Enabled          bool
+	Mode             string
+	HideHopsFromSub  bool
+	AutoProfile      bool
+	EntryPolicyID    *uuid.UUID
+	NextDirectionTag int32
+}
+
+func (q *Queries) InsertCascade(ctx context.Context, arg InsertCascadeParams) error {
+	_, err := q.db.Exec(ctx, insertCascade,
+		arg.ID,
+		arg.Name,
+		arg.Enabled,
+		arg.Mode,
+		arg.HideHopsFromSub,
+		arg.AutoProfile,
+		arg.EntryPolicyID,
+		arg.NextDirectionTag,
+	)
+	return err
+}
+
+const insertDirection = `-- name: InsertDirection :exec
+INSERT INTO cascade_directions (id, cascade_id, tag, country_code, outbound_id, link_protocol, link_params, link_port)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`
+
+type InsertDirectionParams struct {
+	ID           uuid.UUID
+	CascadeID    uuid.UUID
+	Tag          int32
+	CountryCode  *string
+	OutboundID   *uuid.UUID
+	LinkProtocol *string
+	LinkParams   []byte
+	LinkPort     *int32
+}
+
+func (q *Queries) InsertDirection(ctx context.Context, arg InsertDirectionParams) error {
+	_, err := q.db.Exec(ctx, insertDirection,
+		arg.ID,
+		arg.CascadeID,
+		arg.Tag,
+		arg.CountryCode,
+		arg.OutboundID,
+		arg.LinkProtocol,
+		arg.LinkParams,
+		arg.LinkPort,
+	)
+	return err
+}
+
+const insertHop = `-- name: InsertHop :exec
+INSERT INTO cascade_hops (id, cascade_id, node_id, position, entry_protocol, link_protocol)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertHopParams struct {
+	ID            uuid.UUID
+	CascadeID     uuid.UUID
+	NodeID        uuid.UUID
+	Position      int32
+	EntryProtocol *string
+	LinkProtocol  *string
+}
+
+func (q *Queries) InsertHop(ctx context.Context, arg InsertHopParams) error {
+	_, err := q.db.Exec(ctx, insertHop,
+		arg.ID,
+		arg.CascadeID,
+		arg.NodeID,
+		arg.Position,
+		arg.EntryProtocol,
+		arg.LinkProtocol,
+	)
+	return err
+}
+
+const insertLinkMaterial = `-- name: InsertLinkMaterial :exec
+INSERT INTO cascade_links (id, cascade_id, from_node_id, to_node_id, direction_tag, protocol, config, port)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`
+
+type InsertLinkMaterialParams struct {
+	ID           uuid.UUID
+	CascadeID    uuid.UUID
+	FromNodeID   uuid.UUID
+	ToNodeID     uuid.UUID
+	DirectionTag int32
+	Protocol     string
+	Config       []byte
+	Port         int32
+}
+
+func (q *Queries) InsertLinkMaterial(ctx context.Context, arg InsertLinkMaterialParams) error {
+	_, err := q.db.Exec(ctx, insertLinkMaterial,
+		arg.ID,
+		arg.CascadeID,
+		arg.FromNodeID,
+		arg.ToNodeID,
+		arg.DirectionTag,
+		arg.Protocol,
+		arg.Config,
+		arg.Port,
+	)
+	return err
+}
+
+const insertPosition = `-- name: InsertPosition :exec
+INSERT INTO cascade_positions (id, cascade_id, position, entry_protocol, link_protocol, link_params)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertPositionParams struct {
+	ID            uuid.UUID
+	CascadeID     uuid.UUID
+	Position      int32
+	EntryProtocol *string
+	LinkProtocol  *string
+	LinkParams    []byte
+}
+
+func (q *Queries) InsertPosition(ctx context.Context, arg InsertPositionParams) error {
+	_, err := q.db.Exec(ctx, insertPosition,
+		arg.ID,
+		arg.CascadeID,
+		arg.Position,
+		arg.EntryProtocol,
+		arg.LinkProtocol,
+		arg.LinkParams,
+	)
+	return err
+}
+
+const insertTunnelMaterial = `-- name: InsertTunnelMaterial :exec
+INSERT INTO cascade_tunnels (id, cascade_id, from_node_id, to_node_id, "index", port, config)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertTunnelMaterialParams struct {
+	ID         uuid.UUID
+	CascadeID  uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+	Index      int32
+	Port       int32
+	Config     []byte
+}
+
+func (q *Queries) InsertTunnelMaterial(ctx context.Context, arg InsertTunnelMaterialParams) error {
+	_, err := q.db.Exec(ctx, insertTunnelMaterial,
+		arg.ID,
+		arg.CascadeID,
+		arg.FromNodeID,
+		arg.ToNodeID,
+		arg.Index,
+		arg.Port,
+		arg.Config,
+	)
+	return err
 }
 
 const links = `-- name: Links :many
@@ -399,6 +614,31 @@ func (q *Queries) Positions(ctx context.Context, cascadeIds []uuid.UUID) ([]Posi
 		return nil, err
 	}
 	return items, nil
+}
+
+const setHopMaterial = `-- name: SetHopMaterial :execrows
+UPDATE cascade_hops SET link_config = $1
+WHERE cascade_id = $2 AND position = $3 AND node_id = $4
+`
+
+type SetHopMaterialParams struct {
+	LinkConfig []byte
+	CascadeID  uuid.UUID
+	Position   int32
+	NodeID     uuid.UUID
+}
+
+func (q *Queries) SetHopMaterial(ctx context.Context, arg SetHopMaterialParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setHopMaterial,
+		arg.LinkConfig,
+		arg.CascadeID,
+		arg.Position,
+		arg.NodeID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const tunnels = `-- name: Tunnels :many
