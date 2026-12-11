@@ -78,6 +78,9 @@ type Update struct {
 	HideHopsFromSubSet bool `json:"-"`
 	AutoProfileSet     bool `json:"-"`
 	EntryPolicySet     bool `json:"-"`
+	HopsSet            bool `json:"-"`
+	PositionsSet       bool `json:"-"`
+	DirectionsSet      bool `json:"-"`
 }
 
 func add(es *[]Issue, path []any, code, msg string) {
@@ -395,5 +398,8 @@ func ParseUpdate(body []byte) (Update, error) {
 		HideHopsFromSubSet: m["hideHopsFromSub"] != nil,
 		AutoProfileSet:     m["autoProfile"] != nil,
 		EntryPolicySet:     m["entryPolicyId"] != nil,
+		HopsSet:            m["hops"] != nil,
+		PositionsSet:       m["positions"] != nil,
+		DirectionsSet:      m["directions"] != nil,
 	}, nil
 }

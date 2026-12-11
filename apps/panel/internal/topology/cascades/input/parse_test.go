@@ -81,6 +81,9 @@ func TestParseUpdateAllowsPartialFields(t *testing.T) {
 	if !u.EnabledSet || u.ModeSet || u.HideHopsFromSubSet || u.AutoProfileSet || u.EntryPolicySet {
 		t.Fatalf("absent fields marked present: %+v", u)
 	}
+	if u.HopsSet || u.PositionsSet || u.DirectionsSet {
+		t.Fatalf("absent topology fields marked present: %+v", u)
+	}
 }
 
 func TestParseUpdateTracksPresence(t *testing.T) {
@@ -90,6 +93,9 @@ func TestParseUpdateTracksPresence(t *testing.T) {
 	}
 	if !u.EnabledSet || !u.EntryPolicySet || u.Enabled {
 		t.Fatalf("presence/defaults lost: %+v", u)
+	}
+	if u.HopsSet || u.PositionsSet || u.DirectionsSet {
+		t.Fatalf("topology fields unexpectedly present: %+v", u)
 	}
 }
 
