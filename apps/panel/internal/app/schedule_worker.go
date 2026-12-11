@@ -50,7 +50,9 @@ func standSchedules() []scheduleSpec {
 		scheduleSpec{name: "core-release-import", calendar: "ten"},
 		scheduleSpec{name: "xray-release-import", calendar: "ten"},
 		scheduleSpec{name: "node-drawing-check", calendar: "ten"},
+		scheduleSpec{name: "node-cert-renew", calendar: "day", hour: 4, minute: 0},
 		scheduleSpec{name: "prune-history", calendar: "day", hour: 3, minute: 30},
+		scheduleSpec{name: "near-limits-digest", calendar: "day", hour: 9, minute: 0},
 	)
 }
 

@@ -126,6 +126,15 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 			return fmt.Errorf("reconcile orphan users: %w", err)
 		}
 		return nil
+	case "near-limits-digest":
+		expiring, nearCap, err := r.writers.ListNearLimits(ctx, slot.UTC())
+		if err != nil {
+			return fmt.Errorf("list near limits: %w", err)
+		}
+		if err := r.writers.notifications.EnqueueNearLimitsDigest(ctx, users.FormatNearLimitsDigest(expiring, nearCap), slot); err != nil {
+			return fmt.Errorf("enqueue near-limits digest: %w", err)
+		}
+		return nil
 	case "core-release-import":
 		return corereleases.New(r.pool).ScanHysteria(ctx, false)
 	case "xray-release-import":

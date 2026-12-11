@@ -101,6 +101,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	river.AddWorker(workers, w)
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
 	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat, chatID: w.chatID})
+	river.AddWorker(workers, &nearLimitsWorker{chat: w.chat, chatID: w.chatID})
 	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
 	river.AddWorker(workers, &profileUpdatedWorker{hooks: w.hooks})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{

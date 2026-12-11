@@ -1,9 +1,12 @@
 package users
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -18,6 +21,57 @@ type NearExpiry struct {
 type NearCap struct {
 	Username string
 	Percent  int
+}
+
+// ListNearLimits reads the same bounded active-user windows as Fastify's
+// daily digest. It runs both selections in one read-only transaction so the
+// digest describes one snapshot of the operator roster.
+func (w *UserWriter) ListNearLimits(ctx context.Context, at time.Time) ([]NearExpiry, []NearCap, error) {
+	var expiring []NearExpiry
+	var nearCap []NearCap
+	err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT username, expire_at
+FROM users
+WHERE deleted_at IS NULL AND status='active'
+  AND expire_at >= $1 AND expire_at <= $2
+ORDER BY expire_at ASC LIMIT 50`, at, at.AddDate(0, 0, NearExpiryDays))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v NearExpiry
+			if err := rows.Scan(&v.Username, &v.ExpireAt); err != nil {
+				return err
+			}
+			expiring = append(expiring, v)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT u.username,
+FLOOR((t.used_traffic_bytes::numeric * 100) / u.traffic_limit_bytes)::int
+FROM users u JOIN user_traffic t ON t.user_id=u.id
+WHERE u.deleted_at IS NULL AND u.status='active'
+  AND u.traffic_limit_bytes > 0
+  AND t.used_traffic_bytes >= FLOOR(u.traffic_limit_bytes * 0.9)
+  AND t.used_traffic_bytes < u.traffic_limit_bytes
+ORDER BY (t.used_traffic_bytes::numeric / u.traffic_limit_bytes) DESC, u.id
+LIMIT 50`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v NearCap
+			if err := rows.Scan(&v.Username, &v.Percent); err != nil {
+				return err
+			}
+			nearCap = append(nearCap, v)
+		}
+		return rows.Err()
+	})
+	return expiring, nearCap, err
 }
 
 // FormatNearLimitsDigest mirrors the Fastify once-daily operator digest.
