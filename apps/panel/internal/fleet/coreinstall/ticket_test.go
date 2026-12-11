@@ -29,7 +29,7 @@ func TestSignTicketCoversDecodedTicket(t *testing.T) {
 	if got.Ticket != ticket || got.Certificate != identity.CertPEM || got.Signature == "" {
 		t.Fatalf("bad signed ticket: %#v", got)
 	}
-	if _, err := SignTicket("not-base64", identity); err == nil {
+	if _, err := SignTicket("!!!", identity); err == nil {
 		t.Fatal("invalid ticket accepted")
 	}
 }
