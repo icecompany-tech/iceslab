@@ -678,7 +678,12 @@ type LockCoreInstallTargetRow struct {
 func (q *Queries) LockCoreInstallTarget(ctx context.Context, id uuid.UUID) (LockCoreInstallTargetRow, error) {
 	row := q.db.QueryRow(ctx, lockCoreInstallTarget, id)
 	var i LockCoreInstallTargetRow
-	err := row.Scan(&i.ID, &i.Name, &i.Address, &i.Status)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Address,
+		&i.Status,
+	)
 	return i, err
 }
 
