@@ -33,6 +33,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/system"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/namedoutbounds"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/routingpresets"
@@ -152,6 +153,9 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
 		nodepolicies.RegisterWrites(operations, nodepolicies.NewWriter(pool, policyEditEffects{hostDependencies{writers}, p.Logger}))
 		cascades.RegisterDelete(operations, cascades.NewDeleteWriter(pool, hostDependencies{writers: writers}))
+		cascadeWriter := cascades.NewWriter(pool, cascades.WriterDependencies{Effects: hostDependencies{writers: writers}})
+		cascadeReader := cascades.New(cascades.NewDBStore(pool), fleet.NewNodes(pool), routing.RoutePolicies(pool))
+		cascades.RegisterUpdate(operations, cascadeWriter, cascadeReader)
 		templateStore := templates.New(pool)
 		templates.RegisterSamples(operations, templateStore)
 		profileArchive := profilehistory.New(pool)

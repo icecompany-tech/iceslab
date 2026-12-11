@@ -10,6 +10,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 )
 
 type listBody struct {
@@ -37,6 +38,46 @@ type readService interface {
 
 type deleteService interface {
 	Delete(context.Context, uuid.UUID) error
+}
+
+// RegisterUpdate exposes the presence-aware scalar portion of PUT. Topology
+// arrays are rejected by the writer until reconciliation is available.
+func RegisterUpdate(api huma.API, updater interface {
+	UpdateFields(context.Context, uuid.UUID, input.Update) error
+}, reader readService) {
+	type item struct {
+		ID string `path:"id"`
+	}
+	op := huma.Operation{OperationID: "updateCascade", Method: http.MethodPut, Path: "/api/cascades/{id}", Summary: "Update a cascade", Tags: []string{"cascades"}}
+	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
+	huma.Register(api, op, func(ctx context.Context, in *item) (*oneOutput, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
+		}
+		raw, ok := httpjson.ParsedJSON(ctx)
+		if !ok || len(raw) == 0 {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "request body is required"))
+		}
+		patch, err := input.ParseUpdate(raw)
+		if err != nil {
+			var bad *input.ValidationError
+			if errors.As(err, &bad) {
+				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
+			}
+			return nil, err
+		}
+		if err := updater.UpdateFields(ctx, id, patch); errors.Is(err, ErrNoRow) {
+			return nil, httpjson.MissingID("Cascade", in.ID)
+		} else if err != nil {
+			return nil, err
+		}
+		cascade, err := reader.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return &oneOutput{Body: cascade}, nil
+	})
 }
 
 // Register adds the module's routes.
