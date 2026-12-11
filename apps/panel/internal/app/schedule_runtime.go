@@ -127,7 +127,9 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		}
 		return nil
 	case "core-release-import":
-		return corereleases.New(r.pool).ScanDue(ctx)
+		return corereleases.New(r.pool).ScanHysteria(ctx, false)
+	case "xray-release-import":
+		return corereleases.New(r.pool).ScanDueManaged(ctx)
 	case "node-drawing-check":
 		return r.checkNodeDrawings(ctx)
 	case "node-cert-renew":

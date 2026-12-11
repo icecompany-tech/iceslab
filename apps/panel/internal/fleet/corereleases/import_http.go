@@ -68,9 +68,23 @@ func (s *Store) ScanDue(ctx context.Context) error {
 	if e := s.ScanHysteria(ctx, false); e != nil {
 		failures = append(failures, e)
 	}
+	if e := s.scanDueManaged(ctx); e != nil {
+		failures = append(failures, e)
+	}
+	return errors.Join(failures...)
+}
+
+// ScanDueManaged refreshes only operator-managed catalogs (the Xray branch of
+// the Fastify importer). Hysteria has its own source and schedule.
+func (s *Store) ScanDueManaged(ctx context.Context) error {
+	return s.scanDueManaged(ctx)
+}
+
+func (s *Store) scanDueManaged(ctx context.Context) error {
+	var failures []error
 	ids, e := sqlcgen.New(s.db).DueManagedCatalogs(ctx)
 	if e != nil {
-		return errors.Join(append(failures, errors.New("read scan schedule failed"))...)
+		return errors.Join(append(failures, errors.New("read managed scan schedule failed"))...)
 	}
 	for _, id := range ids {
 		if e = s.ScanManaged(ctx, id, false); e != nil {
