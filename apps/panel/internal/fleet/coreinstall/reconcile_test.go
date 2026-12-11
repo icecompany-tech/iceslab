@@ -30,5 +30,5 @@ func TestReconcileReportAndVersionGuard(t *testing.T) {
 func TestReconcileUnknownFailureDoesNotTerminate(t *testing.T) {
 	op := Operation{ID:"j", Engine:"hysteria", Status:Running}
 	p := Reconcile(op, Node{}, Observation{Missing:true, MissingCode:"transport"}, true, time.Now())
-	if p == nil || p.Status != nil || *p.Code != "INSTALLER_UNAVAILABLE" { t.Fatalf("unexpected: %#v", p) }
+	if p == nil || p.Status != nil || *p.Code != "NODE_UNREACHABLE" { t.Fatalf("unexpected: %#v", p) }
 }
