@@ -125,7 +125,16 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 			if err != nil || !found {
 				return coreinstall.BinaryCreateResult{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
 			}
-			result, err := coreStore.CreateBinary(ctx, nodes, coreinstall.BinaryCreateInput{RequestID: req.RequestID, NodeID: nodeID, OperatorID: opID, Engine: req.Engine, Release: req.Release, Arch: health.Arch, Address: node.Address, IssuedAt: time.Now().UTC()}, corereleases.New(pool))
+			input := coreinstall.BinaryCreateInput{RequestID: req.RequestID, NodeID: nodeID, OperatorID: opID, Engine: req.Engine, Release: req.Release, Arch: health.Arch, Address: node.Address, IssuedAt: time.Now().UTC()}
+			var result coreinstall.BinaryCreateResult
+			if len(req.Recipe) > 0 {
+				if _, e := corereleases.ResolveRecipeInstall(req.Engine, req.Recipe); e != nil {
+					return coreinstall.BinaryCreateResult{}, kernel.Refuse("RECIPE_INVALID", "recipe is invalid")
+				}
+				result, err = coreStore.CreateRecipe(ctx, nodes, input, req.Recipe)
+			} else {
+				result, err = coreStore.CreateBinary(ctx, nodes, input, corereleases.New(pool))
+			}
 			if err != nil {
 				return coreinstall.BinaryCreateResult{}, err
 			}

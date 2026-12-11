@@ -38,6 +38,7 @@ type createOutput struct{ Body map[string]any }
 type BinaryRequest struct {
 	Engine    string    `json:"engine"`
 	Release   string    `json:"release"`
+	Recipe    json.RawMessage `json:"recipe"`
 	RequestID uuid.UUID `json:"requestId"`
 	Confirmed bool      `json:"confirmed"`
 }
@@ -96,7 +97,7 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 		var req BinaryRequest
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil || req.Engine == "" || req.Release == "" || req.RequestID == uuid.Nil || !req.Confirmed {
+		if err := dec.Decode(&req); err != nil || req.Engine == "" || (req.Release == "" && len(req.Recipe) == 0) || (req.Release != "" && len(req.Recipe) != 0) || req.RequestID == uuid.Nil || !req.Confirmed {
 			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "engine, release, requestId and confirmed are required"))
 		}
 		p, ok := kernel.ActingPrincipal(ctx)

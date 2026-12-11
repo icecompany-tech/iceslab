@@ -108,3 +108,29 @@ func (s *Store) CreateBinary(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 	}
 	return out, nil
 }
+
+// CreateRecipe persists a validated immutable recipe ticket. Recipe artifacts
+// are interpreted by the agent and therefore do not require a release asset.
+func (s *Store) CreateRecipe(ctx context.Context, nodes *fleet.Nodes, in BinaryCreateInput, recipe json.RawMessage) (BinaryCreateResult, error) {
+	if s == nil || s.db == nil || nodes == nil || len(recipe) == 0 || in.RequestID == uuid.Nil || in.NodeID == uuid.Nil || in.OperatorID == uuid.Nil || in.Engine == "" || in.Address == "" {
+		return BinaryCreateResult{}, errors.New("incomplete recipe installation request")
+	}
+	intent, err := json.Marshal(map[string]any{"engine": in.Engine, "recipe": json.RawMessage(recipe)})
+	if err != nil { return BinaryCreateResult{}, err }
+	var out BinaryCreateResult
+	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if existing, e := FindRequest(ctx, tx, in.RequestID, in.NodeID, intent); e != nil { return e } else if existing != nil {
+			return tx.QueryRow(ctx, `SELECT ticket,expires_at FROM node_core_installations WHERE id=$1`, in.RequestID).Scan(&out.Ticket, &out.ExpiresAt)
+		}
+		target, e := nodes.LockCoreInstallTarget(ctx, tx, in.NodeID, in.Address); if e != nil { return e }
+		if e = EnsureNodeAvailable(ctx, tx, target.ID); e != nil { return e }
+		issued := in.IssuedAt.UTC(); if issued.IsZero() { issued = time.Now().UTC() }; expires := issued.Add(15*time.Minute)
+		body, e := json.Marshal(map[string]any{"purpose":"iceslab.core-install.v1", "id":in.RequestID, "nodeId":target.ID, "engine":in.Engine, "arch":in.Arch, "issuedAt":issued, "expiresAt":expires, "recipe":json.RawMessage(recipe)}); if e != nil { return e }
+		ticket := base64.RawURLEncoding.EncodeToString(body)
+		if _, e = tx.Exec(ctx, `INSERT INTO node_core_installations(id,node_id,operator_id,engine,intent,ticket,expires_at,status,accepted) VALUES($1,$2,$3,$4,$5,$6,$7,'queued',false)`, in.RequestID,target.ID,in.OperatorID,in.Engine,intent,ticket,expires); e != nil { return fmt.Errorf("insert core installation: %w", e) }
+		out = BinaryCreateResult{ID:in.RequestID,NodeID:target.ID,Engine:in.Engine,Status:Queued,Ticket:ticket,ExpiresAt:expires}; return nil
+	})
+	if err != nil { return BinaryCreateResult{}, err }
+	if out.ID == uuid.Nil { out.ID, out.NodeID, out.Engine, out.Status, out.Existing = in.RequestID, in.NodeID, in.Engine, Queued, true }
+	return out, nil
+}
