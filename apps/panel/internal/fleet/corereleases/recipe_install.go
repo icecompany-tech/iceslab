@@ -3,6 +3,7 @@ package corereleases
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 )
 
 // RecipeInstall is the immutable, validated recipe payload handed to the
@@ -37,6 +38,15 @@ func ResolveRecipeInstall(engine string, raw json.RawMessage) (RecipeInstall, er
 		if value, ok := got[key].(string); !ok || value == "" {
 			return RecipeInstall{}, errors.New("RECIPE_INVALID")
 		}
+	}
+	valid := func(key, pattern string) bool { return regexp.MustCompile(pattern).MatchString(got[key].(string)) }
+	switch engine {
+	case "naive":
+		if !valid("caddy", `^v[0-9]+\.[0-9]+\.[0-9]+$`) || !valid("xcaddy", `^v[0-9]+\.[0-9]+\.[0-9]+$`) || !valid("forwardproxy", `^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$`) { return RecipeInstall{}, errors.New("RECIPE_INVALID") }
+	case "amneziawg":
+		if !valid("moduleTag", `^v(?:3\.1|1\.0)\.[0-9]+(?:-[0-9]+)?$`) || !valid("toolsTag", `^v(?:3\.1|1\.0)\.[0-9]+(?:-[0-9]+)?$`) || !valid("moduleCommit", `^[a-f0-9]{40}$`) || !valid("toolsCommit", `^[a-f0-9]{40}$`) { return RecipeInstall{}, errors.New("RECIPE_INVALID") }
+	case "tproxy-server":
+		if !valid("commit", `^[a-f0-9]{40}$`) { return RecipeInstall{}, errors.New("RECIPE_INVALID") }
 	}
 	return RecipeInstall{Engine: engine, Recipe: append(json.RawMessage(nil), raw...)}, nil
 }
