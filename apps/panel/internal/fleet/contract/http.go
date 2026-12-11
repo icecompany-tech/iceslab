@@ -408,7 +408,7 @@ func (t *UserTransport) requestAgent(ctx context.Context, nodeID uuid.UUID, meth
 	}
 	// A stats reader can drain delta counters. Never let net/http replay its GET
 	// after a reused idle connection fails before returning response headers.
-	if path == "/stats" {
+	if path == "/stats" || path == "/healthz" || path == "/rotateCert/confirm" {
 		base, ok := client.Transport.(*http.Transport)
 		if !ok {
 			return nil, ErrAgentUnavailable
