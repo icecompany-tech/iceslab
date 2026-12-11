@@ -395,3 +395,4 @@
 .row:hover { background: var(--color-row-hover); }
 .rowName { font-size: var(--text-base); line-height: var(--leading-base); }
 .table tbody td:nth-child(2) { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
+.table tbody td:nth-child(3), .table tbody td:nth-child(4) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
