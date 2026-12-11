@@ -119,6 +119,12 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 			}
 			return nil, huma.Error500InternalServerError("Internal server error")
 		}
-		return &createOutput{Body: map[string]any{"operation": map[string]any{"id":res.ID,"nodeId":res.NodeID,"engine":res.Engine,"release":req.Release,"status":res.Status,"ticket":res.Ticket,"expiresAt":res.ExpiresAt,"expectedVersion":res.ExpectedVersion}}}, nil
+		operation := map[string]any{"id": res.ID, "nodeId": res.NodeID, "engine": res.Engine, "status": res.Status, "ticket": res.Ticket, "expiresAt": res.ExpiresAt, "expectedVersion": res.ExpectedVersion}
+		if req.Release != "" {
+			operation["release"] = req.Release
+		} else {
+			operation["recipe"] = json.RawMessage(req.Recipe)
+		}
+		return &createOutput{Body: map[string]any{"operation": operation}}, nil
 	})
 }
