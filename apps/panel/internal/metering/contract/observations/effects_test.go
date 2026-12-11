@@ -18,7 +18,7 @@ func (d *effectDisabler) ApplyObservationDisable(context.Context, pgx.Tx, uuid.U
 	if d.err != nil {
 		return false, d.err
 	}
-	return true, false
+	return true, nil
 }
 
 func TestApplyEffectsReturnsTypedNotifyAndSortedDisable(t *testing.T) {
