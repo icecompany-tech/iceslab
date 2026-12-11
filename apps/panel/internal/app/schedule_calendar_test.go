@@ -36,3 +36,43 @@ func TestScheduledResetAndRetentionCalendar(t *testing.T) {
 		})
 	}
 }
+
+func TestStandSchedulerRegistersAllPlannedJobs(t *testing.T) {
+	want := map[string]bool{
+		"node-healthcheck-poll":         true,
+		"node-stats-poll":               true,
+		"review-find-expired":           true,
+		"review-find-exceeded-traffic":  true,
+		"node-metrics-poll":             true,
+		"reset-traffic-daily":           true,
+		"reset-traffic-monthly-rolling": true,
+		"reset-traffic-weekly":          true,
+		"reset-traffic-monthly":         true,
+		"prune-node-minute-traffic":     true,
+		"geo-url-refresh":               true,
+		"reconcile-orphan-users":        true,
+		"core-release-import":           true,
+		"xray-release-import":           true,
+		"node-drawing-check":            true,
+		"node-cert-renew":               true,
+		"reconcile-core-installations":  true,
+		"torrent-observations":          true,
+		"prune-history":                 true,
+		"near-limits-digest":            true,
+	}
+	got := make(map[string]bool, len(standSchedules()))
+	for _, spec := range standSchedules() {
+		if got[spec.name] {
+			t.Fatalf("duplicate scheduler job %q", spec.name)
+		}
+		got[spec.name] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("registered %d scheduler jobs, want %d", len(got), len(want))
+	}
+	for name := range want {
+		if !got[name] {
+			t.Errorf("scheduler job %q is not registered", name)
+		}
+	}
+}
