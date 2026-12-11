@@ -116,6 +116,9 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 			if health.Arch == "" {
 				return coreinstall.BinaryCreateResult{}, kernel.Refuse("UNSUPPORTED_ARCH", "node architecture is unknown")
 			}
+			if (req.Engine == "tproxy-server" && health.Arch != "amd64") || (req.Engine == "naive" && health.Arch == "armv7") {
+				return coreinstall.BinaryCreateResult{}, kernel.Refuse("UNSUPPORTED_ARCH", "engine is not supported on node architecture")
+			}
 			opID, err := uuid.Parse(principal.AdminID)
 			if err != nil {
 				return coreinstall.BinaryCreateResult{}, kernel.Refuse("ACTOR_REQUIRED", "operator identity is unavailable")
