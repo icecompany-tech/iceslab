@@ -1163,3 +1163,36 @@ func (w *UserWriter) ReconcileOrphanUsers(ctx context.Context, scheduledAt time.
 	}
 	return n, nil
 }
+
+// ApplyObservationDisable performs the torrent policy transition in the
+// caller's transaction. It shares the same user lock and lifecycle effect as
+// scheduled limit transitions, so a retry cannot emit a duplicate event.
+func (w *UserWriter) ApplyObservationDisable(ctx context.Context, tx pgx.Tx, id uuid.UUID) (bool, error) {
+	if w.effects == nil {
+		return false, ErrUserUpdateEffectsMissing
+	}
+	q := sqlcgen.New(tx)
+	u, err := q.LockLimitUser(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) || u.Status != "active" {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock observation user: %w", err)
+	}
+	var changed int64
+	if err := tx.QueryRow(ctx, `UPDATE users SET status='disabled', updated_at=now() WHERE id=$1 AND status='active' RETURNING 1`, id).Scan(&changed); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		// UPDATE ... RETURNING keeps the affected-row count portable across
+		// the generated query versions.
+		return false, fmt.Errorf("disable observation user: %w", err)
+	}
+	if changed != 1 {
+		return false, nil
+	}
+	if err := w.effects.EnqueueUserUpdate(ctx, tx, UserUpdateEvent{UserID: id, Username: u.Username, StatusChange: &UserStatusChange{From: "active", To: "disabled"}, ReconcileMembership: true}); err != nil {
+		return false, fmt.Errorf("queue observation disable: %w", err)
+	}
+	return true, nil
+}
