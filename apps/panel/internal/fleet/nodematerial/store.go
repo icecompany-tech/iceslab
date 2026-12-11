@@ -2,12 +2,33 @@ package nodematerial
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodematerial/sqlcgen"
 	"github.com/jackc/pgx/v5"
 )
+
+// CertificatePair is the short-lived handoff used by rotateCert. Callers must
+// not persist it; the private key exists only for the request lifetime.
+type CertificatePair struct {
+	CertPEM string
+	KeyPEM  string
+}
+
+func CertificateFromPayload(payload string) (CertificatePair, error) {
+	b, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return CertificatePair{}, errors.New("decode node material")
+	}
+	var e envelope
+	if err = json.Unmarshal(b, &e); err != nil || e.NodeCertPEM == "" || e.NodeKeyPEM == "" {
+		return CertificatePair{}, errors.New("invalid node material")
+	}
+	return CertificatePair{CertPEM: e.NodeCertPEM, KeyPEM: e.NodeKeyPEM}, nil
+}
 
 // Issue signs a fresh node key and certificate under the stable panel CA. tx
 // must use ReadCommitted so that a competing first-time bootstrap can be read.
