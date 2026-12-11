@@ -26,8 +26,22 @@ type TopologyMaterialRequest struct {
 // TopologyMaterials are server-generated credentials/config fragments. They
 // are intentionally opaque to the HTTP layer and must never be logged.
 type TopologyMaterials struct {
-	Links   []json.RawMessage
-	Tunnels []json.RawMessage
+	Links   []LinkMaterial
+	Tunnels []TunnelMaterial
+}
+
+type LinkMaterial struct {
+	FromNodeID, ToNodeID uuid.UUID
+	DirectionTag         int
+	Protocol             string
+	Port                 int
+	Config               json.RawMessage
+}
+
+type TunnelMaterial struct {
+	FromNodeID, ToNodeID uuid.UUID
+	Index, Port          int
+	Config               json.RawMessage
 }
 
 // MaterialIssuer validates the requested topology against installed engines
