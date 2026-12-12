@@ -27,12 +27,12 @@ func TestStandScheduleCalendar(t *testing.T) {
 		after, at time.Duration
 		want      []string
 	}{
-		{-time.Nanosecond, 0, all},
+		{-time.Nanosecond, 0, append(append([]string{}, all...), "reconcile-core-installations")},
 		{0, 15 * time.Second, append(all[4:], torrent)},
 		{30*time.Second - time.Nanosecond, 30 * time.Second, append(append([]string{}, all[:3]...), all[4:]...)},
 		{30 * time.Second, 45 * time.Second, append(append([]string{}, all[3:]...), torrent)},
 		{45*time.Second - time.Nanosecond, 45 * time.Second, append(append([]string{}, all[3:]...), torrent)},
-		{45 * time.Second, 60 * time.Second, append(append(append(append(append(append(append([]string{}, all...), "geo-url-refresh"), "reconcile-orphan-users"), "core-release-import"), "xray-release-import"), "node-drawing-check"), "reconcile-core-installations")},
+		{45 * time.Second, 60 * time.Second, append(append(append(append(append(append([]string{}, all...), "geo-url-refresh"), "reconcile-orphan-users"), "core-release-import"), "xray-release-import"), "reconcile-core-installations")},
 		{time.Minute, time.Minute + 15*time.Second, append(all[4:], torrent)},
 	} {
 		at, batch := nextScheduleBatch(base.Add(tc.after).In(time.FixedZone("offset", 9*3600)))
@@ -46,6 +46,33 @@ func TestStandScheduleCalendar(t *testing.T) {
 		}
 		if !at.Equal(base.Add(tc.at)) || !slices.Equal(got, tc.want) {
 			t.Fatalf("after %s: got %v %v, want %s %v", tc.after, at, got, tc.at, tc.want)
+		}
+	}
+}
+
+func TestStandScheduleCronBoundaries(t *testing.T) {
+	base := time.Date(2026, 12, 12, 10, 19, 59, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		after time.Time
+		want  time.Time
+	}{
+		{"reconcile-core-installations", base, time.Date(2026, 12, 12, 10, 20, 0, 0, time.UTC)},
+		{"reconcile-core-installations", time.Date(2026, 12, 12, 10, 20, 0, 0, time.UTC), time.Date(2026, 12, 12, 10, 21, 0, 0, time.UTC)},
+		{"reconcile-core-installations", time.Date(2026, 12, 12, 23, 59, 59, 0, time.UTC), time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)},
+		{"node-cert-renew", time.Date(2026, 12, 12, 10, 19, 59, 0, time.UTC), time.Date(2026, 12, 12, 10, 20, 0, 0, time.UTC)},
+		{"node-cert-renew", time.Date(2026, 12, 12, 10, 20, 0, 0, time.UTC), time.Date(2026, 12, 12, 11, 20, 0, 0, time.UTC)},
+		{"node-drawing-check", time.Date(2026, 12, 12, 10, 39, 59, 0, time.UTC), time.Date(2026, 12, 12, 10, 40, 0, 0, time.UTC)},
+		{"node-drawing-check", time.Date(2026, 12, 12, 10, 40, 0, 0, time.UTC), time.Date(2026, 12, 12, 11, 40, 0, 0, time.UTC)},
+	} {
+		var got time.Time
+		for _, spec := range standSchedules() {
+			if spec.name == tc.name {
+				got = spec.next(tc.after)
+			}
+		}
+		if !got.Equal(tc.want) {
+			t.Fatalf("%s after %s: got %s want %s", tc.name, tc.after, got, tc.want)
 		}
 	}
 }
