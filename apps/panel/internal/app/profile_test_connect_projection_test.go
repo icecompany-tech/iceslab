@@ -156,6 +156,39 @@ func TestHostFromAddress(t *testing.T) {
 	}
 }
 
+func TestRealitySettingsReadFieldsIndependently(t *testing.T) {
+	names, dest := realitySettings([]byte(`{"realityServerNames":["sni.example"],"realityDest":123}`))
+	if len(names) != 1 || names[0] != "sni.example" || dest != "" {
+		t.Fatalf("wrong dest type changed names: names=%v dest=%q", names, dest)
+	}
+	names, dest = realitySettings([]byte(`{"realityServerNames":"bad","realityDest":"cdn.example:443"}`))
+	if len(names) != 0 || dest != "cdn.example:443" {
+		t.Fatalf("wrong names type changed dest: names=%v dest=%q", names, dest)
+	}
+}
+
+func TestRealityDestOnlyProjectsForXray(t *testing.T) {
+	profileID, bindingID, nodeID := uuid.New(), uuid.New(), uuid.New()
+	base := func(protocol string) *profileConnectProjection {
+		return &profileConnectProjection{
+			profiles: projectionProfiles{rows: []catalog.Profile{{ID: profileID, Protocol: protocol, Config: json.RawMessage(`{"realityDest":"cdn.example:443"}`)}}},
+			bindings: projectionBindings{rows: []bindings.Row{{ID: bindingID, ProfileID: profileID, NodeID: nodeID, Port: 443, Enabled: true}}},
+			hosts:    projectionHosts{},
+			nodes:    projectionNodes{rows: map[uuid.UUID]fleet.NodeRow{nodeID: {ID: nodeID, Name: "node", Address: "node.example"}}},
+		}
+	}
+	if got, err := base("shadowsocks").Projection(context.Background(), profileID); err != nil || got.RealityDest != "" {
+		t.Fatalf("non-xray dest=%q err=%v", got.RealityDest, err)
+	}
+	if got, err := base("xray").Projection(context.Background(), profileID); err != nil || got.RealityDest != "cdn.example:443" {
+		t.Fatalf("xray dest=%q err=%v", got.RealityDest, err)
+	}
+	names, _ := realitySettings([]byte(`{"realityServerNames":["good",123],"realityDest":"cdn.example:443"}`))
+	if names != nil {
+		t.Fatalf("partial server names survived invalid array: %v", names)
+	}
+}
+
 func stringPtr(v string) *string { return &v }
 func int32Ptr(v int32) *int32    { return &v }
 

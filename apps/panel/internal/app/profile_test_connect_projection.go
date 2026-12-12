@@ -129,6 +129,9 @@ func (p *profileConnectProjection) Projection(ctx context.Context, profileID uui
 	})
 
 	serverNames, realityDest := realitySettings(profile.Config)
+	if profile.Protocol != "xray" {
+		realityDest = ""
+	}
 	nodeIDs := make([]uuid.UUID, 0, len(rows))
 	seenNodes := make(map[uuid.UUID]struct{}, len(rows))
 	for _, b := range rows {
@@ -201,14 +204,21 @@ func (p *profileConnectProjection) Projection(ctx context.Context, profileID uui
 }
 
 func realitySettings(raw []byte) ([]string, string) {
-	var config struct {
-		RealityServerNames []string `json:"realityServerNames"`
-		RealityDest        string   `json:"realityDest"`
-	}
-	if len(raw) == 0 || json.Unmarshal(raw, &config) != nil {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
 		return nil, ""
 	}
-	return config.RealityServerNames, config.RealityDest
+	var names []string
+	if value, ok := fields["realityServerNames"]; ok {
+		if err := json.Unmarshal(value, &names); err != nil {
+			names = nil
+		}
+	}
+	var dest string
+	if value, ok := fields["realityDest"]; ok {
+		_ = json.Unmarshal(value, &dest)
+	}
+	return names, dest
 }
 
 func isTLSProfile(protocol string) bool { return protocol == "xray" || protocol == "naive" }
