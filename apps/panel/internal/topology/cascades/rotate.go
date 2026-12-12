@@ -33,6 +33,42 @@ type TunnelRotateWriter struct {
 	effects TunnelRotateEffects
 }
 
+type rotateRequest struct {
+	FromNodeID string `json:"fromNodeId"`
+	ToNodeID   string `json:"toNodeId"`
+}
+
+func parseRotatePair(raw []byte) (*[2]uuid.UUID, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var body rotateRequest
+	if err := dec.Decode(&body); err != nil {
+		return nil, errors.New("invalid JSON body")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("invalid JSON body")
+	}
+	if (body.FromNodeID == "") != (body.ToNodeID == "") {
+		return nil, errors.New("fromNodeId and toNodeId go together")
+	}
+	if body.FromNodeID == "" {
+		return nil, nil
+	}
+	from, err := uuid.Parse(body.FromNodeID)
+	if err != nil {
+		return nil, errors.New("fromNodeId must be a UUID")
+	}
+	to, err := uuid.Parse(body.ToNodeID)
+	if err != nil {
+		return nil, errors.New("toNodeId must be a UUID")
+	}
+	return &[2]uuid.UUID{from, to}, nil
+}
+
 func NewTunnelRotateWriter(db *pgxpool.Pool, effects TunnelRotateEffects) *TunnelRotateWriter {
 	return &TunnelRotateWriter{db: db, effects: effects}
 }
@@ -123,35 +159,9 @@ func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readS
 			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
 		}
 		raw, _ := httpjson.ParsedJSON(ctx)
-		body := struct {
-			FromNodeID string `json:"fromNodeId"`
-			ToNodeID   string `json:"toNodeId"`
-		}{}
-		if len(raw) > 0 {
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&body); err != nil {
-				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "invalid JSON body"))
-			}
-			var extra any
-			if err := dec.Decode(&extra); err != io.EOF {
-				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "invalid JSON body"))
-			}
-		}
-		var pair *[2]uuid.UUID
-		if (body.FromNodeID == "") != (body.ToNodeID == "") {
-			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "fromNodeId and toNodeId go together"))
-		}
-		if body.FromNodeID != "" {
-			from, err := uuid.Parse(body.FromNodeID)
-			if err != nil {
-				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "fromNodeId must be a UUID"))
-			}
-			to, err := uuid.Parse(body.ToNodeID)
-			if err != nil {
-				return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "toNodeId must be a UUID"))
-			}
-			pair = &[2]uuid.UUID{from, to}
+		pair, parseErr := parseRotatePair(raw)
+		if parseErr != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", parseErr.Error()))
 		}
 		if err := writer.Rotate(ctx, id, pair); err != nil {
 			var missing *TunnelNotFoundError
