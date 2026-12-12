@@ -145,7 +145,7 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 			subscription := subscriptionHTTP{held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
 				return askDevice(ctx, client, endpoint(devicePath), p)
 			}}
-			mux.Handle(prefix+"/", subscription)
+			mux.Handle(prefix+"/", subscriptionPeer(limitSubscription(subscription, prefix, cfg.RateLimitIP, cfg.RateLimitToken, time.Now), cfg.TrustProxyHops))
 			mux.Handle(publicPagePath, http.HandlerFunc(subscription.servePageAPI))
 			handler = mux
 		}

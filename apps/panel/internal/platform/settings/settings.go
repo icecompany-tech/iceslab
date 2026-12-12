@@ -61,6 +61,8 @@ func (s SnapshotListener) On() bool { return s.Listen != "" }
 
 // Sub is what the role `sub` needs.
 type Sub struct {
+	TrustProxyHops              int
+	RateLimitIP, RateLimitToken int
 	// PublicOrigin and PathPrefix build client links independently of request headers.
 	PublicOrigin string
 	PathPrefix   string
@@ -143,7 +145,23 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 	if err != nil {
 		return Sub{}, err
 	}
-	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin}
+	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin, RateLimitIP: 120, RateLimitToken: 30}
+	for key, dest := range map[string]*int{"RATE_LIMIT_SUB_IP_PER_MIN": &s.RateLimitIP, "RATE_LIMIT_SUB_PER_MIN": &s.RateLimitToken} {
+		if raw, ok := lookup(key); ok {
+			n, e := strconv.Atoi(strings.TrimSpace(raw))
+			if e != nil || n < 1 {
+				return Sub{}, fmt.Errorf("%s must be a positive integer", key)
+			}
+			*dest = n
+		}
+	}
+	if v, ok := lookup("SUB_TRUST_PROXY_HOPS"); ok {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 0 || n > maxHops {
+			return Sub{}, fmt.Errorf("SUB_TRUST_PROXY_HOPS must be between 0 and %d", maxHops)
+		}
+		s.TrustProxyHops = n
+	}
 	if v, ok := lookup("SUB_LISTEN"); ok && v != "" {
 		s.Listen = v
 	}
