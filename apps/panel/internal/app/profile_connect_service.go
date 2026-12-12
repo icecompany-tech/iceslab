@@ -1,0 +1,112 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/google/uuid"
+)
+
+const profileConnectWorkers = 8
+
+// ProfileConnectProjectionReader supplies only the public targets selected
+// from PostgreSQL. It deliberately does not expose profile credentials/config.
+type ProfileConnectProjectionReader interface {
+	Projection(context.Context, uuid.UUID) (ProfileConnectProjection, error)
+}
+
+// ProfileConnectProbe executes one already-selected public target. A real
+// network implementation can be supplied at the application boundary; tests
+// use a fake and therefore cannot accidentally open sockets.
+type ProfileConnectProbe interface {
+	Probe(context.Context, ProfileConnectTarget) (ProfileConnectResult, error)
+}
+
+// ErrProfileConnectProbe is the only non-context error exposed when a probe
+// fails. Transport details and endpoint internals stay out of logs/HTTP.
+var ErrProfileConnectProbe = errors.New("profile connect probe failed")
+
+type profileConnectService struct {
+	projection ProfileConnectProjectionReader
+	probe      ProfileConnectProbe
+}
+
+func newProfileConnectService(projection ProfileConnectProjectionReader, probe ProfileConnectProbe) *profileConnectService {
+	return &profileConnectService{projection: projection, probe: probe}
+}
+
+// TestConnect probes every selected target, preserving projection order even
+// though at most eight probes run concurrently. A failed probe cancels the
+// remaining work and returns a generic error; caller cancellation is preserved
+// as context.Canceled/context.DeadlineExceeded.
+func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.UUID) ([]ProfileConnectResult, error) {
+	if s == nil || s.projection == nil || s.probe == nil {
+		return nil, ErrProfileConnectProbe
+	}
+	projection, err := s.projection.Projection(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if len(projection.Targets) == 0 {
+		return []ProfileConnectResult{}, nil
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make([]ProfileConnectResult, len(projection.Targets))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	workers := min(profileConnectWorkers, len(projection.Targets))
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				result, probeErr := s.probe.Probe(workCtx, projection.Targets[index])
+				if probeErr != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					results[index] = profileConnectFailure(projection.Targets[index])
+					continue
+				}
+				results[index] = result
+			}
+		}()
+	}
+	for index := range projection.Targets {
+		select {
+		case jobs <- index:
+		case <-workCtx.Done():
+			break
+		}
+		if workCtx.Err() != nil {
+			break
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return results, nil
+}
+
+func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
+	probe := "tcp"
+	if isTLSProfile(target.Protocol) {
+		probe = "tls"
+	}
+	var hostID *string
+	if target.HostID != nil {
+		value := target.HostID.String()
+		hostID = &value
+	}
+	reason := "probe failed"
+	return ProfileConnectResult{
+		BindingID: target.BindingID.String(), HostID: hostID, HostRemark: target.HostRemark,
+		Protocol: target.Protocol, NodeName: target.NodeName, Endpoint: target.Endpoint,
+		Port: int(target.Port), Probe: probe, Kind: "endpoint", SNI: target.SNI,
+		OK: false, Error: &reason,
+	}
+}
