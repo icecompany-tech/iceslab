@@ -46,6 +46,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/nodepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/dashboard"
 	operatorqueues "github.com/icecompany-tech/iceslab/apps/panel/internal/views/queues"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/sessions"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/torrents"
 )
 
@@ -175,7 +176,15 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		deviceSession := authenticatedSessionRoutes(api, p.Auth)
 		dashboard.RegisterInsights(operations, deviceSession, overview)
 		operatorqueues.Register(operations, operatorqueues.NewStore(pool))
-		torrents.Register(authenticatedGroup(api, p.Auth, nil, observationSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, observationSession), torrents.New(pool, p.Redis, clock))
+		observationReads := authenticatedGroup(api, p.Auth, nil, observationSession)
+		observationWrites := authenticatedGroup(api, p.Auth, httpjson.ParseBody, observationSession)
+		torrents.Register(observationReads, observationWrites, torrents.New(pool, p.Redis, clock))
+		var liveAgent sessionAgent
+		if agent != nil {
+			liveAgent = agent
+		}
+		liveSessions := newSessionService(p, pool, liveAgent)
+		sessions.Register(observationReads, observationWrites, liveSessions, liveSessions)
 		audit.Register(authenticatedGroup(api, p.Auth, nil, auditLogSession), audit.NewStore(pool))
 		registerUserWrites(operations, writers.UserWriter)
 		users.RegisterLifecycle(operations, writers.UserWriter)
