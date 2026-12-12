@@ -1,6 +1,27 @@
 package bindings
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
+)
+
+func TestSingboxUpdateRefusalPointsAtOverrides(t *testing.T) {
+	engine := "singbox"
+	err := hostcreate.CheckSingboxXrayFamilyWithOverrides("xray", &engine, []byte(`{"security":"reality","network":"ws","realityServerNames":["one"]}`), map[string]any{"network": "ws"})
+	refusal, ok := err.(*hostcreate.Refusal)
+	if !ok {
+		t.Fatalf("error=%v, type=%T", err, err)
+	}
+	path, ok := refusal.Body["path"].([]string)
+	if !ok || len(path) != 2 || path[0] != "overrides" || path[1] != "network" {
+		t.Fatalf("path=%v", refusal.Body["path"])
+	}
+	if _, err := json.Marshal(refusal.Body); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestParseUpdateBindingPresenceAndNull(t *testing.T) {
 	in, err := ParseUpdate([]byte(`{"publicHost":null,"publicPort":null,"overrides":null,"enabled":false}`))

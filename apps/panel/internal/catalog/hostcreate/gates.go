@@ -111,10 +111,8 @@ func catalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sq
 	if json.Unmarshal(p.Config, &cfg) != nil {
 		return errors.New("invalid stored profile configuration")
 	}
-	if p.Protocol == "xray" && p.Engine != nil && *p.Engine == "singbox" {
-		if f := fieldRefused(cfg); f != "" {
-			return &Refusal{400, map[string]any{"error": "SINGBOX_XRAY_FAMILY", "message": "sing-box serves the xray family only as REALITY over raw with one server name; use the xray engine for TLS, none, self-steal, several server names, other transports and socket options", "path": []string{"config", f}}}
-		}
+	if err := CheckSingboxXrayFamily(p.Protocol, p.Engine, p.Config); err != nil {
+		return err
 	}
 	mine := slot(p.Protocol, p.Engine, p.AwgProtocol)
 	if p.Protocol == "amneziawg" {
@@ -166,6 +164,34 @@ func catalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sq
 			msg := fmt.Sprintf("node \"%s\" already has an inbound %s on the %s engine: \"%s\". The node holds one such inbound today; a second one would silently replace the first.", node, p.Protocol, eng, r.HeldBy)
 			return &Refusal{409, map[string]any{"error": "ADAPTER_SLOT_TAKEN", "message": msg, "nodeName": node, "protocol": p.Protocol, "engine": eng, "heldBy": r.HeldBy}}
 		}
+	}
+	return nil
+}
+
+// CheckSingboxXrayFamily is the update-time part of the adapter gate. Unlike
+// CatalogGates it does not inspect occupied slots or node-reported cores.
+func CheckSingboxXrayFamily(protocol string, engine *string, raw []byte) error {
+	return CheckSingboxXrayFamilyWithOverrides(protocol, engine, raw, nil)
+}
+
+// CheckSingboxXrayFamilyWithOverrides is the update-time check when the
+// offending field may have come from the binding override document.
+func CheckSingboxXrayFamilyWithOverrides(protocol string, engine *string, raw []byte, overrides map[string]any) error {
+	if protocol != "xray" || engine == nil || *engine != "singbox" {
+		return nil
+	}
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil || cfg == nil {
+		return errors.New("invalid stored profile configuration")
+	}
+	if f := fieldRefused(cfg); f != "" {
+		source := "config"
+		if overrides != nil {
+			if _, ok := overrides[f]; ok {
+				source = "overrides"
+			}
+		}
+		return &Refusal{400, map[string]any{"error": "SINGBOX_XRAY_FAMILY", "message": "sing-box serves the xray family only as REALITY over raw with one server name; use the xray engine for TLS, none, self-steal, several server names, other transports and socket options", "path": []string{source, f}}}
 	}
 	return nil
 }

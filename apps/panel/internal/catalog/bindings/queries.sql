@@ -14,6 +14,27 @@ FROM profile_node_bindings b
 JOIN profiles p ON p.id = b.profile_id
 WHERE b.id = $1;
 
+-- name: BindingForUpdate :one
+SELECT b.id, b.profile_id, b.node_id, b.port, b.transport, b.public_host, b.public_port, b.overrides, b.enabled,
+       b.created_at, b.updated_at, p.protocol, p.name, p.config, p.engine, p.awg_protocol
+FROM profile_node_bindings b
+JOIN profiles p ON p.id = b.profile_id
+WHERE b.id = $1
+FOR UPDATE OF b,p;
+
+-- name: UpdateBinding :one
+UPDATE profile_node_bindings AS b
+SET port = CASE WHEN sqlc.arg(port_set)::boolean THEN sqlc.arg(port)::integer ELSE b.port END,
+    public_host = CASE WHEN sqlc.arg(public_host_set)::boolean THEN sqlc.narg(public_host)::varchar ELSE b.public_host END,
+    public_port = CASE WHEN sqlc.arg(public_port_set)::boolean THEN sqlc.narg(public_port)::integer ELSE b.public_port END,
+    overrides = CASE WHEN sqlc.arg(overrides_set)::boolean THEN sqlc.narg(overrides)::jsonb ELSE b.overrides END,
+    transport = sqlc.arg(transport)::varchar,
+    enabled = CASE WHEN sqlc.arg(enabled_set)::boolean THEN sqlc.arg(enabled)::boolean ELSE b.enabled END,
+    updated_at = statement_timestamp(),
+    link_changed_at = CASE WHEN sqlc.arg(link_changed)::boolean THEN statement_timestamp() ELSE b.link_changed_at END
+WHERE b.id = sqlc.arg(id)
+RETURNING b.id;
+
 -- name: PortsOnNode :many
 SELECT port FROM profile_node_bindings WHERE node_id = $1;
 

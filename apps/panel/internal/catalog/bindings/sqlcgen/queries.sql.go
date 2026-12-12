@@ -57,6 +57,58 @@ func (q *Queries) BindingByID(ctx context.Context, id uuid.UUID) (BindingByIDRow
 	return i, err
 }
 
+const bindingForUpdate = `-- name: BindingForUpdate :one
+SELECT b.id, b.profile_id, b.node_id, b.port, b.transport, b.public_host, b.public_port, b.overrides, b.enabled,
+       b.created_at, b.updated_at, p.protocol, p.name, p.config, p.engine, p.awg_protocol
+FROM profile_node_bindings b
+JOIN profiles p ON p.id = b.profile_id
+WHERE b.id = $1
+FOR UPDATE OF b,p
+`
+
+type BindingForUpdateRow struct {
+	ID          uuid.UUID
+	ProfileID   uuid.UUID
+	NodeID      uuid.UUID
+	Port        int32
+	Transport   string
+	PublicHost  *string
+	PublicPort  *int32
+	Overrides   []byte
+	Enabled     bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Protocol    string
+	Name        string
+	Config      []byte
+	Engine      *string
+	AwgProtocol *int16
+}
+
+func (q *Queries) BindingForUpdate(ctx context.Context, id uuid.UUID) (BindingForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, bindingForUpdate, id)
+	var i BindingForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProfileID,
+		&i.NodeID,
+		&i.Port,
+		&i.Transport,
+		&i.PublicHost,
+		&i.PublicPort,
+		&i.Overrides,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Protocol,
+		&i.Name,
+		&i.Config,
+		&i.Engine,
+		&i.AwgProtocol,
+	)
+	return i, err
+}
+
 const bindingSocketOwner = `-- name: BindingSocketOwner :one
 SELECT p.name
 FROM profile_node_bindings b
@@ -344,4 +396,55 @@ func (q *Queries) ReorderCatalogHosts(ctx context.Context, ids []uuid.UUID) ([]H
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateBinding = `-- name: UpdateBinding :one
+UPDATE profile_node_bindings AS b
+SET port = CASE WHEN $1::boolean THEN $2::integer ELSE b.port END,
+    public_host = CASE WHEN $3::boolean THEN $4::varchar ELSE b.public_host END,
+    public_port = CASE WHEN $5::boolean THEN $6::integer ELSE b.public_port END,
+    overrides = CASE WHEN $7::boolean THEN $8::jsonb ELSE b.overrides END,
+    transport = $9::varchar,
+    enabled = CASE WHEN $10::boolean THEN $11::boolean ELSE b.enabled END,
+    updated_at = statement_timestamp(),
+    link_changed_at = CASE WHEN $12::boolean THEN statement_timestamp() ELSE b.link_changed_at END
+WHERE b.id = $13
+RETURNING b.id
+`
+
+type UpdateBindingParams struct {
+	PortSet       bool
+	Port          int32
+	PublicHostSet bool
+	PublicHost    *string
+	PublicPortSet bool
+	PublicPort    *int32
+	OverridesSet  bool
+	Overrides     []byte
+	Transport     string
+	EnabledSet    bool
+	Enabled       bool
+	LinkChanged   bool
+	ID            uuid.UUID
+}
+
+func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, updateBinding,
+		arg.PortSet,
+		arg.Port,
+		arg.PublicHostSet,
+		arg.PublicHost,
+		arg.PublicPortSet,
+		arg.PublicPort,
+		arg.OverridesSet,
+		arg.Overrides,
+		arg.Transport,
+		arg.EnabledSet,
+		arg.Enabled,
+		arg.LinkChanged,
+		arg.ID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }

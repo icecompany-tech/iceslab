@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,25 @@ import (
 type createPGDeps struct {
 	failQueue bool
 	queued    []uuid.UUID
+}
+
+type updatePGDeps struct {
+	moves  int
+	queued int
+}
+
+func (*updatePGDeps) NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool, error) {
+	return "binding-pg-node", true, nil
+}
+
+func (d *updatePGDeps) CheckHostMovePort(context.Context, pgx.Tx, uuid.UUID, string, int32, string) error {
+	d.moves++
+	return errors.New("synthetic unavailable core")
+}
+
+func (d *updatePGDeps) EnqueueInboundSync(_ context.Context, _ pgx.Tx, _ uuid.UUID) error {
+	d.queued++
+	return nil
 }
 
 func (d *createPGDeps) NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool, error) {
@@ -82,6 +102,35 @@ VALUES($1,$2,'xray','{}'::jsonb)`, profileID, "binding-profile-"+profileID.Strin
 		t.Fatalf("bindingCount=%d hostCount=%d want 1/1", bindingCount, hostCount)
 	}
 
+	// The update route does not require a core/port check for metadata-only,
+	// enabled-only, or empty patches. The synthetic dependency fails loudly if
+	// that create/move-only check is called.
+	updateDeps := &updatePGDeps{}
+	updateWriter := NewUpdateWriter(db, updateDeps)
+	if _, err := updateWriter.Update(ctx, row.ID, UpdateInput{PublicHostSet: true}); err != nil {
+		t.Fatal("clear public host", err)
+	}
+	if _, err := updateWriter.Update(ctx, row.ID, UpdateInput{Enabled: boolPtr(false)}); err != nil {
+		t.Fatal("disable binding", err)
+	}
+	var beforeNoop time.Time
+	if err := db.QueryRow(ctx, `SELECT link_changed_at FROM profile_node_bindings WHERE id=$1`, row.ID).Scan(&beforeNoop); err != nil {
+		t.Fatal("read link stamp", err)
+	}
+	if _, err := updateWriter.Update(ctx, row.ID, UpdateInput{}); err != nil {
+		t.Fatal("no-op binding update", err)
+	}
+	var afterNoop time.Time
+	if err := db.QueryRow(ctx, `SELECT link_changed_at FROM profile_node_bindings WHERE id=$1`, row.ID).Scan(&afterNoop); err != nil {
+		t.Fatal("read no-op link stamp", err)
+	}
+	if !afterNoop.Equal(beforeNoop) {
+		t.Fatalf("no-op changed link_changed_at from %s to %s", beforeNoop, afterNoop)
+	}
+	if updateDeps.moves != 0 || updateDeps.queued != 3 {
+		t.Fatalf("update checks/queues moves=%d queued=%d want 0/3", updateDeps.moves, updateDeps.queued)
+	}
+
 	rollbackProfile, rollbackNode := uuid.New(), uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at)
 VALUES($1,$2,'127.0.0.1',decode('00','hex'),now())`, rollbackNode, "binding-rollback-node-"+rollbackNode.String()[:8]); err != nil {
@@ -107,3 +156,5 @@ VALUES($1,$2,'xray','{}'::jsonb)`, rollbackProfile, "binding-rollback-profile-"+
 	_, _ = db.Exec(ctx, `DELETE FROM profiles WHERE id=$1`, rollbackProfile)
 	_, _ = db.Exec(ctx, `DELETE FROM nodes WHERE id=$1`, rollbackNode)
 }
+
+func boolPtr(v bool) *bool { return &v }
