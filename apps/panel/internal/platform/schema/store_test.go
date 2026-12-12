@@ -3,7 +3,9 @@ package schema_test
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
@@ -19,7 +21,39 @@ func testDatabase(t *testing.T) string {
 		}
 		t.Skip("PANEL_TEST_DATABASE_URL is not set")
 	}
+	parsed, err := url.Parse(u)
+	if err != nil || !panelTestDSNAllowed(parsed) {
+		t.Fatal("PANEL_TEST_DATABASE_URL must be postgres loopback iceslab_panel_test with explicit numeric port and no query/fragment")
+	}
 	return u
+}
+
+func panelTestDSNAllowed(u *url.URL) bool {
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Hostname() != "127.0.0.1" || u.Path != "/iceslab_panel_test" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	p, err := strconv.Atoi(u.Port())
+	return err == nil && p >= 1 && p <= 65535
+}
+
+func TestPanelTestDSNGuard(t *testing.T) {
+	for _, tc := range []struct {
+		dsn string
+		ok  bool
+	}{
+		{"postgres://127.0.0.1:5432/iceslab_panel_test", true},
+		{"postgresql://127.0.0.1:1/iceslab_panel_test", true},
+		{"postgres://127.0.0.1/iceslab_panel_test", false},
+		{"postgres://127.0.0.1:5432/iceslab_panel_test?sslmode=disable", false},
+		{"postgres://127.0.0.1:5432/iceslab_panel_test#x", false},
+		{"postgres://localhost:5432/iceslab_panel_test", false},
+		{"postgres://127.0.0.1:0/iceslab_panel_test", false},
+	} {
+		u, err := url.Parse(tc.dsn)
+		if err != nil || panelTestDSNAllowed(u) != tc.ok {
+			t.Fatalf("dsn=%q ok=%v", tc.dsn, tc.ok)
+		}
+	}
 }
 
 func TestUpMakesTheSchemaAndOneVersionTablePerModuleAndNothingElse(t *testing.T) {
@@ -30,6 +64,13 @@ func TestUpMakesTheSchemaAndOneVersionTablePerModuleAndNothingElse(t *testing.T)
 		t.Fatal(err)
 	}
 	defer db.Close()
+	var current string
+	if err := db.QueryRowContext(ctx, `SELECT current_database()`).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if current != "iceslab_panel_test" {
+		t.Fatalf("database=%q", current)
+	}
 	if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS panel CASCADE`); err != nil {
 		t.Fatal(err)
 	}
