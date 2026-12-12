@@ -37,3 +37,28 @@ func TestProfileRecipeNeverExportsSecrets(t *testing.T) {
 		t.Fatalf("unexpected recipe: %#v", r)
 	}
 }
+
+func TestProfileRecipeUsesNativeForNonSingboxAndExportsSafeFields(t *testing.T) {
+	defaults := map[string]string{"hysteria": "native", "amneziawg": "native", "naive": "native", "shadowsocks": "native", "mtproto": "native", "mieru": "native", "tuic": "singbox", "anytls": "singbox", "shadowtls": "singbox"}
+	for protocol, want := range defaults {
+		t.Run(protocol, func(t *testing.T) {
+			p := catalog.Profile{ID: uuid.New(), Name: "fixture", Protocol: protocol, Engine: nil, Config: json.RawMessage(`{"obfuscation":{"jc":7,"jmin":3,"jmax":9},"subnet":"10.0.0.0/24","domain":"example.test","method":"aes-128-gcm","mtu":1400,"serverName":"example.test","handshake":"example.test","ssMethod":"aes-128-gcm"}`)}
+			r, err := profileRecipe(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r["engine"] != want {
+				t.Fatalf("engine=%v want %s", r["engine"], want)
+			}
+			b, _ := json.Marshal(r)
+			if strings.Contains(string(b), "obfuscation") {
+				t.Fatal("internal config key leaked")
+			}
+		})
+	}
+	engine := "singbox"
+	r, err := profileRecipe(catalog.Profile{ID: uuid.New(), Name: "override", Protocol: "xray", Engine: &engine})
+	if err != nil || r["engine"] != "singbox" {
+		t.Fatalf("explicit engine override: %#v %v", r, err)
+	}
+}
