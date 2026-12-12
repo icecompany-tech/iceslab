@@ -166,6 +166,9 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	if v, ok := values["hardening"]; ok {
 		out.HasHardening = true
 		out.Hardening = v
+		if err := validateNodeHardening(v); err != nil {
+			return out, err
+		}
 	}
 	if v, ok := values["dns"]; ok {
 		out.HasDNS = true
@@ -205,11 +208,54 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	return out, nil
 }
 
+func validateNodeHardening(raw json.RawMessage) error {
+	if string(raw) == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return errors.New("hardening must be an object or null")
+	}
+	for key, value := range obj {
+		switch key {
+		case "ufwLockdown", "fail2ban", "realisticFallback":
+			var b bool
+			if string(value) == "null" || json.Unmarshal(value, &b) != nil {
+				return fmt.Errorf("hardening.%s must be boolean", key)
+			}
+		case "sshAllowlist":
+			var rawList []json.RawMessage
+			if string(value) == "null" || json.Unmarshal(value, &rawList) != nil || len(rawList) > 16 {
+				return errors.New("hardening.sshAllowlist is invalid")
+			}
+			for _, rawEntry := range rawList {
+				var entry string
+				if string(rawEntry) == "null" || json.Unmarshal(rawEntry, &entry) != nil {
+					return errors.New("hardening.sshAllowlist contains an invalid address")
+				}
+				if ip := net.ParseIP(entry); ip == nil {
+					if _, _, err := net.ParseCIDR(entry); err != nil {
+						return errors.New("hardening.sshAllowlist contains an invalid address")
+					}
+				}
+			}
+		default:
+			return fmt.Errorf("hardening.%s is not allowed", key)
+		}
+	}
+	return nil
+}
+
 type nodeUpdateWriter struct {
 	pool  *pgxpool.Pool
 	queue interface {
 		EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
 	}
+}
+
+func nodeSecretPatchAllowed(ctx context.Context) bool {
+	principal, ok := kernel.ActingPrincipal(ctx)
+	return ok && principal.Token == nil && principal.Role == "admin"
 }
 
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
@@ -384,8 +430,8 @@ func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Node
 		if e != nil {
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", e.Error()))
 		}
-		if p.HasHardening {
-			if principal, ok := kernel.ActingPrincipal(ctx); !ok || principal.Token != nil || principal.Role != "admin" {
+		if p.HasCoreRecipes {
+			if !nodeSecretPatchAllowed(ctx) {
 				return nil, httpjson.Refused(403, kernel.Refuse("ADMIN_SESSION_REQUIRED", ""))
 			}
 		}

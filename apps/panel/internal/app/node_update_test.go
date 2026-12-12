@@ -1,8 +1,12 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
@@ -24,6 +28,41 @@ func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 		if _, err := parseNodeUpdate([]byte(body)); err == nil {
 			t.Errorf("accepted invalid node patch %s", body)
 		}
+	}
+}
+
+func TestNodeSecretPatchRequiresAdminSession(t *testing.T) {
+	ctx := context.Background()
+	if nodeSecretPatchAllowed(ctx) {
+		t.Fatal("anonymous request accepted")
+	}
+	if nodeSecretPatchAllowed(kernel.WithPrincipal(ctx, kernel.Principal{Role: "admin", Token: &kernel.TokenGrant{ID: uuid.NewString()}})) {
+		t.Fatal("API token accepted for coreRecipes/hardening")
+	}
+	if !nodeSecretPatchAllowed(kernel.WithPrincipal(ctx, kernel.Principal{Role: "admin", AdminID: "admin-1"})) {
+		t.Fatal("admin session rejected")
+	}
+}
+
+func TestNodeHardeningValidation(t *testing.T) {
+	for _, raw := range []string{
+		`{"ufwLockdown":null}`,
+		`{"sshAllowlist":null}`,
+		`{"sshAllowlist":[null]}`,
+		`{"ufwLockdown":"yes"}`,
+		`{"unknown":true}`,
+		`{"sshAllowlist":["192.0.2.1/33"]}`,
+		`{"sshAllowlist":["192.0.2.1","192.0.2.2","192.0.2.3","192.0.2.4","192.0.2.5","192.0.2.6","192.0.2.7","192.0.2.8","192.0.2.9","192.0.2.10","192.0.2.11","192.0.2.12","192.0.2.13","192.0.2.14","192.0.2.15","192.0.2.16","192.0.2.17"]}`,
+	} {
+		if err := validateNodeHardening([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid hardening %s", raw)
+		}
+	}
+	if err := validateNodeHardening([]byte(`{"ufwLockdown":true,"sshAllowlist":["2001:db8::1/64"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateNodeHardening([]byte(`null`)); err != nil {
+		t.Fatal(err)
 	}
 }
 
