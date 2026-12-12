@@ -127,18 +127,16 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	}
 	if v, ok := values["coreRecipes"]; ok {
 		out.HasCoreRecipes = true
-		if string(v) != "null" {
-			var recipes map[string]json.RawMessage
-			if json.Unmarshal(v, &recipes) != nil {
-				return out, fmt.Errorf("coreRecipes must be an object")
+		var recipes map[string]json.RawMessage
+		if string(v) == "null" || json.Unmarshal(v, &recipes) != nil {
+			return out, fmt.Errorf("coreRecipes must be an object")
+		}
+		for engine, recipe := range recipes {
+			if string(recipe) == "null" {
+				continue
 			}
-			for engine, recipe := range recipes {
-				if string(recipe) == "null" {
-					continue
-				}
-				if _, err := corereleases.ResolveRecipeInstall(engine, recipe); err != nil {
-					return out, fmt.Errorf("coreRecipes.%s is invalid", engine)
-				}
+			if _, err := corereleases.ResolveRecipeInstall(engine, recipe); err != nil {
+				return out, fmt.Errorf("coreRecipes.%s is invalid", engine)
 			}
 		}
 		out.CoreRecipes = v
@@ -277,7 +275,7 @@ func patchNodeRecipes(current, patch json.RawMessage) ([]byte, error) {
 		}
 	}
 	if len(patch) == 0 || string(patch) == "null" {
-		patch = json.RawMessage(`{"naive":null,"amneziawg":null,"tproxy-server":null}`)
+		return nil, errors.New("coreRecipes must be an object")
 	}
 	var changes map[string]json.RawMessage
 	if err := json.Unmarshal(patch, &changes); err != nil {

@@ -38,4 +38,7 @@ func TestParseNodeUpdateRecipes(t *testing.T) {
 	if _, err := parseNodeUpdate([]byte(`{"coreRecipes":{"unknown":{"engine":"unknown"}}}`)); err == nil {
 		t.Fatal("accepted unknown core recipe")
 	}
+	if _, err := parseNodeUpdate([]byte(`{"coreRecipes":null}`)); err == nil {
+		t.Fatal("accepted null core recipes")
+	}
 }
