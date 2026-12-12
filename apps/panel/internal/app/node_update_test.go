@@ -27,6 +27,24 @@ func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 	}
 }
 
+func TestValidateNodeDNSEditor(t *testing.T) {
+	good := []byte(`{"dns":{"servers":[{"address":"1.1.1.1","domains":["example.com"],"expectIps":["192.0.2.0/24"]}],"queryStrategy":"UseIP"}}`)
+	if err := validateNodeDNS(good); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"dns":{"servers":[]}}`,
+		`{"dns":{"servers":[{"address":"1.1.1.1"},{"address":"1.1.1.1"}]}}`,
+		`{"dns":{"servers":[{"address":"http://resolver.example"}]}}`,
+		`{"dns":{"servers":[{"address":"1.1.1.1","expectIps":["not-an-ip"]}]}}`,
+		`{"dns":null,"extra":true}`,
+	} {
+		if err := validateNodeDNS([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid DNS %s", raw)
+		}
+	}
+}
+
 func TestParseNodeUpdatePolicyPresence(t *testing.T) {
 	id := "00000000-0000-4000-8000-000000000001"
 	p, err := parseNodeUpdate([]byte(`{"policyId":"` + id + `"}`))

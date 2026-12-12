@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -387,6 +389,101 @@ func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Node
 				return nil, httpjson.Refused(403, kernel.Refuse("ADMIN_SESSION_REQUIRED", ""))
 			}
 		}
+		if e = w.Update(ctx, id, p); errors.Is(e, pgx.ErrNoRows) {
+			return nil, httpjson.MissingID("Node", in.ID)
+		} else if e != nil {
+			return nil, e
+		}
+		row, ok, e := fleetNodes.Live(ctx, id)
+		if e != nil {
+			return nil, e
+		}
+		if !ok {
+			return nil, httpjson.MissingID("Node", in.ID)
+		}
+		return &struct{ Body nodes.PublicNode }{Body: nodes.CreatedNode(row)}, nil
+	})
+}
+
+func validateNodeDNS(raw []byte) error {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil || len(body) != 1 {
+		return errors.New("body must contain only dns")
+	}
+	d, ok := body["dns"]
+	if !ok {
+		return errors.New("dns is required")
+	}
+	if string(d) == "null" {
+		return nil
+	}
+	var dns struct {
+		Servers []struct {
+			Address      string   `json:"address"`
+			Domains      []string `json:"domains"`
+			ExpectIPs    []string `json:"expectIps"`
+			SkipFallback bool     `json:"skipFallback"`
+		} `json:"servers"`
+		QueryStrategy *string `json:"queryStrategy"`
+		DisableCache  *bool   `json:"disableCache"`
+	}
+	if err := json.Unmarshal(d, &dns); err != nil || len(dns.Servers) < 1 || len(dns.Servers) > 16 {
+		return errors.New("dns.servers must contain 1..16 entries")
+	}
+	seen := map[string]bool{}
+	for i, s := range dns.Servers {
+		if len(s.Address) < 1 || len(s.Address) > 253 || seen[s.Address] {
+			return fmt.Errorf("dns.servers[%d].address is invalid or duplicated", i)
+		}
+		seen[s.Address] = true
+		if ip := net.ParseIP(s.Address); ip == nil {
+			u, err := url.Parse(s.Address)
+			if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil || u.Fragment != "" || u.Port() == "0" {
+				return fmt.Errorf("dns.servers[%d].address must be an IP or HTTPS resolver", i)
+			}
+		}
+		if len(s.Domains) > 64 || len(s.ExpectIPs) > 32 {
+			return fmt.Errorf("dns.servers[%d] has too many matchers", i)
+		}
+		for j, d := range s.Domains {
+			if len(d) == 0 || len(d) > 253 || net.ParseIP(d) != nil {
+				return fmt.Errorf("dns.servers[%d].domains[%d] is invalid", i, j)
+			}
+		}
+		for j, p := range s.ExpectIPs {
+			if len(p) == 0 || len(p) > 64 {
+				return fmt.Errorf("dns.servers[%d].expectIps[%d] is invalid", i, j)
+			}
+			if ip := net.ParseIP(p); ip == nil {
+				if _, _, err := net.ParseCIDR(p); err != nil {
+					return fmt.Errorf("dns.servers[%d].expectIps[%d] is invalid", i, j)
+				}
+			}
+		}
+	}
+	if dns.QueryStrategy != nil && *dns.QueryStrategy != "UseIP" && *dns.QueryStrategy != "UseIPv4" && *dns.QueryStrategy != "UseIPv6" {
+		return errors.New("dns.queryStrategy is invalid")
+	}
+	return nil
+}
+
+func registerUpdateNodeDNS(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Nodes) {
+	type pathInput struct {
+		ID string `path:"id"`
+	}
+	huma.Register(api, huma.Operation{OperationID: "updateNodeDNS", Method: http.MethodPut, Path: "/api/nodes/{id}/dns", Tags: []string{"nodes"}}, func(ctx context.Context, in *pathInput) (*struct{ Body nodes.PublicNode }, error) {
+		id, e := uuid.Parse(in.ID)
+		if e != nil {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
+		}
+		raw, _ := httpjson.ParsedJSON(ctx)
+		if e = validateNodeDNS(raw); e != nil {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", e.Error()))
+		}
+		p := nodeUpdatePatch{HasDNS: true}
+		var body map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &body)
+		p.DNS = body["dns"]
 		if e = w.Update(ctx, id, p); errors.Is(e, pgx.ErrNoRows) {
 			return nil, httpjson.MissingID("Node", in.ID)
 		} else if e != nil {
