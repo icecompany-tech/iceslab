@@ -29,6 +29,7 @@ type nodeUpdatePatch struct {
 	ConsumptionMultiplier                      *float64
 	Hardening, DNS                             json.RawMessage
 	CoreRecipes                                json.RawMessage
+	HasCountry, HasDomain                      bool
 	HasRegion, HasMax, HasPolicy, HasHardening bool
 	HasDNS, HasCoreRecipes                     bool
 }
@@ -68,8 +69,14 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	if err := decode("countryCode", &out.CountryCode); err != nil {
 		return out, fmt.Errorf("countryCode must be a string")
 	}
+	if _, ok := values["countryCode"]; ok {
+		out.HasCountry = true
+	}
 	if err := decode("domain", &out.Domain); err != nil {
 		return out, fmt.Errorf("domain must be a string")
+	}
+	if _, ok := values["domain"]; ok {
+		out.HasDomain = true
 	}
 	if v, ok := values["regionId"]; ok {
 		out.HasRegion = true
@@ -192,11 +199,11 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 			add("address", *p.Address)
 			changedLink = true
 		}
-		if p.CountryCode != nil {
-			add("country_code", *p.CountryCode)
+		if p.HasCountry {
+			add("country_code", p.CountryCode)
 		}
-		if p.Domain != nil {
-			add("domain", *p.Domain)
+		if p.HasDomain {
+			add("domain", p.Domain)
 			changedLink = true
 		}
 		if p.HasRegion {
