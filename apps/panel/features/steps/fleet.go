@@ -58,6 +58,7 @@ func startAgent(bin, dir, name string, port int, payload string, bytesPerPoll in
 		"-online", "1",
 		"-bytes-per-poll", strconv.FormatInt(bytesPerPoll, 10),
 	)
+	cmd.Env = featureProcessEnv(dir)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("synth-agent: %w", err)
@@ -82,6 +83,24 @@ func startAgent(bin, dir, name string, port int, payload string, bytesPerPoll in
 	}
 	a.stop()
 	return nil, fmt.Errorf("synth-agent for %s did not open port %d", name, port)
+}
+
+func featureProcessEnv(dir string) []string {
+	env := os.Environ()
+	for _, key := range []string{"TEMP", "TMP", "TMPDIR"} {
+		value := key + "=" + dir
+		found := false
+		for i, entry := range env {
+			name, _, ok := strings.Cut(entry, "=")
+			if ok && strings.EqualFold(name, key) {
+				env[i], found = value, true
+			}
+		}
+		if !found {
+			env = append(env, value)
+		}
+	}
+	return env
 }
 
 func (a *agent) stop() {

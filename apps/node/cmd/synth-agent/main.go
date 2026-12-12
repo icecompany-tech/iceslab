@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -33,6 +34,8 @@ type nodeSpec struct {
 	Port    int    `json:"port"`
 	Payload string `json:"payload"`
 }
+
+func synthAWGAbsent() bool { return true }
 
 func main() {
 	nodesPath := flag.String("nodes", "", "fleet file, a JSON array of {name, port, payload}")
@@ -69,6 +72,15 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 			logger.Error("close event log", "err", err)
 		}
 	}()
+	storeRoot, err := os.MkdirTemp("", "iceslab-synth-agent-")
+	if err != nil {
+		return fmt.Errorf("create inbounds store: %w", err)
+	}
+	defer func() {
+		if err := os.RemoveAll(storeRoot); err != nil {
+			logger.Error("remove inbounds store", "err", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -89,18 +101,24 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 	}()
 
 	failed := make(chan error, len(nodes))
-	for _, node := range nodes {
+	for i, node := range nodes {
 		pld, err := payload.Decode(node.Payload)
 		if err != nil {
 			return fmt.Errorf("node %s: %w", node.Name, err)
 		}
+		storePath := filepath.Join(storeRoot, fmt.Sprintf("node-%d", i), "inbounds.json")
+		if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
+			return fmt.Errorf("node %s inbounds store: %w", node.Name, err)
+		}
 		srv, err := server.New(server.Config{
-			Host:         host,
-			Port:         strconv.Itoa(node.Port),
-			Payload:      pld,
-			Logger:       logger.With("node", node.Name),
-			Adapters:     []core.CoreAdapter{newStandInCore(node.Name, version, onlineShare, bytesPerPoll, events)},
-			AgentVersion: version,
+			Host:              host,
+			Port:              strconv.Itoa(node.Port),
+			Payload:           pld,
+			Logger:            logger.With("node", node.Name),
+			Adapters:          []core.CoreAdapter{newStandInCore(node.Name, version, onlineShare, bytesPerPoll, events)},
+			AWGAbsent:         synthAWGAbsent,
+			InboundsStorePath: storePath,
+			AgentVersion:      version,
 		})
 		if err != nil {
 			return fmt.Errorf("node %s: %w", node.Name, err)
