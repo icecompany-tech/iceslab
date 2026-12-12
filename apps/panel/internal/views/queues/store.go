@@ -1,0 +1,284 @@
+package queues
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+)
+
+const pageSize = 50
+
+type queueSpec struct {
+	public string
+	rivers []string
+}
+
+var queueSpecs = []queueSpec{
+	{public: "inbound-sync", rivers: []string{"inbound_sync"}},
+	{public: "node-users", rivers: []string{"memberships"}},
+	{public: "geo-sets", rivers: []string{"geo_sets"}},
+	{public: "cron-tasks", rivers: []string{"scheduler", "scheduler_node_health", "scheduler_node_metrics"}},
+}
+
+type Summary struct {
+	Name         string `json:"name"`
+	Paused       bool   `json:"paused"`
+	Failed       int64  `json:"failed"`
+	Waiting      int64  `json:"waiting"`
+	Active       int64  `json:"active"`
+	Delayed      int64  `json:"delayed"`
+	Completed    int64  `json:"completed"`
+	Completed24h *int64 `json:"completed24h"`
+}
+
+type Job struct {
+	Ref         string  `json:"ref"`
+	ID          string  `json:"id"`
+	Operation   string  `json:"operation"`
+	Attempts    int     `json:"attempts"`
+	MaxAttempts int     `json:"maxAttempts"`
+	CreatedAt   int64   `json:"createdAt"`
+	StartedAt   *int64  `json:"startedAt"`
+	FinishedAt  *int64  `json:"finishedAt"`
+	Target      *string `json:"target"`
+	Reason      *string `json:"reason"`
+}
+
+type Store struct{ pool *pgxpool.Pool }
+
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+func (s *Store) client() (*river.Client[pgx.Tx], error) {
+	// The client is intentionally insert-only: queue administration must not
+	// start workers in the HTTP process.
+	return river.NewClient[pgx.Tx](riverpgxv5.New(s.pool), &river.Config{Schema: "panel"})
+}
+
+func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
+	result := make([]Summary, 0, len(queueSpecs))
+	for _, spec := range queueSpecs {
+		var out Summary
+		out.Name = spec.public
+		var pausedAt *time.Time
+		var completed24h int64
+		if err := s.pool.QueryRow(ctx, `
+			SELECT count(*) FILTER (WHERE state IN ('discarded','cancelled')),
+			       count(*) FILTER (WHERE state IN ('available','pending')),
+			       count(*) FILTER (WHERE state='running'),
+			       count(*) FILTER (WHERE state='scheduled'),
+			       count(*) FILTER (WHERE state='completed'),
+			       count(*) FILTER (WHERE state='completed' AND finalized_at >= now()-interval '24 hours')
+			FROM panel.river_job WHERE queue = ANY($1::text[])`, spec.rivers).
+			Scan(&out.Failed, &out.Waiting, &out.Active, &out.Delayed, &out.Completed, &completed24h); err != nil {
+			return nil, fmt.Errorf("read queue %s: %w", spec.public, err)
+		}
+		out.Completed24h = &completed24h
+		for _, riverQueue := range spec.rivers {
+			pausedAt = nil
+			if err := s.pool.QueryRow(ctx, `SELECT paused_at FROM panel.river_queue WHERE name=$1`, riverQueue).Scan(&pausedAt); err == nil && pausedAt != nil {
+				out.Paused = true
+				break
+			}
+		}
+		result = append(result, out)
+	}
+	return result, nil
+}
+
+func findSpec(name string) (queueSpec, bool) {
+	for _, spec := range queueSpecs {
+		if spec.public == name {
+			return spec, true
+		}
+	}
+	return queueSpec{}, false
+}
+
+func statesFor(state string) ([]rivertype.JobState, bool) {
+	switch state {
+	case "failed":
+		return []rivertype.JobState{rivertype.JobStateDiscarded, rivertype.JobStateCancelled}, true
+	case "waiting":
+		return []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending}, true
+	case "active":
+		return []rivertype.JobState{rivertype.JobStateRunning}, true
+	case "delayed":
+		return []rivertype.JobState{rivertype.JobStateScheduled}, true
+	case "completed":
+		return []rivertype.JobState{rivertype.JobStateCompleted}, true
+	default:
+		return nil, false
+	}
+}
+
+func refFor(queue string, id int64) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", queue, id)))
+	return hex.EncodeToString(h[:])
+}
+
+func project(queue string, row *rivertype.JobRow) Job {
+	operation := "job"
+	target := (*string)(nil)
+	var args map[string]any
+	_ = json.Unmarshal(row.EncodedArgs, &args)
+	switch row.Kind {
+	case "apply_node_inbounds", "backfill_node", "membership_node":
+		operation = row.Kind
+		if id, ok := args["nodeId"].(string); ok {
+			target = stringPtr("node")
+		} else {
+			_ = id
+		}
+	case "membership_reconcile", "add_user", "remove_user":
+		operation = row.Kind
+		if _, ok := args["userId"].(string); ok {
+			target = stringPtr("user")
+		}
+	case "fetch_geo_set":
+		operation = row.Kind
+		if _, ok := args["setId"].(string); ok {
+			target = stringPtr("geo-set")
+		}
+	default:
+		if strings.HasPrefix(row.Kind, "scheduled_") {
+			operation = row.Kind
+		}
+	}
+	var reason *string
+	if n := len(row.Errors); n > 0 {
+		value := "failed"
+		text := row.Errors[n-1].Error
+		switch {
+		case strings.Contains(strings.ToLower(text), "timeout"):
+			value = "timeout"
+		case strings.Contains(text, "refused"):
+			value = "refused"
+		case strings.Contains(strings.ToLower(text), "tls"):
+			value = "tls"
+		}
+		reason = stringPtr(value)
+	}
+	return Job{Ref: refFor(queue, row.ID), ID: fmt.Sprint(row.ID), Operation: operation, Attempts: row.Attempt, MaxAttempts: row.MaxAttempts,
+		CreatedAt: row.CreatedAt.UnixMilli(), StartedAt: millis(row.AttemptedAt), FinishedAt: millis(row.FinalizedAt), Target: target, Reason: reason}
+}
+
+func stringPtr(s string) *string { return &s }
+func millis(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	v := t.UnixMilli()
+	return &v
+}
+
+func (s *Store) Jobs(ctx context.Context, name, state string, offset int) ([]Job, Summary, error) {
+	spec, ok := findSpec(name)
+	if !ok {
+		return nil, Summary{}, fmt.Errorf("queue not found")
+	}
+	states, ok := statesFor(state)
+	if !ok || offset < 0 || offset > 10000 {
+		return nil, Summary{}, fmt.Errorf("invalid queue query")
+	}
+	client, err := s.client()
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	result, err := client.JobList(ctx, river.NewJobListParams().Queues(spec.rivers...).States(states...).First(offset+pageSize))
+	if err != nil {
+		return nil, Summary{}, fmt.Errorf("list queue jobs: %w", err)
+	}
+	rows := make([]Job, 0, pageSize)
+	for i, row := range result.Jobs {
+		if i >= offset {
+			rows = append(rows, project(name, row))
+		}
+	}
+	summaries, err := s.Summary(ctx)
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	var summary Summary
+	for _, item := range summaries {
+		if item.Name == name {
+			summary = item
+			break
+		}
+	}
+	return rows, summary, nil
+}
+
+func (s *Store) Change(ctx context.Context, name, action string, refs []string, offset int) (int, int, error) {
+	spec, ok := findSpec(name)
+	if !ok {
+		return 0, len(refs), fmt.Errorf("queue not found")
+	}
+	if action != "retry" && action != "clear" {
+		return 0, len(refs), fmt.Errorf("invalid queue action")
+	}
+	client, err := s.client()
+	if err != nil {
+		return 0, len(refs), err
+	}
+	result, err := client.JobList(ctx, river.NewJobListParams().Queues(spec.rivers...).States(rivertype.JobStateDiscarded, rivertype.JobStateCancelled).First(offset+pageSize))
+	if err != nil {
+		return 0, len(refs), err
+	}
+	wanted := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		wanted[ref] = struct{}{}
+	}
+	selected := make([]int64, 0, len(refs))
+	for i, row := range result.Jobs {
+		if i >= offset {
+			if _, exists := wanted[refFor(name, row.ID)]; exists {
+				selected = append(selected, row.ID)
+			}
+		}
+	}
+	if len(selected) != len(refs) {
+		return 0, len(refs), fmt.Errorf("queue changed")
+	}
+	for _, id := range selected {
+		if action == "retry" {
+			_, err = client.JobRetry(ctx, id)
+		} else {
+			_, err = client.JobDelete(ctx, id)
+		}
+		if err != nil {
+			return 0, len(refs), err
+		}
+	}
+	return len(selected), len(refs), nil
+}
+
+func (s *Store) Pause(ctx context.Context, name string, paused bool) error {
+	spec, ok := findSpec(name)
+	if !ok {
+		return fmt.Errorf("queue not found")
+	}
+	client, err := s.client()
+	if err != nil {
+		return err
+	}
+	for _, riverQueue := range spec.rivers {
+		if paused {
+			if err := client.QueuePause(ctx, riverQueue, nil); err != nil {
+				return err
+			}
+		} else if err := client.QueueResume(ctx, riverQueue, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}

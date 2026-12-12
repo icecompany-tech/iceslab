@@ -44,6 +44,7 @@ import (
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/nodepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/dashboard"
+	operatorqueues "github.com/icecompany-tech/iceslab/apps/panel/internal/views/queues"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/torrents"
 )
 
@@ -171,6 +172,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		dashboard.RegisterOverview(operations, overview)
 		deviceSession := authenticatedSessionRoutes(api, p.Auth)
 		dashboard.RegisterInsights(operations, deviceSession, overview)
+		operatorqueues.Register(operations, operatorqueues.NewStore(pool))
 		torrents.Register(authenticatedGroup(api, p.Auth, nil, observationSession), authenticatedGroup(api, p.Auth, httpjson.ParseBody, observationSession), torrents.New(pool, p.Redis, clock))
 		audit.Register(authenticatedGroup(api, p.Auth, nil, auditLogSession), audit.NewStore(pool))
 		registerUserWrites(operations, writers.UserWriter)
