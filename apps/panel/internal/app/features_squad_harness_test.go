@@ -29,12 +29,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
 )
 
 // TestPanelFeaturesSquadNarrowing runs the real synth-agent and scheduler for
 // the single subscriber scenario. It is opt-in and loopback-only like the login
 // harness; the feature binary is built locally rather than supplied by env.
-func TestPanelFeaturesSquadNarrowing(t *testing.T) {
+func runAgentFeature(t *testing.T, featureFile, expected string, traffic bool) {
 	dsn := os.Getenv("ICESLAB_FEATURES_DSN")
 	if dsn == "" {
 		t.Skip("requires an isolated ICESLAB_FEATURES_DSN database")
@@ -59,8 +60,20 @@ func TestPanelFeaturesSquadNarrowing(t *testing.T) {
 	if database != "iceslab_features_test" {
 		t.Fatalf("ICESLAB_FEATURES_DSN selected database %q, want iceslab_features_test", database)
 	}
+	// The native api-stand migrations must be applied before this harness; the
+	// fixture deliberately does not create or alter production tables itself.
 	if err := schema.Up(setupCtx, dsn); err != nil {
 		t.Fatal("apply stand migrations to the dedicated features database")
+	}
+	var nodes, jobs int
+	if err := pool.QueryRow(setupCtx, "SELECT count(*) FROM nodes").Scan(&nodes); err != nil {
+		t.Fatal("check fresh feature nodes")
+	}
+	if err := pool.QueryRow(setupCtx, "SELECT count(*) FROM panel.river_job").Scan(&jobs); err != nil {
+		t.Fatal("check fresh feature jobs")
+	}
+	if nodes != 0 || jobs != 0 {
+		t.Fatalf("feature database is not fresh: nodes=%d jobs=%d", nodes, jobs)
 	}
 
 	r := miniredis.RunT(t)
@@ -138,20 +151,37 @@ func TestPanelFeaturesSquadNarrowing(t *testing.T) {
 			}
 		}
 	}()
+	if traffic {
+		workerCtx, workerCancel := context.WithCancel(ctx)
+		workerDone := make(chan error, 1)
+		go func() { workerDone <- membership.Run(workerCtx, pool, logger) }()
+		t.Cleanup(func() {
+			workerCancel()
+			select {
+			case workerErr := <-workerDone:
+				if workerErr != nil && workerCtx.Err() == nil {
+					t.Errorf("membership worker failed: %v", workerErr)
+				}
+			case <-time.After(20 * time.Second):
+				t.Error("membership worker did not stop")
+			}
+		})
+		startFeatureTraffic(t, ctx, pool, writer, logger)
+	}
 
 	panelRoot := featurePanelRoot(t)
 	repoRoot := filepath.Clean(filepath.Join(panelRoot, "..", ".."))
 	featureRoot := t.TempDir()
-	featureDir := filepath.Join(featureRoot, "subscribers")
-	if err := os.MkdirAll(featureDir, 0o755); err != nil {
+	featureTarget := filepath.Join(featureRoot, featureFile)
+	if err := os.MkdirAll(filepath.Dir(featureTarget), 0o755); err != nil {
 		t.Fatal("create temporary feature tree")
 	}
-	feature, err := os.ReadFile(filepath.Join(panelRoot, "features", "subscribers", "squad-narrowing.feature"))
+	feature, err := os.ReadFile(filepath.Join(panelRoot, "features", featureFile))
 	if err != nil {
-		t.Fatal("read squad-narrowing.feature")
+		t.Fatal("read feature file")
 	}
-	if err := os.WriteFile(filepath.Join(featureDir, "squad-narrowing.feature"), feature, 0o600); err != nil {
-		t.Fatal("copy squad-narrowing.feature")
+	if err := os.WriteFile(featureTarget, feature, 0o600); err != nil {
+		t.Fatal("copy feature file")
 	}
 
 	agentBinary := filepath.Join(t.TempDir(), "synth-agent.exe")
@@ -175,7 +205,7 @@ func TestPanelFeaturesSquadNarrowing(t *testing.T) {
 		t.Fatalf("compile features.test: %v", err)
 	}
 
-	runCtx, runCancel := context.WithTimeout(ctx, 240*time.Second)
+	runCtx, runCancel := context.WithTimeout(ctx, 270*time.Second)
 	defer runCancel()
 	run := exec.CommandContext(runCtx, featuresBinary, "-test.run", "^TestScenarios$", "-test.v")
 	run.Dir = featureRoot
@@ -183,9 +213,32 @@ func TestPanelFeaturesSquadNarrowing(t *testing.T) {
 	var output bytes.Buffer
 	run.Stdout, run.Stderr = &output, &output
 	if err := run.Run(); err != nil {
-		t.Fatalf("squad-narrowing.feature harness failed: %v", err)
+		t.Fatalf("%s harness failed: %s", featureFile, classifyFeatureFailure(output.String()))
 	}
-	if !strings.Contains(output.String(), "--- PASS: TestScenarios") || !strings.Contains(output.String(), "юзер в скваде с выбранными хостами") || strings.Contains(output.String(), "SKIP") {
-		t.Fatal("squad-narrowing harness did not report the expected scenario without a skip")
+	if !strings.Contains(output.String(), "--- PASS: TestScenarios") || !strings.Contains(output.String(), expected) || strings.Contains(output.String(), "SKIP") {
+		t.Fatalf("%s harness did not report the expected scenario without a skip", featureFile)
 	}
+}
+
+func classifyFeatureFailure(output string) string {
+	switch {
+	case strings.Contains(output, "never reached node"):
+		return "FEATURE_NODE_NEVER_REACHED"
+	case strings.Contains(output, "is still on node"):
+		return "FEATURE_NODE_STILL_ON"
+	case strings.Contains(output, "subscription:") || strings.Contains(output, "Subscription is"):
+		return "FEATURE_SUBSCRIPTION_REFUSED"
+	case strings.Contains(output, "stats") || strings.Contains(output, "add"):
+		return "FEATURE_STATS_OR_ADD"
+	default:
+		return "FEATURE_RUN_FAILED"
+	}
+}
+
+func TestPanelFeaturesSquadNarrowing(t *testing.T) {
+	runAgentFeature(t, filepath.Join("subscribers", "squad-narrowing.feature"), "юзер в скваде с выбранными хостами", false)
+}
+
+func TestPanelFeaturesTrafficLimit(t *testing.T) {
+	runAgentFeature(t, filepath.Join("subscribers", "traffic-limit.feature"), "юзер упёрся в лимит", true)
 }
