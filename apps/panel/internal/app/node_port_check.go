@@ -20,26 +20,59 @@ import (
 
 type nodePortCheckWriter struct{ pool *pgxpool.Pool }
 
-func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
-	type input struct {
-		ID   string `path:"id"`
-		Body struct {
-			Port            int    `json:"port"`
-			Transport       string `json:"transport"`
-			ExceptBindingID string `json:"exceptBindingId,omitempty"`
+type nodePortCheckBody struct {
+	Port            int
+	Transport       string
+	ExceptBindingID string
+}
+
+func parseNodePortCheckBody(raw []byte) (nodePortCheckBody, error) {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nodePortCheckBody{}, errors.New("body must be an object")
+	}
+	var body struct {
+		Port      int    `json:"port"`
+		Transport string `json:"transport"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nodePortCheckBody{}, errors.New("port and transport are invalid")
+	}
+	out := nodePortCheckBody{Port: body.Port, Transport: body.Transport}
+	if value, ok := fields["exceptBindingId"]; ok {
+		if string(value) == "null" || json.Unmarshal(value, &out.ExceptBindingID) != nil || out.ExceptBindingID == "" {
+			return nodePortCheckBody{}, errors.New("invalid exceptBindingId")
+		}
+		if _, err := uuid.Parse(out.ExceptBindingID); err != nil {
+			return nodePortCheckBody{}, errors.New("invalid exceptBindingId")
 		}
 	}
-	huma.Register(api, huma.Operation{OperationID: "checkNodePort", Method: http.MethodPost, Path: "/api/nodes/{id}/port-check", Tags: []string{"nodes"}}, func(ctx context.Context, in *input) (*struct{ Body map[string]any }, error) {
+	return out, nil
+}
+
+func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
+	type pathInput struct {
+		ID string `path:"id"`
+	}
+	huma.Register(api, huma.Operation{OperationID: "checkNodePort", Method: http.MethodPost, Path: "/api/nodes/{id}/port-check", Tags: []string{"nodes"}}, func(ctx context.Context, in *pathInput) (*struct{ Body map[string]any }, error) {
 		id, err := uuid.Parse(in.ID)
 		if err != nil {
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
 		}
-		if in.Body.Port < 1 || in.Body.Port > 65535 || (in.Body.Transport != "tcp" && in.Body.Transport != "udp") {
+		raw, ok := httpjson.ParsedJSON(ctx)
+		if !ok {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "body is required"))
+		}
+		body, parseErr := parseNodePortCheckBody(raw)
+		if parseErr != nil {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", parseErr.Error()))
+		}
+		if body.Port < 1 || body.Port > 65535 || (body.Transport != "tcp" && body.Transport != "udp") {
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "port and transport are invalid"))
 		}
 		var except *uuid.UUID
-		if in.Body.ExceptBindingID != "" {
-			x, e := uuid.Parse(in.Body.ExceptBindingID)
+		if body.ExceptBindingID != "" {
+			x, e := uuid.Parse(body.ExceptBindingID)
 			if e != nil {
 				return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid exceptBindingId"))
 			}
@@ -55,7 +88,7 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 			if !found {
 				return pgx.ErrNoRows
 			}
-			rows, e := tx.Query(ctx, `SELECT b.port,b.transport,p.name FROM profile_node_bindings b JOIN profiles p ON p.id=b.profile_id WHERE b.node_id=$1 AND b.port=$2 AND ($3::uuid IS NULL OR b.id<>$3) ORDER BY b.id`, id, in.Body.Port, except)
+			rows, e := tx.Query(ctx, `SELECT b.port,b.transport,p.name FROM profile_node_bindings b JOIN profiles p ON p.id=b.profile_id WHERE b.node_id=$1 AND b.port=$2 AND ($3::uuid IS NULL OR b.id<>$3) ORDER BY b.id`, id, body.Port, except)
 			if e != nil {
 				return e
 			}
@@ -63,7 +96,7 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 			conflicts := []any{}
 			other := map[string]any(nil)
 			appendHolder := func(holder map[string]any, transport string) {
-				if transport == in.Body.Transport {
+				if transport == body.Transport {
 					conflicts = append(conflicts, holder)
 				} else if other == nil {
 					other = holder
@@ -88,19 +121,19 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 			cascadeClaims := make([]claim, 0)
 			coreClaims := make([]claim, 0)
 			for _, transport := range []string{"tcp", "udp"} {
-				owners, e := contract.ReservedPortOwners(ctx, tx, id, in.Body.Port, transport)
+				owners, e := contract.ReservedPortOwners(ctx, tx, id, body.Port, transport)
 				if e != nil {
 					return e
 				}
 				for _, owner := range owners {
-					coreClaims = append(coreClaims, claim{holder: map[string]any{"ownerKey": owner, "port": in.Body.Port, "transport": transport, "kind": "core-service"}, transport: transport})
+					coreClaims = append(coreClaims, claim{holder: map[string]any{"ownerKey": owner, "port": body.Port, "transport": transport, "kind": "core-service"}, transport: transport})
 				}
-				cascadeNames, e := topology.NewReader(tx).ReceivingPortCascades(ctx, id, int32(in.Body.Port), transport)
+				cascadeNames, e := topology.NewReader(tx).ReceivingPortCascades(ctx, id, int32(body.Port), transport)
 				if e != nil {
 					return e
 				}
 				for _, name := range cascadeNames {
-					cascadeClaims = append(cascadeClaims, claim{holder: map[string]any{"name": name, "port": in.Body.Port, "transport": transport, "kind": "cascade"}, transport: transport})
+					cascadeClaims = append(cascadeClaims, claim{holder: map[string]any{"name": name, "port": body.Port, "transport": transport, "kind": "cascade"}, transport: transport})
 				}
 			}
 			for _, c := range cascadeClaims {

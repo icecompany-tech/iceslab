@@ -1,9 +1,40 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
+
+func TestNodePortCheckUsesParsedBodyAndIgnoresUnknownFields(t *testing.T) {
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("port-check", "test"))
+	api.UseMiddleware(httpjson.ParseBody)
+	registerNodePortCheck(api, nodePortCheckWriter{})
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{name: "unknown is ignored", body: `{"port":0,"transport":"tcp","future":true}`},
+		{name: "null except is rejected", body: `{"port":443,"transport":"tcp","exceptBindingId":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/nodes/"+uuid.NewString()+"/port-check", bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			if res.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+			}
+		})
+	}
+}
 
 func TestOtherTransportValue(t *testing.T) {
 	holder := map[string]any{"kind": "profile", "name": "main", "port": 443, "transport": "tcp"}
