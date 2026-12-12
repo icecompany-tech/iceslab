@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/google/uuid"
@@ -55,17 +57,39 @@ func (q *cascadeQueue) EnqueueInboundSync(ctx context.Context, tx pgx.Tx, id uui
 	return nil
 }
 
+func cascadeFixtureAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1") && u.Port() != "" && u.Path == "/iceslab_cascade_http_test" && (u.RawQuery == "" || u.RawQuery == "sslmode=disable") && u.Fragment == ""
+}
+func TestCascadeFixtureAllowed(t *testing.T) {
+	const valid = "postgres://127.0.0.1:5432/iceslab_cascade_http_test"
+	if !cascadeFixtureAllowed(valid + "?sslmode=disable") {
+		t.Fatal("local database rejected")
+	}
+	for _, bad := range []string{valid + "#fragment", valid + "?host=other", valid + "2", strings.Replace(valid, "127.0.0.1", "example.invalid", 1), strings.Replace(valid, "postgres", "http", 1)} {
+		if cascadeFixtureAllowed(bad) {
+			t.Fatal("accepted unsafe database URL")
+		}
+	}
+}
 func TestCascadeCreateHTTPPostgres(t *testing.T) {
 	dsn := os.Getenv("PANEL_CASCADE_HTTP_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set PANEL_CASCADE_HTTP_TEST_DATABASE_URL to an isolated migrated PostgreSQL database")
 	}
 	ctx := t.Context()
+	if !cascadeFixtureAllowed(dsn) {
+		t.Fatal("requires dedicated loopback iceslab_cascade_http_test")
+	}
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal("invalid fixture database URL")
 	}
 	defer db.Close()
+	var fresh bool
+	if err := db.QueryRow(ctx, "SELECT current_database()='iceslab_cascade_http_test' AND NOT EXISTS(SELECT FROM nodes) AND NOT EXISTS(SELECT FROM cascades) AND NOT EXISTS(SELECT FROM admin_users)").Scan(&fresh); err != nil || !fresh {
+		t.Fatal("expected empty migrated cascade fixture")
+	}
 	if err := membership.Migrate(ctx, db, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -85,15 +109,26 @@ func TestCascadeCreateHTTPPostgres(t *testing.T) {
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(ctx, query, args...); err != nil {
-			t.Errorf("fixture SQL: %v", err)
+			t.Error("fixture SQL failed")
 		}
 	}
 	defer func() {
-		exec("DELETE FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=ANY($1::text[])", nodeIDs)
-		exec("DELETE FROM admin_audit_events WHERE actor_id=$1 AND action='cascade.create'", verifier.actor)
-		exec("DELETE FROM admin_users WHERE id=$1", verifier.actor)
-		exec("DELETE FROM cascades WHERE name=$1", name)
-		exec("DELETE FROM nodes WHERE id=ANY($1::uuid[])", []uuid.UUID{a, b})
+		clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		remove := func(query string, arg any) {
+			if _, err := db.Exec(clean, query, arg); err != nil {
+				t.Error("fixture cleanup failed")
+			}
+		}
+		remove("DELETE FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=ANY($1::text[])", nodeIDs)
+		remove("DELETE FROM admin_audit_events WHERE actor_id=$1 AND action='cascade.create'", verifier.actor)
+		remove("DELETE FROM admin_users WHERE id=$1", verifier.actor)
+		remove("DELETE FROM cascades WHERE name=$1", name)
+		remove("DELETE FROM nodes WHERE id=ANY($1::uuid[])", []uuid.UUID{a, b})
+		var empty bool
+		if err := db.QueryRow(clean, `SELECT NOT EXISTS(SELECT FROM nodes WHERE id=ANY($1::uuid[])) AND NOT EXISTS(SELECT FROM cascades WHERE name=$2) AND NOT EXISTS(SELECT FROM admin_users WHERE id=$3) AND NOT EXISTS(SELECT FROM admin_audit_events WHERE actor_id=$3) AND NOT EXISTS(SELECT FROM panel.river_job WHERE args->>'nodeId'=ANY($4::text[]))`, []uuid.UUID{a, b}, name, verifier.actor, nodeIDs).Scan(&empty); err != nil || !empty {
+			t.Error("cascade fixture residue check failed")
+		}
 	}()
 	exec("INSERT INTO admin_users(id,username,password_hash,updated_at) VALUES($1,$2,'fixture',now())", verifier.actor, "cascade-fixture-"+verifier.actor.String())
 	for _, id := range []uuid.UUID{a, b} {
@@ -110,7 +145,7 @@ func TestCascadeCreateHTTPPostgres(t *testing.T) {
 		reply := httptest.NewRecorder()
 		mux.ServeHTTP(reply, r)
 		if reply.Code != wantStatus {
-			t.Fatalf("POST as %q returned %d (%s), want %d", token, reply.Code, reply.Body.String(), wantStatus)
+			t.Fatalf("POST returned %d, want %d", reply.Code, wantStatus)
 		}
 		var response map[string]any
 		if err := json.Unmarshal(reply.Body.Bytes(), &response); err != nil {
@@ -131,17 +166,17 @@ func TestCascadeCreateHTTPPostgres(t *testing.T) {
 	post("selected", body, 403)
 	bad := post("session", `{"enabled":null}`, 400)
 	if bad["error"] != "VALIDATION_ERROR" {
-		t.Fatalf("invalid body returned %v", bad)
+		t.Fatal("invalid body returned")
 	}
 	count(0, "SELECT count(*) FROM admin_audit_events WHERE actor_id=$1", verifier.actor)
 	missingID := uuid.NewString()
 	withPolicy := strings.Replace(body, `"enabled":false`, fmt.Sprintf(`"enabled":false,"entryPolicyId":%q`, missingID), 1)
 	if refused := post("session", withPolicy, 400); refused["error"] != "ENTRY_POLICY_NOT_FOUND" || refused["policyId"] != missingID {
-		t.Fatalf("missing entry policy response %v", refused)
+		t.Fatal("missing entry policy response")
 	}
 	withOutbound := strings.Replace(body, fmt.Sprintf(`"directions":[{"nodeIds":[%q]}]`, b), fmt.Sprintf(`"directions":[{"outboundId":%q}]`, missingID), 1)
 	if refused := post("session", withOutbound, 400); refused["error"] != "NAMED_OUTBOUND_NOT_FOUND" || refused["outboundId"] != missingID {
-		t.Fatalf("missing named outbound response %v", refused)
+		t.Fatal("missing named outbound response")
 	}
 	post("write", body, 500)
 	count(0, "SELECT count(*) FROM cascades WHERE name=$1", name)
@@ -161,7 +196,7 @@ func TestCascadeCreateHTTPPostgres(t *testing.T) {
 	count(2, jobCount, nodeIDs)
 	count(1, `SELECT count(*) FROM admin_audit_events WHERE actor_id=$1 AND target_id=$2 AND outcome='ok' AND actor_kind='api_token' AND detail='{"directions":1,"nodes":2}'::jsonb`, verifier.actor, created["id"])
 	if duplicate := post("session", body, 409); duplicate["error"] != "CONFLICT" {
-		t.Fatalf("duplicate response %v", duplicate)
+		t.Fatal("duplicate response")
 	}
 	count(2, jobCount, nodeIDs)
 	count(1, "SELECT count(*) FROM admin_audit_events WHERE actor_id=$1 AND outcome='refused' AND target_id IS NULL AND refusal='CONFLICT'", verifier.actor)
