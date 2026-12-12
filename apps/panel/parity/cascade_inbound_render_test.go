@@ -24,6 +24,9 @@ func TestCascadeInboundRequestRendersSyntheticComposition(t *testing.T) {
 	if err != nil || !membershipJobsLoopback(cfg.ConnConfig.Host) || len(cfg.ConnConfig.Fallbacks) != 0 {
 		t.Fatal("expected a dedicated loopback PostgreSQL fixture")
 	}
+	const application = "iceslab-inbound-sync-fixture"
+	cfg.ConnConfig.RuntimeParams["search_path"] = "public"
+	cfg.ConnConfig.RuntimeParams["application_name"] = application
 	ctx := t.Context()
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -36,13 +39,17 @@ func TestCascadeInboundRequestRendersSyntheticComposition(t *testing.T) {
 	}
 	defer guard.Release()
 	var empty bool
-	if err := guard.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended('iceslab.cascade.render.fixture',0))").Scan(&empty); err != nil || !empty {
+	if err := guard.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended('iceslab.membership.jobs.fixture',0))").Scan(&empty); err != nil || !empty {
 		t.Fatal("could not reserve render fixture")
 	}
 	defer func() {
-		_, _ = guard.Exec(context.Background(), "SELECT pg_advisory_unlock(hashtextextended('iceslab.cascade.render.fixture',0))")
+		_, _ = guard.Exec(context.Background(), "SELECT pg_advisory_unlock(hashtextextended('iceslab.membership.jobs.fixture',0))")
 	}()
-	if err := guard.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM users) AND NOT EXISTS(SELECT FROM nodes) AND NOT EXISTS(SELECT FROM cascades)`).Scan(&empty); err != nil || !empty {
+	if err := guard.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM users) AND NOT EXISTS(SELECT FROM nodes)
+		AND NOT EXISTS(SELECT FROM cascades) AND NOT EXISTS(SELECT FROM keygen_ca)
+		AND NOT EXISTS(SELECT FROM panel.river_job)
+		AND NOT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+		  AND backend_type='client backend' AND application_name IS DISTINCT FROM $1)`, application).Scan(&empty); err != nil || !empty {
 		t.Fatal("render fixture is not empty")
 	}
 	exec := func(sql string, args ...any) {
@@ -79,6 +86,12 @@ VALUES(gen_random_uuid(),$1,$2,$3,1,'shadowsocks','{"protocol":"shadowsocks","po
 			if _, err := db.Exec(clean, stmt.sql, stmt.args...); err != nil {
 				t.Errorf("render fixture cleanup failed")
 			}
+		}
+		var residue bool
+		if err := db.QueryRow(clean, `SELECT EXISTS(SELECT FROM users) OR EXISTS(SELECT FROM nodes)
+			OR EXISTS(SELECT FROM cascades) OR EXISTS(SELECT FROM keygen_ca)
+			OR EXISTS(SELECT FROM panel.river_job)`).Scan(&residue); err != nil || residue {
+			t.Errorf("render fixture residue check failed")
 		}
 	}()
 	for _, item := range []struct {
