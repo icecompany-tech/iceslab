@@ -191,6 +191,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
 		registerNodeBootstrap(operations, pool, nodeMaterials{version: p.Version, email: cfg.ACMEEmail, clock: clock}, cfg.PanelOrigin)
 		registerNodeCertificateRotate(operations, pool, agent)
+		registerHysteriaTLSRotate(operations, hysteriaTLSWriter{pool: pool, queue: writers.nodes})
 		registerUpdateNode(operations, nodeUpdateWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
