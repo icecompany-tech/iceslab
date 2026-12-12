@@ -22,6 +22,9 @@ func ResolveCoreVersionPatch(ctx context.Context, tx pgx.Tx, current json.RawMes
 			return nil, errors.New("invalid stored core versions")
 		}
 		for component, raw := range rows {
+			if string(raw) == "null" {
+				continue
+			}
 			var legacy string
 			if json.Unmarshal(raw, &legacy) == nil {
 				pins[component] = legacy
