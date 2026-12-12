@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -32,6 +34,23 @@ type nodeUpdatePatch struct {
 	HasCountry, HasDomain                      bool
 	HasRegion, HasMax, HasPolicy, HasHardening bool
 	HasDNS, HasCoreRecipes                     bool
+}
+
+var nodeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
+var nodeAddressPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{3,255}$`)
+var nodeCountryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+var nodeDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{0,255}$`)
+
+func validNodeAddress(s string) bool {
+	host, port, hasPort := strings.Cut(s, ":")
+	if !nodeAddressPattern.MatchString(host) || strings.Contains(port, ":") {
+		return false
+	}
+	if !hasPort {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
@@ -66,17 +85,29 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	if err := decodeRequired("address", &out.Address); err != nil {
 		return out, fmt.Errorf("address must be a string")
 	}
+	if out.Name != nil && !nodeNamePattern.MatchString(*out.Name) {
+		return out, fmt.Errorf("name is invalid")
+	}
+	if out.Address != nil && !validNodeAddress(*out.Address) {
+		return out, fmt.Errorf("address is invalid")
+	}
 	if err := decode("countryCode", &out.CountryCode); err != nil {
 		return out, fmt.Errorf("countryCode must be a string")
 	}
 	if _, ok := values["countryCode"]; ok {
 		out.HasCountry = true
+		if out.CountryCode != nil && !nodeCountryPattern.MatchString(*out.CountryCode) {
+			return out, fmt.Errorf("countryCode is invalid")
+		}
 	}
 	if err := decode("domain", &out.Domain); err != nil {
 		return out, fmt.Errorf("domain must be a string")
 	}
 	if _, ok := values["domain"]; ok {
 		out.HasDomain = true
+		if out.Domain != nil && !nodeDomainPattern.MatchString(*out.Domain) {
+			return out, fmt.Errorf("domain is invalid")
+		}
 	}
 	if v, ok := values["regionId"]; ok {
 		out.HasRegion = true
