@@ -103,6 +103,8 @@ func TestStandScheduleRejectsOtherOperations(t *testing.T) {
 		{Name: "prune-history", ScheduledAt: time.Unix(0, 0).UTC()},
 		{Name: "review-find-exceeded-traffic", ScheduledAt: time.Unix(30, 0).UTC()},
 		{Name: "node-stats-poll"},
+		{Name: "node-cert-renew", ScheduledAt: time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)},
+		{Name: "node-drawing-check", ScheduledAt: time.Date(2026, 12, 12, 10, 10, 0, 0, time.UTC)},
 	} {
 		if w.Work(t.Context(), &river.Job[scheduledOperation]{Args: args}) == nil {
 			t.Fatalf("unexpected acceptance of %v", args)
