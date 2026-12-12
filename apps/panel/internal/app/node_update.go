@@ -1,0 +1,238 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
+)
+
+type nodeUpdatePatch struct {
+	Name, Address, CountryCode, Domain *string
+	RegionID                           *uuid.UUID
+	MaxUsers                           *int32
+	ConsumptionMultiplier              *float64
+	Hardening, DNS                     json.RawMessage
+	HasRegion, HasMax, HasHardening    bool
+	HasDNS                             bool
+}
+
+func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+		return nodeUpdatePatch{}, fmt.Errorf("object required")
+	}
+	var out nodeUpdatePatch
+	decode := func(key string, dst any) error {
+		v, ok := values[key]
+		if !ok {
+			return nil
+		}
+		if string(v) == "null" {
+			return nil
+		}
+		return json.Unmarshal(v, dst)
+	}
+	if err := decode("name", &out.Name); err != nil {
+		return out, fmt.Errorf("name must be a string")
+	}
+	if err := decode("address", &out.Address); err != nil {
+		return out, fmt.Errorf("address must be a string")
+	}
+	if err := decode("countryCode", &out.CountryCode); err != nil {
+		return out, fmt.Errorf("countryCode must be a string")
+	}
+	if err := decode("domain", &out.Domain); err != nil {
+		return out, fmt.Errorf("domain must be a string")
+	}
+	if v, ok := values["regionId"]; ok {
+		out.HasRegion = true
+		if string(v) != "null" {
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				return out, fmt.Errorf("regionId must be a UUID")
+			}
+			id, e := uuid.Parse(s)
+			if e != nil {
+				return out, fmt.Errorf("regionId must be a UUID")
+			}
+			out.RegionID = &id
+		}
+	}
+	if v, ok := values["maxUsers"]; ok {
+		out.HasMax = true
+		if string(v) != "null" {
+			if json.Unmarshal(v, &out.MaxUsers) != nil {
+				return out, fmt.Errorf("maxUsers must be an integer")
+			}
+			if *out.MaxUsers < 0 {
+				return out, fmt.Errorf("maxUsers must be non-negative")
+			}
+		}
+	}
+	if v, ok := values["consumptionMultiplier"]; ok {
+		var x float64
+		if json.Unmarshal(v, &x) != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > 100 || math.Abs(x*10-math.Round(x*10)) > 1e-9 {
+			return out, fmt.Errorf("consumptionMultiplier must be a tenth between 0 and 100")
+		}
+		out.ConsumptionMultiplier = &x
+	}
+	if v, ok := values["hardening"]; ok {
+		out.HasHardening = true
+		out.Hardening = v
+	}
+	if v, ok := values["dns"]; ok {
+		out.HasDNS = true
+		out.DNS = v
+	}
+	return out, nil
+}
+
+type nodeUpdateWriter struct {
+	pool  *pgxpool.Pool
+	queue interface {
+		EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+	}
+}
+
+func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
+	return pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var name, address string
+		var oldDomain *string
+		var oldDNS []byte
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id,name,address,domain,dns FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &oldDomain, &oldDNS); err != nil {
+			return err
+		}
+		if p.Name != nil && *p.Name != name {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE name=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Name, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return kernel.Refuse("CONFLICT", "node name already exists")
+			}
+		}
+		if p.Address != nil && *p.Address != address {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE address=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Address, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return kernel.Refuse("CONFLICT", "node address already exists")
+			}
+		}
+		sets := []string{"updated_at=now()"}
+		args := []any{id}
+		add := func(c string, v any) {
+			args = append(args, v)
+			sets = append(sets, fmt.Sprintf("%s=$%d", c, len(args)))
+		}
+		changedLink := false
+		changedConfig := false
+		if p.Name != nil {
+			add("name", *p.Name)
+		}
+		if p.Address != nil {
+			add("address", *p.Address)
+			changedLink = true
+		}
+		if p.CountryCode != nil {
+			add("country_code", *p.CountryCode)
+		}
+		if p.Domain != nil {
+			add("domain", *p.Domain)
+			changedLink = true
+		}
+		if p.HasRegion {
+			add("region_id", p.RegionID)
+		}
+		if p.HasMax {
+			add("max_users", p.MaxUsers)
+		}
+		if p.ConsumptionMultiplier != nil {
+			add("consumption_multiplier_tenths", int32(math.Round(*p.ConsumptionMultiplier*10)))
+		}
+		if p.HasHardening {
+			if string(p.Hardening) == "null" {
+				add("hardening", nil)
+			} else {
+				add("hardening", p.Hardening)
+			}
+			changedConfig = true
+		}
+		if p.HasDNS {
+			if string(p.DNS) == "null" {
+				add("dns", nil)
+			} else {
+				add("dns", p.DNS)
+			}
+			changedConfig = true
+		}
+		if changedLink || changedConfig {
+			sets = append(sets, "link_changed_at=now()")
+		}
+		if changedConfig {
+			sets = append(sets, "desired_revision=desired_revision+1", "config_changed_at=now()")
+			_ = oldDNS
+			_ = oldDomain
+		}
+		if _, err := tx.Exec(ctx, "UPDATE nodes SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
+			return err
+		}
+		if changedLink || changedConfig {
+			if err := w.queue.EnqueueInboundSync(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Nodes) {
+	type pathInput struct {
+		ID string `path:"id"`
+	}
+	huma.Register(api, huma.Operation{OperationID: "updateNode", Method: http.MethodPut, Path: "/api/nodes/{id}", Tags: []string{"nodes"}}, func(ctx context.Context, in *pathInput) (*struct{ Body nodes.PublicNode }, error) {
+		id, e := uuid.Parse(in.ID)
+		if e != nil {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
+		}
+		raw, _ := httpjson.ParsedJSON(ctx)
+		p, e := parseNodeUpdate(raw)
+		if e != nil {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", e.Error()))
+		}
+		if p.HasHardening {
+			if principal, ok := kernel.ActingPrincipal(ctx); !ok || principal.Token != nil || principal.Role != "admin" {
+				return nil, httpjson.Refused(403, kernel.Refuse("ADMIN_SESSION_REQUIRED", ""))
+			}
+		}
+		if e = w.Update(ctx, id, p); errors.Is(e, pgx.ErrNoRows) {
+			return nil, httpjson.MissingID("Node", in.ID)
+		} else if e != nil {
+			return nil, e
+		}
+		row, ok, e := fleetNodes.Live(ctx, id)
+		if e != nil {
+			return nil, e
+		}
+		if !ok {
+			return nil, httpjson.MissingID("Node", in.ID)
+		}
+		return &struct{ Body nodes.PublicNode }{Body: nodes.CreatedNode(row)}, nil
+	})
+}

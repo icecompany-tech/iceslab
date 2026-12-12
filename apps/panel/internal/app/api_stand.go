@@ -185,6 +185,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerProfileKeypair(operations)
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
+		registerUpdateNode(operations, nodeUpdateWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
 		routepolicies.RegisterWrites(operations, routepolicies.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		routingpresets.RegisterWrites(operations, routingpresets.NewWriter(pool, subscribers.PresetReferences{}))
