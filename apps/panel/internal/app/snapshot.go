@@ -113,42 +113,38 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 
 	// The comparison listener serves subscriber requests on an explicitly bound local address.
 	// The existing deployment listener remains available for health and snapshot transport.
-	handler := subHandler(held, version)
-	if host, _, e := net.SplitHostPort(cfg.Listen); e == nil {
-		if addr, e := netip.ParseAddr(host); e == nil && addr.IsLoopback() {
-			client, e := subClient(cfg)
-			if e != nil {
-				return e
-			}
-			defer client.CloseIdleConnections()
-			upstream, e := url.Parse(cfg.SnapshotURL)
-			if e != nil {
-				return errors.New("invalid snapshot URL")
-			}
-			endpoint := func(path string) string { return upstream.ResolveReference(&url.URL{Path: path}).String() }
-			queue := journal.NewQueue(10000)
-			go func() {
-				if err := queue.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
-					logger.Error("subscription journal stopped")
-				}
-			}()
-			mux := http.NewServeMux()
-			mux.Handle(livenessPath, subHealth(held, version, queue))
-			prefix := cfg.PathPrefix
-			if prefix == "" {
-				prefix = "/sub"
-			}
-			origin := cfg.PublicOrigin
-			if origin == "" {
-				origin = "http://" + cfg.Listen
-			}
-			subscription := subscriptionHTTP{held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
-				return askDevice(ctx, client, endpoint(devicePath), p)
-			}}
-			mux.Handle(prefix+"/", subscriptionPeer(limitSubscription(subscription, prefix, cfg.RateLimitIP, cfg.RateLimitToken, time.Now), cfg.TrustProxyHops))
-			mux.Handle(publicPagePath, http.HandlerFunc(subscription.servePageAPI))
-			handler = mux
+	handler := subRouteHandler(false, held, version, nil, "", nil, nil)
+	if subListenIsLoopback(cfg.Listen) {
+		client, e := subClient(cfg)
+		if e != nil {
+			return e
 		}
+		defer client.CloseIdleConnections()
+		upstream, e := url.Parse(cfg.SnapshotURL)
+		if e != nil {
+			return errors.New("invalid snapshot URL")
+		}
+		endpoint := func(path string) string { return upstream.ResolveReference(&url.URL{Path: path}).String() }
+		queue := journal.NewQueue(10000)
+		go func() {
+			if err := queue.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
+				logger.Error("subscription journal stopped")
+			}
+		}()
+		prefix := cfg.PathPrefix
+		if prefix == "" {
+			prefix = "/sub"
+		}
+		origin := cfg.PublicOrigin
+		if origin == "" {
+			origin = "http://" + cfg.Listen
+		}
+		subscription := subscriptionHTTP{held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
+			return askDevice(ctx, client, endpoint(devicePath), p)
+		}}
+		handler = subRouteHandler(true, held, version, queue, prefix,
+			subscriptionPeer(limitSubscription(subscription, prefix, cfg.RateLimitIP, cfg.RateLimitToken, time.Now), cfg.TrustProxyHops),
+			http.HandlerFunc(subscription.servePageAPI))
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 	done := make(chan error, 1)
@@ -166,6 +162,38 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+func subListenIsLoopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
+}
+
+// subRouteHandler keeps the non-loopback role deliberately liveness-only. The
+// full subscription and public-page routes are composed only after the mTLS
+// snapshot client has been constructed for a loopback listener.
+func subRouteHandler(loopback bool, held *mirror.Mirror, version string, queue *journal.Queue, prefix string, subscription, page http.Handler) http.Handler {
+	if !loopback {
+		return subHandler(held, version)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(livenessPath, subHealth(held, version, queue))
+	if prefix == "" {
+		prefix = "/sub"
+	}
+	if subscription == nil {
+		subscription = http.NotFoundHandler()
+	}
+	if page == nil {
+		page = http.NotFoundHandler()
+	}
+	mux.Handle(prefix+"/", subscription)
+	mux.Handle(publicPagePath, page)
+	return mux
 }
 
 func subHandler(held *mirror.Mirror, version string) http.Handler {
