@@ -198,6 +198,20 @@ func Register(api huma.API, v *View) {
 		return &connLogOutput{Body: answer}, nil
 	})
 	huma.Register(api, huma.Operation{
+		OperationID: "clearNodeConnLog", Method: http.MethodPost, Path: "/api/nodes/{id}/conn-log/clear",
+		Summary: "Clear connection lines left in the node's logs", Tags: []string{"nodes"},
+	}, func(ctx context.Context, in *oneInput) (*connLogOutput, error) {
+		id, err := pathID(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		answer, err := v.ClearConnLog(ctx, id)
+		if err != nil {
+			return nil, refused(err, "node", in.ID)
+		}
+		return &connLogOutput{Body: answer}, nil
+	})
+	huma.Register(api, huma.Operation{
 		OperationID: "getNodePolicyDrawing", Method: http.MethodGet, Path: "/api/nodes/{id}/policy-drawing",
 		Summary: "Which rules of the node's policy a push leaves out here, and why", Tags: []string{"nodes"},
 	}, func(ctx context.Context, in *oneInput) (*drawingOutput, error) {

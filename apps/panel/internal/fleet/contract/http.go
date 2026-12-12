@@ -561,6 +561,42 @@ func (t *UserTransport) ConnLog(ctx context.Context, address string) (json.RawMe
 	return report, nil
 }
 
+// ClearConnLog asks a recent agent to remove the connection lines it found.
+func (t *UserTransport) ClearConnLog(ctx context.Context, address string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	host, err := agentAddress(address)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := t.nodes.operatorIdentity(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	client, err := t.httpClient(identity)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := url.URL{Scheme: "https", Host: host, Path: "/connLog/clear"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), nil)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &AgentError{Status: resp.StatusCode, Message: fmt.Sprintf("Node %s returned %d: %s", address, resp.StatusCode, http.StatusText(resp.StatusCode))}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+	if err != nil || len(body) > 4<<20 || !json.Valid(body) {
+		return nil, ErrAgentUnconfirmed
+	}
+	return json.RawMessage(body), nil
+}
+
 // UfwPorts reads the installed firewall's published rules.
 func (t *UserTransport) UfwPorts(ctx context.Context, address string) (UfwPorts, error) {
 	var ports UfwPorts

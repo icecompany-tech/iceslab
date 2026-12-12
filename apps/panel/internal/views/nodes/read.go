@@ -422,6 +422,35 @@ func (v *View) ConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage, erro
 	return nil, kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300)))
 }
 
+type connLogClearer interface {
+	ClearConnLog(context.Context, string) (json.RawMessage, error)
+}
+
+// ClearConnLog asks the node to clear the legacy connection lines and returns
+// the agent's redacted outcome. Older agents are reported as update-required.
+func (v *View) ClearConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage, error) {
+	r, found, err := v.p.Nodes.Live(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("node: %w", err)
+	}
+	if !found {
+		return nil, kernel.Refuse(CodeNotFound, fmt.Sprintf("node %s not found", id))
+	}
+	clearer, ok := v.p.Agent.(connLogClearer)
+	if !ok {
+		return nil, kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name))
+	}
+	answer, err := clearer.ClearConnLog(ctx, r.Address)
+	if err == nil {
+		return answer, nil
+	}
+	var ae *fleet.AgentError
+	if errors.As(err, &ae) && ae.Status == 404 {
+		return nil, kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name))
+	}
+	return nil, kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300)))
+}
+
 // firstUnits is String.prototype.slice(0, n): n UTF-16 units.
 func firstUnits(s string, n int) string {
 	u := utf16.Encode([]rune(s))
