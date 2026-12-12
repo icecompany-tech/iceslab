@@ -194,6 +194,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerHysteriaTLSRotate(operations, hysteriaTLSWriter{pool: pool, queue: writers.nodes})
 		registerNodePortCheck(operations, nodePortCheckWriter{pool: pool})
 		registerDisableNodeWarp(operations, nodeWarpWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
+		registerNodeWarp(operations, warpRegisterWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
 		registerUpdateNode(operations, nodeUpdateWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
 		registerUpdateNodeDNS(operations, nodeUpdateWriter{pool: pool, queue: writers.nodes}, fleet.NewNodes(pool))
 		regions.RegisterWrites(operations, fleet.NewRegions(pool))
