@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -74,5 +75,63 @@ func TestStandSchedulerRegistersAllPlannedJobs(t *testing.T) {
 		if !got[name] {
 			t.Errorf("scheduler job %q is not registered", name)
 		}
+	}
+}
+
+func TestStandCronInventory(t *testing.T) {
+	want := map[string]string{
+		"reset-traffic-daily": "5 0 * * *", "reset-traffic-monthly-rolling": "10 0 * * *",
+		"reset-traffic-weekly": "15 0 * * 1", "reset-traffic-monthly": "20 0 1 * *",
+		"review-find-expired": "*/30 * * * * *", "review-find-exceeded-traffic": "*/45 * * * * *",
+		"node-healthcheck-poll": "*/30 * * * * *", "node-metrics-poll": "*/15 * * * * *",
+		"torrent-observations": "15,45 * * * * *", "node-stats-poll": "*/30 * * * * *",
+		"reconcile-orphan-users": "*/10 * * * *", "prune-node-minute-traffic": "5 * * * *",
+		"prune-history": "30 3 * * *", "alert-near-expiry": "0 9 * * *",
+		"xray-release-import": "*/10 * * * *", "reconcile-core-installations": "* * * * *",
+		"core-release-import": "*/10 * * * *", "geo-url-refresh": "*/10 * * * *",
+		"node-cert-renew": "20 * * * *", "node-drawing-check": "40 * * * *",
+	}
+	if got := len(standSchedules()); got != len(want) {
+		t.Fatalf("scheduler inventory has %d entries, want %d", got, len(want))
+	}
+	for _, spec := range standSchedules() {
+		pattern := schedulePattern(spec)
+		canonical := spec.name
+		if canonical == "near-limits-digest" {
+			canonical = "alert-near-expiry"
+		}
+		if want[canonical] != pattern {
+			t.Errorf("%s pattern %q, want %q", spec.name, pattern, want[canonical])
+		}
+		delete(want, canonical)
+	}
+	if len(want) != 0 {
+		t.Fatalf("unmatched Fastify cron jobs: %v", want)
+	}
+}
+
+func schedulePattern(s scheduleSpec) string {
+	if s.step > 0 {
+		if s.step == 60 && s.offset == 0 {
+			return "* * * * *"
+		}
+		if s.offset != 0 {
+			return fmt.Sprintf("%d,%d * * * * *", s.offset, s.offset+s.step)
+		}
+		return fmt.Sprintf("*/%d * * * * *", s.step)
+	}
+	switch s.calendar {
+	case "ten":
+		return "*/10 * * * *"
+	case "hour":
+		return fmt.Sprintf("%d * * * *", s.minute)
+	case "day":
+		return fmt.Sprintf("%d %d * * *", s.minute, s.hour)
+	case "monday":
+		return fmt.Sprintf("%d %d * * 1", s.minute, s.hour)
+	case "first":
+		return fmt.Sprintf("%d %d 1 * *", s.minute, s.hour)
+	default:
+		return ""
 	}
 }
