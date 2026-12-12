@@ -24,6 +24,7 @@ func registerCascadeWrites(api huma.API, p Parts, pool *pgxpool.Pool, effects ca
 	cascades.RegisterCreate(api, writer, recordCascadeCreate(p, pool))
 	cascades.RegisterUpdate(api, writer, reader)
 	cascades.RegisterDelete(api, cascades.NewDeleteWriter(pool, effects))
+	cascades.RegisterTunnelRotate(api, cascades.NewTunnelRotateWriter(pool, effects), reader)
 }
 
 func recordCascadeCreate(p Parts, pool *pgxpool.Pool) func(context.Context, string, *cascades.Cascade, error) {

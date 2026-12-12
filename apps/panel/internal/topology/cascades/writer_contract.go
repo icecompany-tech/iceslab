@@ -72,6 +72,13 @@ type WriteEffects interface {
 	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
 }
 
+// TunnelRotateEffects is the post-commit side of an explicit tunnel rotation.
+// It is kept separate from topology writes so rotating credentials cannot be
+// confused with a normal cascade edit (which deliberately preserves them).
+type TunnelRotateEffects interface {
+	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+}
+
 // TopologyGates owns cross-domain checks (node existence, core admission,
 // policy conflicts and port/cascade exclusivity). It runs in the writer
 // transaction before any topology row is inserted.
