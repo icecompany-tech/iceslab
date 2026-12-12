@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -117,6 +118,14 @@ func registerWarpDevice(ctx context.Context, client *http.Client, publicKey, pri
 	if res.StatusCode/100 != 2 {
 		return warpCredentials{}, fmt.Errorf("WARP registration failed: HTTP %d", res.StatusCode)
 	}
+	payload, err := io.ReadAll(res.Body)
+	if err != nil {
+		return warpCredentials{}, err
+	}
+	return parseWarpRegistration(payload, privateKey)
+}
+
+func parseWarpRegistration(payload []byte, privateKey string) (warpCredentials, error) {
 	var root struct {
 		ID, Token string
 		Config    struct {
@@ -133,7 +142,7 @@ func registerWarpDevice(ctx context.Context, client *http.Client, publicKey, pri
 			License string `json:"license"`
 		} `json:"account"`
 	}
-	if err = json.NewDecoder(res.Body).Decode(&root); err != nil {
+	if err := json.Unmarshal(payload, &root); err != nil {
 		return warpCredentials{}, err
 	}
 	if root.Config.Interface.Addresses.V4 == "" || len(root.Config.Peers) == 0 || root.Config.Peers[0].PublicKey == "" || root.Config.Peers[0].Endpoint.Host == "" {
