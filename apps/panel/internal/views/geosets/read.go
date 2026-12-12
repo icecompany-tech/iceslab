@@ -6,8 +6,6 @@ package geosets
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -541,6 +539,61 @@ type Intended struct {
 	Files   []IntendedFile `json:"files"`
 }
 
+// NodeGeoManifest is the complete delivery projection behind NodeGeo. It is
+// kept in routing/contract so provisioning can consume it without importing
+// this HTTP view package.
+func (v *View) NodeGeoManifest(ctx context.Context, node uuid.UUID, uses Uses) (*routing.GeoManifest, error) {
+	u := uses.u
+	named := map[string]bool{}
+	for _, s := range u.sites {
+		if slices.Contains(s.nodes, node) {
+			named[s.ref.Set] = true
+		}
+	}
+	if len(named) == 0 {
+		return nil, nil
+	}
+	all, err := v.sets.ByNames(ctx, slices.Collect(maps.Keys(named)))
+	if err != nil {
+		return nil, fmt.Errorf("geo sets: %w", err)
+	}
+	known := make(map[string]routing.GeoSet, len(all))
+	for _, s := range all {
+		known[s.Name] = s
+	}
+	for name := range named {
+		if _, ok := known[name]; !ok {
+			return nil, fmt.Errorf("geo set %q is not available", name)
+		}
+	}
+	refs := make([]routing.GeoManifestRef, 0, len(named))
+	for name := range named {
+		s, ok := known[name]
+		if !ok {
+			return nil, fmt.Errorf("geo set %q is not available", name)
+		}
+		ref, err := v.nodeVersion(ctx, s, node)
+		if err != nil {
+			return nil, err
+		}
+		if ref == nil {
+			return nil, fmt.Errorf("geo set %q has no selected version", s.Name)
+		}
+		refs = append(refs, routing.GeoManifestRef{Set: s, Version: ref, ChainTags: u.chainTags(node, s.Name)})
+	}
+	manifest, err := routing.BuildGeoManifest(ctx, refs, func(ctx context.Context, ref routing.GeoManifestRef) ([]routing.GeoFile, error) {
+		files, err := v.sets.FilesOf(ctx, ref.Set, *ref.Version, ref.ChainTags)
+		if err != nil {
+			return nil, fmt.Errorf("files: %w", err)
+		}
+		return files, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("geo manifest: %w", err)
+	}
+	return &manifest, nil
+}
+
 // NodeGeo is what a node's rules and pins call for, read without pinning; nil when
 // its rules name no set (nodeGeoFor with pinMissing false, geo-push.ts:171-213).
 func (v *View) NodeGeo(ctx context.Context, node uuid.UUID, uses Uses) (*Intended, error) {
@@ -574,7 +627,7 @@ func (v *View) NodeGeo(ctx context.Context, node uuid.UUID, uses Uses) (*Intende
 		files = append(files, f...)
 	}
 	slices.SortStableFunc(files, func(a, b routing.GeoFile) int { return names.Compare(a.Name, b.Name) })
-	out := &Intended{Version: versionOf(files), Files: make([]IntendedFile, 0, len(files))}
+	out := &Intended{Version: routing.GeoVersionOf(files), Files: make([]IntendedFile, 0, len(files))}
 	for _, f := range files {
 		out.Files = append(out.Files, IntendedFile{Name: f.Name, Sha256: f.Sha256, Reader: f.Reader, SetID: f.SetID, SetName: f.SetName, SetVersion: f.SetVersion})
 	}
@@ -602,16 +655,4 @@ func (v *View) nodeVersion(ctx context.Context, s routing.GeoSet, node uuid.UUID
 		return nil, nil
 	}
 	return &routing.VersionRef{Version: s.Current.Version, Sha256: s.Current.Sha256, SizeBytes: s.Current.SizeBytes}, nil
-}
-
-// versionOf is geoVersionOf: the first 12 hex of the sha256 of the sorted
-// "name sha256" lines (geo-push.ts:25-28).
-func versionOf(files []routing.GeoFile) string {
-	lines := make([]string, 0, len(files))
-	for _, f := range files {
-		lines = append(lines, f.Name+" "+f.Sha256+"\n")
-	}
-	slices.SortFunc(lines, compareUTF16)
-	sum := sha256.Sum256([]byte(strings.Join(lines, "")))
-	return hex.EncodeToString(sum[:])[:12]
 }
