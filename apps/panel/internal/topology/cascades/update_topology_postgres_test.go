@@ -38,6 +38,25 @@ func topologyUpdateFixtureAllowed(raw string) bool {
 	return err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1") && u.Port() != "" && u.Path == "/iceslab_cascade_http_test" && (u.RawQuery == "" || u.RawQuery == "sslmode=disable") && u.Fragment == ""
 }
 
+func cascadeTopologyDigest(ctx context.Context, db *pgxpool.Pool, id uuid.UUID) (string, error) {
+	const query = `
+SELECT md5(jsonb_build_object(
+  'cascade', (SELECT to_jsonb(c) FROM cascades c WHERE c.id=$1),
+  'hops', COALESCE((SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id) FROM cascade_hops h WHERE h.cascade_id=$1), '[]'::jsonb),
+  'positions', COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM cascade_positions p WHERE p.cascade_id=$1), '[]'::jsonb),
+  'positionNodes', COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.position_id,n.node_id) FROM cascade_position_nodes n JOIN cascade_positions p ON p.id=n.position_id WHERE p.cascade_id=$1), '[]'::jsonb),
+  'directions', COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM cascade_directions d WHERE d.cascade_id=$1), '[]'::jsonb),
+  'directionNodes', COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.direction_id,n.node_id) FROM cascade_direction_nodes n JOIN cascade_directions d ON d.id=n.direction_id WHERE d.cascade_id=$1), '[]'::jsonb),
+  'links', COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM cascade_links l WHERE l.cascade_id=$1), '[]'::jsonb),
+  'tunnels', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM cascade_tunnels t WHERE t.cascade_id=$1), '[]'::jsonb)
+)::text)`
+	var digest string
+	if err := db.QueryRow(ctx, query, id).Scan(&digest); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
 func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) {
 	dsn := os.Getenv("PANEL_CASCADE_HTTP_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -82,6 +101,10 @@ func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) 
 				t.Errorf("fixture cleanup failed: %v", err)
 			}
 		}
+		var empty bool
+		if err := db.QueryRow(clean, `SELECT NOT EXISTS(SELECT FROM cascades WHERE name=$1) AND NOT EXISTS(SELECT FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=ANY($2::text[]))`, name, []string{a.String(), b.String(), c.String()}).Scan(&empty); err != nil || !empty {
+			t.Errorf("fixture cleanup residue check failed")
+		}
 	}()
 	for _, id := range []uuid.UUID{a, b, c} {
 		if _, err := db.Exec(ctx, "INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,$2,'fixture',now())", id, id.String()+".test"); err != nil {
@@ -94,6 +117,10 @@ func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) 
 		{NodeID: c, Position: 1},
 	}}
 	id, err := writer.Create(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeDigest, err := cascadeTopologyDigest(ctx, db, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +146,13 @@ func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) 
 	if err := writer.UpdateFields(ctx, id, updated); err == nil || effects.calls != 2 {
 		t.Fatal("expected second enqueue failure")
 	}
+	afterFailedDigest, err := cascadeTopologyDigest(ctx, db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFailedDigest != beforeDigest {
+		t.Fatal("failed update changed cascade metadata or topology/material rows")
+	}
 	var count int
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM cascade_hops WHERE cascade_id=$1 AND node_id=$2", id, a).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("failed update lost old topology: count=%d err=%v", count, err)
@@ -143,6 +177,13 @@ func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) 
 	effects.calls, effects.failAt = 0, 0
 	if err := writer.UpdateFields(ctx, id, updated); err != nil {
 		t.Fatal(err)
+	}
+	afterSuccessDigest, err := cascadeTopologyDigest(ctx, db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSuccessDigest == beforeDigest {
+		t.Fatal("successful update did not change the topology projection")
 	}
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM cascade_hops WHERE cascade_id=$1 AND node_id=$2", id, a).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("successful update retained removed node: count=%d err=%v", count, err)
