@@ -20,9 +20,11 @@ godog через HTTP API панели (кодекс, раздел BDD; язык
 | `SYNTH_AGENT` | собранный `apps/node/cmd/synth-agent`: ноды сценариев, настоящий сервер агента с заглушкой ядра |
 | `FEATURES_REQUIRED=1` | без `PANEL_URL` падать, а не пропускать |
 
-```
-go build -o synth-agent ../node/cmd/synth-agent
-PANEL_URL=http://127.0.0.1:3000 PANEL_ADMIN_USER=... PANEL_ADMIN_PASSWORD=... SYNTH_AGENT=./synth-agent go test ./features/ -v
+Команды ниже выполняются из `apps/panel` в bash.
+
+```bash
+go -C ../node build -o ./synth-agent.exe ./cmd/synth-agent
+PANEL_URL=http://127.0.0.1:3000 PANEL_ADMIN_USER=... PANEL_ADMIN_PASSWORD=... FEATURES_REQUIRED=1 SYNTH_AGENT="$(pwd)/../node/synth-agent.exe" go test ./features/ -v
 ```
 
 Панели нужны:
