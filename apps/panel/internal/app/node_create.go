@@ -11,7 +11,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodeinput"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodematerial"
@@ -97,6 +99,84 @@ type createNodeReply struct {
 		Payload   string             `json:"payload"`
 		Bootstrap installTicketReply `json:"bootstrap"`
 	}
+}
+
+func registerNodeBootstrap(api huma.API, pool *pgxpool.Pool, materials nodeMaterials, origin string) {
+	type pathInput struct {
+		ID string `path:"id"`
+	}
+	makeReply := func(ctx context.Context, id uuid.UUID) (*createNodeReply, error) {
+		if origin == "" {
+			return nil, createAnswer(503, "BOOTSTRAP_UNAVAILABLE", "Bootstrap unavailable")
+		}
+		var req nodecreate.MaterialRequest
+		var mat nodecreate.Materials
+		var row fleet.NodeRow
+		err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			var err error
+			req, err = nodecreate.RedeemMaterial(ctx, tx, id, origin)
+			if err != nil {
+				return err
+			}
+			mat, err = materials.Issue(ctx, tx, req)
+			if err != nil {
+				return err
+			}
+			var ok bool
+			row, ok, err = fleet.NewNodes(tx).Live(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nodeticket.ErrNotFound
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, createRefusal(err)
+		}
+		out := &createNodeReply{CacheControl: "private, no-store"}
+		out.Body.PublicNode = nodes.CreatedNode(row)
+		out.Body.Payload = mat.Payload
+		out.Body.Bootstrap = installTicketReply{Token: mat.Bootstrap.Token, ExpiresAt: httpjson.ISO(mat.Bootstrap.ExpiresAt), Command: mat.Bootstrap.Command, PayloadOnly: mat.Bootstrap.PayloadOnly}
+		return out, nil
+	}
+	huma.Register(api, huma.Operation{OperationID: "bootstrapNode", Method: http.MethodPost, Path: "/api/nodes/{id}/bootstrap", DefaultStatus: http.StatusCreated, Tags: []string{"nodes"}}, func(ctx context.Context, in *pathInput) (*createNodeReply, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(400, refusal)
+		}
+		return makeReply(ctx, id)
+	})
+	huma.Register(api, huma.Operation{OperationID: "downloadNodeBootstrapPayload", Method: http.MethodPost, Path: "/api/nodes/{id}/bootstrap/payload", Tags: []string{"nodes"}}, func(ctx context.Context, in *pathInput) (*struct {
+		Body string `contentType:"text/plain"`
+	}, error) {
+		if p, ok := kernel.ActingPrincipal(ctx); ok && p.Token != nil {
+			return nil, createAnswer(403, "FORBIDDEN", "Sign in to the panel to download an installation file.")
+		}
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(400, refusal)
+		}
+		raw, ok := httpjson.ParsedJSON(ctx)
+		if !ok {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "request body is required"))
+		}
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil || body.Token == "" {
+			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "token is required"))
+		}
+		payload, err := redeemNodeForID(ctx, pool, origin, body.Token, id)
+		if err != nil {
+			status, code, msg := bootstrapRefusal(err)
+			return nil, &httpjson.Answer{Status: status, Body: map[string]any{"error": code, "message": msg}}
+		}
+		return &struct {
+			Body string `contentType:"text/plain"`
+		}{Body: payload}, nil
+	})
 }
 
 func createAnswer(status int, code, msg string) *httpjson.Answer {

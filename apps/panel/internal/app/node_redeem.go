@@ -112,9 +112,16 @@ func bootstrapRefusal(err error) (int, string, string) {
 // also spends it before minting a fresh certificate, so an issuance failure
 // cannot allow the same ticket to retrieve another private key.
 func redeemNode(ctx context.Context, pool *pgxpool.Pool, origin, token string) (string, error) {
+	return redeemNodeForID(ctx, pool, origin, token, uuid.Nil)
+}
+
+func redeemNodeForID(ctx context.Context, pool *pgxpool.Pool, origin, token string, expected uuid.UUID) (string, error) {
 	var in nodematerial.Input
 	if err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		_, err := nodeticket.Claim(ctx, tx, token, kernel.SystemClock{}, func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+			if expected != uuid.Nil && id != expected {
+				return nodeticket.ErrNotFound
+			}
 			if origin == "" {
 				return errBootstrapOrigin
 			}
