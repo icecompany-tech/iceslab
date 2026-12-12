@@ -21,13 +21,14 @@ import (
 )
 
 type nodeUpdatePatch struct {
-	Name, Address, CountryCode, Domain *string
-	RegionID                           *uuid.UUID
-	MaxUsers                           *int32
-	ConsumptionMultiplier              *float64
-	Hardening, DNS                     json.RawMessage
-	HasRegion, HasMax, HasHardening    bool
-	HasDNS                             bool
+	Name, Address, CountryCode, Domain         *string
+	RegionID                                   *uuid.UUID
+	PolicyID                                   *uuid.UUID
+	MaxUsers                                   *int32
+	ConsumptionMultiplier                      *float64
+	Hardening, DNS                             json.RawMessage
+	HasRegion, HasMax, HasPolicy, HasHardening bool
+	HasDNS                                     bool
 }
 
 func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
@@ -72,6 +73,20 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 			out.RegionID = &id
 		}
 	}
+	if v, ok := values["policyId"]; ok {
+		out.HasPolicy = true
+		if string(v) != "null" {
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				return out, fmt.Errorf("policyId must be a UUID")
+			}
+			id, e := uuid.Parse(s)
+			if e != nil {
+				return out, fmt.Errorf("policyId must be a UUID")
+			}
+			out.PolicyID = &id
+		}
+	}
 	if v, ok := values["maxUsers"]; ok {
 		out.HasMax = true
 		if string(v) != "null" {
@@ -111,10 +126,8 @@ type nodeUpdateWriter struct {
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
 	return pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var name, address string
-		var oldDomain *string
-		var oldDNS []byte
 		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id,name,address,domain,dns FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &oldDomain, &oldDNS); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id,name,address FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address); err != nil {
 			return err
 		}
 		if p.Name != nil && *p.Name != name {
@@ -160,6 +173,19 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		if p.HasRegion {
 			add("region_id", p.RegionID)
 		}
+		if p.HasPolicy {
+			if p.PolicyID != nil {
+				var exists bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM node_policies WHERE id=$1)`, *p.PolicyID).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					return kernel.Refuse("NOT_FOUND", "node policy not found")
+				}
+			}
+			add("policy_id", p.PolicyID)
+			changedConfig = true
+		}
 		if p.HasMax {
 			add("max_users", p.MaxUsers)
 		}
@@ -187,8 +213,6 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		}
 		if changedConfig {
 			sets = append(sets, "desired_revision=desired_revision+1", "config_changed_at=now()")
-			_ = oldDNS
-			_ = oldDomain
 		}
 		if _, err := tx.Exec(ctx, "UPDATE nodes SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
 			return err

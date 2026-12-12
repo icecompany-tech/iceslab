@@ -16,3 +16,15 @@ func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNodeUpdatePolicyPresence(t *testing.T) {
+	id := "00000000-0000-4000-8000-000000000001"
+	p, err := parseNodeUpdate([]byte(`{"policyId":"` + id + `"}`))
+	if err != nil || !p.HasPolicy || p.PolicyID == nil || p.PolicyID.String() != id {
+		t.Fatalf("policy patch = %+v, err=%v", p, err)
+	}
+	p, err = parseNodeUpdate([]byte(`{"policyId":null}`))
+	if err != nil || !p.HasPolicy || p.PolicyID != nil {
+		t.Fatalf("policy clear = %+v, err=%v", p, err)
+	}
+}
