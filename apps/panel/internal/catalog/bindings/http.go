@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
@@ -39,6 +40,10 @@ type oneOutput struct {
 
 type createWriter interface {
 	Create(context.Context, CreateInput) (Binding, error)
+}
+
+type updateWriter interface {
+	Update(context.Context, uuid.UUID, UpdateInput) (Binding, error)
 }
 
 type createOutput struct{ Body Binding }
@@ -83,6 +88,49 @@ func RegisterCreate(api huma.API, w createWriter) {
 			return nil, &httpjson.Answer{Status: http.StatusInternalServerError, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
 		}
 		return &createOutput{Body: row}, nil
+	})
+}
+
+// RegisterUpdate adds PUT /api/bindings/{id}. It is separate from Register so
+// the app can attach the transactional writer after Fleet dependencies exist.
+func RegisterUpdate(api huma.API, w updateWriter) {
+	op := huma.Operation{OperationID: "updateBinding", Method: http.MethodPut, Path: "/api/bindings/{id}", Tags: []string{"bindings"}}
+	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
+	huma.Register(api, op, func(ctx context.Context, in *oneInput) (*oneOutput, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
+		}
+		raw, ok := httpjson.ParsedJSON(ctx)
+		if !ok || len(raw) == 0 {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "body is required"))
+		}
+		patch, err := ParseUpdate(raw)
+		if err != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", err.Error()))
+		}
+		row, err := w.Update(ctx, id, patch)
+		if errors.Is(err, ErrNoRow) {
+			return nil, httpjson.MissingID("Binding", in.ID)
+		}
+		var conflict *PortConflict
+		if errors.As(err, &conflict) {
+			return nil, &httpjson.Answer{Status: http.StatusConflict, Body: map[string]any{
+				"error": "PORT_TAKEN_PROFILE", "message": conflict.Error(), "conflicts": []map[string]any{{"kind": "profile", "name": conflict.Name, "port": conflict.Port, "transport": conflict.Transport}},
+			}}
+		}
+		var refused *hostcreate.Refusal
+		if errors.As(err, &refused) {
+			return nil, &httpjson.Answer{Status: refused.Status, Body: refused.Body}
+		}
+		var core *fleet.CoreGateError
+		if errors.As(err, &core) {
+			return nil, &httpjson.Answer{Status: http.StatusConflict, Body: core.Body}
+		}
+		if err != nil {
+			return nil, &httpjson.Answer{Status: http.StatusInternalServerError, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
+		}
+		return &oneOutput{Body: row}, nil
 	})
 }
 
