@@ -37,11 +37,14 @@ type nodeUpdatePatch struct {
 }
 
 var nodeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
-var nodeAddressPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{3,255}$`)
+var nodeAddressPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,255}$`)
 var nodeCountryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 var nodeDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{0,255}$`)
 
 func validNodeAddress(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
 	host, port, hasPort := strings.Cut(s, ":")
 	if !nodeAddressPattern.MatchString(host) || strings.Contains(port, ":") {
 		return false
