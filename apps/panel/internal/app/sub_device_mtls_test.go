@@ -44,7 +44,7 @@ func (a *deviceFixtureAuthority) Authorize(_ context.Context, id uuid.UUID, hash
 	return result, nil
 }
 
-func TestDeviceAuthorityMutualTLS(t *testing.T) {
+func deviceTestCredentials(t *testing.T) (settings.Sub, settings.Sub) {
 	dir := t.TempDir()
 	write := func(name, kind string, b []byte) string {
 		t.Helper()
@@ -82,19 +82,23 @@ func TestDeviceAuthorityMutualTLS(t *testing.T) {
 		}
 		return settings.Sub{CAFile: root, CertFile: write(name+".crt", "CERTIFICATE", data), KeyFile: write(name+".key", "PRIVATE KEY", raw)}
 	}
-	serverCfg := issue("server", x509.ExtKeyUsageServerAuth)
+	return issue("server", x509.ExtKeyUsageServerAuth), issue("client", x509.ExtKeyUsageClientAuth)
+}
+func TestDeviceAuthorityMutualTLS(t *testing.T) {
+	serverCfg, clientCfg := deviceTestCredentials(t)
+	var err error
 	p := devicePayload{UserID: uuid.New(), TokenHash: strings.Repeat("a", 64), HWID: "phone", Family: "test"}
 	authority := &deviceFixtureAuthority{expected: p}
 	mux := http.NewServeMux()
 	mux.Handle(devicePath, deviceHandler(authority, 5))
 	srv := httptest.NewUnstartedServer(mux)
-	srv.TLS, err = mtls.Server(serverCfg.CertFile, serverCfg.KeyFile, root)
+	srv.TLS, err = mtls.Server(serverCfg.CertFile, serverCfg.KeyFile, serverCfg.CAFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.StartTLS()
 	defer srv.Close()
-	client, err := subClient(issue("client", x509.ExtKeyUsageClientAuth))
+	client, err := subClient(clientCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
