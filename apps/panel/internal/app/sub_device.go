@@ -38,6 +38,12 @@ type deviceAnswer struct {
 	Limit  *int32 `json:"limit"`
 }
 
+type deviceAnswerWire struct {
+	Status string `json:"status"`
+	Active *int   `json:"active"`
+	Limit  *int32 `json:"limit"`
+}
+
 // Registered only on the API listener that requires a client certificate.
 func deviceHandler(store deviceAuthority, maxDevices int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,10 +112,10 @@ func askDevice(ctx context.Context, client *http.Client, endpoint string, p devi
 	default:
 		return result, errDeviceProtocol
 	}
-	var out deviceAnswer
+	var out deviceAnswerWire
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1025))
-	if err != nil || len(data) > 1024 || json.Unmarshal(data, &out) != nil || out.Active < 0 || (out.Status != "allowed" && out.Status != "disabled" && out.Status != "denied") || (out.Status == "denied" && out.Limit == nil) {
+	if err != nil || len(data) > 1024 || json.Unmarshal(data, &out) != nil || out.Active == nil || *out.Active < 0 || (out.Status == "disabled" && *out.Active != 0) || (out.Limit != nil && *out.Limit < 0) || (out.Status != "allowed" && out.Status != "disabled" && out.Status != "denied") || (out.Status == "denied" && out.Limit == nil) {
 		return result, errDeviceProtocol
 	}
-	return contract.HWIDCheck(out), nil
+	return contract.HWIDCheck{Status: out.Status, Active: *out.Active, Limit: out.Limit}, nil
 }
