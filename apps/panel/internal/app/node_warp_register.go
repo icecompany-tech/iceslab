@@ -48,7 +48,7 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 		if err != nil {
 			return nil, err
 		}
-		creds, err := registerWarpDevice(ctx, w.client, base64.RawStdEncoding.EncodeToString(pub), base64.RawStdEncoding.EncodeToString(priv[:]))
+		creds, err := registerWarpDevice(ctx, w.client, base64.StdEncoding.EncodeToString(pub), base64.StdEncoding.EncodeToString(priv[:]))
 		if err != nil {
 			return nil, err
 		}
