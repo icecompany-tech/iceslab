@@ -99,6 +99,7 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 	workers.Go(func() {
 		logger.Info("snapshot listening", "addr", cfg.Listen, "every", cfg.Every)
 		if err := server.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			cancel()
 			logger.Error("snapshot: listener stopped", "err", err)
 		}
 	})
