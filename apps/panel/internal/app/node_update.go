@@ -47,10 +47,20 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 		}
 		return json.Unmarshal(v, dst)
 	}
-	if err := decode("name", &out.Name); err != nil {
+	decodeRequired := func(key string, dst any) error {
+		v, ok := values[key]
+		if !ok {
+			return nil
+		}
+		if string(v) == "null" {
+			return fmt.Errorf("%s cannot be null", key)
+		}
+		return json.Unmarshal(v, dst)
+	}
+	if err := decodeRequired("name", &out.Name); err != nil {
 		return out, fmt.Errorf("name must be a string")
 	}
-	if err := decode("address", &out.Address); err != nil {
+	if err := decodeRequired("address", &out.Address); err != nil {
 		return out, fmt.Errorf("address must be a string")
 	}
 	if err := decode("countryCode", &out.CountryCode); err != nil {
@@ -93,8 +103,8 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 			if json.Unmarshal(v, &out.MaxUsers) != nil {
 				return out, fmt.Errorf("maxUsers must be an integer")
 			}
-			if *out.MaxUsers < 0 {
-				return out, fmt.Errorf("maxUsers must be non-negative")
+			if *out.MaxUsers <= 0 {
+				return out, fmt.Errorf("maxUsers must be positive")
 			}
 		}
 	}
