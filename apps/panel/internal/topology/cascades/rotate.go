@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -95,7 +96,12 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 			members[t.to] = struct{}{}
 		}
 		if w.effects != nil {
+			nodes := make([]uuid.UUID, 0, len(members))
 			for node := range members {
+				nodes = append(nodes, node)
+			}
+			sort.Slice(nodes, func(i, j int) bool { return nodes[i].String() < nodes[j].String() })
+			for _, node := range nodes {
 				if err := w.effects.EnqueueInboundSync(ctx, tx, node); err != nil {
 					return fmt.Errorf("enqueue rotated cascade tunnel sync: %w", err)
 				}
