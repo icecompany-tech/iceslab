@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -35,7 +36,7 @@ import (
 // TestPanelFeaturesSquadNarrowing runs the real synth-agent and scheduler for
 // the single subscriber scenario. It is opt-in and loopback-only like the login
 // harness; the feature binary is built locally rather than supplied by env.
-func runAgentFeature(t *testing.T, featureFile, expected string, traffic bool) {
+func runAgentFeature(t *testing.T, featureFile string, traffic bool, expected ...string) {
 	dsn := os.Getenv("ICESLAB_FEATURES_DSN")
 	if dsn == "" {
 		t.Skip("requires an isolated ICESLAB_FEATURES_DSN database")
@@ -159,8 +160,8 @@ func runAgentFeature(t *testing.T, featureFile, expected string, traffic bool) {
 			workerCancel()
 			select {
 			case workerErr := <-workerDone:
-				if workerErr != nil && workerCtx.Err() == nil {
-					t.Errorf("membership worker failed: %v", workerErr)
+				if workerErr != nil && !errors.Is(workerErr, context.Canceled) {
+					t.Error("membership worker failed: FEATURE_MEMBERSHIP_WORKER")
 				}
 			case <-time.After(20 * time.Second):
 				t.Error("membership worker did not stop")
@@ -215,8 +216,13 @@ func runAgentFeature(t *testing.T, featureFile, expected string, traffic bool) {
 	if err := run.Run(); err != nil {
 		t.Fatalf("%s harness failed: %s", featureFile, classifyFeatureFailure(output.String()))
 	}
-	if !strings.Contains(output.String(), "--- PASS: TestScenarios") || !strings.Contains(output.String(), expected) || strings.Contains(output.String(), "SKIP") {
+	if !strings.Contains(output.String(), "--- PASS: TestScenarios") || strings.Contains(output.String(), "SKIP") {
 		t.Fatalf("%s harness did not report the expected scenario without a skip", featureFile)
+	}
+	for _, name := range expected {
+		if !strings.Contains(output.String(), name) {
+			t.Fatalf("%s harness did not report scenario %q", featureFile, name)
+		}
 	}
 }
 
@@ -230,15 +236,28 @@ func classifyFeatureFailure(output string) string {
 		return "FEATURE_SUBSCRIPTION_REFUSED"
 	case strings.Contains(output, "stats") || strings.Contains(output, "add"):
 		return "FEATURE_STATS_OR_ADD"
+	case strings.Contains(output, "plain") || strings.Contains(output, "raw") || strings.Contains(output, "clash") || strings.Contains(output, "mihomo") || strings.Contains(output, "stash") || strings.Contains(output, "singbox") || strings.Contains(output, "xrayjson"):
+		return "FEATURE_FORMAT_RESPONSE"
+	case strings.Contains(output, "Subscription-Userinfo") || strings.Contains(output, "Profile-Update-Interval"):
+		return "FEATURE_FORMAT_HEADERS"
+	case strings.Contains(output, "browser") || strings.Contains(output, "page"):
+		return "FEATURE_FORMAT_BROWSER"
 	default:
 		return "FEATURE_RUN_FAILED"
 	}
 }
 
 func TestPanelFeaturesSquadNarrowing(t *testing.T) {
-	runAgentFeature(t, filepath.Join("subscribers", "squad-narrowing.feature"), "юзер в скваде с выбранными хостами", false)
+	runAgentFeature(t, filepath.Join("subscribers", "squad-narrowing.feature"), false, "юзер в скваде с выбранными хостами")
 }
 
 func TestPanelFeaturesTrafficLimit(t *testing.T) {
-	runAgentFeature(t, filepath.Join("subscribers", "traffic-limit.feature"), "юзер упёрся в лимит", true)
+	runAgentFeature(t, filepath.Join("subscribers", "traffic-limit.feature"), true, "юзер упёрся в лимит")
+}
+
+func TestPanelFeaturesSubscriptionFormats(t *testing.T) {
+	runAgentFeature(t, filepath.Join("delivery", "subscription-formats.feature"), false,
+		"каждый формат отдаёт хост юзера в своём виде",
+		"ответ несёт расход, лимит и срок для клиента",
+		"браузеру подписка отвечает страницей")
 }
