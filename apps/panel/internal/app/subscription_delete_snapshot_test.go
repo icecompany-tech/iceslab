@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +29,14 @@ import (
 // TestSubscriptionKeepsOldAndDropsDeletedHost proves the held snapshot boundary.
 // The user and squad grant are synthetic, while hosts are read from the real PG projection.
 func TestSubscriptionKeepsOldAndDropsDeletedHost(t *testing.T) {
+	runSubscriptionDelete(t, false)
+}
+
+func TestSubscriptionDeleteAutoRefresh(t *testing.T) {
+	runSubscriptionDelete(t, true)
+}
+
+func runSubscriptionDelete(t *testing.T, automatic bool) {
 	dsn := os.Getenv("PANEL_SUB_DELETE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires a migrated PANEL_SUB_DELETE_TEST_DATABASE_URL")
@@ -68,10 +77,10 @@ func TestSubscriptionKeepsOldAndDropsDeletedHost(t *testing.T) {
 	const token = "snapshot-delete-token"
 	user := contract.UserRecord{ID: uuid.NewString(), Username: "snapshot-user", Status: "active", SquadIDs: []string{"all"}, TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(token)))}
 	user.Credentials.XrayUUID = h1.String()
-	read := func() snapshot.Snapshot {
-		hosts, e := snapshot.ReadDirectHosts(ctx, pool)
+	read := func(readCtx context.Context) (snapshot.Snapshot, error) {
+		hosts, e := snapshot.ReadDirectHosts(readCtx, pool)
 		if e != nil {
-			t.Fatal(e)
+			return snapshot.Snapshot{}, e
 		}
 		filtered := hosts[:0]
 		for _, h := range hosts {
@@ -80,15 +89,56 @@ func TestSubscriptionKeepsOldAndDropsDeletedHost(t *testing.T) {
 			}
 		}
 		hosts = filtered
-		return snapshot.Snapshot{Users: []contract.UserRecord{user}, Squads: []contract.SquadRecord{{ID: "all", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{p1.String(), p2.String()}, HostIDs: []string{h1.String(), h2.String()}}}}, DirectHosts: hosts, DirectSettings: &snapshot.DirectSettings{Full: &snapshot.FullSettings{ClientFormats: true}, Public: &snapshot.PublicSettings{BrandName: "QA", UpdateIntervalHours: 24}}}
+		return snapshot.Snapshot{Users: []contract.UserRecord{user}, Squads: []contract.SquadRecord{{ID: "all", HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{p1.String(), p2.String()}, HostIDs: []string{h1.String(), h2.String()}}}}, DirectHosts: hosts, DirectSettings: &snapshot.DirectSettings{Full: &snapshot.FullSettings{ClientFormats: true}, Public: &snapshot.PublicSettings{BrandName: "QA", UpdateIntervalHours: 24}}}, nil
 	}
-	old := read()
+	old, err := read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(old.DirectHosts) != 2 {
 		t.Fatalf("direct hosts=%d", len(old.DirectHosts))
 	}
 	m := mirror.New(kernel.FixedClock(time.Now()))
-	if err := m.Apply("old", old, nil); err != nil {
-		t.Fatal(err)
+	var publisher *snapshot.Publisher
+	var puller *mirror.Puller
+	var oldFingerprint string
+	var stopAuto func()
+	if automatic {
+		publisher = snapshot.NewPublisher(read, kernel.FixedClock(time.Now()))
+		if _, err := publisher.Rebuild(ctx); err != nil {
+			t.Fatal("initial snapshot rebuild", err)
+		}
+		server := httptest.NewServer(snapshot.Handler(publisher, 50*time.Millisecond))
+		t.Cleanup(server.Close)
+		puller = mirror.NewPuller(server.Client(), server.URL, m, slog.Default())
+		if err := puller.Once(ctx); err != nil {
+			t.Fatal("initial snapshot pull", err)
+		}
+		oldFingerprint = m.Fingerprint()
+		runCtx, cancel := context.WithCancel(ctx)
+		publisherDone := make(chan struct{})
+		pullerDone := make(chan struct{})
+		go func() {
+			defer close(publisherDone)
+			publisher.Run(runCtx, 20*time.Millisecond, func(err error) { t.Logf("snapshot rebuild: %v", err) })
+		}()
+		go func() {
+			defer close(pullerDone)
+			puller.Run(runCtx)
+		}()
+		stopAuto = func() {
+			cancel()
+			<-publisherDone
+			<-pullerDone
+			server.Client().CloseIdleConnections()
+		}
+	} else {
+		if err := m.Apply("old", old, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stopAuto != nil {
+		t.Cleanup(stopAuto)
 	}
 	q, err := webhooks.NewQueue(pool, settings.Notifications{WebhookURLs: []string{"http://127.0.0.1:9/sub-delete"}}, nil)
 	if err != nil {
@@ -127,11 +177,27 @@ func TestSubscriptionKeepsOldAndDropsDeletedHost(t *testing.T) {
 	if resp.Code != http.StatusNoContent {
 		t.Fatalf("delete status=%d", resp.Code)
 	}
-	fresh := read()
-	if err := m.Apply("fresh", fresh, nil); err != nil {
-		t.Fatal(err)
+	var freshCode int
+	var freshBody string
+	if automatic {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			freshCode, freshBody = get()
+			if m.Fingerprint() != oldFingerprint && freshCode == http.StatusOK && strings.Contains(freshBody, "keep.invalid") && !strings.Contains(freshBody, "remove.invalid") {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	} else {
+		fresh, err := read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Apply("fresh", fresh, nil); err != nil {
+			t.Fatal(err)
+		}
+		freshCode, freshBody = get()
 	}
-	freshCode, freshBody := get()
 	if freshCode != http.StatusOK {
 		t.Fatalf("fresh status=%d", freshCode)
 	}
