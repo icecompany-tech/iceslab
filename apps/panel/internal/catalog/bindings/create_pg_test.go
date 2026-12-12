@@ -20,8 +20,10 @@ type createPGDeps struct {
 }
 
 type updatePGDeps struct {
-	moves  int
-	queued int
+	moves     int
+	queued    int
+	failQueue bool
+	allowMove bool
 }
 
 func (*updatePGDeps) NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool, error) {
@@ -30,10 +32,16 @@ func (*updatePGDeps) NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool,
 
 func (d *updatePGDeps) CheckHostMovePort(context.Context, pgx.Tx, uuid.UUID, string, int32, string) error {
 	d.moves++
+	if d.allowMove {
+		return nil
+	}
 	return errors.New("synthetic unavailable core")
 }
 
 func (d *updatePGDeps) EnqueueInboundSync(_ context.Context, _ pgx.Tx, _ uuid.UUID) error {
+	if d.failQueue {
+		return errors.New("synthetic sync failure")
+	}
 	d.queued++
 	return nil
 }
