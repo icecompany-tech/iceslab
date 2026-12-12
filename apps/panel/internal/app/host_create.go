@@ -140,8 +140,7 @@ func (d hostDependencies) CheckHostMovePort(ctx context.Context, tx pgx.Tx, id u
 		return fmt.Errorf("read cascade sockets: %w", e)
 	}
 	if len(cascades) > 0 {
-		msg := fmt.Sprintf("Port %d/TCP on node \"%s\" is the inter-hop link port of cascade \"%s\". Cascade link ports are assigned automatically from 24000 up; pick a port outside that range for this profile.", port, name, cascades[0])
-		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CASCADE", "message": msg, "conflicts": []map[string]any{{"kind": "cascade", "name": cascades[0], "port": port, "transport": "tcp"}}}}
+		return cascadePortRefusal(port, name, transport, cascades[0])
 	}
 	owners, e := fleet.ReservedPortOwners(ctx, tx, id, int(port), transport)
 	if e != nil {
@@ -156,4 +155,10 @@ func (d hostDependencies) CheckHostMovePort(ctx context.Context, tx pgx.Tx, id u
 		return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CORE_SERVICE", "message": msg, "conflicts": conflicts}}
 	}
 	return nil
+}
+
+func cascadePortRefusal(port int32, node, transport, cascade string) *hostcreate.Refusal {
+	upper := strings.ToUpper(transport)
+	msg := fmt.Sprintf("Port %d/%s on node \"%s\" is the inter-hop link port of cascade \"%s\". Cascade link ports are assigned automatically from 24000 up; pick a port outside that range for this profile.", port, upper, node, cascade)
+	return &hostcreate.Refusal{Status: 409, Body: map[string]any{"error": "PORT_TAKEN_CASCADE", "message": msg, "conflicts": []map[string]any{{"kind": "cascade", "name": cascade, "port": port, "transport": transport}}}}
 }
