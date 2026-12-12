@@ -36,7 +36,7 @@ import (
 // TestPanelFeaturesSquadNarrowing runs the real synth-agent and scheduler for
 // the single subscriber scenario. It is opt-in and loopback-only like the login
 // harness; the feature binary is built locally rather than supplied by env.
-func runAgentFeature(t *testing.T, featureFile string, traffic bool, expected ...string) {
+func runAgentFeature(t *testing.T, featureFile string, traffic, refusal bool, expected ...string) {
 	dsn := os.Getenv("ICESLAB_FEATURES_DSN")
 	if dsn == "" {
 		t.Skip("requires an isolated ICESLAB_FEATURES_DSN database")
@@ -94,7 +94,7 @@ func runAgentFeature(t *testing.T, featureFile string, traffic bool, expected ..
 
 	secret := uuid.NewString()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	parts := Parts{Version: "features-squad-harness", Redis: redisClient, Client: clientip.New(0), Gates: gate.NewStore(redisClient), Logger: logger,
+	parts := Parts{Version: "features-squad-harness", Redis: redisClient, Client: clientip.New(1), Gates: gate.NewStore(redisClient), Logger: logger,
 		Settings: settings.Settings{JWTSecret: []byte(secret), Snapshot: settings.SnapshotListener{HWIDMaxDevices: 1000}},
 		Auth:     auth.NewVerifier([]byte(secret), auth.NewDBStore(pool, redisClient), kernel.SystemClock{}, nil)}
 	writer, err := newUserManagementWriter(pool, settings.Notifications{}, logger)
@@ -108,7 +108,13 @@ func runAgentFeature(t *testing.T, featureFile string, traffic bool, expected ..
 		t.Fatal("construct native feature stand")
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/sub/", featureSubscriptionHandler(t, pool))
+	subscription := featureSubscriptionHandler(t, pool)
+	if refusal {
+		limited := limitSubscription(featureRefusalSubscriptionHandler(t, pool, parts.Settings.Snapshot.HWIDMaxDevices), "/sub", 120, 30, time.Now)
+		// The loopback Godog client represents one trusted edge hop.
+		subscription = subscriptionPeer(limited, 1)
+	}
+	mux.Handle("/sub/", subscription)
 	mux.Handle("/", stand)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -251,16 +257,27 @@ func classifyFeatureFailure(output string) string {
 }
 
 func TestPanelFeaturesSquadNarrowing(t *testing.T) {
-	runAgentFeature(t, filepath.Join("subscribers", "squad-narrowing.feature"), false, "юзер в скваде с выбранными хостами")
+	runAgentFeature(t, filepath.Join("subscribers", "squad-narrowing.feature"), false, false, "юзер в скваде с выбранными хостами")
 }
 
 func TestPanelFeaturesTrafficLimit(t *testing.T) {
-	runAgentFeature(t, filepath.Join("subscribers", "traffic-limit.feature"), true, "юзер упёрся в лимит")
+	runAgentFeature(t, filepath.Join("subscribers", "traffic-limit.feature"), true, false, "юзер упёрся в лимит")
 }
 
 func TestPanelFeaturesSubscriptionFormats(t *testing.T) {
-	runAgentFeature(t, filepath.Join("delivery", "subscription-formats.feature"), false,
+	runAgentFeature(t, filepath.Join("delivery", "subscription-formats.feature"), false, false,
 		"каждый формат отдаёт хост юзера в своём виде",
 		"ответ несёт расход, лимит и срок для клиента",
 		"браузеру подписка отвечает страницей")
+}
+
+func TestPanelFeaturesSubscriptionRefusals(t *testing.T) {
+	runAgentFeature(t, filepath.Join("delivery", "subscription-refusals.feature"), false, true,
+		"запрос, который подписка не понимает",
+		"ссылки, которой нет, подписка не знает",
+		"выключенный юзер получает отказ словами",
+		"отозванная ссылка получает отказ словами",
+		"юзер с вышедшим сроком получает отказ словами",
+		"устройство сверх лимита получает отказ словами",
+		"адрес, который перебирает ссылки, получает отказ словами")
 }
