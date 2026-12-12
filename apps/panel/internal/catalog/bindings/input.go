@@ -21,6 +21,19 @@ type CreateInput struct {
 	Enabled    bool
 }
 
+// UpdateInput keeps presence separate from the value for nullable fields.
+// An omitted field leaves the stored value untouched; a present null clears it.
+type UpdateInput struct {
+	Port          *int32
+	PublicHost    *string
+	PublicHostSet bool
+	PublicPort    *int32
+	PublicPortSet bool
+	Overrides     map[string]any
+	OverridesSet  bool
+	Enabled       *bool
+}
+
 var publicHostRE = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 var bindingUUIDRE = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$`)
 
@@ -77,6 +90,71 @@ func ParseCreate(raw []byte) (CreateInput, error) {
 		if string(value) == "null" || json.Unmarshal(value, &out.Overrides) != nil || out.Overrides == nil {
 			return CreateInput{}, errors.New("overrides must be an object")
 		}
+	}
+	return out, nil
+}
+
+// ParseUpdate mirrors UpdateBindingSchema. Unknown keys are ignored, as with
+// the Zod object used by the existing Fastify route.
+func ParseUpdate(raw []byte) (UpdateInput, error) {
+	var fields map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err != nil || fields == nil {
+		return UpdateInput{}, errors.New("body must be an object")
+	}
+	var out UpdateInput
+	if value, ok := fields["port"]; ok {
+		n, err := intValue(value)
+		if err != nil || n < 1 || n > 65535 {
+			return UpdateInput{}, errors.New("port must be an integer from 1 to 65535")
+		}
+		v := int32(n)
+		out.Port = &v
+	}
+	if value, ok := fields["publicHost"]; ok {
+		out.PublicHostSet = true
+		if string(value) != "null" {
+			var host string
+			if json.Unmarshal(value, &host) != nil {
+				return UpdateInput{}, errors.New("publicHost is invalid")
+			}
+			if host != "" {
+				if utf8.RuneCountInString(host) > 253 || !publicHostRE.MatchString(host) {
+					return UpdateInput{}, errors.New("publicHost is invalid")
+				}
+				out.PublicHost = &host
+			}
+		}
+	}
+	if value, ok := fields["publicPort"]; ok {
+		out.PublicPortSet = true
+		if string(value) != "null" {
+			n, err := intValue(value)
+			if err != nil || n < 1 || n > 65535 {
+				return UpdateInput{}, errors.New("publicPort must be an integer from 1 to 65535")
+			}
+			v := int32(n)
+			out.PublicPort = &v
+		}
+	}
+	if value, ok := fields["overrides"]; ok {
+		out.OverridesSet = true
+		if string(value) != "null" {
+			if json.Unmarshal(value, &out.Overrides) != nil || out.Overrides == nil {
+				return UpdateInput{}, errors.New("overrides must be an object")
+			}
+		}
+	}
+	if value, ok := fields["enabled"]; ok {
+		if string(value) == "null" {
+			return UpdateInput{}, errors.New("enabled must be a boolean")
+		}
+		var enabled bool
+		if json.Unmarshal(value, &enabled) != nil {
+			return UpdateInput{}, errors.New("enabled must be a boolean")
+		}
+		out.Enabled = &enabled
 	}
 	return out, nil
 }
