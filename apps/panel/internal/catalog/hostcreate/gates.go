@@ -169,3 +169,10 @@ func catalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sq
 	}
 	return nil
 }
+
+// CatalogGates is shared by binding creation and host creation. The caller
+// supplies the profile snapshot already locked in its transaction, plus the
+// node's occupied adapter rows from that same snapshot.
+func CatalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sqlcgen.OccupiedAdaptersRow) error {
+	return catalogGates(node, id, p, rows)
+}

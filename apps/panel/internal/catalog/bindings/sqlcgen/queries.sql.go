@@ -57,6 +57,27 @@ func (q *Queries) BindingByID(ctx context.Context, id uuid.UUID) (BindingByIDRow
 	return i, err
 }
 
+const bindingSocketOwner = `-- name: BindingSocketOwner :one
+SELECT p.name
+FROM profile_node_bindings b
+JOIN profiles p ON p.id = b.profile_id
+WHERE b.node_id = $1 AND b.port = $2 AND b.transport = $3
+FOR SHARE OF b,p
+`
+
+type BindingSocketOwnerParams struct {
+	NodeID    uuid.UUID
+	Port      int32
+	Transport string
+}
+
+func (q *Queries) BindingSocketOwner(ctx context.Context, arg BindingSocketOwnerParams) (string, error) {
+	row := q.db.QueryRow(ctx, bindingSocketOwner, arg.NodeID, arg.Port, arg.Transport)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const bindings = `-- name: Bindings :many
 SELECT b.id, b.profile_id, b.node_id, b.port, b.transport, b.public_host, b.public_port, b.overrides, b.enabled,
        b.created_at, b.updated_at, p.protocol, p.engine
@@ -122,6 +143,46 @@ func (q *Queries) Bindings(ctx context.Context, arg BindingsParams) ([]BindingsR
 	return items, nil
 }
 
+const createNode = `-- name: CreateNode :one
+SELECT name
+FROM nodes
+WHERE id = $1 AND deleted_at IS NULL
+FOR UPDATE
+`
+
+func (q *Queries) CreateNode(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, createNode, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const createProfile = `-- name: CreateProfile :one
+SELECT protocol, config, engine, awg_protocol
+FROM profiles
+WHERE id = $1
+FOR SHARE
+`
+
+type CreateProfileRow struct {
+	Protocol    string
+	Config      []byte
+	Engine      *string
+	AwgProtocol *int16
+}
+
+func (q *Queries) CreateProfile(ctx context.Context, id uuid.UUID) (CreateProfileRow, error) {
+	row := q.db.QueryRow(ctx, createProfile, id)
+	var i CreateProfileRow
+	err := row.Scan(
+		&i.Protocol,
+		&i.Config,
+		&i.Engine,
+		&i.AwgProtocol,
+	)
+	return i, err
+}
+
 const deleteBinding = `-- name: DeleteBinding :one
 DELETE FROM profile_node_bindings
 WHERE id = $1
@@ -139,6 +200,52 @@ func (q *Queries) DeleteBinding(ctx context.Context, id uuid.UUID) (DeleteBindin
 	var i DeleteBindingRow
 	err := row.Scan(&i.ID, &i.ProfileID, &i.NodeID)
 	return i, err
+}
+
+const insertBinding = `-- name: InsertBinding :one
+INSERT INTO profile_node_bindings
+    (profile_id, node_id, port, public_host, public_port, overrides, transport, enabled)
+VALUES
+    ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (node_id, port, transport) DO NOTHING
+RETURNING id
+`
+
+type InsertBindingParams struct {
+	ProfileID  uuid.UUID
+	NodeID     uuid.UUID
+	Port       int32
+	PublicHost *string
+	PublicPort *int32
+	Overrides  []byte
+	Transport  string
+	Enabled    bool
+}
+
+func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertBinding,
+		arg.ProfileID,
+		arg.NodeID,
+		arg.Port,
+		arg.PublicHost,
+		arg.PublicPort,
+		arg.Overrides,
+		arg.Transport,
+		arg.Enabled,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertDefaultHost = `-- name: InsertDefaultHost :exec
+INSERT INTO hosts (binding_id, remark, priority, enabled, updated_at)
+VALUES ($1, 'Default', 0, true, now())
+`
+
+func (q *Queries) InsertDefaultHost(ctx context.Context, bindingID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, insertDefaultHost, bindingID)
+	return err
 }
 
 const lockReorderHosts = `-- name: LockReorderHosts :many
