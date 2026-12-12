@@ -35,7 +35,7 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 	type input struct {
 		ID string `path:"id"`
 	}
-	huma.Register(api, huma.Operation{OperationID: "registerNodeWarp", Method: http.MethodPost, Path: "/api/nodes/{id}/warp", Tags: []string{"nodes"}}, func(ctx context.Context, in *input) (*struct{ Body nodes.PublicNode }, error) {
+	huma.Register(api, huma.Operation{OperationID: "registerNodeWarp", Method: http.MethodPost, Path: "/api/nodes/{id}/warp/register", Tags: []string{"nodes"}}, func(ctx context.Context, in *input) (*struct{ Body nodes.PublicNode }, error) {
 		id, err := uuid.Parse(in.ID)
 		if err != nil {
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
