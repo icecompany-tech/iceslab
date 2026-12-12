@@ -197,6 +197,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerUpdateHost(operations, hostWriter)
 		registerProfileKeypair(operations)
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
+		registerDeleteProfile(operations, profilecreate.NewDeleteWriter(pool, writers.nodes))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)
 		registerNodeBootstrap(operations, pool, nodeMaterials{version: p.Version, email: cfg.ACMEEmail, clock: clock}, cfg.PanelOrigin)
 		registerNodeCertificateRotate(operations, pool, agent)
