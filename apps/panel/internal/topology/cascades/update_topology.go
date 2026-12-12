@@ -84,7 +84,7 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		if _, err = tx.Exec(ctx, "UPDATE cascades SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
 			return err
 		}
-		for _, n := range topologyMembers(req) {
+		for _, n := range updatedTopologyMembers(parts[id], req) {
 			if err = w.deps.Effects.EnqueueInboundSync(ctx, tx, n); err != nil {
 				return err
 			}
@@ -213,4 +213,25 @@ func replaceTopologyRows(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, req
 		}
 	}
 	return saveCreatedMaterials(ctx, q, req, m)
+}
+
+// Removed nodes must also receive a new drawing to clear the old cascade.
+func updatedTopologyMembers(old Parts, req TopologyMaterialRequest) []uuid.UUID {
+	nodes := topologyMembers(req)
+	for _, h := range old.Hops {
+		nodes = append(nodes, h.NodeID)
+	}
+	for _, p := range old.Positions {
+		nodes = append(nodes, p.NodeIDs...)
+	}
+	for _, d := range old.Directions {
+		nodes = append(nodes, d.NodeIDs...)
+	}
+	for _, t := range old.Tunnels {
+		nodes = append(nodes, t.FromNodeID, t.ToNodeID)
+	}
+	for _, l := range old.Links {
+		nodes = append(nodes, l.FromNodeID, l.ToNodeID)
+	}
+	return uniqueTopologyNodes(nodes)
 }

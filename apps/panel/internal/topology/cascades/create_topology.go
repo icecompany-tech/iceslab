@@ -81,6 +81,10 @@ func topologyMembers(req TopologyMaterialRequest) []uuid.UUID {
 	for _, d := range req.Directions {
 		nodes = append(nodes, d.NodeIDs...)
 	}
+	return uniqueTopologyNodes(nodes)
+}
+
+func uniqueTopologyNodes(nodes []uuid.UUID) []uuid.UUID {
 	slices.SortFunc(nodes, func(a, b uuid.UUID) int { return cmp.Compare(a.String(), b.String()) })
 	return slices.Compact(nodes)
 }
