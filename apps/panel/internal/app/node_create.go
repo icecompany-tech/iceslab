@@ -54,7 +54,12 @@ func (s nodeMaterials) Issue(ctx context.Context, tx pgx.Tx, r nodecreate.Materi
 	if err != nil {
 		return out, fmt.Errorf("issue node identity: %w", err)
 	}
-	ticket, err := nodeticket.Issue(ctx, tx, r.NodeID, s.clock)
+	var ticket nodeticket.Ticket
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.PanelURL)), "http://") {
+		ticket, err = nodeticket.IssueFile(ctx, tx, nodeticket.FileSettings{NodeID: r.NodeID, Name: r.Name, Address: r.Address, IntendedEngines: r.IntendedEngines, Hardening: r.Hardening, CoreVersions: r.CoreVersions, CoreRecipes: r.CoreRecipes, HeartbeatSecret: r.HeartbeatSecret}, s.clock)
+	} else {
+		ticket, err = nodeticket.Issue(ctx, tx, r.NodeID, s.clock)
+	}
 	if err != nil {
 		return out, fmt.Errorf("issue install ticket: %w", err)
 	}

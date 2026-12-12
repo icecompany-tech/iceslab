@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
@@ -101,6 +102,8 @@ func bootstrapRefusal(err error) (int, string, string) {
 		return 503, "BOOTSTRAP_UNAVAILABLE", "Bootstrap unavailable"
 	case errors.As(err, &f) && f.Code == "CORE_VERSION_NOT_LISTED":
 		return 409, f.Code, f.Message
+	case errors.As(err, &f) && f.Code == "BOOTSTRAP_CONFIG_CHANGED":
+		return 409, f.Code, f.Message
 	case errors.As(err, &f) && f.Code == "NOT_FOUND":
 		return 404, "NOT_FOUND", nodeticket.ErrNotFound.Error()
 	default:
@@ -118,7 +121,7 @@ func redeemNode(ctx context.Context, pool *pgxpool.Pool, origin, token string) (
 func redeemNodeForID(ctx context.Context, pool *pgxpool.Pool, origin, token string, expected uuid.UUID) (string, error) {
 	var in nodematerial.Input
 	if err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		_, err := nodeticket.Claim(ctx, tx, token, kernel.SystemClock{}, func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+		validate := func(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 			if expected != uuid.Nil && id != expected {
 				return nodeticket.ErrNotFound
 			}
@@ -130,8 +133,17 @@ func redeemNodeForID(ctx context.Context, pool *pgxpool.Pool, origin, token stri
 				return fmt.Errorf("read bootstrap material: %w", err)
 			}
 			in, err = installInput(m)
+			if strings.HasPrefix(token, "bf_") && !nodeticket.VerifyFile(nodeticket.FileSettings{NodeID: m.NodeID, Name: m.Name, Address: m.Address, IntendedEngines: m.IntendedEngines, Hardening: m.Hardening, CoreVersions: m.CoreVersions, CoreRecipes: m.CoreRecipes, HeartbeatSecret: m.HeartbeatSecret}, token) {
+				return &nodecreate.Refusal{Code: "BOOTSTRAP_CONFIG_CHANGED", Message: "Node installation settings changed. Request a new download."}
+			}
 			return err
-		})
+		}
+		var err error
+		if strings.HasPrefix(token, "bf_") {
+			err = nodeticket.ClaimFile(ctx, tx, expected, token, kernel.SystemClock{}, func(ctx context.Context, tx pgx.Tx) error { return validate(ctx, tx, expected) })
+		} else {
+			_, err = nodeticket.Claim(ctx, tx, token, kernel.SystemClock{}, validate)
+		}
 		if err != nil {
 			return fmt.Errorf("claim bootstrap ticket: %w", err)
 		}
