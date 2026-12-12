@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -72,43 +73,11 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 			logger.Error("close event log", "err", err)
 		}
 	}()
-	storeRoot, err := os.MkdirTemp("", "iceslab-synth-agent-")
-	if err != nil {
-		return fmt.Errorf("create inbounds store: %w", err)
-	}
-	defer func() {
-		if err := os.RemoveAll(storeRoot); err != nil {
-			logger.Error("remove inbounds store", "err", err)
-		}
-	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	go func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				if err := events.flush(); err != nil {
-					logger.Error("flush event log", "err", err)
-				}
-			}
-		}
-	}()
-
-	failed := make(chan error, len(nodes))
-	for i, node := range nodes {
+	prepare := func(node nodeSpec, storePath string) (nodeRunner, error) {
 		pld, err := payload.Decode(node.Payload)
 		if err != nil {
-			return fmt.Errorf("node %s: %w", node.Name, err)
-		}
-		storePath := filepath.Join(storeRoot, fmt.Sprintf("node-%d", i), "inbounds.json")
-		if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
-			return fmt.Errorf("node %s inbounds store: %w", node.Name, err)
+			return nil, err
 		}
 		srv, err := server.New(server.Config{
 			Host:              host,
@@ -121,13 +90,66 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 			AgentVersion:      version,
 		})
 		if err != nil {
+			return nil, err
+		}
+		return srv.Run, nil
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runFleet(ctx, nodes, events, logger, prepare)
+}
+
+type nodeRunner func(context.Context) error
+
+func runFleet(parent context.Context, nodes []nodeSpec, events *eventLog, logger *slog.Logger, prepare func(nodeSpec, string) (nodeRunner, error)) error {
+	storeRoot, err := os.MkdirTemp("", "iceslab-synth-agent-")
+	if err != nil {
+		return fmt.Errorf("create inbounds store: %w", err)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	defer func() {
+		// Servers may still write to the store while draining requests.
+		cancel()
+		workers.Wait()
+		if err := os.RemoveAll(storeRoot); err != nil {
+			logger.Error("remove inbounds store", "err", err)
+		}
+	}()
+
+	workers.Go(func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := events.flush(); err != nil {
+					logger.Error("flush event log", "err", err)
+				}
+			}
+		}
+	})
+
+	failed := make(chan error, len(nodes))
+	for i, node := range nodes {
+		if ctx.Err() != nil {
+			return nil
+		}
+		storePath := filepath.Join(storeRoot, fmt.Sprintf("node-%d", i), "inbounds.json")
+		if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
+			return fmt.Errorf("node %s inbounds store: %w", node.Name, err)
+		}
+		runNode, err := prepare(node, storePath)
+		if err != nil {
 			return fmt.Errorf("node %s: %w", node.Name, err)
 		}
-		go func(name string) {
-			if err := srv.Run(ctx); err != nil {
-				failed <- fmt.Errorf("node %s: %w", name, err)
+		workers.Go(func() {
+			if err := runNode(ctx); err != nil {
+				failed <- fmt.Errorf("node %s: %w", node.Name, err)
 			}
-		}(node.Name)
+		})
 	}
 	logger.Warn("fleet up", "nodes", len(nodes))
 
