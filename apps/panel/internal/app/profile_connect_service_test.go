@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,22 +14,40 @@ import (
 type profileConnectProjectionFake struct {
 	projection ProfileConnectProjection
 	err        error
+	called     *int
 }
 
 func (f profileConnectProjectionFake) Projection(context.Context, uuid.UUID) (ProfileConnectProjection, error) {
+	if f.called != nil {
+		*f.called++
+	}
 	return f.projection, f.err
 }
 
 type profileConnectProbeFake struct {
-	mu       sync.Mutex
-	seen     []string
-	errAt    string
-	secret   string
-	started  chan struct{}
-	complete chan struct{}
+	mu         sync.Mutex
+	seen       []string
+	errAt      string
+	secret     string
+	started    chan struct{}
+	complete   chan struct{}
+	active     atomic.Int32
+	max        atomic.Int32
+	noDeadline atomic.Int32
 }
 
 func (f *profileConnectProbeFake) Probe(ctx context.Context, target ProfileConnectTarget) (ProfileConnectResult, error) {
+	active := f.active.Add(1)
+	defer f.active.Add(-1)
+	for {
+		max := f.max.Load()
+		if active <= max || f.max.CompareAndSwap(max, active) {
+			break
+		}
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		f.noDeadline.Add(1)
+	}
 	if f.started != nil {
 		select {
 		case f.started <- struct{}{}:
@@ -94,6 +113,44 @@ func TestProfileConnectServiceHonorsCancellation(t *testing.T) {
 	probe := &profileConnectProbeFake{started: make(chan struct{}, 1), complete: make(chan struct{})}
 	_, err := newProfileConnectService(profileConnectProjectionFake{projection: ProfileConnectProjection{Targets: connectTargets("one")}}, probe).TestConnect(ctx, uuid.New())
 	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error=%v", err)
+	}
+	if probe.noDeadline.Load() != 0 {
+		t.Fatal("probe context had no per-target deadline")
+	}
+}
+
+func TestProfileConnectServiceChecksPreCancellation(t *testing.T) {
+	called := 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := newProfileConnectService(profileConnectProjectionFake{called: &called}, &profileConnectProbeFake{}).TestConnect(ctx, uuid.New())
+	if !errors.Is(err, context.Canceled) || called != 0 {
+		t.Fatalf("err=%v projectionCalls=%d", err, called)
+	}
+}
+
+func TestProfileConnectServiceCapsFanoutAtEight(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	probe := &profileConnectProbeFake{started: make(chan struct{}, 9), complete: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := newProfileConnectService(profileConnectProjectionFake{projection: ProfileConnectProjection{Targets: connectTargets("1", "2", "3", "4", "5", "6", "7", "8", "9")}}, probe).TestConnect(ctx, uuid.New())
+		done <- err
+	}()
+	for range 8 {
+		select {
+		case <-probe.started:
+		case <-time.After(time.Second):
+			t.Fatal("worker did not start")
+		}
+	}
+	if got := probe.max.Load(); got > profileConnectWorkers {
+		t.Fatalf("max active=%d", got)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
 	}
 }

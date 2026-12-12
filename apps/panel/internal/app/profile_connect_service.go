@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const profileConnectWorkers = 8
+
+const profileConnectProbeTimeout = 5 * time.Second
 
 // ProfileConnectProjectionReader supplies only the public targets selected
 // from PostgreSQL. It deliberately does not expose profile credentials/config.
@@ -37,15 +40,21 @@ func newProfileConnectService(projection ProfileConnectProjectionReader, probe P
 }
 
 // TestConnect probes every selected target, preserving projection order even
-// though at most eight probes run concurrently. A failed probe cancels the
-// remaining work and returns a generic error; caller cancellation is preserved
-// as context.Canceled/context.DeadlineExceeded.
+// though at most eight probes run concurrently. A failed probe becomes a safe
+// failed point while neighboring probes continue; caller cancellation is
+// preserved as context.Canceled/context.DeadlineExceeded.
 func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.UUID) ([]ProfileConnectResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if s == nil || s.projection == nil || s.probe == nil {
 		return nil, ErrProfileConnectProbe
 	}
 	projection, err := s.projection.Projection(ctx, profileID)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(projection.Targets) == 0 {
@@ -62,7 +71,12 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 		go func() {
 			defer wg.Done()
 			for index := range jobs {
-				result, probeErr := s.probe.Probe(workCtx, projection.Targets[index])
+				if err := ctx.Err(); err != nil {
+					return
+				}
+				probeCtx, probeCancel := context.WithTimeout(workCtx, profileConnectProbeTimeout)
+				result, probeErr := s.probe.Probe(probeCtx, projection.Targets[index])
+				probeCancel()
 				if probeErr != nil {
 					if ctx.Err() != nil {
 						return
