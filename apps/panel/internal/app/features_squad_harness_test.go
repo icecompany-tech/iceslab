@@ -219,6 +219,9 @@ func runAgentFeature(t *testing.T, featureFile string, traffic bool, expected ..
 	if !strings.Contains(output.String(), "--- PASS: TestScenarios") || strings.Contains(output.String(), "SKIP") {
 		t.Fatalf("%s harness did not report the expected scenario without a skip", featureFile)
 	}
+	if traffic {
+		assertTrafficReceipts(t, pool)
+	}
 	for _, name := range expected {
 		if !strings.Contains(output.String(), name) {
 			t.Fatalf("%s harness did not report scenario %q", featureFile, name)

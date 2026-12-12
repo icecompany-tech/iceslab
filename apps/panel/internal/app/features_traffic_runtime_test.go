@@ -37,6 +37,18 @@ func startFeatureTraffic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 			case <-runCtx.Done():
 				return
 			case slot := <-ticker.C:
+				// Let the initial membership job finish before simulating usage.
+				// The inbound roster can admit a user before this receipt exists.
+				var ready bool
+				if err := pool.QueryRow(runCtx, `SELECT EXISTS (SELECT 1 FROM panel.river_job WHERE kind='membership_node' AND state='completed' AND metadata->'output'->>'state'='acknowledged' AND metadata->'output'->>'action'='add')`).Scan(&ready); err != nil {
+					if runCtx.Err() == nil {
+						t.Error("read initial membership receipt")
+					}
+					return
+				}
+				if !ready {
+					continue
+				}
 				nodes, err := r.nodes.PollNodes(runCtx)
 				if err != nil {
 					continue
