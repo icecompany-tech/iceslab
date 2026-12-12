@@ -987,6 +987,13 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 		return err
 	}
 	snap, err := readInboundSnapshot(ctx, conn, node, job.Args.RequestedRevision)
+	if provision.MissingNodeChainSecret(err, node) {
+		// The first read-only snapshot has closed. A concurrent initializer
+		// may have won, so render again from the persisted value.
+		if err = provision.EnsureNodeChainSecret(ctx, conn, node); err == nil {
+			snap, err = readInboundSnapshot(ctx, conn, node, job.Args.RequestedRevision)
+		}
+	}
 	if err != nil {
 		return failInbound(ctx, conn, node, snap.revision, "render-unavailable", "Unable to prepare native inbound configuration")
 	}
