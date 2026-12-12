@@ -427,11 +427,31 @@ func validateNodeDNS(raw []byte) error {
 		QueryStrategy *string `json:"queryStrategy"`
 		DisableCache  *bool   `json:"disableCache"`
 	}
+	var dnsObject map[string]json.RawMessage
+	if err := json.Unmarshal(d, &dnsObject); err != nil || dnsObject == nil {
+		return errors.New("dns must be an object or null")
+	}
+	for key := range dnsObject {
+		if key != "servers" && key != "queryStrategy" && key != "disableCache" {
+			return fmt.Errorf("dns.%s is not allowed", key)
+		}
+	}
+	var rawServers []json.RawMessage
+	if v, ok := dnsObject["servers"]; !ok || json.Unmarshal(v, &rawServers) != nil {
+		return errors.New("dns.servers is required")
+	}
 	if err := json.Unmarshal(d, &dns); err != nil || len(dns.Servers) < 1 || len(dns.Servers) > 16 {
 		return errors.New("dns.servers must contain 1..16 entries")
 	}
 	seen := map[string]bool{}
 	for i, s := range dns.Servers {
+		var serverObject map[string]json.RawMessage
+		_ = json.Unmarshal(rawServers[i], &serverObject)
+		for key := range serverObject {
+			if key != "address" && key != "domains" && key != "expectIps" && key != "skipFallback" {
+				return fmt.Errorf("dns.servers[%d].%s is not allowed", i, key)
+			}
+		}
 		if len(s.Address) < 1 || len(s.Address) > 253 || seen[s.Address] {
 			return fmt.Errorf("dns.servers[%d].address is invalid or duplicated", i)
 		}

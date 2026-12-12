@@ -37,6 +37,7 @@ func TestValidateNodeDNSEditor(t *testing.T) {
 		`{"dns":{"servers":[{"address":"1.1.1.1"},{"address":"1.1.1.1"}]}}`,
 		`{"dns":{"servers":[{"address":"http://resolver.example"}]}}`,
 		`{"dns":{"servers":[{"address":"1.1.1.1","expectIps":["not-an-ip"]}]}}`,
+		`{"dns":{"servers":[{"address":"1.1.1.1","extra":true}]}}`,
 		`{"dns":null,"extra":true}`,
 	} {
 		if err := validateNodeDNS([]byte(raw)); err == nil {
