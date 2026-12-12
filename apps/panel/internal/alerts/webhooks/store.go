@@ -100,6 +100,7 @@ func workerClient(pool *pgxpool.Pool, logger *slog.Logger, w *deliveryWorker) (*
 	workers := river.NewWorkers()
 	river.AddWorker(workers, w)
 	river.AddWorker(workers, &nodeCreatedWorker{hooks: w.hooks})
+	river.AddWorker(workers, &nodeDeletedWorker{hooks: w.hooks})
 	river.AddWorker(workers, &nodeStatusWorker{hooks: w.hooks, chat: w.chat, chatID: w.chatID})
 	river.AddWorker(workers, &nearLimitsWorker{chat: w.chat, chatID: w.chatID})
 	river.AddWorker(workers, &profileCreatedWorker{hooks: w.hooks})
@@ -136,6 +137,12 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg settings.Notifications, lo
 func (q *Queue) EnqueueNodeCreated(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, nodeName string) error {
 	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
 		return nodeCreatedDelivery{nodeCreatedData: nodeCreatedData{NodeID: nodeID, NodeName: nodeName}, Recipient: id, SignatureRequired: q.signatureRequired}
+	})
+}
+
+func (q *Queue) EnqueueNodeDeleted(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID) error {
+	return q.enqueueHooks(ctx, tx, func(id string) river.JobArgs {
+		return nodeDeletedDelivery{nodeDeletedData: nodeDeletedData{NodeID: nodeID}, Recipient: id, SignatureRequired: q.signatureRequired}
 	})
 }
 

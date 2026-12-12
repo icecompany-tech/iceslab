@@ -33,6 +33,27 @@ type nodeCreatedWorker struct {
 	hooks *webhook.Sender
 }
 
+type nodeDeletedData struct {
+	NodeID uuid.UUID `json:"nodeId"`
+}
+type nodeDeletedDelivery struct {
+	nodeDeletedData
+	Recipient         string `json:"recipient"`
+	SignatureRequired bool   `json:"signatureRequired"`
+}
+
+func (nodeDeletedDelivery) Kind() string { return "node_deleted_notification" }
+
+type nodeDeletedWorker struct {
+	river.WorkerDefaults[nodeDeletedDelivery]
+	hooks *webhook.Sender
+}
+
+func (w *nodeDeletedWorker) Work(ctx context.Context, j *river.Job[nodeDeletedDelivery]) error {
+	a := j.Args
+	return sendCreated(ctx, w.hooks, a.Recipient, a.SignatureRequired, "node.deleted", a.nodeDeletedData)
+}
+
 type nodeStatusData struct {
 	NodeID uuid.UUID `json:"nodeId"`
 	From   string    `json:"from"`
