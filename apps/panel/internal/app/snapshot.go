@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,9 +72,16 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 	if err != nil {
 		return nil, fmt.Errorf("mTLS: %w", err)
 	}
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot listen: %w", err)
+	}
+	var workers sync.WaitGroup
 	publisher := snapshot.NewPublisher(snapshotSource(pool), kernel.SystemClock{})
 	runCtx, cancel := context.WithCancel(ctx)
-	go publisher.Run(runCtx, cfg.Every, func(err error) { logger.Warn("snapshot: build failed", "err", err) })
+	workers.Go(func() {
+		publisher.Run(runCtx, cfg.Every, func(err error) { logger.Warn("snapshot: build failed", "err", err) })
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle(devicePath, deviceHandler(users.NewHWIDWriter(pool), cfg.HWIDMaxDevices))
@@ -85,19 +93,23 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 		Addr:              cfg.Listen,
 		Handler:           mux,
 		TLSConfig:         tlsConfig,
+		BaseContext:       func(net.Listener) context.Context { return runCtx },
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
-	go func() {
+	workers.Go(func() {
 		logger.Info("snapshot listening", "addr", cfg.Listen, "every", cfg.Every)
-		if err := server.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("snapshot: listener stopped", "err", err)
 		}
-	}()
+	})
 	return func() {
 		cancel()
 		shutdownCtx, done := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer done()
-		_ = server.Shutdown(shutdownCtx)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+		}
+		workers.Wait()
 	}, nil
 }
 
@@ -105,32 +117,38 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 // answers only its liveness with the snapshot's age; the subscription itself is
 // slice 2, and nothing sends clients here before B-2 and ARCH's word.
 func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.Logger) error {
-	held, puller, err := subPuller(cfg, logger)
+	client, err := subClient(cfg)
 	if err != nil {
 		return err
 	}
-	go puller.Run(ctx)
+	defer client.CloseIdleConnections()
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	held := mirror.New(kernel.SystemClock{})
+	puller := mirror.NewPuller(client, cfg.SnapshotURL, held, logger)
+	workers.Go(func() { puller.Run(ctx) })
 
-	// The comparison listener serves subscriber requests on an explicitly bound local address.
-	// The existing deployment listener remains available for health and snapshot transport.
+	// Only an explicitly bound loopback address serves subscriber requests.
 	handler := subRouteHandler(false, held, version, nil, "", nil, nil)
 	if subListenIsLoopback(cfg.Listen) {
-		client, e := subClient(cfg)
-		if e != nil {
-			return e
-		}
-		defer client.CloseIdleConnections()
 		upstream, e := url.Parse(cfg.SnapshotURL)
 		if e != nil {
 			return errors.New("invalid snapshot URL")
 		}
 		endpoint := func(path string) string { return upstream.ResolveReference(&url.URL{Path: path}).String() }
 		queue := journal.NewQueue(10000)
-		go func() {
+		workers.Go(func() {
 			if err := queue.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
 				logger.Error("subscription journal stopped")
 			}
-		}()
+		})
 		prefix := cfg.PathPrefix
 		if prefix == "" {
 			prefix = "/sub"
@@ -148,14 +166,18 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 	done := make(chan error, 1)
-	go func() {
+	workers.Go(func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		done <- server.Shutdown(shutdownCtx)
-	}()
+		err := server.Shutdown(shutdownCtx)
+		if err != nil {
+			_ = server.Close()
+		}
+		done <- err
+	})
 	logger.Info("sub listening", "addr", cfg.Listen, "version", version)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("listen: %w", err)
 	}
 	if err := <-done; err != nil {

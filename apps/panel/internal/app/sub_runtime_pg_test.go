@@ -67,20 +67,24 @@ func TestRunSubDeviceJournal(t *testing.T) {
 	defer shutdown()
 	sub.Listen = address()
 	sub.SnapshotURL = "https://" + cfg.Listen + "/snapshot"
-	runCtx, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- RunSub(runCtx, sub, "fixture", logger) }()
-	defer func() {
-		stop()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error("sub failed")
+	start := func() func() {
+		runCtx, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- RunSub(runCtx, sub, "fixture", logger) }()
+		return func() {
+			stop()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error("sub failed")
+				}
+			case <-time.After(15 * time.Second):
+				t.Error("sub failed to stop")
 			}
-		case <-time.After(15 * time.Second):
-			t.Error("sub failed to stop")
 		}
-	}()
+	}
+	stopSub := start()
+	defer func() { stopSub() }()
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	var reason, code string
@@ -132,4 +136,27 @@ func TestRunSubDeviceJournal(t *testing.T) {
 		t.Fatal("revoke fixture")
 	}
 	await("revoked snapshot", func() bool { return get("phone") == 403 && reason == "REVOKED" })
+	stopSub()
+	stopSub = start()
+	await("revoked snapshot after same-port restart", func() bool { return get("phone") == 403 && reason == "REVOKED" })
+}
+
+func TestSubOccupiedPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	server, sub := deviceTestCredentials(t)
+	sub.Listen = ln.Addr().String()
+	sub.SnapshotURL = "https://" + sub.Listen + "/snapshot"
+	cfg := settings.SnapshotListener{Listen: sub.Listen, CertFile: server.CertFile, KeyFile: server.KeyFile, ClientCAFile: server.CAFile, Every: time.Second}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if stop, err := startSnapshot(t.Context(), cfg, nil, logger); err == nil {
+		stop()
+		t.Fatal("snapshot accepted occupied port")
+	}
+	if err := RunSub(t.Context(), sub, "fixture", logger); err == nil {
+		t.Fatal("sub accepted occupied port")
+	}
 }
