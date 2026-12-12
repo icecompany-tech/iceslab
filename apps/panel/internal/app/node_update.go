@@ -221,7 +221,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		if p.ConsumptionMultiplier != nil {
 			add("consumption_multiplier_tenths", int32(math.Round(*p.ConsumptionMultiplier*10)))
 		}
-		if p.HasHardening || p.HasCoreRecipes {
+		if p.HasHardening {
 			if string(p.Hardening) == "null" {
 				add("hardening", nil)
 			} else {

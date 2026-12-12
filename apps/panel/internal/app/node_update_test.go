@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 	p, err := parseNodeUpdate([]byte(`{"name":"new","consumptionMultiplier":1.2,"regionId":null,"maxUsers":1,"dns":null}`))
@@ -40,5 +43,31 @@ func TestParseNodeUpdateRecipes(t *testing.T) {
 	}
 	if _, err := parseNodeUpdate([]byte(`{"coreRecipes":null}`)); err == nil {
 		t.Fatal("accepted null core recipes")
+	}
+}
+
+func TestRecipeOnlyUpdateDoesNotSetHardening(t *testing.T) {
+	p, err := parseNodeUpdate([]byte(`{"coreRecipes":{"tproxy-server":{"engine":"tproxy-server","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}`))
+	if err != nil || !p.HasCoreRecipes || p.HasHardening {
+		t.Fatalf("recipe-only patch presence = %+v, err=%v", p, err)
+	}
+}
+
+func TestPatchNodeRecipesKeepsRevisions(t *testing.T) {
+	current := []byte(`{"tproxy-server":{"revision":2,"recipe":{"engine":"tproxy-server","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}`)
+	patch := []byte(`{"tproxy-server":null}`)
+	next, err := patchNodeRecipes(current, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]struct {
+		Revision int             `json:"revision"`
+		Recipe   json.RawMessage `json:"recipe"`
+	}
+	if err := json.Unmarshal(next, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["tproxy-server"].Revision != 3 || len(got["tproxy-server"].Recipe) > 0 && string(got["tproxy-server"].Recipe) != "null" {
+		t.Fatalf("patched recipe = %+v", got["tproxy-server"])
 	}
 }
