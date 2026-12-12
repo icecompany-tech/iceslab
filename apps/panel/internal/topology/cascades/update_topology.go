@@ -16,14 +16,18 @@ import (
 func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Update) error {
 	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNoRow
+			}
+			return fmt.Errorf("lock cascade: %w", err)
+		}
 		row, err := q.CascadeByID(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
 		}
 		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id); err != nil {
 			return err
 		}
 		parts, err := NewDBStore(tx).Parts(ctx, []uuid.UUID{id})
