@@ -3,6 +3,7 @@ package recipes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -14,6 +15,8 @@ import (
 type profileRecipeReader interface {
 	List(context.Context, catalog.ProfileFilter) ([]catalog.Profile, error)
 }
+
+var ErrInvalidProfileID = errors.New("invalid profile id")
 
 var exportFields = map[string]func(map[string]any) any{
 	"hyObfsPassword":  func(c map[string]any) any { return c["obfsPassword"] },
@@ -131,9 +134,9 @@ func profileRecipe(p catalog.Profile) (RegistryRecipe, error) {
 }
 
 func (s *Store) ProfileRecipe(ctx context.Context, reader profileRecipeReader, id string) (RegistryRecipe, bool, error) {
-	parsed, err := uuidFromString(id)
+	parsed, err := uuid.Parse(id)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, ErrInvalidProfileID
 	}
 	rows, err := reader.List(ctx, catalog.ProfileFilter{ProfileID: &parsed})
 	if err != nil {
@@ -145,5 +148,3 @@ func (s *Store) ProfileRecipe(ctx context.Context, reader profileRecipeReader, i
 	recipe, err := profileRecipe(rows[0])
 	return recipe, err == nil, err
 }
-
-func uuidFromString(s string) (uuid.UUID, error) { return uuid.Parse(s) }
