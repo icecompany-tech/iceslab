@@ -153,6 +153,34 @@ func TestAPushNamingAFileThatIsNotHereIsRefusedWholeAndNotWrittenDown(t *testing
 	}
 }
 
+func TestGeoMissingUploadShaMismatchThenApply(t *testing.T) {
+	xray := &geoCore{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}}
+	s, _ := newGeoServer(t, "", xray)
+	body := []byte("synthetic geo list")
+	file := dto.NodeGeoFile{Name: "geosite.dat", Sha256: hexSum(body), Reader: "xray"}
+
+	rr := do(s, http.MethodPost, "/applyInbounds", geoPush(file), nil)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("missing apply: %d %s", rr.Code, rr.Body)
+	}
+
+	rr = do(s, http.MethodPut, "/assets/geosite.dat", body, map[string]string{
+		"X-Content-Sha256": hexSum([]byte("wrong")),
+	})
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("wrong SHA upload: %d %s", rr.Code, rr.Body)
+	}
+
+	putAsset(t, s, "geosite.dat", body)
+	rr = do(s, http.MethodPost, "/applyInbounds", geoPush(file), nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("applied upload: %d %s", rr.Code, rr.Body)
+	}
+	if len(xray.notes) != 1 || xray.notes[0] != "geosite.dat="+hexSum(body) {
+		t.Fatalf("geo note %v, want one verified file", xray.notes)
+	}
+}
+
 func TestAnAppliedPushNotesTheFilesFlushesAndClearsTheRest(t *testing.T) {
 	xray := &geoCore{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}}
 	s, g := newGeoServer(t, "", xray)
