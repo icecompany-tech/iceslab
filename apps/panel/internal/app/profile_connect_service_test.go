@@ -67,7 +67,9 @@ func (f *profileConnectProbeFake) Probe(ctx context.Context, target ProfileConne
 	if target.HostRemark == f.errAt {
 		return ProfileConnectResult{}, errors.New(f.secret)
 	}
-	return ProfileConnectResult{BindingID: target.BindingID.String(), HostRemark: target.HostRemark, Endpoint: target.Endpoint, Port: int(target.Port), Protocol: target.Protocol, NodeName: target.NodeName, Probe: "tcp", Kind: "endpoint", OK: true}, nil
+	latency := 17
+	wrong := "wrong"
+	return ProfileConnectResult{BindingID: wrong, HostID: &wrong, HostRemark: wrong, Protocol: wrong, NodeName: wrong, Endpoint: wrong, Port: 1, Probe: "skip", Kind: wrong, SNI: &wrong, LatencyMS: &latency, OK: true}, nil
 }
 
 func connectTargets(names ...string) []ProfileConnectTarget {
@@ -152,5 +154,20 @@ func TestProfileConnectServiceCapsFanoutAtEight(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestProfileConnectServicePutsDestFirstAndMergesMetadata(t *testing.T) {
+	probe := &profileConnectProbeFake{}
+	projection := ProfileConnectProjection{Protocol: "xray", RealityDest: "cdn.example:443", RealityServerNames: []string{"sni.example"}, Targets: connectTargets("endpoint")}
+	got, err := newProfileConnectService(profileConnectProjectionFake{projection: projection}, probe).TestConnect(context.Background(), uuid.New())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("results=%#v err=%v", got, err)
+	}
+	if got[0].Kind != "dest" || got[0].BindingID != "reality-dest" || got[0].HostID != nil || got[0].Endpoint != "cdn.example" || got[0].Port != 443 || got[0].SNI == nil || *got[0].SNI != "sni.example" || got[0].LatencyMS == nil || *got[0].LatencyMS != 17 {
+		t.Fatalf("dest=%#v", got[0])
+	}
+	if got[1].Kind != "endpoint" || got[1].HostRemark != "endpoint" {
+		t.Fatalf("endpoint=%#v", got[1])
 	}
 }

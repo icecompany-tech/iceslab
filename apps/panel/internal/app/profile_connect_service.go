@@ -57,15 +57,16 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(projection.Targets) == 0 {
+	targets := profileConnectTargets(projection)
+	if len(targets) == 0 {
 		return []ProfileConnectResult{}, nil
 	}
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make([]ProfileConnectResult, len(projection.Targets))
+	results := make([]ProfileConnectResult, len(targets))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
-	workers := min(profileConnectWorkers, len(projection.Targets))
+	workers := min(profileConnectWorkers, len(targets))
 	for range workers {
 		wg.Add(1)
 		go func() {
@@ -75,20 +76,20 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 					return
 				}
 				probeCtx, probeCancel := context.WithTimeout(workCtx, profileConnectProbeTimeout)
-				result, probeErr := s.probe.Probe(probeCtx, projection.Targets[index])
+				result, probeErr := s.probe.Probe(probeCtx, targets[index])
 				probeCancel()
 				if probeErr != nil {
 					if ctx.Err() != nil {
 						return
 					}
-					results[index] = profileConnectFailure(projection.Targets[index])
+					results[index] = profileConnectFailure(targets[index])
 					continue
 				}
-				results[index] = result
+				results[index] = profileConnectResultWithTarget(result, targets[index])
 			}
 		}()
 	}
-	for index := range projection.Targets {
+	for index := range targets {
 		select {
 		case jobs <- index:
 		case <-workCtx.Done():
@@ -106,6 +107,59 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 	return results, nil
 }
 
+func profileConnectTargets(projection ProfileConnectProjection) []ProfileConnectTarget {
+	targets := make([]ProfileConnectTarget, 0, len(projection.Targets)+1)
+	if dest, ok := ProjectProfileConnectDest(projection); ok {
+		sni := dest.SNI
+		targets = append(targets, ProfileConnectTarget{
+			BindingIDText: dest.BindingID, HostRemark: dest.HostRemark, Protocol: dest.Protocol,
+			NodeName: dest.NodeName, Endpoint: dest.Endpoint, Port: dest.Port, Probe: dest.Probe,
+			SNI: &sni, Kind: dest.Kind,
+		})
+	}
+	for _, target := range projection.Targets {
+		if target.Kind == "" {
+			target.Kind = "endpoint"
+		}
+		targets = append(targets, target)
+	}
+	return targets
+}
+
+func profileConnectResultWithTarget(result ProfileConnectResult, target ProfileConnectTarget) ProfileConnectResult {
+	result.BindingID = profileConnectTargetID(target)
+	result.HostID = nil
+	if target.HostID != nil {
+		id := target.HostID.String()
+		result.HostID = &id
+	}
+	result.HostRemark = target.HostRemark
+	result.Protocol = target.Protocol
+	result.NodeName = target.NodeName
+	result.Endpoint = target.Endpoint
+	result.Port = int(target.Port)
+	result.Probe = target.Probe
+	if result.Probe == "" {
+		result.Probe = map[bool]string{true: "tls", false: "tcp"}[isTLSProfile(target.Protocol)]
+	}
+	result.Kind = target.Kind
+	if result.Kind == "" {
+		result.Kind = "endpoint"
+	}
+	result.SNI = target.SNI
+	return result
+}
+
+func profileConnectTargetID(target ProfileConnectTarget) string {
+	if target.BindingIDText != "" {
+		return target.BindingIDText
+	}
+	if target.BindingID != uuid.Nil {
+		return target.BindingID.String()
+	}
+	return ""
+}
+
 func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
 	probe := "tcp"
 	if isTLSProfile(target.Protocol) {
@@ -117,10 +171,14 @@ func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
 		hostID = &value
 	}
 	reason := "probe failed"
+	kind := target.Kind
+	if kind == "" {
+		kind = "endpoint"
+	}
 	return ProfileConnectResult{
-		BindingID: target.BindingID.String(), HostID: hostID, HostRemark: target.HostRemark,
+		BindingID: profileConnectTargetID(target), HostID: hostID, HostRemark: target.HostRemark,
 		Protocol: target.Protocol, NodeName: target.NodeName, Endpoint: target.Endpoint,
-		Port: int(target.Port), Probe: probe, Kind: "endpoint", SNI: target.SNI,
+		Port: int(target.Port), Probe: probe, Kind: kind, SNI: target.SNI,
 		OK: false, Error: &reason,
 	}
 }

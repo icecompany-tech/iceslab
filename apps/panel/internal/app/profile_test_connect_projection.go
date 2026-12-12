@@ -19,14 +19,19 @@ import (
 // binding/host. It contains no credentials and is intentionally independent of
 // the probe transport; a later service may turn it into a TCP/TLS probe.
 type ProfileConnectTarget struct {
-	BindingID  uuid.UUID
-	HostID     *uuid.UUID
-	HostRemark string
-	Protocol   string
-	NodeName   string
-	Endpoint   string
-	Port       int32
-	SNI        *string
+	BindingID uuid.UUID
+	// BindingIDText is used by synthetic targets such as REALITY dest, whose
+	// stable public identifier is not a database UUID.
+	BindingIDText string
+	HostID        *uuid.UUID
+	HostRemark    string
+	Protocol      string
+	NodeName      string
+	Endpoint      string
+	Port          int32
+	Probe         string
+	SNI           *string
+	Kind          string
 }
 
 // ProfileConnectProjection is the immutable read model needed by
@@ -194,7 +199,7 @@ func (p *profileConnectProjection) Projection(ctx context.Context, profileID uui
 				id := h.ID
 				hostID = &id
 			}
-			result.Targets = append(result.Targets, ProfileConnectTarget{BindingID: b.ID, HostID: hostID, HostRemark: h.Remark, Protocol: profile.Protocol, NodeName: nodeName, Endpoint: endpoint, Port: port, SNI: sni})
+			result.Targets = append(result.Targets, ProfileConnectTarget{BindingID: b.ID, HostID: hostID, HostRemark: h.Remark, Protocol: profile.Protocol, NodeName: nodeName, Endpoint: endpoint, Port: port, SNI: sni, Kind: "endpoint"})
 		}
 	}
 	if result.Targets == nil {

@@ -126,3 +126,24 @@ func TestRegisterTestConnectEmptyResultsAreArray(t *testing.T) {
 		t.Fatalf("status=%d body=%q", res.Code, res.Body.String())
 	}
 }
+
+func TestRegisterTestConnectDestJSON(t *testing.T) {
+	host := "sni.example"
+	fake := &profileConnectFake{results: []ProfileConnectResult{{
+		BindingID: "reality-dest", HostRemark: "REALITY dest", Protocol: "xray", NodeName: "-",
+		Endpoint: "cdn.example", Port: 443, Probe: "tls", Kind: "dest", SNI: &host, OK: false,
+	}}}
+	res := profileConnectHTTP(t, kernel.Principal{AdminID: "admin-1", Role: "admin"}, fake, "/api/profiles/"+uuid.NewString()+"/test-connect")
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	var body struct {
+		Results []ProfileConnectResult `json:"results"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Results) != 1 || body.Results[0].Kind != "dest" || body.Results[0].BindingID != "reality-dest" || body.Results[0].SNI == nil || *body.Results[0].SNI != "sni.example" {
+		t.Fatalf("dest body=%s", res.Body.String())
+	}
+}
