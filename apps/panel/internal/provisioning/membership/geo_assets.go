@@ -36,7 +36,7 @@ func SyncGeoAssets(ctx context.Context, transport GeoAssetTransport, nodeID uuid
 	}
 	seen := make(map[string]struct{}, len(wanted))
 	for _, file := range wanted {
-		if file.Name == "" || file.Size < 0 || file.Size > 64<<20 || !validGeoDigest(file.Sha256) {
+		if !fleet.ValidAssetName(file.Name) || file.Size < 0 || file.Size > 64<<20 || !validGeoDigest(file.Sha256) {
 			return fmt.Errorf("%w: invalid manifest", errGeoAssetSync)
 		}
 		if _, ok := seen[file.Name]; ok {
@@ -66,6 +66,9 @@ func SyncGeoAssets(ctx context.Context, transport GeoAssetTransport, nodeID uuid
 		sum := sha256.Sum256(body)
 		if len(body) != file.Size || hex.EncodeToString(sum[:]) != file.Sha256 {
 			return fmt.Errorf("%w: payload does not match manifest", errGeoAssetSync)
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w: %w", errGeoAssetSync, err)
 		}
 		got, err := transport.PutAsset(ctx, nodeID, file.Name, body, file.Sha256)
 		if err != nil {

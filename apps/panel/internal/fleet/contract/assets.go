@@ -73,7 +73,7 @@ func (t *UserTransport) ListAssets(ctx context.Context, nodeID uuid.UUID) ([]Ass
 // PutAsset writes one complete asset using PUT /assets/{name}. The hash is
 // checked before any network request and again against the agent's response.
 func (t *UserTransport) PutAsset(ctx context.Context, nodeID uuid.UUID, name string, body []byte, sha256Hex string) (AssetFile, error) {
-	if !assetNamePattern.MatchString(name) || len(body) > maxAssetBytes || !validAssetSHA(sha256Hex) {
+	if !ValidAssetName(name) || len(body) > maxAssetBytes || !validAssetSHA(sha256Hex) {
 		return AssetFile{}, errInvalidAssetCommand
 	}
 	hash := sha256.Sum256(body)
@@ -109,7 +109,7 @@ func validAssetSHA(s string) bool {
 }
 
 func validAssetFile(f AssetFile) bool {
-	return assetNamePattern.MatchString(f.Name) && validAssetSHA(f.Sha256) && f.Size >= 0 && f.Size <= maxAssetBytes
+	return ValidAssetName(f.Name) && validAssetSHA(f.Sha256) && f.Size >= 0 && f.Size <= maxAssetBytes
 }
 
 func decodeAssetJSON(body []byte, dst any) bool {
@@ -173,3 +173,6 @@ func (t *UserTransport) requestAsset(ctx context.Context, nodeID uuid.UUID, meth
 	}
 	return resp, nil
 }
+
+// ValidAssetName reports whether the node accepts this Geo file name.
+func ValidAssetName(name string) bool { return assetNamePattern.MatchString(name) }

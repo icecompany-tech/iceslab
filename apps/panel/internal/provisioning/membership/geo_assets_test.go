@@ -131,3 +131,26 @@ func TestSyncGeoAssetsRejectsInvalidManifest(t *testing.T) {
 		t.Fatalf("duplicate manifest error=%v", err)
 	}
 }
+
+func TestSyncGeoAssetsStopsBeforeUpload(t *testing.T) {
+	body := []byte("fixture")
+	tr := &geoAssetTransportStub{}
+	node := uuid.New()
+	files := []routing.GeoFile{geoManifestFile("geosite.dat", body), geoManifestFile("../geoip.dat", body)}
+	err := SyncGeoAssets(t.Context(), tr, node, files, func(context.Context, routing.GeoFile) ([]byte, error) {
+		t.Fatal("payload read for invalid manifest")
+		return nil, nil
+	})
+	if !errors.Is(err, errGeoAssetSync) {
+		t.Fatal("unsafe file accepted")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = SyncGeoAssets(ctx, tr, node, files[:1], func(context.Context, routing.GeoFile) ([]byte, error) {
+		cancel()
+		return body, nil
+	})
+	if !errors.Is(err, context.Canceled) || len(tr.puts) != 0 {
+		t.Fatal("did not stop before upload")
+	}
+}
