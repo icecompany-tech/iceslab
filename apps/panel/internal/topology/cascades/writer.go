@@ -140,7 +140,10 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		return ErrInvalidWrite
 	}
 	if in.HopsSet || in.PositionsSet || in.DirectionsSet || len(in.Hops) > 0 || len(in.Positions) > 0 || len(in.Directions) > 0 {
-		return fmt.Errorf("topology update requires reconciliation")
+		if !in.PositionsSet || !in.DirectionsSet {
+			return fmt.Errorf("positions and directions must be updated together")
+		}
+		return w.updateTopology(ctx, id, in)
 	}
 	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked uuid.UUID
