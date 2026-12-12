@@ -28,3 +28,14 @@ func TestParseNodeUpdatePolicyPresence(t *testing.T) {
 		t.Fatalf("policy clear = %+v, err=%v", p, err)
 	}
 }
+
+func TestParseNodeUpdateRecipes(t *testing.T) {
+	body := []byte(`{"coreRecipes":{"tproxy-server":{"engine":"tproxy-server","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}`)
+	p, err := parseNodeUpdate(body)
+	if err != nil || !p.HasCoreRecipes {
+		t.Fatalf("recipe patch = %+v, err=%v", p, err)
+	}
+	if _, err := parseNodeUpdate([]byte(`{"coreRecipes":{"unknown":{"engine":"unknown"}}}`)); err == nil {
+		t.Fatal("accepted unknown core recipe")
+	}
+}

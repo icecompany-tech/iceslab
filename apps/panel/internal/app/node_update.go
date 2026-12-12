@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
@@ -27,8 +28,9 @@ type nodeUpdatePatch struct {
 	MaxUsers                                   *int32
 	ConsumptionMultiplier                      *float64
 	Hardening, DNS                             json.RawMessage
+	CoreRecipes                                json.RawMessage
 	HasRegion, HasMax, HasPolicy, HasHardening bool
-	HasDNS                                     bool
+	HasDNS, HasCoreRecipes                     bool
 }
 
 func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
@@ -123,6 +125,24 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 		out.HasDNS = true
 		out.DNS = v
 	}
+	if v, ok := values["coreRecipes"]; ok {
+		out.HasCoreRecipes = true
+		if string(v) != "null" {
+			var recipes map[string]json.RawMessage
+			if json.Unmarshal(v, &recipes) != nil {
+				return out, fmt.Errorf("coreRecipes must be an object")
+			}
+			for engine, recipe := range recipes {
+				if string(recipe) == "null" {
+					continue
+				}
+				if _, err := corereleases.ResolveRecipeInstall(engine, recipe); err != nil {
+					return out, fmt.Errorf("coreRecipes.%s is invalid", engine)
+				}
+			}
+		}
+		out.CoreRecipes = v
+	}
 	return out, nil
 }
 
@@ -136,8 +156,9 @@ type nodeUpdateWriter struct {
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
 	return pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var name, address string
+		var currentRecipes []byte
 		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id,name,address FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id,name,address,core_recipes FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &currentRecipes); err != nil {
 			return err
 		}
 		if p.Name != nil && *p.Name != name {
@@ -202,7 +223,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		if p.ConsumptionMultiplier != nil {
 			add("consumption_multiplier_tenths", int32(math.Round(*p.ConsumptionMultiplier*10)))
 		}
-		if p.HasHardening {
+		if p.HasHardening || p.HasCoreRecipes {
 			if string(p.Hardening) == "null" {
 				add("hardening", nil)
 			} else {
@@ -216,6 +237,14 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 			} else {
 				add("dns", p.DNS)
 			}
+			changedConfig = true
+		}
+		if p.HasCoreRecipes {
+			next, err := patchNodeRecipes(currentRecipes, p.CoreRecipes)
+			if err != nil {
+				return kernel.Refuse("VALIDATION_ERROR", err.Error())
+			}
+			add("core_recipes", next)
 			changedConfig = true
 		}
 		if changedLink || changedConfig {
@@ -234,6 +263,43 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		}
 		return nil
 	})
+}
+
+func patchNodeRecipes(current, patch json.RawMessage) ([]byte, error) {
+	type record struct {
+		Revision int             `json:"revision"`
+		Recipe   json.RawMessage `json:"recipe"`
+	}
+	stored := map[string]record{}
+	if len(current) > 0 && string(current) != "null" {
+		if err := json.Unmarshal(current, &stored); err != nil {
+			return nil, errors.New("stored coreRecipes are invalid")
+		}
+	}
+	if len(patch) == 0 || string(patch) == "null" {
+		patch = json.RawMessage(`{"naive":null,"amneziawg":null,"tproxy-server":null}`)
+	}
+	var changes map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &changes); err != nil {
+		return nil, errors.New("coreRecipes must be an object")
+	}
+	for engine, recipe := range changes {
+		if engine != "naive" && engine != "amneziawg" && engine != "tproxy-server" {
+			return nil, fmt.Errorf("unknown recipe %q", engine)
+		}
+		row := stored[engine]
+		row.Revision++
+		if string(recipe) == "null" {
+			row.Recipe = nil
+		} else {
+			if _, err := corereleases.ResolveRecipeInstall(engine, recipe); err != nil {
+				return nil, fmt.Errorf("coreRecipes.%s is invalid", engine)
+			}
+			row.Recipe = append(json.RawMessage(nil), recipe...)
+		}
+		stored[engine] = row
+	}
+	return json.Marshal(stored)
 }
 
 func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Nodes) {
