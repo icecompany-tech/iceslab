@@ -140,7 +140,7 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		return ErrInvalidWrite
 	}
 	if in.HopsSet || in.PositionsSet || in.DirectionsSet || len(in.Hops) > 0 || len(in.Positions) > 0 || len(in.Directions) > 0 {
-		if !in.PositionsSet || !in.DirectionsSet {
+		if in.PositionsSet != in.DirectionsSet {
 			return fmt.Errorf("positions and directions must be updated together")
 		}
 		return w.updateTopology(ctx, id, in)
