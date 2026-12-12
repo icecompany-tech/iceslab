@@ -40,6 +40,13 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		return errors.New("invalid cascade delete request")
 	}
 	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Serialize with topology edits before reading the nodes to resync.
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM cascades WHERE id=$1 FOR UPDATE", id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoRow
+		} else if err != nil {
+			return fmt.Errorf("lock cascade: %w", err)
+		}
 		var policies []string
 		rows, err := tx.Query(ctx, `
 			SELECT DISTINCT p.name
