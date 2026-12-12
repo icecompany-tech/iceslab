@@ -119,7 +119,7 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	}
 	if v, ok := values["consumptionMultiplier"]; ok {
 		var x float64
-		if json.Unmarshal(v, &x) != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > 100 || math.Abs(x*10-math.Round(x*10)) > 1e-9 {
+		if string(v) == "null" || json.Unmarshal(v, &x) != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > 100 || math.Abs(x*10-math.Round(x*10)) > 1e-9 {
 			return out, fmt.Errorf("consumptionMultiplier must be a tenth between 0 and 100")
 		}
 		out.ConsumptionMultiplier = &x

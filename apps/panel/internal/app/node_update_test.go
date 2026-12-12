@@ -17,7 +17,7 @@ func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 	if err != nil || !cleared.HasCountry || !cleared.HasDomain || cleared.CountryCode != nil || cleared.Domain != nil {
 		t.Fatalf("nullable fields were not preserved as clears: %+v, err=%v", cleared, err)
 	}
-	for _, body := range []string{`{"consumptionMultiplier":1.25}`, `{"consumptionMultiplier":101}`, `{"maxUsers":0}`, `{"regionId":"bad"}`, `{"name":null}`, `{"address":null}`} {
+	for _, body := range []string{`{"consumptionMultiplier":null}`, `{"consumptionMultiplier":1.25}`, `{"consumptionMultiplier":101}`, `{"maxUsers":0}`, `{"regionId":"bad"}`, `{"name":null}`, `{"address":null}`} {
 		if _, err := parseNodeUpdate([]byte(body)); err == nil {
 			t.Errorf("accepted invalid node patch %s", body)
 		}
