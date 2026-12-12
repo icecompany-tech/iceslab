@@ -53,6 +53,20 @@ func TestParseNodeUpdateRecipes(t *testing.T) {
 	}
 }
 
+func TestParseNodeUpdateCoreVersions(t *testing.T) {
+	p, err := parseNodeUpdate([]byte(`{"coreVersions":{"xray":"v26.3.27","singbox":null}}`))
+	if err != nil || !p.HasCoreVersions || p.CoreVersions["xray"] == nil || *p.CoreVersions["xray"] != "v26.3.27" || p.CoreVersions["singbox"] != nil {
+		t.Fatalf("version patch = %+v, err=%v", p, err)
+	}
+	if _, err := parseNodeUpdate([]byte(`{"coreVersions":[]}`)); err == nil {
+		t.Fatal("accepted array core versions")
+	}
+	p, err = parseNodeUpdate([]byte(`{"coreVersions":null}`))
+	if err != nil || !p.CoreVersionsReset {
+		t.Fatalf("version reset = %+v, err=%v", p, err)
+	}
+}
+
 func TestRecipeOnlyUpdateDoesNotSetHardening(t *testing.T) {
 	p, err := parseNodeUpdate([]byte(`{"coreRecipes":{"tproxy-server":{"engine":"tproxy-server","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}`))
 	if err != nil || !p.HasCoreRecipes || p.HasHardening {

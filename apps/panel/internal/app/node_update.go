@@ -18,6 +18,7 @@ import (
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
@@ -31,9 +32,11 @@ type nodeUpdatePatch struct {
 	ConsumptionMultiplier                      *float64
 	Hardening, DNS                             json.RawMessage
 	CoreRecipes                                json.RawMessage
+	CoreVersions                               map[string]*string
 	HasCountry, HasDomain                      bool
 	HasRegion, HasMax, HasPolicy, HasHardening bool
-	HasDNS, HasCoreRecipes                     bool
+	HasDNS, HasCoreRecipes, HasCoreVersions    bool
+	CoreVersionsReset                          bool
 }
 
 var nodeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
@@ -182,6 +185,21 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 		}
 		out.CoreRecipes = v
 	}
+	if v, ok := values["coreVersions"]; ok {
+		out.HasCoreVersions = true
+		if string(v) == "null" {
+			out.CoreVersionsReset = true
+		} else {
+			if json.Unmarshal(v, &out.CoreVersions) != nil || out.CoreVersions == nil {
+				return out, fmt.Errorf("coreVersions must be an object")
+			}
+			for component, version := range out.CoreVersions {
+				if version != nil && (len(*version) == 0 || len(*version) > 64) {
+					return out, fmt.Errorf("coreVersions.%s is invalid", component)
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -195,9 +213,10 @@ type nodeUpdateWriter struct {
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
 	return pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var name, address string
-		var currentRecipes []byte
+		var currentRecipes, currentVersions []byte
+		var intended []string
 		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id,name,address,core_recipes FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &currentRecipes); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id,name,address,core_recipes,core_versions,intended_engines FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &currentRecipes, &currentVersions, &intended); err != nil {
 			return err
 		}
 		if p.Name != nil && *p.Name != name {
@@ -284,6 +303,14 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 				return kernel.Refuse("VALIDATION_ERROR", err.Error())
 			}
 			add("core_recipes", next)
+			changedConfig = true
+		}
+		if p.HasCoreVersions {
+			next, err := nodecreate.ResolveCoreVersionPatch(ctx, tx, currentVersions, intended, p.CoreVersions, p.CoreVersionsReset)
+			if err != nil {
+				return kernel.Refuse("VALIDATION_ERROR", err.Error())
+			}
+			add("core_versions", next)
 			changedConfig = true
 		}
 		if changedLink || changedConfig {
