@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,20 +19,37 @@ func TestProfileConnectProjectionPG(t *testing.T) {
 	if dsn == "" {
 		t.Skip("requires a migrated PANEL_PROFILE_CONNECT_TEST_DATABASE_URL")
 	}
+	u, err := url.Parse(dsn)
+	if err != nil || !profileConnectDSNAllowed(u) {
+		t.Fatal("requires loopback iceslab_profile_connect_test with only sslmode=disable")
+	}
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	var current string
+	if err := pool.QueryRow(ctx, `SELECT current_database()`).Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	if current != "iceslab_profile_connect_test" {
+		t.Fatalf("database=%q", current)
+	}
 	profileID, nodeID, bindingID, hostID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	name := "profile-connect-" + profileID.String()[:8]
 	nodeName := "node-connect-" + nodeID.String()[:8]
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM hosts WHERE id=$1`, hostID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM profile_node_bindings WHERE id=$1`, bindingID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM profiles WHERE id=$1`, profileID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM nodes WHERE id=$1`, nodeID)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, q := range []struct {
+			sql string
+			arg any
+		}{{`DELETE FROM hosts WHERE id=$1`, hostID}, {`DELETE FROM profile_node_bindings WHERE id=$1`, bindingID}, {`DELETE FROM profiles WHERE id=$1`, profileID}, {`DELETE FROM nodes WHERE id=$1`, nodeID}} {
+			if _, err := pool.Exec(cleanupCtx, q.sql, q.arg); err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
+		}
 	})
 	for _, q := range []struct {
 		sql  string
@@ -55,5 +74,26 @@ func TestProfileConnectProjectionPG(t *testing.T) {
 	target := got.Targets[0]
 	if target.BindingID != bindingID || target.HostID == nil || *target.HostID != hostID || target.NodeName != nodeName || target.Endpoint != "front.pg.example" || target.Port != 8443 || target.SNI == nil || *target.SNI != "sni.pg.example" {
 		t.Fatalf("target=%#v", target)
+	}
+}
+
+func profileConnectDSNAllowed(u *url.URL) bool {
+	return u.Hostname() == "127.0.0.1" && u.Path == "/iceslab_profile_connect_test" && u.Fragment == "" && u.RawQuery == "sslmode=disable" && (u.Scheme == "postgres" || u.Scheme == "postgresql")
+}
+
+func TestProfileConnectDSNGuard(t *testing.T) {
+	for _, tc := range []struct {
+		dsn string
+		ok  bool
+	}{
+		{"postgres://127.0.0.1/iceslab_profile_connect_test?sslmode=disable", true},
+		{"postgres://127.0.0.1/iceslab_profile_connect_test?sslmode=disable&sslmode=disable", false},
+		{"postgres://127.0.0.1/iceslab_profile_connect_test?sslmode=disable#x", false},
+		{"postgres://localhost/iceslab_profile_connect_test?sslmode=disable", false},
+	} {
+		u, err := url.Parse(tc.dsn)
+		if err != nil || profileConnectDSNAllowed(u) != tc.ok {
+			t.Fatalf("dsn=%q ok=%v", tc.dsn, tc.ok)
+		}
 	}
 }
