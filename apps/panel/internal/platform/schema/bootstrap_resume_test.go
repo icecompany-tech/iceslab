@@ -43,6 +43,44 @@ func TestBootstrapStandResumesAfterPublicFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+
+	// Fail the receipt after both ALTER TABLE statements, without changing the bundle.
+	const target = "20260922020057_node_chain_status"
+	files, err := standPublicFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := 0
+	for index < len(files) && files[index].name != target {
+		index++
+	}
+	if index == 0 || index >= len(files)-1 {
+		t.Fatal("missing middle migration")
+	}
+	if n, err := standHistory(ctx, conn, files); err != nil || n != 0 {
+		t.Fatal("expected empty public migration history")
+	}
+	if _, err := conn.ExecContext(ctx, `ALTER TABLE public._prisma_migrations ADD CONSTRAINT resume_probe CHECK (migration_name <> '20260922020057_node_chain_status')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := BootstrapStand(ctx, dsn, root, slog.Default()); err == nil || !strings.Contains(err.Error(), target+": record history") || !strings.Contains(err.Error(), "resume_probe") {
+		t.Fatalf("expected injected receipt failure: %v", err)
+	}
+	if n, err := standHistory(ctx, conn, files); err != nil || n != index {
+		t.Fatalf("committed prefix=%d want %d: %v", n, index, err)
+	}
+	checkColumns := func(want int) {
+		t.Helper()
+		var got int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='nodes' AND column_name IN ('chain_status','chain_sent_at')`).Scan(&got); err != nil || got != want {
+			t.Fatalf("chain columns=%d want %d: %v", got, want, err)
+		}
+	}
+	checkColumns(0)
+	if _, err := conn.ExecContext(ctx, `ALTER TABLE public._prisma_migrations DROP CONSTRAINT resume_probe`); err != nil {
+		t.Fatal(err)
+	}
+
 	checkState := func(label string) {
 		t.Helper()
 		files, err := standPublicFiles(root)
@@ -64,7 +102,8 @@ func TestBootstrapStandResumesAfterPublicFailure(t *testing.T) {
 	if err := BootstrapStand(ctx, dsn, root, slog.Default()); err == nil || !strings.Contains(err.Error(), "initialize Go schema") {
 		t.Fatalf("unexpected bootstrap error: %v", err)
 	}
-	checkState("after public failure")
+	checkColumns(2)
+	checkState("after private failure")
 	if _, err := db.ExecContext(ctx, `ALTER TABLE panel.goose_platform RENAME TO goose_platform_probe_old`); err != nil {
 		t.Fatal(err)
 	}
