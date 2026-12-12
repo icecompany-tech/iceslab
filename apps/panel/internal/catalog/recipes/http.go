@@ -27,6 +27,21 @@ func RegisterReads(api huma.API, s *Store) {
 	huma.Register(api, huma.Operation{OperationID:"listRecipeSources", Method:http.MethodGet, Path:"/api/recipes/sources"}, func(ctx context.Context, _ *struct{}) (*sourcesOutput,error) { rows,err:=s.Sources(ctx);if err!=nil{return nil,huma.Error500InternalServerError("Internal server error")};return &sourcesOutput{Body:struct{Sources []Source `json:"sources"`}{Sources:rows}},nil })
 }
 
+func RegisterProfileRecipe(api huma.API, reader profileRecipeReader) {
+	type in struct{ ID string `path:"id"` }
+	type out struct{ Body RegistryRecipe }
+	huma.Register(api, huma.Operation{OperationID: "getProfileRecipe", Method: http.MethodGet, Path: "/api/profiles/{id}/recipe"}, func(ctx context.Context, in *in) (*out, error) {
+		recipe, found, err := (&Store{}).ProfileRecipe(ctx, reader, in.ID)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("Internal server error")
+		}
+		if !found {
+			return nil, huma.Error404NotFound("NOT_FOUND")
+		}
+		return &out{Body: recipe}, nil
+	})
+}
+
 // RegisterWrites adds the two persistence mutations. Authentication and the
 // recipes scope are supplied by the enclosing API middleware.
 func RegisterWrites(api huma.API, s *Store) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/tokens"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilehistory"
@@ -100,6 +101,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		preview.Register(operations, public, pagePreview)
 		recipeStore := recipes.NewStore(pool)
 		recipes.RegisterReads(operations, recipeStore)
+		recipes.RegisterProfileRecipe(operations, catalog.NewProfiles(pool))
 		recipes.RegisterWrites(operations, recipeStore)
 		coreCatalog := corereleases.New(pool)
 		corereleases.RegisterReads(authenticatedGroup(api, p.Auth, nil, coreReleaseAdmin), authenticatedGroup(api, p.Auth, nil, coreReleaseSession), coreCatalog)
