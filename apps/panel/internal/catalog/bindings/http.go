@@ -7,6 +7,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
@@ -33,6 +35,55 @@ type oneInput struct {
 
 type oneOutput struct {
 	Body Binding
+}
+
+type createWriter interface {
+	Create(context.Context, CreateInput) (Binding, error)
+}
+
+type createOutput struct{ Body Binding }
+
+// RegisterCreate adds POST /api/bindings. It is separate from Register so the
+// app can attach the transactional writer only after its Fleet dependencies are
+// assembled.
+func RegisterCreate(api huma.API, w createWriter) {
+	op := huma.Operation{OperationID: "createBinding", Method: http.MethodPost, Path: "/api/bindings", DefaultStatus: http.StatusCreated, Tags: []string{"bindings"}}
+	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
+	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*createOutput, error) {
+		raw, ok := httpjson.ParsedJSON(ctx)
+		if !ok || len(raw) == 0 {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "body is required"))
+		}
+		in, err := ParseCreate(raw)
+		if err != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", err.Error()))
+		}
+		row, err := w.Create(ctx, in)
+		if errors.Is(err, ErrProfileNotFound) {
+			return nil, httpjson.MissingID("Profile", in.ProfileID.String())
+		}
+		if errors.Is(err, ErrNodeNotFound) {
+			return nil, httpjson.MissingID("Node", in.NodeID.String())
+		}
+		var conflict *PortConflict
+		if errors.As(err, &conflict) {
+			return nil, &httpjson.Answer{Status: http.StatusConflict, Body: map[string]any{
+				"error": "PORT_TAKEN_PROFILE", "message": conflict.Error(), "conflicts": []map[string]any{{"kind": "profile", "name": conflict.Name, "port": conflict.Port, "transport": conflict.Transport}},
+			}}
+		}
+		var refused *hostcreate.Refusal
+		if errors.As(err, &refused) {
+			return nil, &httpjson.Answer{Status: refused.Status, Body: refused.Body}
+		}
+		var core *fleet.CoreGateError
+		if errors.As(err, &core) {
+			return nil, &httpjson.Answer{Status: http.StatusConflict, Body: core.Body}
+		}
+		if err != nil {
+			return nil, &httpjson.Answer{Status: http.StatusInternalServerError, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
+		}
+		return &createOutput{Body: row}, nil
+	})
 }
 
 // Register adds the module's routes. The static next-free-port wins over {id}, as in
@@ -102,8 +153,14 @@ func Register(api huma.API, s *Service) {
 func RegisterDelete(api huma.API, w *DeleteWriter) {
 	huma.Register(api, huma.Operation{OperationID: "deleteBinding", Method: http.MethodDelete, Path: "/api/bindings/{id}", DefaultStatus: http.StatusNoContent, Tags: []string{"bindings"}}, func(ctx context.Context, in *oneInput) (*struct{}, error) {
 		id, refusal := httpjson.ParseUUID("id", in.ID)
-		if refusal != nil { return nil, httpjson.Refused(http.StatusBadRequest, refusal) }
-		if err := w.Delete(ctx, id); errors.Is(err, ErrNoRow) { return nil, httpjson.MissingID("Binding", in.ID) } else if err != nil { return nil, &httpjson.Answer{Status: 500, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}} }
+		if refusal != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
+		}
+		if err := w.Delete(ctx, id); errors.Is(err, ErrNoRow) {
+			return nil, httpjson.MissingID("Binding", in.ID)
+		} else if err != nil {
+			return nil, &httpjson.Answer{Status: 500, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
+		}
 		return nil, nil
 	})
 }

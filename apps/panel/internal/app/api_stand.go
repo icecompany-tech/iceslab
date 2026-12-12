@@ -190,6 +190,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		users.RegisterLifecycle(operations, writers.UserWriter)
 		squads.RegisterWrites(operations, writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
+		bindings.RegisterCreate(operations, bindings.NewCreateWriter(pool, hostDependencies{writers: writers}))
 		bindings.RegisterDelete(operations, bindings.NewDeleteWriter(pool, hostDependencies{writers: writers}))
 		hostWriter := hostcreate.NewWriter(pool, hostDependencies{writers: writers})
 		registerCreateHost(operations, hostWriter)
