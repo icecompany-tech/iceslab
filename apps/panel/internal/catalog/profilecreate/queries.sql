@@ -10,3 +10,15 @@ RETURNING id, created_at, updated_at;
 INSERT INTO profile_revisions
 (profile_id, revision, created_at, kind, actor_type, actor_name, source, document, protected_version)
 VALUES (@profile_id, 1, @created_at, 'created', sqlc.narg(actor_type), sqlc.narg(actor_name), sqlc.narg(source), @document, 1);
+
+-- name: LockProfile :one
+SELECT id FROM profiles WHERE id = @id FOR UPDATE;
+
+-- name: ProfileBindingNodes :many
+SELECT DISTINCT node_id
+FROM profile_node_bindings
+WHERE profile_id = @profile_id
+ORDER BY node_id;
+
+-- name: DeleteProfile :execrows
+DELETE FROM profiles WHERE id = @id;

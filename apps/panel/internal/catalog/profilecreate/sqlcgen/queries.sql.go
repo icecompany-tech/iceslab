@@ -12,6 +12,18 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteProfile = `-- name: DeleteProfile :execrows
+DELETE FROM profiles WHERE id = $1
+`
+
+func (q *Queries) DeleteProfile(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProfile, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertCreatedRevision = `-- name: InsertCreatedRevision :exec
 INSERT INTO profile_revisions
 (profile_id, revision, created_at, kind, actor_type, actor_name, source, document, protected_version)
@@ -74,6 +86,44 @@ func (q *Queries) InsertProfile(ctx context.Context, arg InsertProfileParams) (I
 	var i InsertProfileRow
 	err := row.Scan(&i.ID, &i.CreatedAt, &i.UpdatedAt)
 	return i, err
+}
+
+const lockProfile = `-- name: LockProfile :one
+SELECT id FROM profiles WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockProfile(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockProfile, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const profileBindingNodes = `-- name: ProfileBindingNodes :many
+SELECT DISTINCT node_id
+FROM profile_node_bindings
+WHERE profile_id = $1
+ORDER BY node_id
+`
+
+func (q *Queries) ProfileBindingNodes(ctx context.Context, profileID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, profileBindingNodes, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const profileNameTaken = `-- name: ProfileNameTaken :one
