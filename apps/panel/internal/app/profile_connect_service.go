@@ -82,10 +82,10 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 					if ctx.Err() != nil {
 						return
 					}
-					results[index] = profileConnectFailure(targets[index])
+					results[index] = profileConnectScopeNote(profileConnectFailure(targets[index]))
 					continue
 				}
-				results[index] = profileConnectResultWithTarget(result, targets[index])
+				results[index] = profileConnectScopeNote(profileConnectResultWithTarget(result, targets[index]))
 			}
 		}()
 	}
@@ -181,4 +181,19 @@ func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
 		Port: int(target.Port), Probe: probe, Kind: kind, SNI: target.SNI,
 		OK: false, Error: &reason,
 	}
+}
+
+func profileConnectScopeNote(result ProfileConnectResult) ProfileConnectResult {
+	if result.Probe != "tcp" || result.Kind != "endpoint" {
+		return result
+	}
+	switch result.Protocol {
+	case "hysteria", "amneziawg", "mieru":
+		note := "This check covers TCP reachability only. UDP connectivity was not tested."
+		if result.Notes != nil && *result.Notes != "" {
+			note = *result.Notes + " " + note
+		}
+		result.Notes = &note
+	}
+	return result
 }
