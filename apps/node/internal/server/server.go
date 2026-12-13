@@ -145,8 +145,9 @@ type Server struct {
 
 	// geoVersion is the geo version of the last applied push that carried
 	// one, for /healthz. Nil until then.
-	geoMu      sync.Mutex
-	geoVersion *string
+	geoMu             sync.Mutex
+	geoVersion        *string
+	geoRestorePending bool
 
 	// chainFwMu covers the chain's link-port rules (A-111): what was opened
 	// for the block in force, kept beside the stored push so a later push, or
@@ -812,6 +813,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Chain:             chainStatus,
 		Arch:              core.MachineArch(),
 		Geo:               s.geoStatus(),
+		GeoRestorePending: s.geoRestorePendingStatus(),
 		Reason:            reason,
 		// The cores the env declares, read now: a bootstrap run or a --remove
 		// since the agent started shows on the next healthcheck (E42).
@@ -906,6 +908,18 @@ func (s *Server) geoStatus() *dto.GeoStatusDto {
 	v := s.geoVersion
 	s.geoMu.Unlock()
 	return &dto.GeoStatusDto{Version: v, Files: files}
+}
+
+func (s *Server) geoRestorePendingStatus() bool {
+	s.geoMu.Lock()
+	defer s.geoMu.Unlock()
+	return s.geoRestorePending
+}
+
+func (s *Server) setGeoRestorePending(pending bool) {
+	s.geoMu.Lock()
+	s.geoRestorePending = pending
+	s.geoMu.Unlock()
 }
 
 // handleUfwPorts (G4 probe-exposure) reports the ufw-allowed inbound ports so
@@ -1198,6 +1212,9 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 			entryUnavailable(w)
 			return
 		}
+	}
+	if applied == len(req.Inbounds) && !o.rosterUnconfirmed {
+		s.setGeoRestorePending(false)
 	}
 	writeJSON(w, http.StatusOK, dto.ApplyInboundsResponse{
 		OK:      true,
@@ -1951,10 +1968,21 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 	// The files were checked when this push landed; a file gone since is said
 	// out loud and the push still restored, because the alternative is a node
 	// that stays dark until the panel speaks.
-	if req.Geo != nil && s.cfg.Geo != nil {
-		if missing, err := s.cfg.Geo.Missing(req.Geo.Files); err == nil && len(missing) > 0 {
-			s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
+	if req.Geo != nil && len(req.Geo.Files) > 0 {
+		pending := true
+		if s.cfg.Geo != nil {
+			missing, err := s.cfg.Geo.Missing(req.Geo.Files)
+			if err == nil && len(missing) == 0 {
+				pending = false
+			} else if err != nil {
+				s.logger.Error("restore from disk: cannot inspect geo files", "err", err)
+			} else {
+				s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
+			}
+		} else {
+			s.logger.Error("restore from disk: geo store unavailable")
 		}
+		s.setGeoRestorePending(pending)
 	}
 
 	// Each core back on the policy and resolver it ran, which for a core that

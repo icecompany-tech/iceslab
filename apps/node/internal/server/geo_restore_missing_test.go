@@ -51,4 +51,50 @@ func TestRestoreContinuesWhenSavedGeoFileIsMissing(t *testing.T) {
 	if len(xray.applied) != 1 {
 		t.Fatalf("restore with missing Geo file applied %d inbound configs, want 1", len(xray.applied))
 	}
+	if !healthOf(t, s).GeoRestorePending {
+		t.Fatal("health did not report pending Geo restore")
+	}
+}
+
+func TestSuccessfulLiveApplyClearsGeoRestorePending(t *testing.T) {
+	xray := &geoCore{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}}
+	s, _ := newGeoServer(t, "", xray)
+	s.setGeoRestorePending(true)
+	rr := do(s, "POST", "/applyInbounds", geoPush(), nil)
+	if rr.Code != 200 {
+		t.Fatalf("live apply: %d %s", rr.Code, rr.Body)
+	}
+	if healthOf(t, s).GeoRestorePending {
+		t.Fatal("successful live apply did not clear pending Geo restore")
+	}
+}
+
+func TestMissingGeoApplyKeepsGeoRestorePending(t *testing.T) {
+	xray := &geoCore{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}}
+	s, _ := newGeoServer(t, "", xray)
+	s.setGeoRestorePending(true)
+	rr := do(s, "POST", "/applyInbounds", geoPush(dto.NodeGeoFile{
+		Name: "geosite.dat", Sha256: hexSum([]byte("missing")), Reader: "xray",
+	}), nil)
+	if rr.Code != 409 || !healthOf(t, s).GeoRestorePending {
+		t.Fatalf("missing Geo apply cleared pending: status=%d pending=%v", rr.Code, healthOf(t, s).GeoRestorePending)
+	}
+}
+
+func TestSkippedLiveApplyKeepsGeoRestorePending(t *testing.T) {
+	xray := &geoCore{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}}
+	s, _ := newGeoServer(t, "", xray)
+	s.setGeoRestorePending(true)
+	body, err := json.Marshal(dto.ApplyInboundsRequest{Inbounds: []dto.InboundDto{inboundFor("shadowsocks", "shadowsocks")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := do(s, "POST", "/applyInbounds", body, nil)
+	var ack dto.ApplyInboundsResponse
+	if json.Unmarshal(rr.Body.Bytes(), &ack) != nil || ack.Skipped != 1 || ack.Applied != 0 {
+		t.Fatal("expected one skipped inbound")
+	}
+	if rr.Code != 200 || !healthOf(t, s).GeoRestorePending {
+		t.Fatalf("skipped apply cleared pending: %d pending=%v", rr.Code, healthOf(t, s).GeoRestorePending)
+	}
 }

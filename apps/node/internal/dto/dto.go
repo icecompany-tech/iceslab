@@ -838,7 +838,8 @@ type HealthcheckResponse struct {
 	Arch string `json:"arch,omitempty"`
 	// The geo directory. Absent only from an agent older than the field (or
 	// one built without a geo directory); an agent that has one always says.
-	Geo *GeoStatusDto `json:"geo,omitempty"`
+	Geo               *GeoStatusDto `json:"geo,omitempty"`
+	GeoRestorePending bool          `json:"geoRestorePending,omitempty"`
 	// Why the NODE is degraded when the cause is the machine and not a core or
 	// the chain: today only ResolverDownReason (E37). Empty otherwise.
 	Reason string `json:"reason,omitempty"`
