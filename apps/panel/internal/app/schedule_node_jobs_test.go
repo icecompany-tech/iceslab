@@ -28,6 +28,33 @@ type healthTestRun func(context.Context, uuid.UUID) error
 
 func (f healthTestRun) RunNodeHealth(ctx context.Context, id uuid.UUID) error { return f(ctx, id) }
 
+func parseNodeHealthTestDSN(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "/iceslab_node_health_test" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("invalid node health fixture DSN")
+	}
+	return u, nil
+}
+
+func TestScheduledNodeHealthDSNGuard(t *testing.T) {
+	valid, err := parseNodeHealthTestDSN("postgresql://fixture@127.0.0.1:55432/iceslab_node_health_test")
+	if err != nil || valid == nil {
+		t.Fatal("valid loopback DSN rejected")
+	}
+	for _, raw := range []string{
+		"postgres://fixture@localhost:55432/iceslab_node_health_test",
+		"postgres://fixture@127.0.0.1/iceslab_node_health_test",
+		"postgres://fixture@127.0.0.1:55432/other",
+		"postgres://fixture@127.0.0.1:55432/iceslab_node_health_test?sslmode=disable",
+		"postgres://fixture@[::1]:55432/iceslab_node_health_test",
+		"http://fixture@127.0.0.1:55432/iceslab_node_health_test",
+	} {
+		if _, err := parseNodeHealthTestDSN(raw); err == nil {
+			t.Fatalf("unsafe DSN accepted: %q", raw)
+		}
+	}
+}
+
 func TestScheduledNodeHealthValidation(t *testing.T) {
 	if err := enqueueScheduledNodeHealth(t.Context(), nil); err != nil {
 		t.Fatal(err)
@@ -50,13 +77,23 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 	if dsn == "" {
 		t.Skip("requires an isolated iceslab_node_health_test PostgreSQL database")
 	}
-	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/iceslab_node_health_test" || u.RawQuery != "" {
+	_, err := parseNodeHealthTestDSN(dsn)
+	if err != nil {
 		t.Fatal("expected isolated iceslab_node_health_test on IPv4 loopback")
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
+	pre, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var database string
+	if err := pre.QueryRow(ctx, "SELECT current_database()").Scan(&database); err != nil || database != "iceslab_node_health_test" {
+		pre.Close()
+		t.Fatal("unexpected fixture database")
+	}
+	pre.Close()
 	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "..", "panel-backend", "prisma", "migrations")), logger); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +102,10 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	var queued int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM panel_scheduler.river_job").Scan(&queued); err != nil || queued != 0 {
+		t.Fatal("node health fixture queue is not empty")
+	}
 	const size = 81
 	ids := make([]uuid.UUID, size)
 	labels := make([]string, size)
@@ -72,6 +113,18 @@ func TestScheduledNodeHealthRiver(t *testing.T) {
 		ids[i] = uuid.New()
 		labels[i] = ids[i].String()
 	}
+	defer func() {
+		clean, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if _, err := pool.Exec(clean, "DELETE FROM panel_scheduler.river_job WHERE args->>'nodeId'=ANY($1::text[])", labels); err != nil {
+			t.Error("node health cleanup failed")
+			return
+		}
+		var left int
+		if err := pool.QueryRow(clean, "SELECT count(*) FROM panel_scheduler.river_job WHERE args->>'nodeId'=ANY($1::text[])", labels).Scan(&left); err != nil || left != 0 {
+			t.Error("node health fixture left River rows")
+		}
+	}()
 	// All rows in this test run have private random IDs. The parent and both
 	// independent consumers use the same queue and the production worker contract.
 	producer, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema.StandSchedulerSchema, Logger: logger})
