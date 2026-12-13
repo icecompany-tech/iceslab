@@ -20,6 +20,12 @@
 
 set -euo pipefail
 
+ops_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ $ops_dir =~ ^/opt/(iceslab-go(-[a-z0-9]+)*)/src/scripts/ops$ ]]; then
+    export GO_PROJECT=${BASH_REMATCH[1]}
+    exec bash "$ops_dir/deploy-go.sh" "$@"
+fi
+
 LIB_PREFIX="deploy"
 # shellcheck source=_lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"

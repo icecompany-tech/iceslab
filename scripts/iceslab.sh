@@ -13,6 +13,20 @@
 set -euo pipefail
 LIB_PREFIX="iceslab"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# A Go checkout must never run the Node/Prisma deployment or cleanup scripts.
+install_base=$(cd "$SCRIPT_DIR/../.." && pwd -P)
+if [[ $install_base =~ ^/opt/iceslab-go(-[a-z0-9]+)*$ && $SCRIPT_DIR == "$install_base/src/scripts" ]]; then
+    export GO_PROJECT=${install_base##*/}
+    case ${1:-help} in
+        deploy|deploy-go) shift; exec bash "$SCRIPT_DIR/ops/deploy-go.sh" "$@" ;;
+        help|-h|--help) echo 'Go panel: bash scripts/iceslab.sh deploy [--cache|--no-cache]'; exit 0 ;;
+        *) echo 'This operation targets the legacy stack. See scripts/ops/go-compose.md.' >&2; exit 2 ;;
+    esac
+fi
+if [[ ${1:-} == deploy-go ]]; then
+    shift
+    exec bash "$SCRIPT_DIR/ops/deploy-go.sh" "$@"
+fi
 # shellcheck source=ops/_lib.sh
 source "$SCRIPT_DIR/ops/_lib.sh"
 

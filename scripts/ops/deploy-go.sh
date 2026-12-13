@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Update the Go application only. Database migrations must be backwards compatible.
+set -Eeuo pipefail
+umask 077
+die() { printf 'iceslab: %s\n' "$*" >&2; exit 1; }
+case "${1:-}" in
+    --help|-h) echo 'usage: GO_PROJECT=iceslab-go bash scripts/iceslab.sh deploy-go [--cache|--no-cache]'; exit 0 ;;
+    --no-cache) build=(--no-cache); shift ;;
+    --cache) build=(); shift ;;
+    '') build=() ;;
+    *) die 'expected --cache or --no-cache' ;;
+esac
+[[ $# == 0 && $EUID == 0 ]] || die 'run as root with no extra arguments'
+project=${GO_PROJECT:-iceslab-go}
+[[ $project =~ ^iceslab-go(-[a-z0-9]+)*$ ]] || die 'invalid project'
+for key in ${!GO_@} ${!COMPOSE_@}; do unset "$key"; done
+base=/opt/$project
+[[ ! -L $base && ! -L $base/src && -f $base/installed && -f $base/go.env ]] || die 'no completed Go installation'
+cd "$base"
+exec 9>install.lock
+flock -n 9 || die 'another installation is running'
+repo=https://github.com/icecompany-tech/iceslab.git
+[[ $(git -C src remote get-url origin) == "$repo" ]] || die 'unexpected origin'
+[[ $(git -C src branch --show-current) == blackhole ]] || die 'expected blackhole'
+old=$(git -C src rev-parse HEAD)
+[[ $old == "$(cat installed)" && -z $(git -C src status --porcelain) ]] || die 'checkout changed since installation'
+port=$(awk -F= '$1=="GO_HTTP_PORT" {print $2}' go.env)
+[[ $port =~ ^[1-9][0-9]{3,4}$ && $port -gt 1023 && $port -le 65535 ]] || die 'invalid port'
+extra=()
+for f in storage.yml edge.yml; do
+    if [[ -f $f ]]; then extra+=(-f "$base/$f"); fi
+done
+dc() { docker compose -p "$project" --env-file go.env -f src/docker-compose.go.yml "${extra[@]}" "$@"; }
+health() {
+    [[ $(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health") == 200 ]]
+}
+dc config --quiet
+health || die 'current API unhealthy'
+for service in api sub frontend postgres redis memberships scheduler geo notifications; do
+    id=$(dc ps -q --status running "$service")
+    [[ -n $id && $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") == "$base/src" ]] || die "unexpected service: $service"
+done
+
+git -C src fetch origin refs/heads/blackhole
+target=$(git -C src rev-parse FETCH_HEAD)
+[[ -z ${ICESLAB_REF_SHA:-} || $target == "$ICESLAB_REF_SHA" ]] || die 'unexpected target SHA'
+git -C src merge-base --is-ancestor "$old" "$target" || die 'not a fast-forward'
+mkdir -p rollback
+saved=$(mktemp -d "$base/rollback/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+tag="${target:0:12}-${saved##*.}"
+echo "Updating $project from $old to $target"
+cp go.env installed "$saved/"
+for f in storage.yml edge.yml Caddyfile; do
+    if [[ -f $f ]]; then cp "$f" "$saved/"; fi
+done
+# The staging checkout includes its own git metadata. Only public files use 022.
+(umask 022; git clone --quiet --depth=1 --single-branch --branch blackhole "$repo" "$saved/next")
+[[ $(git -C "$saved/next" rev-parse HEAD) == "$target" ]] || die 'branch moved during build preparation'
+sed -E '/^GO_(PANEL|WEB)_IMAGE=/d' go.env >"$saved/next.env"
+printf '\nGO_PANEL_IMAGE=iceslab-go-panel:%s\nGO_WEB_IMAGE=iceslab-go-web:%s\n' "$tag" "$tag" >>"$saved/next.env"
+stage() { docker compose -p "$project" --env-file "$saved/next.env" -f "$saved/next/docker-compose.go.yml" "${extra[@]}" "$@"; }
+stage config --quiet
+stage build "${build[@]}" migrate
+stage build "${build[@]}" frontend
+
+rollback() {
+    local rc=$?
+    trap - EXIT INT TERM
+    echo "Restoring previous application. Backup directory: $saved" >&2
+    if [[ -d "$saved/src" ]]; then
+        if [[ -d src ]]; then
+            dc down --timeout 30
+            mv -T src "$saved/failed"
+        fi
+        mv -T "$saved/src" src
+        cp "$saved/go.env" go.env
+        cp "$saved/installed" installed
+    fi
+    dc up -d --no-build --pull never --wait --wait-timeout 180
+    health || die 'previous API failed health check'
+    exit "$rc"
+}
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+dc stop frontend sub scheduler geo memberships notifications api
+dc exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' >"$saved/postgres.dump"
+dc exec -T postgres pg_restore -l <"$saved/postgres.dump" >/dev/null
+dc exec -T redis sh -ec 'p=$(mktemp); trap "rm -f -- $p" EXIT; redis-cli --rdb "$p" >/dev/null; redis-check-rdb "$p" >/dev/null; cat "$p"' >"$saved/redis.rdb"
+[[ -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]] || die 'empty database backup'
+dc down --timeout 30
+mv -T src "$saved/src"
+mv -T "$saved/next" src
+mv -T "$saved/next.env" go.env
+dc up -d --no-build --pull never --wait --wait-timeout 180
+health || die 'new API failed health check'
+printf '%s\n' "$target" >"$saved/next.sha"
+mv -T "$saved/next.sha" installed
+trap - EXIT INT TERM
+echo "Healthy: $target. Previous checkout and private backups: $saved"

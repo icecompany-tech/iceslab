@@ -17,6 +17,8 @@ PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
 
 Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
+To update an installation made with this script, run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root.
+
 ## How it works
 
 ```text

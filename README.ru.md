@@ -17,6 +17,8 @@ PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
 
 Откройте свой домен в браузере и войдите в панель под именем `admin`. Временный пароль хранится на сервере в файле `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
 
+Если вы установили панель этим способом, для обновления выполните `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` от имени `root`.
+
 ## Как это работает
 
 ```text
