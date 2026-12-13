@@ -45,7 +45,7 @@ for scenario in immediate same_second delayed busy stale refused invalid failed;
         if bash "$script" --compose-file "$root/docker-compose.prod.yml" --env-file "$root/.env.production" --out . >log 2>&1; then
             [[ "$scenario" == immediate || "$scenario" == same_second || "$scenario" == delayed ]]
             [[ -e copied ]]
-            tar -xOzf ./iceslab-backup-*.tar.gz redis.rdb | grep -qx fixture
+            tar -xOzf ./iceslab-backup-*.tar.gz redis.rdb | grep -x fixture >/dev/null
         else
             if [[ "$scenario" == immediate ]]; then tail -5 log; fi
             [[ "$scenario" == busy || "$scenario" == stale || "$scenario" == refused || "$scenario" == invalid || "$scenario" == failed ]]
