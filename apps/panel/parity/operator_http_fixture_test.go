@@ -34,6 +34,10 @@ type nativeOperator struct {
 }
 
 func withNativeOperator(t *testing.T, run func(nativeOperator)) {
+	withNativeOperatorPeers(t, "", run)
+}
+
+func withNativeOperatorPeers(t *testing.T, peers string, run func(nativeOperator)) {
 	dsn := os.Getenv("ICESLAB_NODE_POLICY_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires an isolated iceslab_node_policy_test database")
@@ -80,6 +84,7 @@ func withNativeOperator(t *testing.T, run func(nativeOperator)) {
 	_ = s.Close()
 	origin := "http://" + addr
 	env := map[string]string{"ICESLAB_STAND_LISTEN": addr, "ICESLAB_STAND_DATABASE_URL": dsn, "ICESLAB_STAND_REDIS_URL": "redis://" + cache.Addr(), "ICESLAB_STAND_JWT_SECRET": uuid.NewString(), "ICESLAB_STAND_PUBLIC_URL": origin, "ICESLAB_STAND_NODE_ENV": "test"}
+	env["ICESLAB_STAND_PROFILE_CONNECT_PEERS"] = peers
 	cfg, err := settings.APIStandFromEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if err != nil {
 		t.Fatal("invalid stand fixture config")
