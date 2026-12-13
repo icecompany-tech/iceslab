@@ -768,11 +768,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # The tables the auth store reads, by the old backend's own migrations.
-      - name: Old backend's tables
+      - name: Generate the Fastify inventory client and apply migrations
         working-directory: apps/panel-backend
         env:
           DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
-        run: pnpm exec prisma migrate deploy
+        run: |
+          pnpm exec prisma generate
+          pnpm exec prisma migrate deploy
+          test -s src/generated/prisma/client.ts
 
       # The snapshot sqlc reads and the code it writes are committed; a schema
       # that moved without them is what this stops.
