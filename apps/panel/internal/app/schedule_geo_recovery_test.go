@@ -118,12 +118,31 @@ func TestHealthGeoRecoveryRiver(t *testing.T) {
 		t.Fatalf("false GeoRestorePending changed state: desired=%d applied=%d jobs=%d", desired, applied, jobs)
 	}
 	trueHealth := &fleet.PollHealth{Status: "ok", Cores: []fleet.PollAdapter{}, GeoRestorePending: true}
+	desiredBeforeStale, appliedBeforeStale, jobsBeforeStale := readState()
+	if err := runtime.recordHealth(ctx, base, trueHealth, nil); err != nil {
+		t.Fatal("stale health poll failed")
+	}
+	desiredAfterStale, appliedAfterStale, jobsAfterStale := readState()
+	if desiredAfterStale != desiredBeforeStale || appliedAfterStale != appliedBeforeStale || jobsAfterStale != jobsBeforeStale {
+		t.Fatalf("stale xmin poll changed state: before=%d/%d/%d after=%d/%d/%d", desiredBeforeStale, appliedBeforeStale, jobsBeforeStale, desiredAfterStale, appliedAfterStale, jobsAfterStale)
+	}
 	if err := runtime.recordHealth(ctx, poll(), trueHealth, nil); err != nil {
 		t.Fatal("record Geo restore health")
 	}
 	desired, applied, jobs = readState()
 	if desired != applied+1 || jobs != 1 {
 		t.Fatalf("Geo restore did not queue one push: desired=%d applied=%d jobs=%d", desired, applied, jobs)
+	}
+	staleAddress := poll()
+	if _, err := db.Exec(ctx, "UPDATE nodes SET address='127.0.0.1:2' WHERE id=$1", nodeID); err != nil {
+		t.Fatal("change synthetic node address")
+	}
+	if err := runtime.recordHealth(ctx, staleAddress, trueHealth, nil); err != nil {
+		t.Fatal("stale address poll failed")
+	}
+	desiredAfterAddress, appliedAfterAddress, jobsAfterAddress := readState()
+	if desiredAfterAddress != desired || appliedAfterAddress != applied || jobsAfterAddress != jobs {
+		t.Fatalf("stale address poll changed state: before=%d/%d/%d after=%d/%d/%d", desired, applied, jobs, desiredAfterAddress, appliedAfterAddress, jobsAfterAddress)
 	}
 	if err := runtime.recordHealth(ctx, poll(), trueHealth, nil); err != nil {
 		t.Fatal("repeat Geo restore health")
