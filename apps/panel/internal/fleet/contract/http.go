@@ -665,6 +665,7 @@ type InboundACK struct {
 }
 
 var ErrInboundAdapterFailed = errors.New("node adapter refused the inbound configuration")
+var ErrInboundGeo = errors.New("node refused Geo assets")
 var ErrInboundOwnership = errors.New("node requires a reconciled entry ownership handback")
 
 func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req wire.ApplyInboundsRequest) (InboundACK, error) {
@@ -699,6 +700,12 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 			return InboundACK{}, ErrInboundAdapterFailed
 		}
 	case http.StatusConflict:
+		fields, ok := agentFields(body, false, "error")
+		if ok {
+			if code := agentString(fields["error"]); code == "GEO_MISSING" || code == "GEO_UNSUPPORTED" {
+				return InboundACK{}, fmt.Errorf("%w: %s", ErrInboundGeo, code)
+			}
+		}
 		return InboundACK{}, ErrInboundOwnership
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return InboundACK{}, ErrAgentUnsupported
