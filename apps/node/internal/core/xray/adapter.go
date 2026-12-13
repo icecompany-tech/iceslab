@@ -1579,6 +1579,22 @@ var inboundCompareExempt = map[string]string{
 // an empty list the same as an absent one, as the hand-written comparison had
 // it (the panel may send [] where the install-time config has nothing).
 func (c InboundConfig) forCompare() InboundConfig {
+	// Compare the effective Xray settings, not the spelling on the wire. The
+	// renderer supplies these defaults, so an omitted field and its explicit
+	// default must not restart a live core when a repeated push is re-encoded.
+	c = c.withDefaults()
+	if c.Network == "raw" {
+		c.Network = ""
+	}
+	if c.Path == "/" {
+		c.Path = ""
+	}
+	if c.Security == "reality" {
+		c.Security = ""
+	}
+	if c.Subprotocol == "vless" {
+		c.Subprotocol = ""
+	}
 	c.ApiPort = 0
 	c.RealityServerNames = nilIfEmpty(c.RealityServerNames)
 	c.RealityShortIDs = nilIfEmpty(c.RealityShortIDs)
