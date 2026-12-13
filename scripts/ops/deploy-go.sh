@@ -80,10 +80,35 @@ rollback() {
     health || die 'previous API failed health check'
     exit "$rc"
 }
-trap rollback EXIT
+resume_frontend() {
+    local rc=$?
+    trap - EXIT INT TERM
+    dc start frontend
+    exit "$rc"
+}
+trap resume_frontend EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-dc stop frontend sub scheduler geo memberships notifications api
+# Stop new downloads first. Keep the publisher and journal receiver reachable.
+dc stop frontend
+deadline=$((SECONDS + 90))
+while :; do
+    counters=$(dc exec -T sub wget -T 5 -qO- http://127.0.0.1:3100/-/live | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+pending, dropped = data["journalPending"], data["journalDropped"]
+if any(type(n) is not int or n < 0 for n in (pending, dropped)):
+    sys.exit("invalid journal counters")
+print(pending, dropped)')
+    read -r pending dropped <<<"$counters"
+    [[ $dropped == 0 ]] || die 'subscription journal has lost events, investigate before updating'
+    if [[ $pending == 0 ]]; then break; fi
+    (( SECONDS < deadline )) || die 'subscription journal did not drain'
+    sleep 1
+done
+echo 'Subscription journal drained'
+trap rollback EXIT
+dc stop sub scheduler geo memberships notifications api
 dc exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' >"$saved/postgres.dump"
 dc exec -T postgres pg_restore -l <"$saved/postgres.dump" >/dev/null
 dc exec -T redis sh -ec 'p=$(mktemp); trap "rm -f -- $p" EXIT; redis-cli --rdb "$p" >/dev/null; redis-check-rdb "$p" >/dev/null; cat "$p"' >"$saved/redis.rdb"
