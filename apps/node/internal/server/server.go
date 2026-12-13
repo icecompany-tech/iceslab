@@ -1965,24 +1965,26 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 	if len(req.Inbounds) == 0 && !st.AWGRetirementPending {
 		return
 	}
-	// The files were checked when this push landed; a file gone since is said
-	// out loud and the push still restored, because the alternative is a node
-	// that stays dark until the panel speaks.
+	// Recheck saved dependencies before any adapter sees this push. Keep the
+	// stored request intact so a health-triggered delivery can repair it.
 	if req.Geo != nil && len(req.Geo.Files) > 0 {
-		pending := true
-		if s.cfg.Geo != nil {
-			missing, err := s.cfg.Geo.Missing(req.Geo.Files)
-			if err == nil && len(missing) == 0 {
-				pending = false
-			} else if err != nil {
-				s.logger.Error("restore from disk: cannot inspect geo files", "err", err)
-			} else {
-				s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
-			}
-		} else {
+		if s.cfg.Geo == nil {
 			s.logger.Error("restore from disk: geo store unavailable")
+			s.setGeoRestorePending(true)
+			return
 		}
-		s.setGeoRestorePending(pending)
+		missing, err := s.cfg.Geo.Missing(req.Geo.Files)
+		if err != nil {
+			s.logger.Error("restore from disk: cannot inspect geo files", "err", err)
+			s.setGeoRestorePending(true)
+			return
+		}
+		if len(missing) > 0 {
+			s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
+			s.setGeoRestorePending(true)
+			return
+		}
+		s.setGeoRestorePending(false)
 	}
 
 	// Each core back on the policy and resolver it ran, which for a core that
