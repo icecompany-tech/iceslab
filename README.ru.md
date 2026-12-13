@@ -6,18 +6,20 @@ IceSLab объединяет ваши VPN-серверы и прокси в од
 
 ## Установка панели
 
-Для установки нужен чистый Linux-сервер с Docker Compose v2. [Полный список требований](scripts/ops/go-compose.md#requirements). В A-записи домена укажите IPv4-адрес сервера. Откройте TCP-порты 80 и 443.
+**0.4.0 RC 1** подходит для тестирования. Если у вас уже работает панель 0.3.x, сохраните её. Для установки нужен чистый Linux-сервер с Docker Compose v2. [Полный список требований](scripts/ops/go-compose.md#requirements). В A-записи домена укажите IPv4-адрес сервера. Откройте TCP-порты 80 и 443.
 
 Замените `panel.example.com` на свой домен и запустите установку от имени `root`.
 
 ```bash
-repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole
-PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
+export ICESLAB_RELEASE=v0.4.0-rc.1
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/$ICESLAB_RELEASE
+curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
+  PANEL_DOMAIN=panel.example.com bash install-go.sh
 ```
 
 Откройте свой домен в браузере и войдите в панель под именем `admin`. Временный пароль хранится на сервере в файле `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
 
-Если вы установили панель этим способом, для обновления выполните `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` от имени `root`.
+Когда выйдет следующая версия Go-панели, укажите её тег в `ICESLAB_RELEASE` и выполните `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` от имени `root`. [Что изменилось в этой версии](.github/release-notes/v0.4.0-rc.1.md).
 
 ## Как это работает
 

@@ -1122,15 +1122,9 @@ jobs:
   # Slice 36 follow-up: build + publish container images to GHCR on every
   # push to main or develop and on every tag. Pull requests build but don't
   # publish (no creds reach forked-PR jobs). Tag naming follows GHCR convention:
-  #   ghcr.io/icecompany-tech/iceslab-backend:main         (rolling)
-  #   ghcr.io/icecompany-tech/iceslab-backend:develop      (rolling, test server)
-  #   ghcr.io/icecompany-tech/iceslab-backend:sha-<7c>     (every push)
-  #   ghcr.io/icecompany-tech/iceslab-backend:1.2.3        (only on `v*` tags, no `v`)
-  # develop publishes because the operator's test server pulls from it; the
-  # `develop` tag is what makes "merged into develop" and "deployable to test"
-  # the same event instead of a manual rebuild on the box.
-  # The three Dockerfiles already exist (panel-backend / panel-frontend /
-  # node-agent), this job just wraps them.
+  #   ghcr.io/icecompany-tech/iceslab-panel:main           (rolling)
+  # Publish the native panel, panel-web and the node agent. Compatibility
+  # checks build Fastify and the previous UI locally without pushing them.
   docker:
     name: docker (build + publish)
     runs-on: ubuntu-latest
@@ -1182,12 +1176,9 @@ jobs:
     strategy:
       matrix:
         image:
-          - name: iceslab-backend
+          - name: iceslab-panel
             context: .
-            dockerfile: apps/panel-backend/Dockerfile
-          - name: iceslab-frontend
-            context: .
-            dockerfile: apps/panel-frontend/Dockerfile
+            dockerfile: apps/panel/Dockerfile
           - name: iceslab-panel-web
             context: .
             dockerfile: apps/panel-web/Dockerfile
@@ -1207,10 +1198,8 @@ jobs:
         id: node
         run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
 
-      # The version the node agent reports (A-202), the same rule as the
-      # installer: the release tag on a tag, else the short commit. Only the
-      # agent's Dockerfile reads it; the other two ignore the build arg.
-      - name: Agent version
+      # The panel and agent report the same tag or short commit.
+      - name: Panel and agent version
         id: agent
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -1265,6 +1254,7 @@ jobs:
           build-args: |
             NODE_VERSION=${{ steps.node.outputs.version }}-alpine
             AGENT_VERSION=${{ steps.agent.outputs.version }}
+            PANEL_VERSION=${{ steps.agent.outputs.version }}
           # Cache via GHA cache (free, ephemeral), speeds up incremental
           # builds dramatically without needing a paid registry tier.
           cache-from: type=gha,scope=${{ matrix.image.name }}
@@ -1429,12 +1419,7 @@ jobs:
   # resolve inside the container while every test and build was green.
   # ───────────────────────────────────────────────────────────────────────
   #
-  # ⚠ On a push (or a manual run) this pulls the PUBLISHED image by its sha tag instead of
-  # building its own. Building a second time proved the Dockerfile works, which
-  # is not the question: the question is whether the artifact the test server
-  # will pull boots, and a local rebuild can differ from the published one for
-  # any of the reasons builds ever differ. On a pull request nothing is
-  # published, so there the local build stays and the summary says so.
+  # Keep a local Fastify reference for compatibility checks.
   smoke:
     name: smoke (image boots)
     runs-on: ubuntu-latest
@@ -1466,32 +1451,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: github.event_name == 'pull_request'
 
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The published artifact, by the same sha tag the docker job wrote.
-      - name: Pull the published image
-        id: image
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          ref="ghcr.io/${{ github.repository_owner }}/iceslab-backend:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
-          docker pull "$ref"
-          docker tag "$ref" iceslab-backend:smoke
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-
-      # No publish on a pull request, so there is nothing to pull: build it here
-      # and be explicit that this proves the Dockerfile, not a deployable
-      # artifact.
-      - name: Build backend image (pull request only)
-        if: github.event_name == 'pull_request'
+      - name: Build the Fastify reference image locally
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1544,11 +1505,7 @@ jobs:
           {
             echo "### smoke (image boots)"
             echo ""
-            if [ "${{ github.event_name }}" != "pull_request" ]; then
-              echo "- ran the PUBLISHED image: \`${{ steps.image.outputs.ref }}\`"
-            else
-              echo "- pull request: nothing is published, so the image was built here"
-            fi
+            echo "- ran a locally built Fastify reference image"
             echo "- migrations applied from inside the image, then \`/health\` answered after ${{ steps.health.outputs.seconds || '-' }}s"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -1563,9 +1520,7 @@ jobs:
   # the variable at start; this job runs it the way an operator would and
   # asks a stand-in backend what reached it.
   #
-  # Same rule as smoke: the published image on a push, a local build on a
-  # pull request.
-  # ───────────────────────────────────────────────────────────────────────
+  # Test the published panel-web and a local build of the old frontend.
   frontend-proxy:
     name: smoke (frontend proxies the subscription prefix)
     runs-on: ubuntu-latest
@@ -1588,10 +1543,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: github.event_name == 'pull_request'
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-panel-web'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -1600,7 +1554,7 @@ jobs:
 
       - name: Pull the published image
         id: image
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-panel-web'
         run: |
           set -euo pipefail
           ref="ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
@@ -1608,8 +1562,8 @@ jobs:
           docker tag "$ref" iceslab-frontend:proxy
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      - name: Build frontend image (pull request only)
-        if: github.event_name == 'pull_request'
+      - name: Build unpublished frontend locally
+        if: github.event_name == 'pull_request' || matrix.image.name == 'iceslab-frontend'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1620,7 +1574,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image.name }}
 
       - name: Verify standalone Go Compose through panel-web
-        if: matrix.image.name == 'iceslab-panel-web' && github.ref == 'refs/heads/blackhole' && github.event_name == 'push'
+        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GO_SYNTH_IMAGE: iceslab-synth:compose-probe
           GO_PANEL_IMAGE: iceslab-go:compose-probe
@@ -1629,9 +1583,16 @@ jobs:
           set -euo pipefail
           docker pull postgres:16-alpine
           docker pull redis:7-alpine
-          docker build -f apps/panel/Dockerfile -t "$GO_PANEL_IMAGE" .
+          ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/iceslab-panel:sha-${GITHUB_SHA::7}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/iceslab-panel:${GITHUB_REF_NAME#v}"
+          fi
+          docker pull "$ref"
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+          docker tag "$ref" "$GO_PANEL_IMAGE"
           test "$(docker image inspect -f '{{json .Config.Cmd}}' "$GO_PANEL_IMAGE")" = '["api"]'
           docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
+          node --test .github/scripts/release-notes.test.mjs
           bash -n scripts/install-go.sh
           bash -n scripts/ops/deploy-go.sh
           bash -n scripts/ops/go-workers.sh
@@ -1817,10 +1778,10 @@ jobs:
           {
             echo "### smoke (${{ matrix.image.name }} proxies the subscription prefix)"
             echo ""
-            if [ "${{ github.event_name }}" != "pull_request" ]; then
+            if [ -n "${{ steps.image.outputs.ref }}" ]; then
               echo "- ran the PUBLISHED image: \`${{ steps.image.outputs.ref }}\`"
             else
-              echo "- pull request: nothing is published, so the image was built here"
+              echo "- ran a locally built frontend image"
             fi
             echo "- SUBSCRIPTION_PATH_PREFIX=/s2: /s2/<token> reaches the backend, /sub/<token> is the SPA"
             echo "- unset: /sub/<token> reaches the backend, as before"

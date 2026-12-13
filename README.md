@@ -6,18 +6,20 @@ Manage your VPN and proxy servers from one dashboard. Add a server, choose which
 
 ## Install the panel
 
-Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.
+**0.4.0 RC 1** is a preview. Keep your 0.3.x installation intact. Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.
 
 Replace `panel.example.com` with your domain and run the commands below as `root`.
 
 ```bash
-repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole
-PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
+export ICESLAB_RELEASE=v0.4.0-rc.1
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/$ICESLAB_RELEASE
+curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
+  PANEL_DOMAIN=panel.example.com bash install-go.sh
 ```
 
 Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
-To update an installation made with this script, run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root.
+For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root. [Read the release notes](.github/release-notes/v0.4.0-rc.1.md#english).
 
 ## How it works
 
