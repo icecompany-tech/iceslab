@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# Reproducible, offline QA rehearsal for the Go api-stand install/update/rollback.
+#
+# Usage:
+#   scripts/ops/test-go-stand-upgrade.sh OLD_REF NEW_REF
+#
+# The script archives both refs without changing the worktree, builds each copy,
+# and runs them against a private Compose project containing only loopback-bound
+# PostgreSQL 16 and Redis 7. Docker images must already exist locally.
+
+set -Eeuo pipefail
+
+if [[ $# -ne 2 || -z "$1" || -z "$2" ]]; then
+    printf 'usage: %s OLD_REF NEW_REF\n' "$0" >&2
+    exit 2
+fi
+
+OLD_REF=$1
+NEW_REF=$2
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)" || exit 1
+readonly OLD_REF NEW_REF SCRIPT_DIR REPO_ROOT
+
+die() {
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
+
+need_command() {
+    command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+for command in bash curl docker git go mktemp tar; do
+    need_command "$command"
+done
+
+OLD_COMMIT="$(git -C "$REPO_ROOT" rev-parse --verify --end-of-options "${OLD_REF}^{commit}")" \
+    || die "old ref is not a commit: $OLD_REF"
+NEW_COMMIT="$(git -C "$REPO_ROOT" rev-parse --verify --end-of-options "${NEW_REF}^{commit}")" \
+    || die "new ref is not a commit: $NEW_REF"
+[[ -n "$OLD_COMMIT" && -n "$NEW_COMMIT" ]] || die 'resolved commit ref is empty'
+readonly OLD_COMMIT NEW_COMMIT
+
+docker info >/dev/null 2>&1 || die 'Docker daemon is not available'
+docker image inspect postgres:16-alpine redis:7-alpine >/dev/null 2>&1 \
+    || die 'postgres:16-alpine and redis:7-alpine must already be in the local Docker cache'
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/iceslab-go-stand.XXXXXX")" \
+    || die 'mktemp failed'
+[[ -n "$TMP_ROOT" && -d "$TMP_ROOT" ]] || die 'mktemp returned an invalid directory'
+PROJECT_NAME="iceslab-go-stand-${BASHPID}-${RANDOM}"
+COMPOSE_FILE="$TMP_ROOT/compose.yml"
+OLD_TREE="$TMP_ROOT/old"
+NEW_TREE="$TMP_ROOT/new"
+OLD_BIN="$TMP_ROOT/old-iceslab"
+NEW_BIN="$TMP_ROOT/new-iceslab"
+OLD_LOG="$TMP_ROOT/old-api.log"
+NEW_LOG="$TMP_ROOT/new-api.log"
+readonly TMP_ROOT PROJECT_NAME COMPOSE_FILE OLD_TREE NEW_TREE OLD_BIN NEW_BIN OLD_LOG NEW_LOG
+
+API_PID=''
+PG_CONTAINER=''
+REDIS_CONTAINER=''
+PG_PORT=''
+REDIS_PORT=''
+API_PORT=''
+
+stop_api() {
+    if [[ -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
+        kill "$API_PID" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 "$API_PID" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "$API_PID" 2>/dev/null; then
+            kill -KILL "$API_PID" 2>/dev/null || true
+        fi
+    fi
+    API_PID=''
+}
+
+cleanup() {
+    local status=$?
+    local cleanup_status=0
+    trap - EXIT INT TERM
+    set +e
+    stop_api
+    if [[ -n "$PROJECT_NAME" && -f "$COMPOSE_FILE" ]]; then
+        if ! (cd -- "$TMP_ROOT" && docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down --volumes --remove-orphans) >/dev/null 2>&1; then
+            cleanup_status=1
+            printf 'error: Compose cleanup failed for project %s\n' "$PROJECT_NAME" >&2
+        fi
+    fi
+    if [[ -n "$TMP_ROOT" && -d "$TMP_ROOT" ]]; then
+        if ! rm -rf -- "$TMP_ROOT"; then
+            cleanup_status=1
+            printf 'error: temporary directory cleanup failed: %s\n' "$TMP_ROOT" >&2
+        fi
+    fi
+    if (( status == 0 && cleanup_status != 0 )); then
+        status=$cleanup_status
+    fi
+    exit "$status"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+port_is_free() {
+    ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+pick_port() {
+    local candidate used used_port
+    for _ in {1..200}; do
+        candidate=$((20000 + RANDOM % 20000))
+        used=false
+        for used_port in "${PG_PORT:-}" "${REDIS_PORT:-}" "${API_PORT:-}"; do
+            [[ -n "$used_port" && "$candidate" == "$used_port" ]] && used=true
+        done
+        [[ "$used" == true ]] && continue
+        if port_is_free "$candidate"; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    die 'could not find three free loopback ports'
+}
+
+PG_PORT=$(pick_port)
+REDIS_PORT=$(pick_port)
+API_PORT=$(pick_port)
+
+mkdir -p "$OLD_TREE" "$NEW_TREE"
+git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/old.tar" "$OLD_COMMIT"
+git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/new.tar" "$NEW_COMMIT"
+tar -xf "$TMP_ROOT/old.tar" -C "$OLD_TREE"
+tar -xf "$TMP_ROOT/new.tar" -C "$NEW_TREE"
+rm -f -- "$TMP_ROOT/old.tar" "$TMP_ROOT/new.tar"
+
+(
+    cd -- "$OLD_TREE/apps/panel"
+    GOPROXY=off go build -o "$OLD_BIN" ./cmd/iceslab
+)
+(
+    cd -- "$NEW_TREE/apps/panel"
+    GOPROXY=off go build -o "$NEW_BIN" ./cmd/iceslab
+)
+
+cat >"$COMPOSE_FILE" <<EOF
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: iceslab-go-stand-local
+      POSTGRES_DB: iceslab_go_stand_test
+    ports:
+      - "127.0.0.1:${PG_PORT}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d iceslab_go_stand_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: "no"
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: "no"
+volumes:
+  pgdata:
+  redisdata:
+EOF
+
+(cd -- "$TMP_ROOT" && docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" up -d --pull never postgres redis)
+PG_CONTAINER="$(cd -- "$TMP_ROOT" && docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" ps -q postgres)"
+REDIS_CONTAINER="$(cd -- "$TMP_ROOT" && docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" ps -q redis)"
+[[ -n "$PG_CONTAINER" && -n "$REDIS_CONTAINER" ]] || die 'Compose did not create the private database containers'
+
+for _ in {1..60}; do
+    pg_health=$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER" 2>/dev/null || true)
+    redis_health=$(docker inspect --format '{{.State.Health.Status}}' "$REDIS_CONTAINER" 2>/dev/null || true)
+    [[ "$pg_health" == healthy && "$redis_health" == healthy ]] && break
+    sleep 1
+done
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$PG_CONTAINER")" == healthy ]] \
+    || die 'private PostgreSQL container did not become healthy'
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$REDIS_CONTAINER")" == healthy ]] \
+    || die 'private Redis container did not become healthy'
+[[ "$(docker exec "$REDIS_CONTAINER" redis-cli ping)" == PONG ]] || die 'private Redis health probe failed'
+
+readonly PG_DSN="postgres://postgres:iceslab-go-stand-local@127.0.0.1:${PG_PORT}/iceslab_go_stand_test?sslmode=disable"
+readonly REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/11"
+readonly JWT_SECRET='iceslab-go-stand-local-jwt-secret-2026'
+
+sql() {
+    docker exec "$PG_CONTAINER" psql -X -U postgres -d iceslab_go_stand_test -v ON_ERROR_STOP=1 -Atqc "$1"
+}
+
+run_migrate() {
+    local binary=$1 migration_dir=$2 label=$3 output
+    if ! output=$(env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
+        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$binary" api-stand migrate "$migration_dir" 2>&1); then
+        printf '%s\n' "$output" >&2
+        die "$label api-stand migration failed"
+    fi
+    printf '%s migration: PASS\n' "$label"
+}
+
+start_api() {
+    local binary=$1 worktree=$2 label=$3 log_file=$4
+    stop_api
+    (
+        cd -- "$worktree/apps/panel"
+        exec env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
+            ICESLAB_STAND_DATABASE_URL="$PG_DSN" \
+            ICESLAB_STAND_REDIS_URL="$REDIS_URL" \
+            ICESLAB_STAND_JWT_SECRET="$JWT_SECRET" \
+            ICESLAB_STAND_LISTEN="127.0.0.1:${API_PORT}" \
+            ICESLAB_STAND_PUBLIC_URL="http://127.0.0.1:${API_PORT}" \
+            ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1 \
+            NODE_ENV=test "$binary" api-stand
+    ) >"$log_file" 2>&1 &
+    API_PID=$!
+    for _ in {1..40}; do
+        health_code=$(curl --noproxy '*' --silent --show-error --max-time 2 \
+            -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)
+        if [[ "$health_code" == 200 && -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
+            printf '%s health: HTTP 200\n' "$label"
+            return 0
+        fi
+        if ! kill -0 "$API_PID" 2>/dev/null; then
+            tail -n 40 "$log_file" >&2 || true
+            die "$label api-stand exited before health"
+        fi
+        sleep 1
+    done
+    tail -n 40 "$log_file" >&2 || true
+    die "$label api-stand health timeout"
+}
+
+stop_api
+run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" "old"
+sql "CREATE TABLE IF NOT EXISTS public.__go_stand_qa_probe (marker text PRIMARY KEY, value text NOT NULL); INSERT INTO public.__go_stand_qa_probe(marker,value) VALUES ('go-stand-upgrade','${OLD_COMMIT}') ON CONFLICT (marker) DO UPDATE SET value=EXCLUDED.value;"
+[[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
+    || die 'control row was not written after old install'
+start_api "$OLD_BIN" "$OLD_TREE" 'old' "$OLD_LOG"
+stop_api
+
+run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new update"
+[[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
+    || die 'control row changed during new update'
+[[ "$(sql "SELECT string_agg(nspname,',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('panel','panel_scheduler','public')")" == 'panel,panel_scheduler,public' ]] \
+    || die 'expected panel schemas are missing after new update'
+start_api "$NEW_BIN" "$NEW_TREE" 'new' "$NEW_LOG"
+stop_api
+
+run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rollback'
+[[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
+    || die 'control row changed during old rollback'
+start_api "$OLD_BIN" "$OLD_TREE" 'old rollback' "$OLD_LOG"
+stop_api
+
+printf 'PASS: old install, new update, old application rollback; control row and health 200 stable\n'
+printf 'refs: old=%s new=%s\n' "$OLD_COMMIT" "$NEW_COMMIT"
+printf 'ports: postgres=%s redis=%s api=%s (loopback only)\n' "$PG_PORT" "$REDIS_PORT" "$API_PORT"

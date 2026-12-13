@@ -101,6 +101,7 @@ jobs:
               - *common
               - 'go.work'
               - 'apps/panel/**'
+              - 'scripts/ops/test-go-stand-upgrade.sh'
               - 'packages/contract/**'
               - 'apps/node/go.mod'
               - 'apps/node/internal/dto/**'
@@ -837,6 +838,16 @@ jobs:
             dropdb iceslab_features_test
           done
           dropdb iceslab_features_base
+
+      - name: Rehearse Go stand upgrade and application rollback
+        if: github.event_name == 'push' && github.ref == 'refs/heads/blackhole' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          PREVIOUS_COMMIT: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$PREVIOUS_COMMIT"
+          docker pull redis:7-alpine
+          bash scripts/ops/test-go-stand-upgrade.sh "$PREVIOUS_COMMIT" "$GITHUB_SHA"
 
       - name: Build the panel image
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
