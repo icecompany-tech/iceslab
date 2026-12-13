@@ -102,6 +102,7 @@ jobs:
               - 'go.work'
               - 'apps/panel/**'
               - 'scripts/ops/test-go-stand-upgrade.sh'
+              - 'scripts/ops/check-go-stand-subscription.py'
               - 'scripts/ops/test-go-stand-workers.sh'
               - 'packages/contract/**'
               - 'apps/node/go.mod'

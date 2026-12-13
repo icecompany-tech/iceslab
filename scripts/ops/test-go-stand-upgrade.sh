@@ -30,7 +30,7 @@ need_command() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-for command in bash curl docker git go mktemp tar; do
+for command in bash curl docker git go mktemp openssl python3 tar; do
     need_command "$command"
 done
 
@@ -59,6 +59,7 @@ NEW_LOG="$TMP_ROOT/new-api.log"
 readonly TMP_ROOT PROJECT_NAME COMPOSE_FILE OLD_TREE NEW_TREE OLD_BIN NEW_BIN OLD_LOG NEW_LOG
 
 API_PID=''
+SUB_PID=''
 PG_CONTAINER=''
 REDIS_CONTAINER=''
 PG_PORT=''
@@ -66,6 +67,18 @@ REDIS_PORT=''
 API_PORT=''
 
 stop_api() {
+    if [[ -n "$SUB_PID" ]]; then
+        kill "$SUB_PID" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 "$SUB_PID" 2>/dev/null || break
+            sleep 0.25
+        done
+        if kill -0 "$SUB_PID" 2>/dev/null; then
+            kill -KILL "$SUB_PID" 2>/dev/null || true
+        fi
+        wait "$SUB_PID" 2>/dev/null || true
+        SUB_PID=''
+    fi
     if [[ -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
         kill "$API_PID" 2>/dev/null || true
         for _ in {1..20}; do
@@ -115,7 +128,7 @@ pick_port() {
     for _ in {1..200}; do
         candidate=$((20000 + RANDOM % 20000))
         used=false
-        for used_port in "${PG_PORT:-}" "${REDIS_PORT:-}" "${API_PORT:-}"; do
+        for used_port in "${PG_PORT:-}" "${REDIS_PORT:-}" "${API_PORT:-}" "${SNAPSHOT_PORT:-}"; do
             [[ -n "$used_port" && "$candidate" == "$used_port" ]] && used=true
         done
         [[ "$used" == true ]] && continue
@@ -124,12 +137,29 @@ pick_port() {
             return 0
         fi
     done
-    die 'could not find three free loopback ports'
+    die 'could not find distinct free loopback ports'
 }
 
 PG_PORT=$(pick_port)
 REDIS_PORT=$(pick_port)
 API_PORT=$(pick_port)
+SNAPSHOT_PORT=$(pick_port)
+SUB_PORT=$(pick_port)
+
+# Ephemeral CA trusted only by these two child processes.
+(
+    cd -- "$TMP_ROOT"
+    umask 077
+    openssl req -x509 -newkey ed25519 -nodes -days 1 -subj /CN=upgrade-ca -keyout ca.key -out ca.crt
+    for peer in server client; do
+        openssl req -new -newkey ed25519 -nodes -subj "/CN=$peer" -keyout "$peer.key" -out "$peer.csr"
+        echo "extendedKeyUsage=${peer}Auth" > "$peer.ext"
+        if [[ "$peer" == server ]]; then echo 'subjectAltName=IP:127.0.0.1' >> "$peer.ext"; fi
+        openssl x509 -req -in "$peer.csr" -CA ca.crt -CAkey ca.key -CAcreateserial \
+            -days 1 -extfile "$peer.ext" -out "$peer.crt"
+    done
+    printf 'icp_%s' "$(openssl rand -hex 24)" > operator
+)
 
 mkdir -p "$OLD_TREE" "$NEW_TREE"
 git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/old.tar" "$OLD_COMMIT"
@@ -230,6 +260,11 @@ start_api() {
             ICESLAB_STAND_LISTEN="127.0.0.1:${API_PORT}" \
             ICESLAB_STAND_PUBLIC_URL="http://127.0.0.1:${API_PORT}" \
             ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1 \
+            ICESLAB_STAND_API_SNAPSHOT_LISTEN="127.0.0.1:$SNAPSHOT_PORT" \
+            ICESLAB_STAND_API_SNAPSHOT_TLS_CERT="$TMP_ROOT/server.crt" \
+            ICESLAB_STAND_API_SNAPSHOT_TLS_KEY="$TMP_ROOT/server.key" \
+            ICESLAB_STAND_API_SNAPSHOT_CLIENT_CA="$TMP_ROOT/ca.crt" \
+            ICESLAB_STAND_API_SNAPSHOT_EVERY_SEC=1 \
             NODE_ENV=test "$binary" api-stand
     ) >"$log_file" 2>&1 &
     API_PID=$!
@@ -256,8 +291,43 @@ sql "CREATE TABLE IF NOT EXISTS public.__go_stand_qa_probe (marker text PRIMARY 
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row was not written after old install'
 stream_id='a15149f7-63c9-4960-b5cc-910b0d878aba'
-sql "INSERT INTO panel.subscription_journal_streams(stream_id,last_sequence) VALUES ('$stream_id',35)"
+user_id='2efaa5ff-a9d3-4bad-b675-5216f6958153'
+token=$(openssl rand -hex 16)
+operator_hash=$(openssl dgst -sha256 -r "$TMP_ROOT/operator")
+operator_hash=${operator_hash%% *}
+sql "INSERT INTO users(id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,
+    amneziawg_public_key,naive_password,xray_uuid,updated_at,hwid_device_limit)
+    VALUES ('$user_id','qa123456','upgrade-probe','$token','test','test','test','test',gen_random_uuid(),now(),1);
+    INSERT INTO api_tokens(id,name,token_hash,scopes)
+    VALUES(gen_random_uuid(),'upgrade-probe','$operator_hash','[\"users:write\",\"users:read\"]');"
+
+check_pair() {
+    local binary=$1 label=$2 count=$3 before
+    before=$(sql "SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='raw'")
+    env -i PATH="$PATH" HOME="${HOME:-/tmp}" SUB_LISTEN="127.0.0.1:$SUB_PORT" \
+        SUB_SNAPSHOT_URL="https://127.0.0.1:$SNAPSHOT_PORT/snapshot" \
+        SUB_TLS_CERT="$TMP_ROOT/client.crt" SUB_TLS_KEY="$TMP_ROOT/client.key" SUB_TLS_CA="$TMP_ROOT/ca.crt" \
+        "$binary" sub >"$TMP_ROOT/$label-sub.log" 2>&1 &
+    SUB_PID=$!
+    python3 -I "$SCRIPT_DIR/check-go-stand-subscription.py" "$label" "$TMP_ROOT" \
+        "$API_PORT" "$SNAPSHOT_PORT" "$SUB_PORT" "$user_id" "$token" "$stream_id"
+    kill -0 "$SUB_PID" && kill -0 "$API_PID" || die "$label process exited"
+    [[ $(sql "SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='plain'") == "$count" ]] \
+        || die "$label duplicated or lost a journal event"
+    if [[ "$label" != rollback ]]; then
+        for _ in {1..40}; do
+            if [[ $(sql "SELECT EXISTS(SELECT FROM hwid_user_devices WHERE user_id='$user_id' AND hwid='phone')
+                AND (SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='raw') > $before") == t ]]; then
+                return
+            fi
+            sleep 0.25
+        done
+        die "$label missing subscription history or device"
+    fi
+}
+
 start_api "$OLD_BIN" "$OLD_TREE" 'old' "$OLD_LOG"
+check_pair "$OLD_BIN" old 1
 stop_api
 
 run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new update"
@@ -266,18 +336,20 @@ run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new upd
 [[ "$(sql "SELECT string_agg(nspname,',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('panel','panel_scheduler','public')")" == 'panel,panel_scheduler,public' ]] \
     || die 'expected panel schemas are missing after new update'
 stream_state="SELECT last_sequence,skipped_sequences FROM panel.subscription_journal_streams WHERE stream_id='$stream_id'"
-[[ "$(sql "$stream_state")" == '35|0' ]] || die 'upgrade changed journal position or invented historical gaps'
-sql "UPDATE panel.subscription_journal_streams SET last_sequence=40,skipped_sequences=2 WHERE stream_id='$stream_id'"
+[[ "$(sql "$stream_state")" == '1|0' ]] || die 'upgrade changed journal position or invented historical gaps'
 start_api "$NEW_BIN" "$NEW_TREE" 'new' "$NEW_LOG"
+check_pair "$NEW_BIN" new 2
+[[ "$(sql "$stream_state")" == '4|2' ]] || die 'upgrade lost or duplicated gaps'
 stop_api
 
 run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rollback'
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during old rollback'
-# The previous writer only advances last_sequence. Its update must preserve new evidence.
-sql "UPDATE panel.subscription_journal_streams SET last_sequence=41 WHERE stream_id='$stream_id' AND last_sequence=40"
-[[ "$(sql "$stream_state")" == '41|2' ]] || die 'application rollback lost journal gaps'
 start_api "$OLD_BIN" "$OLD_TREE" 'old rollback' "$OLD_LOG"
+[[ $(sql "SELECT sub_revoked_at IS NOT NULL AND subscription_token='$token' FROM users WHERE id='$user_id'") == t ]] \
+    || die 'rollback changed the subscription token or cleared the revocation'
+check_pair "$OLD_BIN" rollback 3
+[[ "$(sql "$stream_state")" == '5|2' ]] || die 'application rollback lost journal gaps'
 stop_api
 
 printf 'PASS: old install, new update, old application rollback; control row and health 200 stable\n'
