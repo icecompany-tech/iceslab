@@ -9,7 +9,7 @@ import (
 
 func exportOperatorOpenAPI(args []string) error {
 	if len(args) > 1 {
-		return fmt.Errorf("usage: iceslab api-stand openapi [path]")
+		return fmt.Errorf("usage: iceslab api openapi [path]")
 	}
 	doc, err := app.OperatorOpenAPI(version)
 	if err != nil {

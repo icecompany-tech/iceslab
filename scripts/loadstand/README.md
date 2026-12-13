@@ -10,7 +10,7 @@ locally cached postgres:16-alpine, redis:7-alpine and grafana/k6:1.3.0.
 export GO_PANEL_IMAGE=iceslab-go:compose-probe
 export GO_WEB_IMAGE=iceslab-panel-web:compose-probe
 export GO_SYNTH_IMAGE=iceslab-synth:compose-probe
-docker build -f apps/panel/Dockerfile --target stand -t "$GO_PANEL_IMAGE" .
+docker build -f apps/panel/Dockerfile -t "$GO_PANEL_IMAGE" .
 docker build -f apps/panel-web/Dockerfile -t "$GO_WEB_IMAGE" .
 docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
 python3 -I scripts/loadstand/test-go-b2.py

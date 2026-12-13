@@ -21,8 +21,7 @@ services:
   notifications:
     environment: *stand
   memberships:
-    environment:
-      DATABASE_URL: *dsn
+    environment: *stand
   synth:
     profiles: [fleet]
     image: ${GO_SYNTH_IMAGE:?required}

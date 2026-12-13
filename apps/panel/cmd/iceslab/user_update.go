@@ -7,9 +7,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/alerts/webhooks"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
@@ -29,19 +26,7 @@ func runUserUpdateStand(ctx context.Context, args []string, logger *slog.Logger)
 		}
 		return nil
 	case len(args) == 2 && args[0] == "worker" && args[1] == "notifications":
-		dsn, err := settings.UserUpdateStandDatabase(os.LookupEnv)
-		if err != nil {
-			return fmt.Errorf("notifications stand: %w", err)
-		}
-		pool, err := pgxpool.New(ctx, dsn)
-		if err != nil {
-			return errors.New("invalid stand database configuration")
-		}
-		defer pool.Close()
-		if err := webhooks.Run(ctx, pool, notify, logger); err != nil {
-			return errors.New("stand notification worker failed")
-		}
-		return nil
+		return runWorker(ctx, args[1], logger)
 	default:
 		return errors.New("usage: iceslab user-update-stand [worker notifications]")
 	}

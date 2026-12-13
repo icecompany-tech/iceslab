@@ -32,7 +32,7 @@ def exercise(compose, root):
     port = compose("port", "api", "80")
     require(port.startswith("127.0.0.1:") and port[10:].isdigit(), "unexpected nginx bind")
     password = secrets.token_hex(24)
-    compose("exec", "-T", "api", "iceslab", "api-stand", "first-admin", "b2-admin",
+    compose("exec", "-T", "api", "iceslab", "api", "first-admin", "b2-admin",
             stdin=password + "\n")
 
     def client(script, *args):

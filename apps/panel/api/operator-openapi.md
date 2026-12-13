@@ -1,11 +1,11 @@
 # Operator API contract
 
-The [operator document](operator-openapi.json) covers the Go `api-stand` API and its readiness check. The [edge document](openapi.json) describes a separate role. Subscription delivery runs on a separate listener.
+The [operator document](operator-openapi.json) covers the native `iceslab api` and its readiness check. The [edge document](openapi.json) records the earlier Fastify proxy contract for comparison. Subscription delivery runs on a separate listener.
 
 From `apps/panel`, generate the operator document without connecting to PostgreSQL, Redis or a node.
 
 ```sh
-go run ./cmd/iceslab api-stand openapi > /tmp/operator-openapi.json
+go run ./cmd/iceslab api openapi > /tmp/operator-openapi.json
 ```
 
 The command also accepts an output path. The CLI uses the binary's version. To refresh the committed fixture with a stable version after a reviewed contract change, run

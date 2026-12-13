@@ -257,7 +257,7 @@ func panelWebBinary(t *testing.T, binary, dsn, redisAddress, secret, nodeEnv str
 	if err := socket.Close(); err != nil {
 		t.Fatal("release loopback address")
 	}
-	cmd := exec.CommandContext(t.Context(), binary, "api-stand")
+	cmd := exec.CommandContext(t.Context(), binary, "api")
 	cmd.Env = []string{"ICESLAB_STAND_LISTEN=" + address, "ICESLAB_STAND_DATABASE_URL=" + dsn,
 		"ICESLAB_STAND_REDIS_URL=redis://" + redisAddress, "ICESLAB_STAND_JWT_SECRET=" + secret,
 		"ICESLAB_STAND_PUBLIC_URL=http://127.0.0.1", "ICESLAB_STAND_NODE_ENV=" + nodeEnv, "ICESLAB_STAND_GITHUB_REPO=%"}

@@ -27,19 +27,15 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${PANEL_VER
 FROM alpine:${ALPINE_VERSION} AS runtime-base
 RUN apk add --no-cache ca-certificates && adduser -D -H iceslab
 COPY --from=builder /iceslab /usr/local/bin/iceslab
+# Only the SQL history is shared with Prisma. The Go binary applies it.
+COPY apps/panel-backend/prisma/migrations /usr/local/share/iceslab/migrations
 USER iceslab
-EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/-/live > /dev/null 2>&1 || exit 1
+  CMD wget -qO- "http://${ICESLAB_STAND_LISTEN:-127.0.0.1:3181}/-/live" > /dev/null 2>&1 || exit 1
 ENTRYPOINT ["iceslab"]
 CMD ["api"]
 
-# Optional development image. PostgreSQL executes the original public DDL.
+# Keep the old build target for existing deployment scripts.
 FROM runtime-base AS stand
-COPY apps/panel-backend/prisma/migrations /usr/local/share/iceslab/migrations
-HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
-  CMD wget -qO- "http://${ICESLAB_STAND_LISTEN:-127.0.0.1:3181}/-/live" > /dev/null 2>&1 || exit 1
-CMD ["api-stand"]
 
-# The default release target keeps the existing api command and its image contents.
 FROM runtime-base AS runtime

@@ -1,5 +1,4 @@
-// Package app puts the api role together: stores, gates, routes and the handover
-// of everything else to the old backend.
+// Package app assembles the HTTP and background roles of the panel.
 package app
 
 import (
@@ -18,7 +17,6 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/telegram"
 )
@@ -28,19 +26,6 @@ const (
 	shutdownTimeout   = 15 * time.Second
 	startupTimeout    = 30 * time.Second
 )
-
-// RunAPI serves until ctx ends. The stores have to answer at start, as the old
-// backend's do: a panel that starts without them only fails later and worse.
-func RunAPI(ctx context.Context, cfg settings.Settings, version string, logger *slog.Logger) error {
-	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
-	defer cancel()
-	if err := schema.Up(startCtx, cfg.DatabaseURL); err != nil {
-		return fmt.Errorf("schema: %w", err)
-	}
-	return runHTTPRole(ctx, startCtx, cfg, version, logger, func(p Parts, _ *pgxpool.Pool) (http.Handler, error) {
-		return NewHandler(p)
-	})
-}
 
 // Both HTTP roles share the same gates and credential verifier. Each listener
 // receives exactly one router; a failed write cannot fall through to Fastify.

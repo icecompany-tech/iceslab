@@ -60,7 +60,7 @@ func RunAPIStand(ctx context.Context, cfg settings.APIStand, notify settings.Not
 			agent.CloseIdleConnections()
 		}
 	}()
-	return runHTTPRole(ctx, startCtx, cfg.Settings, version, logger.With("role", "api-stand"), func(p Parts, pool *pgxpool.Pool) (http.Handler, error) {
+	return runHTTPRole(ctx, startCtx, cfg.Settings, version, logger.With("role", "api"), func(p Parts, pool *pgxpool.Pool) (http.Handler, error) {
 		writer, err := newUserManagementWriter(pool, notify, logger)
 		if err != nil {
 			return nil, fmt.Errorf("initialize operator writes: %w", err)

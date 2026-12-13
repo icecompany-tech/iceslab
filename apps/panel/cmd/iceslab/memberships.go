@@ -16,7 +16,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 )
 
-const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all | worker memberships"
+const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all"
 
 type membershipCommand struct {
 	action string
@@ -28,10 +28,6 @@ func parseMembership(args []string) (membershipCommand, error) {
 	var cmd membershipCommand
 	if len(args) == 2 && args[0] == "memberships" && args[1] == "migrate" {
 		cmd.action = "migrate"
-		return cmd, nil
-	}
-	if len(args) == 2 && args[0] == "worker" && args[1] == "memberships" {
-		cmd.action = "worker"
 		return cmd, nil
 	}
 	if len(args) < 4 || args[0] != "memberships" || args[1] != "set" {
@@ -75,10 +71,6 @@ func runMembership(ctx context.Context, args []string, out io.Writer, logger *sl
 	case "migrate":
 		if err := membership.Migrate(ctx, pool, logger); err != nil {
 			return errors.New("membership database migration failed")
-		}
-	case "worker":
-		if err := membership.Run(ctx, pool, logger); err != nil {
-			return errors.New("membership worker failed")
 		}
 	case "set":
 		queue, err := membership.NewQueue(pool, logger)

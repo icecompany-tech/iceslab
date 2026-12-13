@@ -7,7 +7,7 @@ operation restrictions still apply. The caller cannot supply a target in the bod
 ## Approve a service
 
 Set `ICESLAB_STAND_PROFILE_CONNECT_PEERS` in the environment of the
-`iceslab api-stand` process. Restart the process after changing it.
+`iceslab api` process. Restart the process after changing it.
 The following example uses documentation addresses only.
 
 ```json

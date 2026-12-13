@@ -42,8 +42,7 @@ services:
     build:
       context: .
       dockerfile: apps/panel/Dockerfile
-      target: stand
-    command: [api-stand, migrate]
+    command: [api, migrate]
     environment:
       ICESLAB_STAND_DATABASE_URL: *dsn
     depends_on:
@@ -52,7 +51,6 @@ services:
     restart: "no"
   api:
     <<: *worker
-    command: [api-stand]
     # Only nginx listens on port 80 in this shared network namespace.
     ports: ["127.0.0.1:${GO_HTTP_PORT:-8080}:80"]
     environment:
@@ -124,21 +122,21 @@ services:
     <<: *worker
     command: [worker, memberships]
     environment:
-      DATABASE_URL: *dsn
+      ICESLAB_STAND_DATABASE_URL: *dsn
   scheduler:
     <<: *worker
-    command: [api-stand, worker, scheduler]
+    command: [worker, scheduler]
     environment:
       ICESLAB_STAND_DATABASE_URL: *dsn
       ICESLAB_STAND_REDIS_URL: redis://redis:6379/0
   geo:
     <<: *worker
-    command: [api-stand, worker, geo]
+    command: [worker, geo]
     environment:
       ICESLAB_STAND_DATABASE_URL: *dsn
   notifications:
     <<: *worker
-    command: [user-update-stand, worker, notifications]
+    command: [worker, notifications]
     environment:
       <<: *notify
       ICESLAB_STAND_DATABASE_URL: *dsn
