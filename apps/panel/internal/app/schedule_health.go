@@ -54,7 +54,8 @@ func (r *standScheduleRuntime) recordHealth(ctx context.Context, n contract.Poll
 		switch {
 		case n.DesiredRevision > n.AppliedRevision:
 			err = r.writers.nodes.EnqueueExistingInboundSync(ctx, tx, n.ID, n.DesiredRevision)
-		case to != n.Status:
+		case to != n.Status || h.GeoRestorePending:
+			// A restart between polls can lose Geo files without a status change.
 			// A recovered agent may have lost its files even though the old
 			// revision was acknowledged. A new intent forces one complete push.
 			err = r.writers.nodes.EnqueueInboundSync(ctx, tx, n.ID)

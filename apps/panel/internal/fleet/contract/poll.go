@@ -127,6 +127,7 @@ type PollInstaller struct {
 	WebVersion string `json:"webVersion,omitempty"`
 }
 type PollHealth struct {
+	GeoRestorePending bool           `json:"geoRestorePending,omitempty"`
 	Status            string         `json:"status"`
 	Reason            string         `json:"reason,omitempty"`
 	Cores             []PollAdapter  `json:"cores"`

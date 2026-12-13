@@ -27,7 +27,7 @@ import (
 func TestPollHTTPFacts(t *testing.T) {
 	pki := newTransportTestPKI(t)
 	s := `{"users":[{"userId":"qa","bytesIn":9007199254740993,"bytesOut":2,"cumulative":false},{"userId":"legacy","bytesIn":1,"bytesOut":2}],"uptime":1,"totalBytesIn":10,"totalBytesOut":2,"cumulative":true,"cores":[{"engine":"xray","protocol":"xray","noData":true}],"lingering":[]}`
-	h := `{"status":"ok","cores":[],"chain":{"running":false,"error":"not ready","reservedPorts":[]}}`
+	h := `{"status":"ok","cores":[],"geoRestorePending":true,"chain":{"running":false,"error":"not ready","reservedPorts":[]}}`
 	addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		payload := h
 		if r.URL.Path == "/stats" {
@@ -39,7 +39,7 @@ func TestPollHTTPFacts(t *testing.T) {
 	n := db.id
 	ctx := t.Context()
 	health, e := tr.PollHealth(ctx, n)
-	if e != nil || health.State(false) != "online" || health.State(true) != "degraded" || *health.message(true) != "chain-process: not ready" {
+	if e != nil || !health.GeoRestorePending || health.State(false) != "online" || health.State(true) != "degraded" || *health.message(true) != "chain-process: not ready" {
 		t.Fatalf("health %v", e)
 	}
 	stats, e := tr.PollStats(ctx, n)
