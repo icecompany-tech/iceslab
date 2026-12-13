@@ -38,7 +38,7 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 func (s *Store) List(ctx context.Context) ([]RuleSet, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,rule_name,kind,source_type,rule_entries,url,COALESCE(refresh_hours,24),checked_at,error,rule_revision FROM geo_sets WHERE rule_name IS NOT NULL ORDER BY rule_name,id`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list rule sets: %w", err)
 	}
 	defer rows.Close()
 	var out []RuleSet
@@ -46,14 +46,15 @@ func (s *Store) List(ctx context.Context) ([]RuleSet, error) {
 		var r RuleSet
 		var source string
 		if err := rows.Scan(&r.ID, &r.Name, &r.Kind, &source, &r.Entries, &r.URL, &r.RefreshHours, &r.LastCheckedAt, &r.LastError, &r.Revision); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan rule set: %w", err)
 		}
 		r.Source = strings.TrimPrefix(source, "rule-")
 		r.Kind = map[string]string{"geoip": "ip", "geosite": "domain"}[r.Kind]
 		r.Count = len(r.Entries)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("iterate rule sets: %w", err) }
+	return out, nil
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (RuleSet, error) {
@@ -64,7 +65,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 		return RuleSet{}, ErrNotFound
 	}
 	if err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("read rule set: %w", err)
 	}
 	r.Kind = map[string]string{"geoip": "ip", "geosite": "domain"}[kind]
 	r.Source = strings.TrimPrefix(source, "rule-")
@@ -87,7 +88,7 @@ func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, err
 	var rid uuid.UUID
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("begin rule set transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if id == nil {
@@ -106,10 +107,10 @@ func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, err
 		}
 	}
 	if err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("write rule set: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("commit rule set: %w", err)
 	}
 	return s.Get(ctx, rid)
 }
@@ -117,7 +118,7 @@ func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, err
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	c, err := s.pool.Exec(ctx, `DELETE FROM geo_sets WHERE id=$1 AND rule_name IS NOT NULL`, id)
 	if err != nil {
-		return err
+		return fmt.Errorf("delete rule set: %w", err)
 	}
 	if c.RowsAffected() == 0 {
 		return ErrNotFound
@@ -127,17 +128,17 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 func (s *Store) Refresh(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("begin rule set refresh: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, `UPDATE geo_sets SET status='checking',updated_at=now() WHERE id=$1 AND rule_name IS NOT NULL`, id); err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("mark rule set checking: %w", err)
 	}
 	if err = geosets.EnqueueFetch(ctx, s.pool, tx, id); err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("enqueue rule set refresh: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return RuleSet{}, err
+		return RuleSet{}, fmt.Errorf("commit rule set refresh: %w", err)
 	}
 	return s.Get(ctx, id)
 }
