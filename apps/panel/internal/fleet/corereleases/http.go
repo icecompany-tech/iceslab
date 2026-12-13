@@ -15,9 +15,14 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const base = "/api/core-releases"
+
+func RegisterRecipeSelections(api huma.API, db *pgxpool.Pool) {
+	registerRecipeSelections(api, &Store{db: db})
+}
 
 type langInput struct{ lang []string }
 

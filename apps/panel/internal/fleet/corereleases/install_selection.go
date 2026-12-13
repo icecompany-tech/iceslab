@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 )
@@ -38,7 +36,7 @@ func selectionRefusal(code string) error { return &InstallSelectionError{Code: c
 // resolve the catalog and insert a ticket without observing a half-written
 // catalog policy. It returns no selection for recipes (those are resolved by
 // the recipe owner, not the release catalog).
-func (s *Store) ResolveInstallSelection(ctx context.Context, tx pgx.Tx, engine, release, arch string) (InstallSelection, error) {
+func (s *Store) ResolveInstallSelection(ctx context.Context, tx installTx, engine, release, arch string) (InstallSelection, error) {
 	if tx == nil || engine == "" || release == "" || !containsArch(arch) {
 		return InstallSelection{}, selectionRefusal("RELEASE_UNAVAILABLE")
 	}

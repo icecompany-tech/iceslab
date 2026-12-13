@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases/sqlcgen"
 )
 
 type recipePath struct {
@@ -31,18 +30,19 @@ type recipeReply struct{ Body json.RawMessage }
 var recipeTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?$`)
 var recipeSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
-func RegisterRecipeSelections(api huma.API, db *pgxpool.Pool) {
-	huma.Register(api, huma.Operation{OperationID: "nodeCoreRecipeSelection", Method: http.MethodGet, Path: "/api/nodes/{nodeId}/core-recipe-selections/{engine}"}, func(ctx context.Context, in *recipePath) (*recipeReply, error) {
+func registerRecipeSelections(api huma.API, store *Store) {
+	const path = "/api/nodes/{nodeId}/core-recipe-selections/{engine}"
+	huma.Register(api, huma.Operation{OperationID: "nodeCoreRecipeSelection", Method: "GET", Path: path}, func(ctx context.Context, in *recipePath) (*recipeReply, error) {
 		if !knownRecipe(in.Engine) {
 			return nil, fmt.Errorf("invalid engine: %w", huma.Error400BadRequest("invalid engine"))
 		}
-		b, e := readSelection(ctx, db, in.NodeID, in.Engine)
+		b, e := store.readSelection(ctx, in.NodeID, in.Engine)
 		if e != nil {
 			return nil, selectionError(e)
 		}
 		return &recipeReply{Body: b}, nil
 	})
-	huma.Register(api, huma.Operation{OperationID: "updateNodeCoreRecipeSelection", Method: http.MethodPut, Path: "/api/nodes/{nodeId}/core-recipe-selections/{engine}"}, func(ctx context.Context, in *recipeUpdateInput) (*recipeReply, error) {
+	huma.Register(api, huma.Operation{OperationID: "updateNodeCoreRecipeSelection", Method: "PUT", Path: path}, func(ctx context.Context, in *recipeUpdateInput) (*recipeReply, error) {
 		if !knownRecipe(in.Path.Engine) {
 			return nil, fmt.Errorf("invalid engine: %w", huma.Error400BadRequest("invalid engine"))
 		}
@@ -51,7 +51,7 @@ func RegisterRecipeSelections(api huma.API, db *pgxpool.Pool) {
 				return nil, e
 			}
 		}
-		b, e := writeSelection(ctx, db, in.Path.NodeID, in.Path.Engine, in.Body.Recipe, in.Body.ExpectedRevision)
+		b, e := store.writeSelection(ctx, in.Path.NodeID, in.Path.Engine, in.Body.Recipe, in.Body.ExpectedRevision)
 		if e != nil {
 			return nil, selectionError(e)
 		}
@@ -93,7 +93,9 @@ func validateRecipe(engine string, raw json.RawMessage) error {
 
 func selectionError(e error) error {
 	var code codeError
-	if !errors.As(e, &code) { return fmt.Errorf("recipe selection failed: %w", huma.Error500InternalServerError("Internal server error")) }
+	if !errors.As(e, &code) {
+		return fmt.Errorf("recipe selection failed: %w", huma.Error500InternalServerError("Internal server error"))
+	}
 	switch code.Error() {
 	case "NODE_NOT_FOUND":
 		return fmt.Errorf("recipe selection node missing: %w", huma.Error404NotFound(code.Error()))
@@ -103,10 +105,11 @@ func selectionError(e error) error {
 		return fmt.Errorf("recipe selection unavailable: %w", huma.Error500InternalServerError("Internal server error"))
 	}
 }
-func readSelection(ctx context.Context, db *pgxpool.Pool, id uuid.UUID, engine string) ([]byte, error) {
-	var raw []byte
-	if e := db.QueryRow(ctx, `SELECT core_recipes FROM nodes WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&raw); e != nil {
-		if e == pgx.ErrNoRows {
+func (s *Store) readSelection(ctx context.Context, id uuid.UUID, engine string) ([]byte, error) {
+	db := s.db
+	raw, e := readNodeCoreRecipes(ctx, db, id)
+	if e != nil {
+		if errors.Is(e, errRecipeNodeMissing) {
 			return nil, errCode("NODE_NOT_FOUND")
 		}
 		return nil, fmt.Errorf("read node recipe: %w", e)
@@ -131,17 +134,20 @@ func selectionJSON(raw []byte, engine string) ([]byte, error) {
 		row.Recipe = json.RawMessage("null")
 	}
 	b, err := json.Marshal(map[string]any{"recipe": json.RawMessage(row.Recipe), "revision": row.Revision})
-	if err != nil { return nil, fmt.Errorf("encode recipe selection: %w", err) }
+	if err != nil {
+		return nil, fmt.Errorf("encode recipe selection: %w", err)
+	}
 	return b, nil
 }
-func writeSelection(ctx context.Context, db *pgxpool.Pool, id uuid.UUID, engine string, recipe json.RawMessage, expected int) (out []byte, e error) {
+func (s *Store) writeSelection(ctx context.Context, id uuid.UUID, engine string, recipe json.RawMessage, expected int) (out []byte, e error) {
+	db := s.db
 	if expected < 0 {
 		return nil, errCode("RECIPE_INVALID")
 	}
-	e = pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var raw []byte
-		if x := tx.QueryRow(ctx, `SELECT core_recipes FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&raw); x != nil {
-			if x == pgx.ErrNoRows {
+	e = withRecipeWriteTx(ctx, db, func(q *sqlcgen.Queries) error {
+		raw, x := lockNodeCoreRecipes(ctx, q, id)
+		if x != nil {
+			if errors.Is(x, errRecipeNodeMissing) {
 				return errCode("NODE_NOT_FOUND")
 			}
 			return fmt.Errorf("read node recipe for update: %w", x)
@@ -167,13 +173,15 @@ func writeSelection(ctx context.Context, db *pgxpool.Pool, id uuid.UUID, engine 
 		}
 		all[engine], _ = json.Marshal(map[string]any{"recipe": json.RawMessage(recipe), "revision": expected + 1})
 		next, _ := json.Marshal(all)
-		if _, x := tx.Exec(ctx, `UPDATE nodes SET core_recipes=$2,updated_at=now() WHERE id=$1`, id, next); x != nil {
+		if x := q.UpdateNodeCoreRecipes(ctx, sqlcgen.UpdateNodeCoreRecipesParams{ID: id, Recipes: next}); x != nil {
 			return fmt.Errorf("save node recipe: %w", x)
 		}
 		out, _ = selectionJSON(next, engine)
 		return nil
 	})
-	if e != nil { return nil, fmt.Errorf("update recipe selection transaction: %w", e) }
+	if e != nil {
+		return nil, fmt.Errorf("update recipe selection transaction: %w", e)
+	}
 	return out, nil
 }
 

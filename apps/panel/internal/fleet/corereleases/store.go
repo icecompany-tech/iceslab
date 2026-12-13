@@ -20,6 +20,42 @@ type Store struct {
 	fetch fetchMeta
 }
 
+// Installation lookups must use the same transaction that creates the ticket.
+type installTx = pgx.Tx
+
+var errRecipeNodeMissing = errors.New("recipe node missing")
+
+func readNodeCoreRecipes(ctx context.Context, db *pgxpool.Pool, id uuid.UUID) ([]byte, error) {
+	raw, err := sqlcgen.New(db).ReadNodeCoreRecipes(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errRecipeNodeMissing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read core recipes: %w", err)
+	}
+	return raw, nil
+}
+
+func lockNodeCoreRecipes(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) ([]byte, error) {
+	raw, err := q.LockNodeCoreRecipes(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errRecipeNodeMissing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock core recipes: %w", err)
+	}
+	return raw, nil
+}
+
+func withRecipeWriteTx(ctx context.Context, db *pgxpool.Pool, fn func(*sqlcgen.Queries) error) error {
+	if err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return fn(sqlcgen.New(tx))
+	}); err != nil {
+		return fmt.Errorf("write recipe selection: %w", err)
+	}
+	return nil
+}
+
 func New(db *pgxpool.Pool) *Store { return &Store{db: db, fetch: metadataHTTP()} }
 func (s *Store) Inventory(ctx context.Context, lang string) ([]inventoryRow, error) {
 	b, e := sqlcgen.New(s.db).InventoryInputs(ctx)

@@ -104,3 +104,12 @@ VALUES(gen_random_uuid(),'hysteria','github',CASE WHEN EXISTS(SELECT 1 FROM cata
 
 -- name: DueManagedCatalogs :many
 SELECT catalog_id FROM xray_catalog_policies WHERE enabled ORDER BY catalog_id;
+
+-- name: ReadNodeCoreRecipes :one
+SELECT core_recipes FROM nodes WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
+
+-- name: LockNodeCoreRecipes :one
+SELECT core_recipes FROM nodes WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL FOR UPDATE;
+
+-- name: UpdateNodeCoreRecipes :exec
+UPDATE nodes SET core_recipes = sqlc.arg(recipes)::jsonb, updated_at=now() WHERE id = sqlc.arg(id)::uuid;

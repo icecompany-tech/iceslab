@@ -11,15 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/heartbeat/sqlcgen"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store struct {
 	lookup func(context.Context, uuid.UUID) (sqlcgen.IdentityRow, error)
 }
-
-func New(pool *pgxpool.Pool) *Store { return &Store{lookup: sqlcgen.New(pool).Identity} }
 
 // HeartbeatStatus never reveals a deletion until the signature is verified.
 func (s *Store) HeartbeatStatus(ctx context.Context, token string) (uuid.UUID, string, error) {
@@ -32,7 +28,7 @@ func (s *Store) HeartbeatStatus(ctx context.Context, token string) (uuid.UUID, s
 		return uuid.Nil, "invalid", nil
 	}
 	row, err := s.lookup(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if identityMissing(err) {
 		return uuid.Nil, "invalid", nil
 	}
 	if err != nil {

@@ -421,6 +421,15 @@ sql:
         out: internal/fleet/corereleases/sqlcgen
   - engine: postgresql
     schema: db/public.sql
+    queries: internal/routing/rulesets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/routing/rulesets/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
     queries: internal/routing/geosets/queries.sql
     gen:
       go:
@@ -458,3 +467,12 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/views/queues/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/coreinstall/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/coreinstall/sqlcgen

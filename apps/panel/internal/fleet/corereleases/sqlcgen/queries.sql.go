@@ -419,6 +419,17 @@ func (q *Queries) LockManagedPolicy(ctx context.Context, catalogID string) (stri
 	return catalog_id, err
 }
 
+const lockNodeCoreRecipes = `-- name: LockNodeCoreRecipes :one
+SELECT core_recipes FROM nodes WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE
+`
+
+func (q *Queries) LockNodeCoreRecipes(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockNodeCoreRecipes, id)
+	var core_recipes []byte
+	err := row.Scan(&core_recipes)
+	return core_recipes, err
+}
+
 const managedEntry = `-- name: ManagedEntry :one
 SELECT id,name,adapter,source,repository FROM core_catalog_entries WHERE id=$1
 `
@@ -562,6 +573,17 @@ func (q *Queries) PublishHysteria(ctx context.Context, arg PublishHysteriaParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const readNodeCoreRecipes = `-- name: ReadNodeCoreRecipes :one
+SELECT core_recipes FROM nodes WHERE id = $1::uuid AND deleted_at IS NULL
+`
+
+func (q *Queries) ReadNodeCoreRecipes(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, readNodeCoreRecipes, id)
+	var core_recipes []byte
+	err := row.Scan(&core_recipes)
+	return core_recipes, err
 }
 
 const refreshHyRelease = `-- name: RefreshHyRelease :exec
@@ -817,6 +839,20 @@ type UpdateManagedRunParams struct {
 
 func (q *Queries) UpdateManagedRun(ctx context.Context, arg UpdateManagedRunParams) error {
 	_, err := q.db.Exec(ctx, updateManagedRun, arg.CatalogID, arg.LastRun)
+	return err
+}
+
+const updateNodeCoreRecipes = `-- name: UpdateNodeCoreRecipes :exec
+UPDATE nodes SET core_recipes = $1::jsonb, updated_at=now() WHERE id = $2::uuid
+`
+
+type UpdateNodeCoreRecipesParams struct {
+	Recipes []byte
+	ID      uuid.UUID
+}
+
+func (q *Queries) UpdateNodeCoreRecipes(ctx context.Context, arg UpdateNodeCoreRecipesParams) error {
+	_, err := q.db.Exec(ctx, updateNodeCoreRecipes, arg.Recipes, arg.ID)
 	return err
 }
 
