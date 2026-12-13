@@ -94,7 +94,7 @@ func add(es *[]Issue, path []any, code, msg string) {
 func rawObject(body []byte) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode cascade object: %w", err)
 	}
 	if m == nil {
 		return nil, fmt.Errorf("object required")

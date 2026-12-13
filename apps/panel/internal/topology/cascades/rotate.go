@@ -80,7 +80,7 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 	if w == nil || w.db == nil || id == uuid.Nil {
 		return errors.New("invalid cascade tunnel rotation request")
 	}
-	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var cascadeID uuid.UUID
 		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&cascadeID); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
@@ -144,7 +144,10 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return fmt.Errorf("rotate cascade tunnels transaction: %w", err)
+	}
+	return nil
 }
 
 // RegisterTunnelRotate exposes the explicit credential-rotation action.
@@ -171,11 +174,11 @@ func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readS
 			if errors.Is(err, ErrNoRow) {
 				return nil, httpjson.MissingID("Cascade", in.ID)
 			}
-			return nil, err
+			return nil, fmt.Errorf("rotate cascade tunnels: %w", err)
 		}
 		c, err := reader.Get(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read rotated cascade: %w", err)
 		}
 		return &oneOutput{Body: c}, nil
 	})

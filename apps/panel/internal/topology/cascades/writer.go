@@ -143,7 +143,7 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		}
 		return w.updateTopology(ctx, id, in)
 	}
-	return pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var locked uuid.UUID
 		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
@@ -217,5 +217,8 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return fmt.Errorf("update cascade transaction: %w", err)
+	}
+	return nil
 }

@@ -68,18 +68,18 @@ func RegisterUpdate(api huma.API, updater interface {
 			if errors.As(err, &bad) {
 				answer := httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
 				answer.Body["issues"] = bad.Issues
-				return nil, answer
+				return nil, fmt.Errorf("validate cascade update: %w", answer)
 			}
-			return nil, err
+			return nil, fmt.Errorf("parse cascade update: %w", err)
 		}
 		if err := updater.UpdateFields(ctx, id, patch); errors.Is(err, ErrNoRow) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
 		} else if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("update cascade: %w", err)
 		}
 		cascade, err := reader.Get(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read updated cascade: %w", err)
 		}
 		return &oneOutput{Body: cascade}, nil
 	})
@@ -96,7 +96,7 @@ func Register(api huma.API, s readService) {
 	}, func(ctx context.Context, _ *struct{}) (*listOutput, error) {
 		cascades, err := s.List(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list cascades: %w", err)
 		}
 		return &listOutput{Body: listBody{Cascades: cascades, Fields: Fields()}}, nil
 	})
@@ -116,7 +116,7 @@ func Register(api huma.API, s readService) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read cascade: %w", err)
 		}
 		return &oneOutput{Body: cascade}, nil
 	})
@@ -146,7 +146,7 @@ func RegisterDelete(api huma.API, s deleteService) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("delete cascade: %w", err)
 		}
 		return &struct{}{}, nil
 	})
@@ -167,7 +167,7 @@ func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, st
 			}
 			answer := httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", bad.Error()))
 			answer.Body["issues"] = bad.Issues
-			return nil, answer
+			return nil, fmt.Errorf("create cascade response: %w", answer)
 		}
 		created, err := writer.CreateAndRead(ctx, in)
 		if err != nil {

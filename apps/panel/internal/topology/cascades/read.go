@@ -215,7 +215,7 @@ func (s *Service) List(ctx context.Context) ([]Cascade, error) {
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Cascade, error) {
 	row, err := s.store.CascadeByID(ctx, id)
 	if errors.Is(err, ErrNoRow) {
-		return Cascade{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Cascade %s not found", id))
+		return Cascade{}, fmt.Errorf("cascade not found: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Cascade %s not found", id)))
 	}
 	if err != nil {
 		return Cascade{}, fmt.Errorf("cascade: %w", err)
