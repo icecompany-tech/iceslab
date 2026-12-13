@@ -285,6 +285,43 @@ describe('ProfileFormPage', () => {
     await waitFor(() => expect((s.writes()[0]?.body as { protocol: string }).protocol).toBe('hysteria'))
   })
 
+  it.each([
+    ['vless', 'VLESS', 'xray', 'vless'], ['vmess', 'VMess', 'xray', 'vmess'], ['trojan', 'Trojan', 'xray', 'trojan'],
+    ['hysteria', 'Hysteria 2', 'hysteria', undefined], ['amneziawg', 'AmneziaWG', 'amneziawg', undefined],
+    ['shadowsocks', 'Shadowsocks 2022', 'shadowsocks', undefined], ['naive', 'NaiveProxy', 'naive', undefined],
+    ['mieru', 'Mieru', 'mieru', undefined], ['mtproto', 'MTProto', 'mtproto', undefined], ['socks5', 'SOCKS5', 'xray', 'socks'],
+    ['http', 'HTTP', 'xray', 'http'], ['tuic', 'TUIC', 'tuic', undefined], ['anytls', 'AnyTLS', 'anytls', undefined],
+    ['shadowtls', 'ShadowTLS', 'shadowtls', undefined],
+  ])('creates %s with the selected protocol and a non-empty POST body', async (key, label, protocol, subprotocol) => {
+    const s = server({ 'POST /api/profiles': { status: 201, body: { ...xray, id: `new-${key}`, name: key, protocol } } })
+    page('/profiles/new')
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: `profile-${key}` } })
+    await userEvent.click(await screen.findByRole('radio', { name: label }))
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes().some((w) => w.method === 'POST' && w.path === '/api/profiles')).toBe(true))
+    const body = s.writes().find((w) => w.method === 'POST' && w.path === '/api/profiles')?.body as { protocol?: string; name?: string; engine?: string | null; config?: { subprotocol?: string } }
+    expect(body.protocol).toBe(protocol)
+    expect(body.name).toBe(`profile-${key}`)
+    expect(body.config).toEqual(expect.any(Object))
+    if (subprotocol) expect(body.config?.subprotocol).toBe(subprotocol)
+    if (protocol === 'xray') expect(body.engine).toBeNull()
+  })
+
+  it('creates the selected sing-box engine for a shared xray protocol', async () => {
+    const s = server({ 'POST /api/profiles': { status: 201, body: { ...xray, id: 'new-singbox', name: 'profile-vless-singbox' } } })
+    page('/profiles/new')
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'profile-vless-singbox' } })
+    await userEvent.click(await screen.findByRole('radio', { name: 'VLESS' }))
+    const engineStep = await screen.findByRole('button', { name: /Ядро/ })
+    await userEvent.click(engineStep)
+    await userEvent.click(await screen.findByRole('radio', { name: /sing-box/i }))
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes().some((w) => w.method === 'POST' && w.path === '/api/profiles')).toBe(true))
+    const body = s.writes().find((w) => w.method === 'POST' && w.path === '/api/profiles')?.body as { engine?: string | null; config?: { subprotocol?: string } }
+    expect(body.engine).toBe('singbox')
+    expect(body.config?.subprotocol).toBe('vless')
+  })
+
   const wire = (over: object = {}) => ({ schemaVersion: 2, id: 'xray-reality-xhttp', engine: 'native', protocol: 'xray', subprotocol: 'vless', emoji: 'x', name: 'EN name', description: 'EN desc', details: 'EN details', dpiResistance: 4, speed: 3, apply: { xrayNetwork: 'xhttp', xrayFlow: '' }, region: 'GLOBAL', verified: true, sourceId: 'default', sourceName: 'official', ...over })
   const registry = (recipes: object[], over: object = {}) => ({ 'GET /api/recipes/registry': { body: { fetchedAt: '', source: 'icecompany-tech/iceslab-recipes', recipes, stale: false, sources: [], hidden: [], ...over } } })
 
