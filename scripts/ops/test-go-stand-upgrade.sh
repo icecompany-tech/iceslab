@@ -150,13 +150,16 @@ SUB_PORT=$(pick_port)
 (
     cd -- "$TMP_ROOT"
     umask 077
-    openssl req -x509 -newkey ed25519 -nodes -days 1 -subj /CN=upgrade-ca -keyout ca.key -out ca.crt
+    openssl req -x509 -newkey ed25519 -nodes -days 1 -subj /CN=upgrade-ca \
+        -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+        -keyout ca.key -out ca.crt
     for peer in server client; do
         openssl req -new -newkey ed25519 -nodes -subj "/CN=$peer" -keyout "$peer.key" -out "$peer.csr"
-        echo "extendedKeyUsage=${peer}Auth" > "$peer.ext"
+        printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%sAuth\n' "$peer" > "$peer.ext"
         if [[ "$peer" == server ]]; then echo 'subjectAltName=IP:127.0.0.1' >> "$peer.ext"; fi
         openssl x509 -req -in "$peer.csr" -CA ca.crt -CAkey ca.key -CAcreateserial \
             -days 1 -extfile "$peer.ext" -out "$peer.crt"
+        openssl verify -x509_strict -CAfile ca.crt "$peer.crt"
     done
     printf 'icp_%s' "$(openssl rand -hex 24)" > operator
 )
