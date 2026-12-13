@@ -6,7 +6,7 @@ Manage your VPN and proxy servers from one dashboard. Add a server, choose which
 
 ## Install the panel
 
-**0.4.0 RC 1** is a preview. Keep your 0.3.x installation intact. Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.
+**[v0.4.0-rc.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1)** is the Go preview. [v0.3.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.3.1) is the stable release. Keep your 0.3.x installation intact. Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.
 
 Replace `panel.example.com` with your domain and run the commands below as `root`.
 
@@ -20,6 +20,18 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
 Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
 For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root. [Read the release notes](.github/release-notes/v0.4.0-rc.1.md#english).
+
+## Which packages do I need?
+
+The installer builds the panel and web interface for you. If you use GitHub Packages, choose the images for your version.
+
+| Component | Go preview (0.4.0 RC 1) | Stable (0.3.1) |
+| --- | --- | --- |
+| API and background jobs | `iceslab-panel` | `iceslab-backend` |
+| Web interface | `iceslab-panel-web` | `iceslab-frontend` |
+| Node agent | `iceslab-node` | `iceslab-node` |
+
+Use matching version tags across components. The node agent runs on each VPN server.
 
 ## How it works
 
