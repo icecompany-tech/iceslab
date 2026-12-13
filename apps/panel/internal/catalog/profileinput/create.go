@@ -176,6 +176,11 @@ func parseConfig(c *ctx, protocol string, r rule, input any) map[string]any {
 		switch protocol {
 		case "amneziawg":
 			checkObfuscation(c, cfg)
+		case "shadowsocks":
+			// Both engines use a multi-user inbound. ShadowTLS has a separate single-key inner listener.
+			if cfg["method"] == "2022-blake3-chacha20-poly1305" {
+				c.add([]any{"config", "method"}, "custom", "Multi-user Shadowsocks 2022 requires AES-128-GCM or AES-256-GCM", nil)
+			}
 		case "xray":
 			if plain(cfg) {
 				for _, f := range []struct{ k, want string }{{"security", "none"}, {"network", "raw"}} {

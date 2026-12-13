@@ -375,7 +375,7 @@ function ssSteps({ values: v, patch, isEdit, profile }: StepProps, { words, cfg 
       value: v.ssMethod,
       body: (
         <>
-          <Field label={cfg.ssCipherLabel}>{(a11y) => <Select {...a11y} value={v.ssMethod} onChange={(e) => patch({ ssMethod: e.target.value as FormValues['ssMethod'] })} options={CIPHERS.map((c) => ({ value: c, label: c }))} />}</Field>
+          <Field label={cfg.ssCipherLabel}>{(a11y) => <Select {...a11y} value={v.ssMethod} onChange={(e) => patch({ ssMethod: e.target.value as FormValues['ssMethod'] })} options={CIPHERS.map((c) => ({ value: c, label: c, disabled: c === '2022-blake3-chacha20-poly1305' }))} />}</Field>
           <p className={styles.note}>{cfg.ssKey[ssKeyState(profile?.config, isEdit, v.ssMethod)]}</p>
           <p className={styles.note}>{cfg.ssNote}</p>
         </>
