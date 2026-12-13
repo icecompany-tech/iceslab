@@ -46,6 +46,28 @@ func TestNodeInstallStandSettings(t *testing.T) {
 	}
 }
 
+func TestAPIStandProxyHops(t *testing.T) {
+	values := map[string]string{"API_TRUST_PROXY_HOPS": "5"}
+	cfg, err := settings.APIStandFromEnv(standEnv(values))
+	if err != nil || cfg.TrustProxyHops != 0 {
+		t.Fatalf("default hops=%d err=%v", cfg.TrustProxyHops, err)
+	}
+	const key = "ICESLAB_STAND_API_TRUST_PROXY_HOPS"
+	for raw, want := range map[string]int{"0": 0, "2": 2, "8": 8} {
+		values[key] = raw
+		cfg, err = settings.APIStandFromEnv(standEnv(values))
+		if err != nil || cfg.TrustProxyHops != want {
+			t.Fatalf("hops=%d want=%d err=%v", cfg.TrustProxyHops, want, err)
+		}
+	}
+	for _, raw := range []string{"", "-1", "9", "invalid"} {
+		values[key] = raw
+		if _, err = settings.APIStandFromEnv(standEnv(values)); err == nil {
+			t.Fatalf("accepted invalid hops %q", raw)
+		}
+	}
+}
+
 func TestHeartbeatRateSettings(t *testing.T) {
 	cfg, err := settings.APIStandFromEnv(standEnv(nil))
 	if err != nil || cfg.HeartbeatPerMinute != 120 {

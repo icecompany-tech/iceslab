@@ -66,6 +66,13 @@ func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
 		return APIStand{}, err
 	}
 	stand := func(key string) (string, bool) { return lookup("ICESLAB_STAND_" + key) }
+	if raw, ok := stand("API_TRUST_PROXY_HOPS"); ok {
+		hops, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || hops < 0 || hops > maxHops {
+			return APIStand{}, fmt.Errorf("ICESLAB_STAND_API_TRUST_PROXY_HOPS must be between 0 and %d", maxHops)
+		}
+		base.TrustProxyHops = hops
+	}
 	origin, prefix, err := subscriptionAddress(stand)
 	if err != nil {
 		return APIStand{}, fmt.Errorf("stand subscription address: %w", err)
