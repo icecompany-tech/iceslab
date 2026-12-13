@@ -412,7 +412,7 @@ func (v *View) one(ctx context.Context, id uuid.UUID) (routing.GeoSet, error) {
 		return routing.GeoSet{}, fmt.Errorf("geo set: %w", err)
 	}
 	if !found {
-		return routing.GeoSet{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("geo set %s not found", id))
+		return routing.GeoSet{}, fmt.Errorf("geo set: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("geo set %s not found", id)))
 	}
 	return s, nil
 }
@@ -438,7 +438,7 @@ func (v *View) Plan(ctx context.Context, id uuid.UUID) (Plan, error) {
 		return Plan{}, err
 	}
 	if s.Current == nil {
-		return Plan{}, kernel.Refuse(CodeNotVerified, `"`+s.Name+`" has no verified version yet`)
+		return Plan{}, fmt.Errorf("geo set plan: %w", kernel.Refuse(CodeNotVerified, `"`+s.Name+`" has no verified version yet`))
 	}
 	u, err := v.collect(ctx)
 	if err != nil {

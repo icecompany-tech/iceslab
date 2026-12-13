@@ -39,7 +39,7 @@ func (r *Reader) HostFields(ctx context.Context, id uuid.UUID) (map[string]Field
 		return nil, fmt.Errorf("profile: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil, kernel.Refuse(CodeNotFound, fmt.Sprintf("Profile %s not found", id))
+		return nil, fmt.Errorf("profile not found: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Profile %s not found", id)))
 	}
 	return ResolveHostFields(rows[0].Protocol, rows[0].Config), nil
 }

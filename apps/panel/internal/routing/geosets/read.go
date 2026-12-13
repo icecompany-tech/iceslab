@@ -48,10 +48,10 @@ func (r *Reader) Tags(ctx context.Context, id uuid.UUID, q string, limit int) (T
 		return Tags{}, fmt.Errorf("geo set: %w", err)
 	}
 	if !found {
-		return Tags{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("geo set %s not found", id))
+		return Tags{}, fmt.Errorf("geo set not found: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("geo set %s not found", id)))
 	}
 	if s.Current == nil {
-		return Tags{}, kernel.Refuse(CodeNotVerified, `"`+s.Name+`" has no verified version yet`)
+		return Tags{}, fmt.Errorf("geo set is not verified: %w", kernel.Refuse(CodeNotVerified, `"`+s.Name+`" has no verified version yet`))
 	}
 	needle := names.Lower(names.Trim(q))
 	var all []map[string]any

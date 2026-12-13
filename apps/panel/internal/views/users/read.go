@@ -110,7 +110,7 @@ func (v *View) Delivery(ctx context.Context, id uuid.UUID) (Delivery, error) {
 		return Delivery{}, fmt.Errorf("presets: %w", err)
 	}
 	if !found {
-		return Delivery{}, kernel.Refuse(CodeUserNotFound, "")
+		return Delivery{}, fmt.Errorf("user delivery: %w", kernel.Refuse(CodeUserNotFound, ""))
 	}
 	var own []uuid.UUID
 	for _, c := range append([]subscribers.PresetColumns{cols.User}, cols.Squads...) {

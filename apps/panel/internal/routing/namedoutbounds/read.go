@@ -82,7 +82,7 @@ func (s *Service) List(ctx context.Context) ([]Outbound, error) {
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Outbound, error) {
 	out, err := s.store.ByID(ctx, id)
 	if errors.Is(err, errNoRow) {
-		return Outbound{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Named outbound %s not found", id))
+		return Outbound{}, fmt.Errorf("named outbound not found: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Named outbound %s not found", id)))
 	}
 	if err != nil {
 		return Outbound{}, fmt.Errorf("named outbound: %w", err)

@@ -3,6 +3,7 @@ package profiles
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -51,13 +52,13 @@ func notFound(err error, id string, codeOnly bool) error {
 		// This route answered its 404 with the code alone (profiles.routes.ts:87).
 		return &httpjson.Answer{Status: http.StatusNotFound, Body: map[string]any{"error": r.Code}}
 	}
-	return httpjson.MissingID("Profile", id)
+	return fmt.Errorf("profile not found: %w", httpjson.MissingID("Profile", id))
 }
 
 func pathID(raw string) (uuid.UUID, error) {
 	id, refusal := httpjson.ParseUUID("id", raw)
 	if refusal != nil {
-		return uuid.UUID{}, httpjson.Refused(http.StatusBadRequest, refusal)
+		return uuid.UUID{}, fmt.Errorf("parse profile id: %w", httpjson.Refused(http.StatusBadRequest, refusal))
 	}
 	return id, nil
 }

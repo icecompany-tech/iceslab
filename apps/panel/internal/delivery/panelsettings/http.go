@@ -4,6 +4,7 @@ package panelsettings
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -23,11 +24,11 @@ func RegisterRead(api huma.API, store *appsettings.Settings, subscribers *contra
 	huma.Register(api, huma.Operation{OperationID: "getOperatorSettings", Method: http.MethodGet, Path: "/api/settings", Summary: "Read operator settings"}, func(ctx context.Context, _ *struct{}) (*operatorSettings, error) {
 		rows, err := store.AllValues(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read operator settings: %w", err)
 		}
 		count, err := subscribers.ActiveSubscriptions(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read active subscriptions: %w", err)
 		}
 		values := make(map[string]any, len(rows)+4)
 		for _, key := range editableKeys() {

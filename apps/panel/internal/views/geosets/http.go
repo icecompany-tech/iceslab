@@ -3,6 +3,7 @@ package geosets
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -33,10 +34,10 @@ func refused(err error, requestedID string) error {
 		return err
 	}
 	if r.Code == CodeNotVerified {
-		return httpjson.Refused(http.StatusConflict, r)
+		return fmt.Errorf("geo set is not verified: %w", httpjson.Refused(http.StatusConflict, r))
 	}
 	if r.Code == CodeNotFound {
-		return httpjson.MissingID("geo set", requestedID)
+		return fmt.Errorf("geo set not found: %w", httpjson.MissingID("geo set", requestedID))
 	}
 	return err
 }
@@ -55,7 +56,7 @@ func Register(api huma.API, v readService) {
 	}, func(ctx context.Context, _ *struct{}) (*listOutput, error) {
 		list, err := v.List(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list geo sets: %w", err)
 		}
 		return &listOutput{Body: listBody{GeoSets: list}}, nil
 	})

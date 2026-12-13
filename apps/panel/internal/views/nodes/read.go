@@ -222,7 +222,7 @@ func (v *View) live(ctx context.Context, id uuid.UUID) (fleet.NodeRow, error) {
 		return fleet.NodeRow{}, fmt.Errorf("node: %w", err)
 	}
 	if !found {
-		return fleet.NodeRow{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Node %s not found", id))
+		return fleet.NodeRow{}, fmt.Errorf("node: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Node %s not found", id)))
 	}
 	return r, nil
 }
@@ -285,7 +285,7 @@ func (v *View) SyncStatus(ctx context.Context, id uuid.UUID) (SyncStatus, error)
 		return SyncStatus{}, fmt.Errorf("node: %w", err)
 	}
 	if !found {
-		return SyncStatus{}, kernel.Refuse(CodeNotFound, "")
+		return SyncStatus{}, fmt.Errorf("node sync status: %w", kernel.Refuse(CodeNotFound, ""))
 	}
 	syncs, err := v.p.Pushes.Of(ctx, []uuid.UUID{id})
 	if err != nil {
@@ -409,7 +409,7 @@ func (v *View) ConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage, erro
 		return nil, fmt.Errorf("node: %w", err)
 	}
 	if !found {
-		return nil, kernel.Refuse(CodeNotFound, fmt.Sprintf("node %s not found", id))
+		return nil, fmt.Errorf("node connection log: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("node %s not found", id)))
 	}
 	answer, err := v.p.Agent.ConnLog(ctx, r.Address)
 	if err == nil {
@@ -417,9 +417,9 @@ func (v *View) ConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage, erro
 	}
 	var ae *fleet.AgentError
 	if errors.As(err, &ae) && ae.Status == 404 {
-		return nil, kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not read the host's logs, update it", r.Name))
+		return nil, fmt.Errorf("node connection log: %w", kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not read the host's logs, update it", r.Name)))
 	}
-	return nil, kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300)))
+	return nil, fmt.Errorf("node connection log: %w", kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300))))
 }
 
 type connLogClearer interface {
@@ -434,11 +434,11 @@ func (v *View) ClearConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage,
 		return nil, fmt.Errorf("node: %w", err)
 	}
 	if !found {
-		return nil, kernel.Refuse(CodeNotFound, fmt.Sprintf("node %s not found", id))
+		return nil, fmt.Errorf("clear node connection log: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("node %s not found", id)))
 	}
 	clearer, ok := v.p.Agent.(connLogClearer)
 	if !ok {
-		return nil, kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name))
+		return nil, fmt.Errorf("clear node connection log: %w", kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name)))
 	}
 	answer, err := clearer.ClearConnLog(ctx, r.Address)
 	if err == nil {
@@ -446,9 +446,9 @@ func (v *View) ClearConnLog(ctx context.Context, id uuid.UUID) (json.RawMessage,
 	}
 	var ae *fleet.AgentError
 	if errors.As(err, &ae) && ae.Status == 404 {
-		return nil, kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name))
+		return nil, fmt.Errorf("clear node connection log: %w", kernel.Refuse(CodeUpdateAgent, fmt.Sprintf("node %s: the agent does not clear host logs, update it", r.Name)))
 	}
-	return nil, kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300)))
+	return nil, fmt.Errorf("clear node connection log: %w", kernel.Refuse(CodeNodeFailed, fmt.Sprintf("node %s: %s", r.Name, firstUnits(err.Error(), 300))))
 }
 
 // firstUnits is String.prototype.slice(0, n): n UTF-16 units.

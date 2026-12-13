@@ -80,7 +80,7 @@ func parseEdit(ctx context.Context, c *edits.Input, create bool) (edit, error) {
 		c.Custom([]any{"config"}, "a new type needs its config in the same save")
 	}
 	if r := c.Refusal(); r != nil {
-		return in, r
+		return in, fmt.Errorf("invalid named outbound: %w", r)
 	}
 	return in, nil
 }
@@ -229,7 +229,7 @@ func parseConfig(kind string, obj map[string]any, keys []string, create bool) (m
 			bad.Code = "VALIDATION"
 			bad.Message = strings.Join(messages, "; ")
 		}
-		return nil, bad
+		return nil, fmt.Errorf("validate outbound config: %w", bad)
 	}
 	return out, nil
 }

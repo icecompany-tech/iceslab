@@ -2,10 +2,12 @@ package routepolicies
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/edits"
-	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -64,7 +66,7 @@ func RegisterWrites(api huma.API, w *Writer) {
 	save := func(ctx context.Context, id *uuid.UUID, raw string) (*out, error) {
 		c, bad := edits.Read(ctx)
 		if bad != nil {
-			return nil, bad
+			return nil, fmt.Errorf("read route policy: %w", bad)
 		}
 		in, bad := parseEdit(c, id == nil)
 		if bad != nil {
@@ -80,14 +82,14 @@ func RegisterWrites(api huma.API, w *Writer) {
 	huma.Register(api, op("updateRoutePolicy", "PUT", base+"/{id}", false), func(ctx context.Context, in *item) (*out, error) {
 		id, bad := httpjson.ParseUUID("id", in.ID)
 		if bad != nil {
-			return nil, httpjson.Refused(400, bad)
+			return nil, fmt.Errorf("invalid route policy id: %w", httpjson.Refused(400, bad))
 		}
 		return save(ctx, &id, in.ID)
 	})
 	huma.Register(api, op("deleteRoutePolicy", "DELETE", base+"/{id}", false), func(ctx context.Context, in *item) (*struct{}, error) {
 		id, bad := httpjson.ParseUUID("id", in.ID)
 		if bad != nil {
-			return nil, httpjson.Refused(400, bad)
+			return nil, fmt.Errorf("invalid route policy id: %w", httpjson.Refused(400, bad))
 		}
 		if err := w.remove(ctx, id, in.ID); err != nil {
 			return nil, edits.Failure(err)

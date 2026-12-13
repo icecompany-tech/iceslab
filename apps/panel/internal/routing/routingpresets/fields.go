@@ -53,7 +53,7 @@ func parseEdit(c *edits.Input, create bool) (edit, error) {
 		}
 	}
 	if r := c.Refusal(); r != nil {
-		return in, r
+		return in, fmt.Errorf("invalid routing preset: %w", r)
 	}
 	return in, nil
 }

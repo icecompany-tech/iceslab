@@ -48,7 +48,7 @@ func parseEdits(body any) ([]appsettings.Edit, error) {
 	obj, ok := body.(map[string]any)
 	if !ok {
 		check.Issue(httpjson.BodyTypeIssue("object", []any{}, body))
-		return nil, httpjson.Refused(400, check.Refusal())
+		return nil, fmt.Errorf("invalid settings body: %w", httpjson.Refused(400, check.Refusal()))
 	}
 	edits := make([]appsettings.Edit, 0, len(obj))
 	for _, k := range editableKeys() {
@@ -64,7 +64,7 @@ func parseEdits(body any) ([]appsettings.Edit, error) {
 		edits = append(edits, appsettings.Edit{Key: k, Value: raw})
 	}
 	if ref := check.Refusal(); ref != nil {
-		return nil, httpjson.Refused(400, ref)
+		return nil, fmt.Errorf("invalid settings: %w", httpjson.Refused(400, ref))
 	}
 	return edits, nil
 }

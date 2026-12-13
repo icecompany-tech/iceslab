@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -20,8 +21,11 @@ func MissingNodeChainSecret(err error, node uuid.UUID) bool {
 func EnsureNodeChainSecret(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID) error {
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
-		return err
+		return fmt.Errorf("generate node chain secret: %w", err)
 	}
 	_, err := conn.Exec(ctx, "UPDATE nodes SET chain_secret=$2 WHERE id=$1 AND chain_secret IS NULL AND deleted_at IS NULL", node, secret[:])
-	return err
+	if err != nil {
+		return fmt.Errorf("store node chain secret: %w", err)
+	}
+	return nil
 }

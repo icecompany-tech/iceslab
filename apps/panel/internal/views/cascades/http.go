@@ -3,6 +3,7 @@ package cascades
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -37,7 +38,7 @@ func Register(api huma.API, v readService) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read cascade status: %w", err)
 		}
 		return &statusOutput{Body: s}, nil
 	})

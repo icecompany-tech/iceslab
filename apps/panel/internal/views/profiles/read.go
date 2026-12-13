@@ -279,7 +279,7 @@ func (v *View) one(ctx context.Context, id uuid.UUID) (catalog.Profile, error) {
 		return catalog.Profile{}, fmt.Errorf("profile: %w", err)
 	}
 	if len(rows) == 0 {
-		return catalog.Profile{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Profile %s not found", id))
+		return catalog.Profile{}, fmt.Errorf("profile: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Profile %s not found", id)))
 	}
 	return rows[0], nil
 }

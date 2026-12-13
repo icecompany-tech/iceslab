@@ -36,18 +36,18 @@ WHERE deleted_at IS NULL AND status='active'
   AND expire_at >= $1 AND expire_at <= $2
 ORDER BY expire_at ASC LIMIT 50`, at, at.AddDate(0, 0, NearExpiryDays))
 		if err != nil {
-			return err
+			return fmt.Errorf("query expiring users: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var v NearExpiry
 			if err := rows.Scan(&v.Username, &v.ExpireAt); err != nil {
-				return err
+				return fmt.Errorf("scan expiring user: %w", err)
 			}
 			expiring = append(expiring, v)
 		}
 		if err := rows.Err(); err != nil {
-			return err
+			return fmt.Errorf("iterate expiring users: %w", err)
 		}
 		rows, err = tx.Query(ctx, `SELECT u.username,
 FLOOR((t.used_traffic_bytes::numeric * 100) / u.traffic_limit_bytes)::int
@@ -59,19 +59,25 @@ WHERE u.deleted_at IS NULL AND u.status='active'
 ORDER BY (t.used_traffic_bytes::numeric / u.traffic_limit_bytes) DESC, u.id
 LIMIT 50`)
 		if err != nil {
-			return err
+			return fmt.Errorf("query near-cap users: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var v NearCap
 			if err := rows.Scan(&v.Username, &v.Percent); err != nil {
-				return err
+				return fmt.Errorf("scan near-cap user: %w", err)
 			}
 			nearCap = append(nearCap, v)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate near-cap users: %w", err)
+		}
+		return nil
 	})
-	return expiring, nearCap, err
+	if err != nil {
+		return expiring, nearCap, fmt.Errorf("list near limits: %w", err)
+	}
+	return expiring, nearCap, nil
 }
 
 // FormatNearLimitsDigest mirrors the Fastify once-daily operator digest.

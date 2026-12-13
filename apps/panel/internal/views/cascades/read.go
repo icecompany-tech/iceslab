@@ -67,7 +67,7 @@ func (v *View) Status(ctx context.Context, id uuid.UUID) (Status, error) {
 		return Status{}, fmt.Errorf("cascade: %w", err)
 	}
 	if !found {
-		return Status{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Cascade %s not found", id))
+		return Status{}, fmt.Errorf("cascade status: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Cascade %s not found", id)))
 	}
 	if len(s.Nodes) == 0 {
 		return Status{Hops: []Hop{}}, nil

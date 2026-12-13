@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,7 +61,10 @@ func (n *Nodes) RotationNode(ctx context.Context, id uuid.UUID) (NodeRow, bool, 
 // fresh mTLS connection.
 func (n *Nodes) SaveCertificate(ctx context.Context, id uuid.UUID, notAfter time.Time) error {
 	_, err := n.store.db.Exec(ctx, `UPDATE nodes SET cert_not_after=$2, cert_from_handshake=false, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, notAfter)
-	return err
+	if err != nil {
+		return fmt.Errorf("save node certificate: %w", err)
+	}
+	return nil
 }
 
 // ChainSecret gives a node's chain secret, nil while none was minted; false when

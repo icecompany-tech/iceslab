@@ -136,7 +136,7 @@ func (v *View) Get(ctx context.Context, id uuid.UUID) (Host, error) {
 		return Host{}, fmt.Errorf("host: %w", err)
 	}
 	if len(rows) == 0 {
-		return Host{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Host %s not found", id))
+		return Host{}, fmt.Errorf("host: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Host %s not found", id)))
 	}
 	out, err := v.assemble(ctx, rows)
 	if err != nil {
@@ -154,7 +154,7 @@ func (v *View) Freshness(ctx context.Context, id uuid.UUID) (Freshness, error) {
 		return Freshness{}, fmt.Errorf("host: %w", err)
 	}
 	if len(rows) == 0 {
-		return Freshness{}, kernel.Refuse(CodeNotFound, "")
+		return Freshness{}, fmt.Errorf("host freshness: %w", kernel.Refuse(CodeNotFound, ""))
 	}
 	h := rows[0]
 	stamps, err := v.nodes.LinkStamps(ctx, []uuid.UUID{h.NodeID})

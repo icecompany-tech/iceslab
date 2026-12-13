@@ -3,6 +3,7 @@ package namedoutbounds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -70,7 +71,7 @@ func Register(api huma.API, v readService) {
 	}, func(ctx context.Context, _ *struct{}) (*listOutput, error) {
 		outbounds, err := v.List(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list named outbounds: %w", err)
 		}
 		if kernel.RestrictedReply(ctx) {
 			outbounds = slices.Clone(outbounds)
@@ -96,7 +97,7 @@ func Register(api huma.API, v readService) {
 			return nil, httpjson.MissingID("Named outbound", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read named outbound: %w", err)
 		}
 		if kernel.RestrictedReply(ctx) {
 			outbound = forRestrictedReader(outbound)

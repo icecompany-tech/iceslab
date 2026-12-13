@@ -3,6 +3,7 @@ package coreinstall
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -29,13 +30,17 @@ func DispatchBinary(ctx context.Context, db sqlcgen.DBTX, dispatcher Installatio
 	}
 	identity, err := nodematerial.ReadPanelClient(ctx, db)
 	if err != nil {
-		return fleet.CoreInstallation{}, err
+		return fleet.CoreInstallation{}, fmt.Errorf("read panel client identity: %w", err)
 	}
 	signed, err := SignTicket(result.Ticket, identity)
 	if err != nil {
 		return fleet.CoreInstallation{}, err
 	}
-	return dispatcher.SubmitCoreInstallation(ctx, result.NodeID, result.ID, fleet.SubmitCoreInstallationInput{
+	out, err := dispatcher.SubmitCoreInstallation(ctx, result.NodeID, result.ID, fleet.SubmitCoreInstallationInput{
 		Ticket: signed.Ticket, Certificate: signed.Certificate, Signature: signed.Signature,
 	})
+	if err != nil {
+		return fleet.CoreInstallation{}, fmt.Errorf("submit core installation: %w", err)
+	}
+	return out, nil
 }

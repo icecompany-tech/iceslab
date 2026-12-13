@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -97,7 +98,7 @@ func optionalString(q url.Values, key string, c *httpjson.Check) (string, bool) 
 func pathID(raw string) (uuid.UUID, error) {
 	id, refusal := httpjson.ParseUUID("id", raw)
 	if refusal != nil {
-		return uuid.UUID{}, httpjson.Refused(http.StatusBadRequest, refusal)
+		return uuid.UUID{}, fmt.Errorf("parse node id: %w", httpjson.Refused(http.StatusBadRequest, refusal))
 	}
 	return id, nil
 }
@@ -112,9 +113,9 @@ func refused(err error, resource, requestedID string) error {
 	}
 	switch r.Code {
 	case CodeUpdateAgent:
-		return httpjson.Refused(http.StatusConflict, r)
+		return fmt.Errorf("node requires agent update: %w", httpjson.Refused(http.StatusConflict, r))
 	case CodeNodeFailed:
-		return httpjson.Refused(http.StatusBadGateway, r)
+		return fmt.Errorf("node agent failed: %w", httpjson.Refused(http.StatusBadGateway, r))
 	}
 	if r.Code != CodeNotFound {
 		return err
@@ -122,7 +123,7 @@ func refused(err error, resource, requestedID string) error {
 	if resource == "" {
 		return &httpjson.Answer{Status: http.StatusNotFound, Body: map[string]any{"error": r.Code}}
 	}
-	return httpjson.MissingID(resource, requestedID)
+	return fmt.Errorf("node not found: %w", httpjson.MissingID(resource, requestedID))
 }
 
 // Register adds the routes, at the old addresses.

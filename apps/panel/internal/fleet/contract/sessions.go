@@ -50,7 +50,7 @@ func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (Liv
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20+1))
 	if err != nil {
-		return LiveSessions{}, err
+		return LiveSessions{}, fmt.Errorf("read sessions response: %w", err)
 	}
 	if len(raw) > 8<<20 {
 		return LiveSessions{}, fmt.Errorf("sessions response too large")
@@ -59,7 +59,7 @@ func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (Liv
 		return LiveSessions{}, err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return LiveSessions{}, err
+		return LiveSessions{}, fmt.Errorf("decode sessions response: %w", err)
 	}
 	return out, nil
 }
@@ -124,13 +124,13 @@ func (t *UserTransport) RestartSession(ctx context.Context, nodeID uuid.UUID, in
 func readRestartResult(r io.Reader, out *RestartSessionResult) error {
 	b, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("read restart response: %w", err)
 	}
 	if len(b) > 1<<20 {
 		return fmt.Errorf("restart response too large")
 	}
 	if err := json.Unmarshal(b, out); err != nil {
-		return err
+		return fmt.Errorf("decode restart response: %w", err)
 	}
 	return nil
 }

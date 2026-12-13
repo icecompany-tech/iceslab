@@ -961,7 +961,7 @@ func readInboundSnapshot(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID
 		}
 		data, err := json.Marshal(snap.request)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode inbound snapshot: %w", err)
 		}
 		refs, err := renderedGeoRefs(data)
 		if err != nil {
