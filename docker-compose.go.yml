@@ -1,6 +1,6 @@
 # Independent project. Never attach these writers to a running legacy panel.
 name: iceslab-go
-x-dsn: &dsn "postgres://postgres:${GO_PG_PASSWORD:?use a random hex password}@postgres:5432/iceslab?sslmode=disable"
+x-dsn: &dsn "postgres://${GO_PG_USER:-postgres}:${GO_PG_PASSWORD:?use a random hex password}@postgres:5432/${GO_PG_DATABASE:-iceslab}?sslmode=disable"
 x-image: &image "${GO_PANEL_IMAGE:-iceslab-go-panel:local}"
 x-notify: &notify
   ICESLAB_STAND_WEBHOOK_URLS: ${GO_WEBHOOK_URLS:-}
@@ -20,11 +20,12 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: iceslab
+      POSTGRES_DB: ${GO_PG_DATABASE:-iceslab}
+      POSTGRES_USER: ${GO_PG_USER:-postgres}
       POSTGRES_PASSWORD: ${GO_PG_PASSWORD:?required}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "iceslab"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${GO_PG_USER:-postgres}", "-d", "${GO_PG_DATABASE:-iceslab}"]
       interval: 3s
       retries: 20
   redis:
