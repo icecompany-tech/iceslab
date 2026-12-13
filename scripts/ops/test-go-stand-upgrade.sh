@@ -66,7 +66,7 @@ PG_PORT=''
 REDIS_PORT=''
 API_PORT=''
 
-stop_api() {
+stop_sub() {
     if [[ -n "$SUB_PID" ]]; then
         kill "$SUB_PID" 2>/dev/null || true
         for _ in {1..20}; do
@@ -79,6 +79,8 @@ stop_api() {
         wait "$SUB_PID" 2>/dev/null || true
         SUB_PID=''
     fi
+}
+stop_publisher() {
     if [[ -n "$API_PID" ]] && kill -0 "$API_PID" 2>/dev/null; then
         kill "$API_PID" 2>/dev/null || true
         for _ in {1..20}; do
@@ -89,7 +91,15 @@ stop_api() {
             kill -KILL "$API_PID" 2>/dev/null || true
         fi
     fi
+    if [[ -n "$API_PID" ]]; then
+        wait "$API_PID" 2>/dev/null || true
+    fi
     API_PID=''
+}
+
+stop_api() {
+    stop_sub
+    stop_publisher
 }
 
 cleanup() {
@@ -253,7 +263,7 @@ run_migrate() {
 
 start_api() {
     local binary=$1 worktree=$2 label=$3 log_file=$4
-    stop_api
+    stop_publisher
     (
         cd -- "$worktree/apps/panel"
         exec env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
@@ -304,6 +314,12 @@ sql "INSERT INTO users(id,short_id,username,subscription_token,hysteria_password
     INSERT INTO api_tokens(id,name,token_hash,scopes)
     VALUES(gen_random_uuid(),'upgrade-probe','$operator_hash','[\"users:write\",\"users:read\"]');"
 
+probe_sub() {
+    kill -0 "$SUB_PID" || die "sub exited during $1"
+    python3 -I "$SCRIPT_DIR/check-go-stand-subscription.py" "$1" "$TMP_ROOT" \
+        "$API_PORT" "$SNAPSHOT_PORT" "$SUB_PORT" "$user_id" "$token" "$stream_id"
+}
+
 check_pair() {
     local binary=$1 label=$2 count=$3 before
     before=$(sql "SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='raw'")
@@ -312,8 +328,7 @@ check_pair() {
         SUB_TLS_CERT="$TMP_ROOT/client.crt" SUB_TLS_KEY="$TMP_ROOT/client.key" SUB_TLS_CA="$TMP_ROOT/ca.crt" \
         "$binary" sub >"$TMP_ROOT/$label-sub.log" 2>&1 &
     SUB_PID=$!
-    python3 -I "$SCRIPT_DIR/check-go-stand-subscription.py" "$label" "$TMP_ROOT" \
-        "$API_PORT" "$SNAPSHOT_PORT" "$SUB_PORT" "$user_id" "$token" "$stream_id"
+    probe_sub "$label"
     kill -0 "$SUB_PID" && kill -0 "$API_PID" || die "$label process exited"
     [[ $(sql "SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='plain'") == "$count" ]] \
         || die "$label duplicated or lost a journal event"
@@ -331,7 +346,12 @@ check_pair() {
 
 start_api "$OLD_BIN" "$OLD_TREE" 'old' "$OLD_LOG"
 check_pair "$OLD_BIN" old 1
-stop_api
+probe_sub drained
+stop_publisher
+probe_sub offline
+offline_events="SELECT count(*),count(DISTINCT user_agent) FROM subscription_request_history
+    WHERE user_id='$user_id' AND format='raw' AND user_agent IN ('qa-offline-1','qa-offline-2','qa-offline-3')"
+[[ $(sql "$offline_events") == '0|0' ]] || die 'offline events persisted before upgrade'
 
 run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new update"
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
@@ -341,9 +361,14 @@ run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new upd
 stream_state="SELECT last_sequence,skipped_sequences FROM panel.subscription_journal_streams WHERE stream_id='$stream_id'"
 [[ "$(sql "$stream_state")" == '1|0' ]] || die 'upgrade changed journal position or invented historical gaps'
 start_api "$NEW_BIN" "$NEW_TREE" 'new' "$NEW_LOG"
+probe_sub drained
+[[ $(sql "$offline_events") == '3|3' ]] || die 'old sub lost or duplicated queued requests during upgrade'
+stop_sub
 check_pair "$NEW_BIN" new 2
 [[ "$(sql "$stream_state")" == '4|2' ]] || die 'upgrade lost or duplicated gaps'
-stop_api
+probe_sub drained
+stop_publisher
+probe_sub offline-revoked
 
 run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rollback'
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
@@ -351,7 +376,11 @@ run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rol
 start_api "$OLD_BIN" "$OLD_TREE" 'old rollback' "$OLD_LOG"
 [[ $(sql "SELECT sub_revoked_at IS NOT NULL AND subscription_token='$token' FROM users WHERE id='$user_id'") == t ]] \
     || die 'rollback changed the subscription token or cleared the revocation'
+probe_sub offline-revoked
+stop_sub
 check_pair "$OLD_BIN" rollback 3
+probe_sub drained
+[[ $(sql "$offline_events") == '3|3' ]] || die 'rollback changed offline request history'
 [[ "$(sql "$stream_state")" == '5|2' ]] || die 'application rollback lost journal gaps'
 stop_api
 

@@ -64,6 +64,39 @@ def submit(seq):
           f"journal ACK mismatch, HTTP {status}")
 
 
+def backlog():
+    status, body = call(sub, "/-/live")
+    check(status == 200, f"sub health HTTP {status}")
+    state = json.loads(body)
+    check(state["journalDropped"] == 0, "queue dropped events")
+    return state["journalPending"]
+
+
+if stage == "drained":
+    deadline = time.monotonic() + 45
+    while backlog():
+        check(time.monotonic() < deadline, "sub queue did not drain")
+        time.sleep(0.25)
+    sys.exit(0)
+
+if stage == "offline":
+    check(backlog() == 0, "queue not empty before API outage")
+    for index in range(1, 4):
+        status, _ = call(sub, f"/sub/{token}/raw",
+                         headers={"X-Hwid": "phone", "User-Agent": f"qa-offline-{index}"})
+        check(status == 200, f"cached subscription HTTP {status}")
+    # Leave the publisher down across the queue's one-second flush interval.
+    time.sleep(2)
+    check(backlog() >= 3, "unacknowledged requests disappeared")
+    print("offline: three cached downloads queued")
+    sys.exit(0)
+
+if stage == "offline-revoked":
+    status, data = call(sub, f"/sub/{token}/raw", headers={"X-Hwid": "phone"})
+    check(status == 403 and json.loads(data).get("reason") == "REVOKED",
+          f"revoked subscription during rollback HTTP {status}")
+    sys.exit(0)
+
 subscription(stage == "rollback")
 for sequence in {"old": [1, 1], "new": [1, 4, 4], "rollback": [4, 5, 5]}[stage]:
     submit(sequence)
