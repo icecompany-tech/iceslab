@@ -48,9 +48,16 @@ func runAPIStand(ctx context.Context, args []string, logger *slog.Logger) error 
 		}
 		return nil
 	}
+	if len(args) == 2 && args[0] == "first-admin" {
+		cfg, err := settings.APIStandFromEnv(os.LookupEnv)
+		if err != nil {
+			return errors.New("first admin requires a configured api-stand")
+		}
+		return firstAdmin(ctx, cfg.Settings.Listen, args[1], os.Stdin)
+	}
 	if len(args) != 0 {
 		if args[0] != "migrate" || len(args) > 2 {
-			return errors.New("usage: iceslab api-stand [migrate [migration-directory] | worker scheduler | worker geo]")
+			return errors.New("usage: iceslab api-stand [first-admin username | migrate [migration-directory] | worker scheduler | worker geo]")
 		}
 		dsn, err := settings.UserUpdateStandDatabase(os.LookupEnv)
 		if err != nil {
