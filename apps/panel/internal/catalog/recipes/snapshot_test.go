@@ -10,11 +10,12 @@ func TestRecipeSnapshotMatchesSharedAsset(t *testing.T) {
 	if len(s.Recipes) == 0 || s.Recipes[0]["schemaVersion"] != float64(2) {
 		t.Fatalf("unexpected snapshot: %+v", s)
 	}
-	if len(pinnedRecipeIDs) != len(s.Recipes) {
-		t.Fatalf("pinned ids %d, snapshot recipes %d", len(pinnedRecipeIDs), len(s.Recipes))
+	pinned := pinnedRecipeIDs()
+	if len(pinned) != len(s.Recipes) {
+		t.Fatalf("pinned ids %d, snapshot recipes %d", len(pinned), len(s.Recipes))
 	}
 	for _, r := range s.Recipes {
-		id, _ := r["id"].(string); if _, ok := pinnedRecipeIDs[id]; !ok {
+		id, _ := r["id"].(string); if _, ok := pinned[id]; !ok {
 			t.Fatalf("snapshot id %q is missing from pinned registry", id)
 		}
 	}

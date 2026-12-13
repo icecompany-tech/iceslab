@@ -33,6 +33,7 @@ type subscriptionHTTP struct {
 		Enroll(uuid.UUID, string, string, string)
 	}
 	countries *publicsub.CountryCache
+	devices   devicePatterns
 	check     deviceLookup
 	clock     kernel.Clock
 }
@@ -219,7 +220,7 @@ func (h subscriptionHTTP) checkDevice(ctx context.Context, id uuid.UUID, p mirro
 	if roster != nil {
 		check.Limit = roster.Limit
 	}
-	family := deviceFamily(q.UserAgent)
+	family := h.devices.family(q.UserAgent)
 	if roster != nil {
 		if q.HWID == "" {
 			check.Status = "disabled"

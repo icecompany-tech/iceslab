@@ -44,7 +44,7 @@ func TestPublicSubscriptionHistoryAndDevices(t *testing.T) {
 	}
 	install()
 	log := new(publicRequestLog)
-	h := subscriptionHTTP{held: m, queue: log, clock: clock, check: func(_ context.Context, p devicePayload) (contract.HWIDCheck, error) {
+	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: log, clock: clock, check: func(_ context.Context, p devicePayload) (contract.HWIDCheck, error) {
 		switch p.HWID {
 		case "denied":
 			return contract.HWIDCheck{Status: "denied", Active: 1, Limit: &limit}, nil

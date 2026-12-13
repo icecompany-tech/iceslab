@@ -147,7 +147,7 @@ func runSubscriptionDelete(t *testing.T, automatic bool) {
 	mux := http.NewServeMux()
 	api := humago.New(mux, apiConfig("sub-delete"))
 	registerDeleteNode(authenticatedRoutes(api, nodeDeleteFixtureVerifier{}, httpjson.ParseBody), pool, q)
-	h := subscriptionHTTP{held: m, queue: &publicRequestLog{}, clock: kernel.FixedClock(time.Now()), check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
+	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: &publicRequestLog{}, clock: kernel.FixedClock(time.Now()), check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
 		return contract.HWIDCheck{Status: "allowed", Active: 1}, nil
 	}}
 	get := func() (int, string) {

@@ -19,6 +19,28 @@ func TestRecipeSlugMatchesProfileExportContract(t *testing.T) {
 	}
 }
 
+func TestExportFieldAllowlist(t *testing.T) {
+	cfg := map[string]any{
+		"realityServerNames": []any{"first.example", 42, "second.example"},
+		"obfuscation":        map[string]any{"jc": 7},
+		"privateKey":         "not-exportable",
+		"method":             "aes-128-gcm",
+	}
+	for field, want := range map[string]any{
+		"xrayServerNames": "first.example, second.example",
+		"xraySubprotocol": "vless",
+		"awgPreset":       "custom",
+		"awgJc":           7,
+		"ssMethod":        "aes-128-gcm",
+		"privateKey":      nil,
+		"method":          nil,
+	} {
+		if got := exportField(field, cfg); got != want {
+			t.Errorf("unexpected export for %s", field)
+		}
+	}
+}
+
 func TestProfileRecipeNeverExportsSecrets(t *testing.T) {
 	id := uuid.New()
 	p := catalog.Profile{ID: id, Name: "Reality", Protocol: "xray", Config: json.RawMessage(`{"security":"reality","realityPrivateKey":"secret","uuid":"private","network":"ws","path":"/edge"}`)}

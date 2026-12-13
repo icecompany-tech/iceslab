@@ -43,8 +43,7 @@ func (s *Store) SetHidden(ctx context.Context, ids []string) ([]string, error) {
 	filtered := make([]string, 0, len(ids))
 	err := pgx.BeginTxFunc(ctx,s.db,pgx.TxOptions{},func(tx pgx.Tx) error {
 		q:=sqlcgen.New(tx)
-		known := make(map[string]struct{}, len(pinnedRecipeIDs)+len(ids))
-		for id := range pinnedRecipeIDs { known[id] = struct{}{} }
+		known := pinnedRecipeIDs()
 		rows, err := q.ListMine(ctx)
 		if err != nil { return fmt.Errorf("read operator recipe ids: %w", err) }
 		for _, row := range rows { known[row.ID] = struct{}{} }

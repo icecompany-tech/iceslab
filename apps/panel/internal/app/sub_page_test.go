@@ -40,7 +40,7 @@ func TestBrowserAndPageAPIUseSameAccountAndNoFetchHistory(t *testing.T) {
 	}
 	save()
 	log := new(publicRequestLog)
-	h := subscriptionHTTP{held: m, queue: log, clock: clock, prefix: "/join", origin: "https://fallback.fixture.test"}
+	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: log, clock: clock, prefix: "/join", origin: "https://fallback.fixture.test"}
 	mux := http.NewServeMux()
 	mux.Handle("/join/", h)
 	mux.HandleFunc(publicPagePath, h.servePageAPI)

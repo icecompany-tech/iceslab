@@ -19,24 +19,34 @@ type profileRecipeReader interface {
 
 var ErrInvalidProfileID = errors.New("invalid profile id")
 
-var exportFields = map[string]func(map[string]any) any{
-	"hyObfsPassword":  func(c map[string]any) any { return c["obfsPassword"] },
-	"hyMasqueradeUrl": func(c map[string]any) any { return c["masqueradeUrl"] },
-	"hyBrutalUp":      func(c map[string]any) any { return c["brutalUpMbps"] },
-	"hyBrutalDown":    func(c map[string]any) any { return c["brutalDownMbps"] },
-	"hyPortHopStart":  func(c map[string]any) any { return c["portHoppingStart"] },
-	"hyPortHopEnd":    func(c map[string]any) any { return c["portHoppingEnd"] },
-	"xraySubprotocol": func(c map[string]any) any {
+func exportField(field string, c map[string]any) any {
+	switch field {
+	case "hyObfsPassword":
+		return c["obfsPassword"]
+	case "hyMasqueradeUrl":
+		return c["masqueradeUrl"]
+	case "hyBrutalUp":
+		return c["brutalUpMbps"]
+	case "hyBrutalDown":
+		return c["brutalDownMbps"]
+	case "hyPortHopStart":
+		return c["portHoppingStart"]
+	case "hyPortHopEnd":
+		return c["portHoppingEnd"]
+	case "xraySubprotocol":
 		if v, ok := c["subprotocol"].(string); ok && v != "" {
 			return v
 		}
 		return "vless"
-	},
-	"xraySecurity": func(c map[string]any) any { return c["security"] },
-	"xrayFlow":     func(c map[string]any) any { return c["flow"] },
-	"xrayNetwork":  func(c map[string]any) any { return c["network"] },
-	"xrayDest":     func(c map[string]any) any { return c["realityDest"] },
-	"xrayServerNames": func(c map[string]any) any {
+	case "xraySecurity":
+		return c["security"]
+	case "xrayFlow":
+		return c["flow"]
+	case "xrayNetwork":
+		return c["network"]
+	case "xrayDest":
+		return c["realityDest"]
+	case "xrayServerNames":
 		if v, ok := c["realityServerNames"].([]any); ok {
 			out := make([]string, 0, len(v))
 			for _, x := range v {
@@ -49,31 +59,56 @@ var exportFields = map[string]func(map[string]any) any{
 			}
 		}
 		return nil
-	},
-	"xrayFingerprint":    func(c map[string]any) any { return c["fingerprint"] },
-	"xrayServiceName":    func(c map[string]any) any { return c["serviceName"] },
-	"xrayPath":           func(c map[string]any) any { return c["path"] },
-	"awgPreset":          func(map[string]any) any { return "custom" },
-	"awgSubnet":          func(c map[string]any) any { return c["subnet"] },
-	"awgJc":              func(c map[string]any) any { return obfuscationValue(c, "jc") },
-	"awgJmin":            func(c map[string]any) any { return obfuscationValue(c, "jmin") },
-	"awgJmax":            func(c map[string]any) any { return obfuscationValue(c, "jmax") },
-	"awgS1":              func(c map[string]any) any { return obfuscationValue(c, "s1") },
-	"awgS2":              func(c map[string]any) any { return obfuscationValue(c, "s2") },
-	"awgS3":              func(c map[string]any) any { return obfuscationValue(c, "s3") },
-	"awgS4":              func(c map[string]any) any { return obfuscationValue(c, "s4") },
-	"awgH1":              func(c map[string]any) any { return obfuscationValue(c, "h1") },
-	"awgH2":              func(c map[string]any) any { return obfuscationValue(c, "h2") },
-	"awgH3":              func(c map[string]any) any { return obfuscationValue(c, "h3") },
-	"awgH4":              func(c map[string]any) any { return obfuscationValue(c, "h4") },
-	"naiveMasquerade":    func(c map[string]any) any { return c["masqueradeRoot"] },
-	"ssMethod":           func(c map[string]any) any { return c["method"] },
-	"mtgDomain":          func(c map[string]any) any { return c["domain"] },
-	"mieruMtu":           func(c map[string]any) any { return c["mtu"] },
-	"tuicCongestion":     func(c map[string]any) any { return c["congestionControl"] },
-	"anytlsServerName":   func(c map[string]any) any { return c["serverName"] },
-	"shadowtlsHandshake": func(c map[string]any) any { return c["handshake"] },
-	"shadowtlsSsMethod":  func(c map[string]any) any { return c["ssMethod"] },
+	case "xrayFingerprint":
+		return c["fingerprint"]
+	case "xrayServiceName":
+		return c["serviceName"]
+	case "xrayPath":
+		return c["path"]
+	case "awgPreset":
+		return "custom"
+	case "awgSubnet":
+		return c["subnet"]
+	case "awgJc":
+		return obfuscationValue(c, "jc")
+	case "awgJmin":
+		return obfuscationValue(c, "jmin")
+	case "awgJmax":
+		return obfuscationValue(c, "jmax")
+	case "awgS1":
+		return obfuscationValue(c, "s1")
+	case "awgS2":
+		return obfuscationValue(c, "s2")
+	case "awgS3":
+		return obfuscationValue(c, "s3")
+	case "awgS4":
+		return obfuscationValue(c, "s4")
+	case "awgH1":
+		return obfuscationValue(c, "h1")
+	case "awgH2":
+		return obfuscationValue(c, "h2")
+	case "awgH3":
+		return obfuscationValue(c, "h3")
+	case "awgH4":
+		return obfuscationValue(c, "h4")
+	case "naiveMasquerade":
+		return c["masqueradeRoot"]
+	case "ssMethod":
+		return c["method"]
+	case "mtgDomain":
+		return c["domain"]
+	case "mieruMtu":
+		return c["mtu"]
+	case "tuicCongestion":
+		return c["congestionControl"]
+	case "anytlsServerName":
+		return c["serverName"]
+	case "shadowtlsHandshake":
+		return c["handshake"]
+	case "shadowtlsSsMethod":
+		return c["ssMethod"]
+	}
+	return nil
 }
 
 func obfuscationValue(c map[string]any, key string) any {
@@ -154,11 +189,7 @@ func profileRecipe(p catalog.Profile) (RegistryRecipe, error) {
 	apply := map[string]any{}
 	randomize := make([]any, 0)
 	for field := range fields {
-		read, ok := exportFields[field]
-		if !ok {
-			continue
-		}
-		value := read(cfg)
+		value := exportField(field, cfg)
 		if value == nil {
 			continue
 		}

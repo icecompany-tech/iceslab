@@ -158,7 +158,7 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 		if origin == "" {
 			origin = "http://" + cfg.Listen
 		}
-		subscription := subscriptionHTTP{held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
+		subscription := subscriptionHTTP{devices: newDevicePatterns(), held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
 			return askDevice(ctx, client, endpoint(devicePath), p)
 		}}
 		handler = subRouteHandler(true, held, version, queue, prefix,

@@ -30,7 +30,7 @@ func featureRefusalSubscriptionHandler(t testing.TB, pool *pgxpool.Pool, systemM
 			http.Error(w, "snapshot unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		h := subscriptionHTTP{origin: "http://127.0.0.1", held: m, queue: &publicRequestLog{}, clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
+		h := subscriptionHTTP{devices: newDevicePatterns(), origin: "http://127.0.0.1", held: m, queue: &publicRequestLog{}, clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
 			if p.UserID == uuid.Nil {
 				return contract.HWIDCheck{}, users.ErrHWIDUnauthorized
 			}

@@ -26,7 +26,7 @@ func featureSubscriptionHandler(t testing.TB, pool *pgxpool.Pool) http.Handler {
 			http.Error(w, "snapshot unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		h := subscriptionHTTP{origin: "http://127.0.0.1", held: m, queue: &publicRequestLog{}, clock: kernel.SystemClock{}, check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
+		h := subscriptionHTTP{devices: newDevicePatterns(), origin: "http://127.0.0.1", held: m, queue: &publicRequestLog{}, clock: kernel.SystemClock{}, check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
 			return contract.HWIDCheck{Status: "allowed", Active: 1}, nil
 		}}
 		h.ServeHTTP(w, r)
