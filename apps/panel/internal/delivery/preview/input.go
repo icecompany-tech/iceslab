@@ -13,9 +13,8 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
-var states = []string{"active", "expiring", "expired", "limited", "disabled"}
-var languages = []string{"ru", "en"}
-var appIDs = snapshot.PageAppIDs()
+const states = "active|expiring|expired|limited|disabled"
+const languages = "ru|en"
 
 const (
 	keyTitle  = "subscriptionProfileTitle"
@@ -76,16 +75,32 @@ func (v *validation) object(value any, path []any) (map[string]any, bool) {
 	return fields, ok
 }
 
-func (v *validation) oneOf(value any, options []string, path []any) string {
-	if s, ok := value.(string); ok && slices.Contains(options, s) {
+func (v *validation) oneOf(value any, options string, path []any) string {
+	if s, ok := value.(string); ok && optionMatches(s, options) {
 		return s
 	}
-	quoted := make([]string, len(options))
-	for i, option := range options {
+	allowed := strings.Split(options, "|")
+	quoted := make([]string, len(allowed))
+	for i, option := range allowed {
 		quoted[i] = fmt.Sprintf("%q", option)
 	}
-	v.issue("invalid_value", "Invalid option: expected one of "+strings.Join(quoted, "|"), path, map[string]any{"values": options})
+	v.issue("invalid_value", "Invalid option: expected one of "+strings.Join(quoted, "|"), path, map[string]any{"values": allowed})
 	return ""
+}
+
+func optionMatches(value, options string) bool {
+	for len(options) > 0 {
+		part := options
+		if i := strings.IndexByte(options, '|'); i >= 0 {
+			part, options = options[:i], options[i+1:]
+		} else {
+			options = ""
+		}
+		if value == part {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *validation) boundedText(value any, low, high int, path []any) string {
@@ -107,20 +122,21 @@ func (v *validation) boundedText(value any, low, high int, path []any) string {
 }
 
 func (v *validation) apps(value any) []string {
+	allowed := snapshot.PageAppIDs()
 	values, ok := value.([]any)
 	if !ok {
 		v.invalidType("array", value, []any{"draft", keyApps})
 		return nil
 	}
-	if len(values) > len(appIDs) {
-		v.issue("too_big", fmt.Sprintf("Too big: expected array to have <=%d items", len(appIDs)), []any{"draft", keyApps},
-			map[string]any{"origin": "array", "maximum": len(appIDs), "inclusive": true})
+	if len(values) > len(allowed) {
+		v.issue("too_big", fmt.Sprintf("Too big: expected array to have <=%d items", len(allowed)), []any{"draft", keyApps},
+			map[string]any{"origin": "array", "maximum": len(allowed), "inclusive": true})
 		return nil
 	}
 	out := make([]string, 0, len(values))
 	for i, value := range values {
 		id, ok := value.(string)
-		if !ok || !slices.Contains(appIDs, id) {
+		if !ok || !slices.Contains(allowed, id) {
 			v.issue("custom", "Invalid input", []any{"draft", keyApps, i}, nil)
 		} else if !slices.Contains(out, id) {
 			out = append(out, id)

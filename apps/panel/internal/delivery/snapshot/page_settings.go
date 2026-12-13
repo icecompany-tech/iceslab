@@ -33,10 +33,10 @@ type PageLocalizedText struct {
 
 // Exact IDs admitted by Fastify's PAGE_APP_OPTIONS. The selectable page
 // applications are a subset of the shared client catalog.
-var pageAppIDs = strings.Fields("happ v2raytun hiddify singbox karing streisand shadowrocket v2rayng nekobox v2rayn throne clashVerge flclash incy amneziavpn amneziawg wgQuick keenetic openwrt xkeen outline")
-
 // PageAppIDs returns the allowed values for a subscription page app selection.
-func PageAppIDs() []string { return slices.Clone(pageAppIDs) }
+func PageAppIDs() []string {
+	return []string{"happ", "v2raytun", "hiddify", "singbox", "karing", "streisand", "shadowrocket", "v2rayng", "nekobox", "v2rayn", "throne", "clashVerge", "flclash", "incy", "amneziavpn", "amneziawg", "wgQuick", "keenetic", "openwrt", "xkeen", "outline"}
+}
 
 func pageSettings(raw []byte) *PageSettings {
 	var fields map[string]json.RawMessage
@@ -77,12 +77,13 @@ func pagePublicHost(raw string) string {
 }
 
 func pageApps(raw json.RawMessage) *[]string {
+	allowed := PageAppIDs()
 	var ids []string
-	if json.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > len(pageAppIDs) {
+	if json.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > len(allowed) {
 		return nil
 	}
 	for _, id := range ids {
-		if !slices.Contains(pageAppIDs, id) {
+		if !slices.Contains(allowed, id) {
 			return nil
 		}
 	}

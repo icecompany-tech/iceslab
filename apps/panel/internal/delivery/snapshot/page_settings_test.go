@@ -80,7 +80,7 @@ func TestPageSettingsProjectionAndLegacySnapshot(t *testing.T) {
 	}
 	set("defaultLocale", `"RU"`)
 	set("subscriptionPageLocale", `"fr"`)
-	for _, apps := range []string{"null", `["wgQuick", null]`, `["unknown"]`, `{"id":"happ"}`} {
+	for _, apps := range []string{"null", `["wgQuick", null]`, `["unknown"]`, `["happ v2raytun"]`, `{"id":"happ"}`} {
 		set("subscriptionPageApps", apps)
 		if read().Page.AppIDs != nil {
 			t.Fatal("unsupported app list should use defaults")

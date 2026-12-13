@@ -37,11 +37,19 @@ type restartHTTPInput struct {
 type listOutput struct{ Body any }
 type restartOutput struct{ Body RestartResult }
 
-var ticketRE = regexp.MustCompile(`^[a-f0-9]{48}$`)
-var restartKeys = map[string]bool{"engine": true, "scope": true, "ticket": true, "email": true, "address": true}
+func validRestartKey(key string) bool {
+	switch key {
+	case "engine", "scope", "ticket", "email", "address":
+		return true
+	default:
+		return false
+	}
+}
 
 // Zod's string max is code-point based (128 emoji are accepted), not UTF-16.
 func codePointLen(s string) int { return utf8.RuneCountInString(s) }
+
+var ticketRE = regexp.MustCompile(`^[a-f0-9]{48}$`)
 
 func ValidTicket(s string) bool { return ticketRE.MatchString(s) }
 
@@ -70,7 +78,7 @@ func Register(readAPI, writeAPI huma.API, read Snapshot, restart Restarter) {
 			return nil, huma.Error400BadRequest("invalid restart request")
 		}
 		for k := range keys {
-			if !restartKeys[k] {
+			if !validRestartKey(k) {
 				return nil, huma.Error400BadRequest("invalid restart request")
 			}
 		}
@@ -78,7 +86,7 @@ func Register(readAPI, writeAPI huma.API, read Snapshot, restart Restarter) {
 		if err := json.Unmarshal(raw, &b); err != nil {
 			return nil, huma.Error400BadRequest("invalid restart request")
 		}
-		if b.Engine != "xray" || b.Scope != "all-xray-connections" || !ticketRE.MatchString(b.Ticket) || codePointLen(b.Email) < 1 || codePointLen(b.Email) > 128 || net.ParseIP(b.Address) == nil {
+		if b.Engine != "xray" || b.Scope != "all-xray-connections" || !ValidTicket(b.Ticket) || codePointLen(b.Email) < 1 || codePointLen(b.Email) > 128 || net.ParseIP(b.Address) == nil {
 			return nil, huma.Error400BadRequest("invalid restart request")
 		}
 		out, err := restart.Restart(ctx, id, b)
@@ -97,7 +105,7 @@ func restartFailure(err error) error {
 	if !errors.As(err, &refusal) {
 		return huma.Error500InternalServerError("Internal server error")
 	}
-	status := http.StatusConflict
+	var status int
 	switch refusal.Code {
 	case "NODE_NOT_FOUND":
 		status = http.StatusNotFound
