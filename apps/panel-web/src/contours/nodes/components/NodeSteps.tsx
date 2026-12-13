@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import styles from '@/contours/nodes/components/nodes.module.css'
 import { DICT } from '@/contours/nodes/dict'
 import { fetchNodeInstallFile, useClearConnLog, useConnLog, useExposure, useNodeBindings, useNodeConnectTest, useNodeHosts, useNodePolicies, useProfilesList, useReissueBootstrap, useRotateCert, useRotateHysteriaTls, useWarp } from '@/contours/nodes/hooks/useNodes'
+import { showUdpWarning } from '@/contours/nodes/lib/connectScope'
 import { connLogView } from '@/contours/nodes/lib/connLogView'
 import { coreEngine, coreRemoveFacts, coreRowsInManifestOrder, firstRowOfEngine } from '@/contours/nodes/lib/coreRemove'
 import { exposureView } from '@/contours/nodes/lib/exposureView'
@@ -324,7 +325,7 @@ function ConnectRow({ node }: { node: Node }) {
           {test.data.map((row, i) => (
             <li key={`${row.hostId ?? row.bindingId}-${row.kind}-${i}`} className={row.ok ? '' : styles.danger}>
               {row.ok ? words.connectOk(`${row.hostRemark} ${row.endpoint}:${row.port}`, row.latencyMs === undefined ? '-' : `${row.latencyMs} ms`) : words.connectBad(`${row.hostRemark} ${row.endpoint}:${row.port}`, row.error ?? '-')}
-              {row.probe === 'skip' && ` ${words.connectUdp}`}
+              {showUdpWarning(row) && ` ${words.connectUdp}`}
             </li>
           ))}
         </ul>
