@@ -1605,6 +1605,7 @@ jobs:
       - name: Verify standalone Go Compose through panel-web
         if: matrix.image.name == 'iceslab-panel-web' && github.ref == 'refs/heads/blackhole' && github.event_name == 'push'
         env:
+          GO_SYNTH_IMAGE: iceslab-synth:compose-probe
           GO_PANEL_IMAGE: iceslab-go:compose-probe
           GO_WEB_IMAGE: iceslab-frontend:proxy
         run: |
@@ -1612,6 +1613,7 @@ jobs:
           docker pull postgres:16-alpine
           docker pull redis:7-alpine
           docker build -f apps/panel/Dockerfile --target stand -t "$GO_PANEL_IMAGE" .
+          docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
           python3 -I scripts/ops/test-go-compose.py
 
       # The stand-in answers every request with the path it received, so the

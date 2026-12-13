@@ -1,6 +1,5 @@
 """Run a disposable Go Compose project with local images and synthetic data."""
 
-import hashlib
 import http.client
 import json
 import os
@@ -48,23 +47,22 @@ def certificates(root):
             file.chmod(0o644)
 
 
-def exercise(compose):
+def exercise(compose, root):
     def sql(statement):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
                        "-U", "postgres", "-d", "iceslab", stdin=statement)
 
     port = compose("port", "api", "80")
     require(port.startswith("127.0.0.1:"), "unexpected public bind")
-    uid = uuid.uuid4()
-    token = secrets.token_hex(16)
-    bearer = "icp_" + secrets.token_hex(24)
-    digest = hashlib.sha256(bearer.encode()).hexdigest()
+    bearer = None
 
-    def call(path, method="GET"):
+    def call(path, method="GET", payload=None):
         client = http.client.HTTPConnection("127.0.0.1", int(port.split(":")[1]), timeout=5)
         try:
-            headers = {"Authorization": "Bearer " + bearer} if method == "POST" else {}
-            client.request(method, path, headers=headers)
+            headers = {"Authorization": "Bearer " + bearer} if bearer and method in ("POST", "PUT") else {}
+            if payload is not None:
+                headers["Content-Type"] = "application/json"
+            client.request(method, path, body=json.dumps(payload) if payload is not None else None, headers=headers)
             response = client.getresponse()
             data = response.read()
             if path.startswith(("/qa/", "/v1/subscriptions/")):
@@ -73,12 +71,12 @@ def exercise(compose):
         finally:
             client.close()
 
-    def verify(revoked):
+    def verify(link, reason=None):
         for _ in range(45):
-            status, body = call(f"/qa/{token}/raw")
-            if revoked and status == 403 and json.loads(body).get("reason") == "REVOKED":
+            status, body = call(f"/qa/{link}/raw")
+            if reason and status == 403 and json.loads(body).get("reason") == reason:
                 return
-            if not revoked and status == 200:
+            if not reason and status == 200 and body:
                 return
             time.sleep(1)
         raise SystemExit(f"subscription state timeout, last HTTP {status}")
@@ -86,15 +84,70 @@ def exercise(compose):
     require(call("/health")[0] == 200, "API health failed")
     require(call("/api/users")[0] == 401, "missing operator authentication")
     require(call("/")[0] == 200, "frontend missing")
-    sql(f"""INSERT INTO users(id,short_id,username,subscription_token,hysteria_password,
-        amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at)
-        VALUES ('{uid}','qa123456','compose-probe','{token}','test','test','test','test',gen_random_uuid(),now());
-        INSERT INTO api_tokens(id,name,token_hash,scopes)
-        VALUES(gen_random_uuid(),'compose-probe','{digest}','["users:write","users:read"]');""")
-    verify(False)
+    require(call("/api/auth/register", "POST", {})[0] == 403, "public registration is open")
+    operator = {"username": "qa-admin", "password": secrets.token_hex(24)}
+    compose("exec", "-T", "api", "iceslab", "api-stand", "first-admin", operator["username"],
+            stdin=operator["password"] + "\n")
+    status, data = call("/api/auth/status")
+    require(status == 200 and json.loads(data)["registration"]["enabled"] is False, "registration still open")
+    status, data = call("/api/auth/login", "POST", operator)
+    require(status == 200, f"operator login HTTP {status}")
+    bearer = json.loads(data)["token"]
+
+    def create(path, payload=None):
+        status, data = call(path, "POST", payload)
+        require(status in (200, 201), f"fixture {path} HTTP {status}")
+        return json.loads(data)
+
+    node = create("/api/nodes", {"name": "qa-node", "countryCode": "DE",
+                                 "address": "synth:20000", "intendedEngines": ["xray"]})
+    node_id = uuid.UUID(node["id"])
+    fleet = [{"name": "qa-node", "port": 20000, "payload": node["payload"]}]
+    (root / "fleet.json").write_text(json.dumps(fleet), encoding="ascii")
+    compose("up", "-d", "--no-build", "--pull", "never", "synth")
+    keys = create("/api/profiles/generate-keypair?protocol=xray")
+    profile = create("/api/profiles", {
+        "name": "qa-xray", "protocol": "xray",
+        "config": {"subprotocol": "vless", "security": "reality", "network": "raw",
+                   "flow": "xtls-rprx-vision", "realityDest": "origin.invalid:443",
+                   "realityServerNames": ["origin.invalid"], "realityShortIds": [secrets.token_hex(4)],
+                   "realityPrivateKey": keys["privateKey"], "realityPublicKey": keys["publicKey"]}})
+    host = create("/api/hosts", {"profileId": profile["id"], "nodeId": str(node_id),
+                                 "port": 443, "remark": "qa-host"})
+    squad = create("/api/squads", {"name": "qa-squad", "profileIds": [profile["id"]], "hostIds": [host["id"]]})
+
+    def wait_for(statement, message):
+        for _ in range(60):
+            if sql(statement) == "t":
+                return
+            time.sleep(1)
+        raise SystemExit(message)
+
+    wait_for(f"SELECT status='online' AND desired_revision=applied_revision AND applied_revision>0 "
+             f"FROM nodes WHERE id='{node_id}'", "no initial node apply")
+    account = create("/api/users", {"username": "compose-probe", "groupIds": [squad["id"]]})
+    uid = uuid.UUID(account["id"])
+    token = account["subscriptionToken"]
+    require(token, "user has no subscription token")
+    receipt = f"""SELECT EXISTS(SELECT FROM panel.river_job WHERE kind='membership_node'
+        AND args->>'userId'='{uid}' AND args->>'nodeId'='{node_id}' AND state='completed'
+        AND metadata->'output'->>'state'='acknowledged' AND metadata->'output'->>'action'='{{}}')"""
+    wait_for(receipt.format("add"), "no membership add ACK")
+    verify(token)
+    other = create("/api/users", {"username": "compose-disable", "groupIds": [squad["id"]]})
+    other_id = uuid.UUID(other["id"])
+    other_token = other["subscriptionToken"]
+    other_receipt = receipt.replace(str(uid), str(other_id))
+    wait_for(other_receipt.format("add"), "no second membership add ACK")
+    verify(other_token)
+    status, _ = call(f"/api/users/{other_id}", "PUT", {"status": "disabled"})
+    require(status == 200, f"operator disable HTTP {status}")
+    verify(other_token, "DISABLED")
+    wait_for(other_receipt.format("remove"), "no membership remove ACK")
+    verify(token)
     require(call(f"/v1/subscriptions/{token}")[0] == 200, "subscription page failed")
     require(call(f"/api/users/{uid}/revoke", "POST")[0] == 200, "operator revoke failed")
-    verify(True)
+    verify(token, "REVOKED")
     for _ in range(20):
         if sql(f"SELECT EXISTS(SELECT FROM subscription_request_history WHERE user_id='{uid}' AND format='raw')") == "t":
             break
@@ -105,8 +158,22 @@ def exercise(compose):
     compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90", "--no-deps", "sub")
     status, body = call(f"/qa/{token}/raw")
     require(status == 403 and json.loads(body).get("reason") == "REVOKED", "sub restart lost refusal")
-    require(token not in compose("logs", "--no-color", "frontend"), "frontend logged subscription token")
-    print("PASS: Go Compose API, frontend, custom prefix, page, journal, revoke and sub restart")
+    verify(other_token, "DISABLED")
+    for _ in range(10):
+        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
+        events = [json.loads(line) for line in lines.splitlines()]
+        actions = [e["e"] for e in events if e["u"] == str(other_id)]
+        if "add" in actions and actions[-1] == "remove":
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("agent did not record add followed by remove")
+    control = [e["e"] for e in events if e["u"] == str(uid)]
+    require(control and control[-1] == "add", "link revoke removed the control user from the agent")
+    logs = compose("logs", "--no-color", "frontend")
+    require(all(value not in logs for value in (token, other_token, bearer, operator["password"])),
+            "frontend logged sensitive fixture data")
+    print("PASS: Go Compose bootstrap, mTLS agent, add/disable/remove, journal, link revoke and sub restart")
 
 
 def main(root):
@@ -118,6 +185,16 @@ def main(root):
   default: {internal: true}
   ingress: {}
 services:
+  synth:
+    profiles: [fleet]
+    image: ${GO_SYNTH_IMAGE:?required}
+    command: ["-nodes=/fixture/fleet.json", "-events=/tmp/events.ndjson"]
+    volumes:
+      - type: bind
+        source: ${GO_TLS_DIR}/fleet.json
+        target: /fixture/fleet.json
+        read_only: true
+        bind: {create_host_path: false}
   api:
     networks: [default, ingress]
     environment:
@@ -127,7 +204,7 @@ services:
     env.update(GO_TLS_DIR=str(root), GO_PG_PASSWORD=secrets.token_hex(24), GO_HTTP_PORT="0",
                GO_JWT_SECRET=secrets.token_hex(32), GO_SUB_PREFIX="/qa", GO_PANEL_PUBLIC_IP="127.0.0.1",
                GO_PUBLIC_URL="https://panel.invalid", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
-               GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"])
+               GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"], GO_SYNTH_IMAGE=os.environ["GO_SYNTH_IMAGE"])
 
     def compose(*args, stdin=None):
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", project,
@@ -144,9 +221,9 @@ services:
         running = set(compose("ps", "--services", "--status", "running").splitlines())
         require(running == {"postgres", "redis", "api", "sub", "frontend", "memberships", "geo",
                             "scheduler", "notifications"}, "unexpected set of running Go services")
-        exercise(compose)
+        exercise(compose, root)
     finally:
-        compose("down", "--volumes", "--remove-orphans")
+        compose("--profile", "fleet", "down", "--volumes", "--remove-orphans")
 
 
 if __name__ == "__main__":
