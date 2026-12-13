@@ -9,6 +9,7 @@
 //
 // A real client comes once an hour, so every request opens its own connection.
 import http from 'k6/http';
+import encoding from 'k6/encoding';
 import { Counter } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
 import exec from 'k6/execution';
@@ -39,6 +40,20 @@ const FORMATS = [
 const FORMAT_PICK = FORMATS.flatMap(([name, weight]) => Array(weight).fill(name));
 
 const refused = new Counter('sub_not_200');
+const verifyBodies = __ENV.VERIFY_BODIES === '1';
+const invalidBody = new Counter('sub_invalid_body');
+
+// The small Go fleet serves VLESS. Keep parsing out of capacity measurements.
+function validFixture(format, body) {
+  try {
+    if (format === 'plain') return encoding.b64decode(body.trim(), 'std', 's').startsWith('vless://');
+    if (format === 'mihomo') return body.includes('proxies:') && body.includes('vless');
+    const config = JSON.parse(body);
+    return config.outbounds.some((out) => (format === 'singbox' ? out.type : out.protocol) === 'vless');
+  } catch {
+    return false;
+  }
+}
 
 const steps = [];
 for (let target = STEP; target <= MAX; target += STEP) steps.push(target);
@@ -87,7 +102,7 @@ if (MODE === 'ramp') {
 
 export const options = {
   noVUConnectionReuse: true,
-  discardResponseBodies: true,
+  discardResponseBodies: !verifyBodies,
   summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
   scenarios: {
     sub: { ...scenario(), preAllocatedVUs: Number(__ENV.VUS || 200), maxVUs: Number(__ENV.MAX_VUS || 2000) },
@@ -112,6 +127,7 @@ export default function () {
     headers: { 'user-agent': 'Happ/3.8.1', 'x-hwid': hwid },
     tags,
   });
+  if (verifyBodies) invalidBody.add(res.status === 200 && validFixture(format, res.body) ? 0 : 1, { format });
   if (res.status !== 200) refused.add(1, { status: String(res.status), ...tags });
 }
 

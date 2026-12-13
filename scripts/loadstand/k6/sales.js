@@ -1,4 +1,4 @@
-// Sales: users created and deleted at a steady rate through the API, the way a
+// Sales: users created at a steady rate through the API, the way a
 // bot does it. Each operation goes to the log with its time, so analyze.mjs can
 // pair it with the moment it reached the nodes (same clock as synth-agent).
 //

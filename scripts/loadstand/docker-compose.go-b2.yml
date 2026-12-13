@@ -1,0 +1,44 @@
+# Use only with docker-compose.go.yml and a fresh, dedicated project.
+x-b2-dsn: &dsn "postgres://postgres:${GO_PG_PASSWORD:?required}@postgres:5432/iceslab_b2?sslmode=disable"
+x-stand: &stand
+  ICESLAB_STAND_DATABASE_URL: *dsn
+
+services:
+  postgres:
+    environment:
+      POSTGRES_DB: iceslab_b2
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "iceslab_b2"]
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements, -c, pg_stat_statements.track=all, -c, track_io_timing=on]
+  migrate:
+    environment: *stand
+  api:
+    environment: *stand
+  scheduler:
+    environment: *stand
+  geo:
+    environment: *stand
+  notifications:
+    environment: *stand
+  memberships:
+    environment:
+      DATABASE_URL: *dsn
+  synth:
+    profiles: [fleet]
+    image: ${GO_SYNTH_IMAGE:?required}
+    command: ["-nodes=/fixture/fleet.json", "-events=/tmp/events.ndjson", "-online=${B2_ONLINE_SHARE:-0.18}", "-reach=${B2_REACH:-3}"]
+    volumes:
+      - type: bind
+        source: ${B2_WORK_DIR:?required}/nodes.json
+        target: /fixture/fleet.json
+        read_only: true
+        bind: {create_host_path: false}
+  k6:
+    profiles: [load]
+    image: grafana/k6:1.3.0
+    user: root
+    environment:
+      BASE_URL: http://api
+    volumes:
+      - ./scripts/loadstand/k6:/scripts:ro
+      - ${B2_WORK_DIR:?required}/load:/work

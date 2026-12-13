@@ -1,5 +1,43 @@
 # Load stand
 
+## Go workload check
+
+From the repository root, use the same local images as the Go Compose test.
+The runner needs Python 3, Node.js 22+, OpenSSL 3, Docker Compose v2 and
+locally cached postgres:16-alpine, redis:7-alpine and grafana/k6:1.3.0.
+
+```sh
+export GO_PANEL_IMAGE=iceslab-go:compose-probe
+export GO_WEB_IMAGE=iceslab-panel-web:compose-probe
+export GO_SYNTH_IMAGE=iceslab-synth:compose-probe
+docker build -f apps/panel/Dockerfile --target stand -t "$GO_PANEL_IMAGE" .
+docker build -f apps/panel-web/Dockerfile -t "$GO_WEB_IMAGE" .
+docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
+python3 -I scripts/loadstand/test-go-b2.py
+```
+
+The runner creates a fresh project and uses docker-compose.go-b2.yml over
+docker-compose.go.yml. All database clients use iceslab_b2. Only nginx is
+published on a random loopback port. The operator is created locally before
+setup.mjs logs in. Node.js runs the setup and push clients on the host.
+The server processes use Go. The fixture contains 120 users, 90 active,
+192 devices and three synthetic nodes. The runner waits for the profile
+revision to reach all three and checks the active counters per node.
+
+Three k6 clients run concurrently for ten seconds each. The subscription
+client checks VLESS content in plain, Mihomo, sing-box and Xray JSON responses
+with VERIFY_BODIES=1. The runner compares request and journal counts and
+checks for sequence gaps. It also matches each sale to three River add
+acknowledgements and the corresponding synthetic agent events. Sales create
+users only. The screens client reads five operator endpoints. The runner
+removes the project, volumes and temporary credentials on exit.
+
+This short test verifies the workload. Capacity measurements require dedicated
+resources, separate generators, sustained background traffic and longer runs.
+The instructions below describe the original production stack.
+
+## Original load stand
+
 Measures a released panel at 30 000 and 200 000 users without changing it: every
 number comes from outside the panel (Postgres, Redis, container stats, and the
 time requests reach the synthetic fleet). Only for a throwaway database; the SQL

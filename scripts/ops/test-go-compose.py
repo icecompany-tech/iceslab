@@ -212,7 +212,7 @@ def exercise(compose, root):
     print("PASS: Go Compose bootstrap, mTLS agent, disable, metering, limits, journal, link revoke and sub restart")
 
 
-def main(root):
+def main(root, *, scenario=exercise, overlay=None):
     certificates(root)
     project = "iceslab-qa-" + secrets.token_hex(6)
     # The ingress network publishes only nginx. Workers cannot contact external services.
@@ -242,9 +242,15 @@ services:
                GO_PUBLIC_URL="https://panel.invalid", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
                GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"], GO_SYNTH_IMAGE=os.environ["GO_SYNTH_IMAGE"])
 
+    extra = []
+    if overlay:
+        extra = ["-f", str(overlay)]
+        env.update(B2_WORK_DIR=str(root / ".work"), GO_SUB_PREFIX="/sub",
+                   B2_REACH="3", B2_ONLINE_SHARE="1")
+
     def compose(*args, stdin=None):
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", project,
-               "-f", "docker-compose.go.yml", "-f", str(override), *args]
+               "-f", "docker-compose.go.yml", "-f", str(override), *extra, *args]
         result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, input=stdin,
                                 text=True, encoding="utf-8", errors="replace", timeout=180)
         if result.returncode:
@@ -257,7 +263,7 @@ services:
         running = set(compose("ps", "--services", "--status", "running").splitlines())
         require(running == {"postgres", "redis", "api", "sub", "frontend", "memberships", "geo",
                             "scheduler", "notifications"}, "unexpected set of running Go services")
-        exercise(compose, root)
+        scenario(compose, root)
     finally:
         compose("--profile", "fleet", "down", "--volumes", "--remove-orphans")
 
