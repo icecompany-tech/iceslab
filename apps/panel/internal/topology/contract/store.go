@@ -309,3 +309,18 @@ func (r *Reader) CascadesUsingNode(ctx context.Context, node uuid.UUID) ([]strin
 	}
 	return names, nil
 }
+
+func (r *Reader) HasNodePolicy(ctx context.Context, id uuid.UUID) (bool, error) {
+	ok, err := r.store.queries.HasNodePolicy(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("look up node policy: %w", err)
+	}
+	return ok, nil
+}
+
+func AssignNodePolicy(ctx context.Context, tx pgx.Tx, id uuid.UUID, policy *uuid.UUID) error {
+	if err := sqlcgen.New(tx).AssignNodePolicy(ctx, sqlcgen.AssignNodePolicyParams{ID: id, PolicyID: policy}); err != nil {
+		return fmt.Errorf("assign node policy: %w", err)
+	}
+	return nil
+}

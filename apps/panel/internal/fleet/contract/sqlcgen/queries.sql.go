@@ -152,6 +152,18 @@ func (q *Queries) DeleteRegion(ctx context.Context, id uuid.UUID) (uuid.UUID, er
 	return id_2, err
 }
 
+const disableNodeWarp = `-- name: DisableNodeWarp :execrows
+UPDATE nodes SET warp_enabled = false, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) DisableNodeWarp(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, disableNodeWarp, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPollNode = `-- name: GetPollNode :one
 SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
  n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,
@@ -308,6 +320,21 @@ func (q *Queries) HostCreationReservedOwners(ctx context.Context, arg HostCreati
 		return nil, err
 	}
 	return items, nil
+}
+
+const initializeAWGGeometry = `-- name: InitializeAWGGeometry :exec
+UPDATE nodes SET awg3_geometry = $1::jsonb, link_changed_at = now(), updated_at = now()
+WHERE id = $2 AND awg3_geometry IS NULL AND deleted_at IS NULL
+`
+
+type InitializeAWGGeometryParams struct {
+	Geometry []byte
+	ID       uuid.UUID
+}
+
+func (q *Queries) InitializeAWGGeometry(ctx context.Context, arg InitializeAWGGeometryParams) error {
+	_, err := q.db.Exec(ctx, initializeAWGGeometry, arg.Geometry, arg.ID)
+	return err
 }
 
 const listMetricsTargets = `-- name: ListMetricsTargets :many
@@ -661,6 +688,17 @@ func (q *Queries) LiveNodes(ctx context.Context) ([]LiveNodesRow, error) {
 	return items, nil
 }
 
+const lockAWGGeometry = `-- name: LockAWGGeometry :one
+SELECT (awg3_geometry IS NULL)::boolean AS missing FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+func (q *Queries) LockAWGGeometry(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockAWGGeometry, id)
+	var missing bool
+	err := row.Scan(&missing)
+	return missing, err
+}
+
 const lockCoreInstallTarget = `-- name: LockCoreInstallTarget :one
 SELECT id,name,address,status
 FROM nodes
@@ -696,6 +734,48 @@ func (q *Queries) LockHostCreationNode(ctx context.Context, id uuid.UUID) (strin
 	var name string
 	err := row.Scan(&name)
 	return name, err
+}
+
+const lockHysteriaTLS = `-- name: LockHysteriaTLS :one
+SELECT address, (hysteria_tls IS NULL)::boolean AS missing FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+type LockHysteriaTLSRow struct {
+	Address string
+	Missing bool
+}
+
+func (q *Queries) LockHysteriaTLS(ctx context.Context, id uuid.UUID) (LockHysteriaTLSRow, error) {
+	row := q.db.QueryRow(ctx, lockHysteriaTLS, id)
+	var i LockHysteriaTLSRow
+	err := row.Scan(&i.Address, &i.Missing)
+	return i, err
+}
+
+const lockNodeEdit = `-- name: LockNodeEdit :one
+SELECT name, address, core_recipes, core_versions, intended_engines
+FROM nodes WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
+`
+
+type LockNodeEditRow struct {
+	Name            string
+	Address         string
+	CoreRecipes     []byte
+	CoreVersions    []byte
+	IntendedEngines []string
+}
+
+func (q *Queries) LockNodeEdit(ctx context.Context, id uuid.UUID) (LockNodeEditRow, error) {
+	row := q.db.QueryRow(ctx, lockNodeEdit, id)
+	var i LockNodeEditRow
+	err := row.Scan(
+		&i.Name,
+		&i.Address,
+		&i.CoreRecipes,
+		&i.CoreVersions,
+		&i.IntendedEngines,
+	)
+	return i, err
 }
 
 const membershipNodes = `-- name: MembershipNodes :many
@@ -1046,6 +1126,17 @@ func (q *Queries) NodePage(ctx context.Context, arg NodePageParams) ([]NodePageR
 	return items, nil
 }
 
+const nodePortInventory = `-- name: NodePortInventory :one
+SELECT cores FROM nodes WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) NodePortInventory(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, nodePortInventory, id)
+	var cores []byte
+	err := row.Scan(&cores)
+	return cores, err
+}
+
 const nodeStates = `-- name: NodeStates :many
 SELECT id, name, status, chain_status
 FROM nodes
@@ -1105,6 +1196,38 @@ func (q *Queries) OperatorNodeIdentity(ctx context.Context, address string) (Ope
 	return i, err
 }
 
+const otherNodeAddress = `-- name: OtherNodeAddress :one
+SELECT EXISTS(SELECT 1 FROM nodes WHERE address = $1 AND deleted_at IS NULL AND id <> $2)
+`
+
+type OtherNodeAddressParams struct {
+	Address string
+	ID      uuid.UUID
+}
+
+func (q *Queries) OtherNodeAddress(ctx context.Context, arg OtherNodeAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, otherNodeAddress, arg.Address, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const otherNodeName = `-- name: OtherNodeName :one
+SELECT EXISTS(SELECT 1 FROM nodes WHERE name = $1 AND deleted_at IS NULL AND id <> $2)
+`
+
+type OtherNodeNameParams struct {
+	Name string
+	ID   uuid.UUID
+}
+
+func (q *Queries) OtherNodeName(ctx context.Context, arg OtherNodeNameParams) (bool, error) {
+	row := q.db.QueryRow(ctx, otherNodeName, arg.Name, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const policyDrawn = `-- name: PolicyDrawn :many
 SELECT policy_drawn
 FROM nodes
@@ -1156,6 +1279,24 @@ type RecordInboundChainParams struct {
 func (q *Queries) RecordInboundChain(ctx context.Context, arg RecordInboundChainParams) error {
 	_, err := q.db.Exec(ctx, recordInboundChain, arg.SentAt, arg.NodeID)
 	return err
+}
+
+const registerNodeWarp = `-- name: RegisterNodeWarp :execrows
+UPDATE nodes SET warp_enabled = true, warp_account = $1::jsonb, updated_at = now()
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type RegisterNodeWarpParams struct {
+	Account []byte
+	ID      uuid.UUID
+}
+
+func (q *Queries) RegisterNodeWarp(ctx context.Context, arg RegisterNodeWarpParams) (int64, error) {
+	result, err := q.db.Exec(ctx, registerNodeWarp, arg.Account, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const renderNode = `-- name: RenderNode :many
@@ -1221,6 +1362,144 @@ func (q *Queries) RetireLiveNode(ctx context.Context, id uuid.UUID) (int64, erro
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveHysteriaTLS = `-- name: SaveHysteriaTLS :exec
+UPDATE nodes SET hysteria_tls = $1::jsonb, link_changed_at = now(), updated_at = now()
+WHERE id = $2 AND deleted_at IS NULL AND ($3::boolean OR hysteria_tls IS NULL)
+`
+
+type SaveHysteriaTLSParams struct {
+	Material []byte
+	ID       uuid.UUID
+	Rotate   bool
+}
+
+func (q *Queries) SaveHysteriaTLS(ctx context.Context, arg SaveHysteriaTLSParams) error {
+	_, err := q.db.Exec(ctx, saveHysteriaTLS, arg.Material, arg.ID, arg.Rotate)
+	return err
+}
+
+const saveNodeDNS = `-- name: SaveNodeDNS :exec
+UPDATE nodes SET dns = $1::jsonb WHERE id = $2 AND deleted_at IS NULL
+`
+
+type SaveNodeDNSParams struct {
+	Dns []byte
+	ID  uuid.UUID
+}
+
+// Keep UPDATE OF dns triggers out of unrelated patches.
+func (q *Queries) SaveNodeDNS(ctx context.Context, arg SaveNodeDNSParams) error {
+	_, err := q.db.Exec(ctx, saveNodeDNS, arg.Dns, arg.ID)
+	return err
+}
+
+const saveNodeEdit = `-- name: SaveNodeEdit :exec
+UPDATE nodes SET
+    updated_at = now(),
+    name = COALESCE($1::varchar, name),
+    address = COALESCE($2::varchar, address),
+    country_code = CASE WHEN $3::boolean THEN $4::varchar ELSE country_code END,
+    domain = CASE WHEN $5::boolean THEN $6::varchar ELSE domain END,
+    region_id = CASE WHEN $7::boolean THEN $8::uuid ELSE region_id END,
+    max_users = CASE WHEN $9::boolean THEN $10::int ELSE max_users END,
+    consumption_multiplier_tenths = COALESCE($11::int, consumption_multiplier_tenths),
+    hardening = CASE WHEN $12::boolean THEN $13::jsonb ELSE hardening END,
+    core_recipes = COALESCE($14::jsonb, core_recipes),
+    core_versions = COALESCE($15::jsonb, core_versions),
+    link_changed_at = CASE WHEN $16::boolean THEN now() ELSE link_changed_at END
+WHERE id = $17 AND deleted_at IS NULL
+`
+
+type SaveNodeEditParams struct {
+	Name         *string
+	Address      *string
+	HasCountry   bool
+	CountryCode  *string
+	HasDomain    bool
+	Domain       *string
+	HasRegion    bool
+	RegionID     *uuid.UUID
+	HasMax       bool
+	MaxUsers     *int32
+	Multiplier   *int32
+	HasHardening bool
+	Hardening    []byte
+	CoreRecipes  []byte
+	CoreVersions []byte
+	LinkChanged  bool
+	ID           uuid.UUID
+}
+
+func (q *Queries) SaveNodeEdit(ctx context.Context, arg SaveNodeEditParams) error {
+	_, err := q.db.Exec(ctx, saveNodeEdit,
+		arg.Name,
+		arg.Address,
+		arg.HasCountry,
+		arg.CountryCode,
+		arg.HasDomain,
+		arg.Domain,
+		arg.HasRegion,
+		arg.RegionID,
+		arg.HasMax,
+		arg.MaxUsers,
+		arg.Multiplier,
+		arg.HasHardening,
+		arg.Hardening,
+		arg.CoreRecipes,
+		arg.CoreVersions,
+		arg.LinkChanged,
+		arg.ID,
+	)
+	return err
+}
+
+const sessionTarget = `-- name: SessionTarget :one
+SELECT id, name, status FROM nodes WHERE id = $1 AND deleted_at IS NULL
+`
+
+type SessionTargetRow struct {
+	ID     uuid.UUID
+	Name   string
+	Status string
+}
+
+func (q *Queries) SessionTarget(ctx context.Context, id uuid.UUID) (SessionTargetRow, error) {
+	row := q.db.QueryRow(ctx, sessionTarget, id)
+	var i SessionTargetRow
+	err := row.Scan(&i.ID, &i.Name, &i.Status)
+	return i, err
+}
+
+const sessionTargets = `-- name: SessionTargets :many
+SELECT id, name, status FROM nodes WHERE deleted_at IS NULL ORDER BY name
+`
+
+type SessionTargetsRow struct {
+	ID     uuid.UUID
+	Name   string
+	Status string
+}
+
+func (q *Queries) SessionTargets(ctx context.Context) ([]SessionTargetsRow, error) {
+	rows, err := q.db.Query(ctx, sessionTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionTargetsRow
+	for rows.Next() {
+		var i SessionTargetsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateRegion = `-- name: UpdateRegion :one

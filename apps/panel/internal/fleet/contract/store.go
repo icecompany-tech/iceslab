@@ -522,3 +522,147 @@ func RetireLiveNode(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	}
 	return nil
 }
+
+func LockAWGGeometry(ctx context.Context, tx pgx.Tx, id uuid.UUID) (bool, error) {
+	missing, err := sqlcgen.New(tx).LockAWGGeometry(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("lock AWG geometry: %w", err)
+	}
+	return missing, nil
+}
+
+func InitializeAWGGeometry(ctx context.Context, tx pgx.Tx, id uuid.UUID, data []byte) error {
+	if err := sqlcgen.New(tx).InitializeAWGGeometry(ctx, sqlcgen.InitializeAWGGeometryParams{ID: id, Geometry: data}); err != nil {
+		return fmt.Errorf("initialize AWG geometry: %w", err)
+	}
+	return nil
+}
+
+func LockHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, bool, error) {
+	row, err := sqlcgen.New(tx).LockHysteriaTLS(ctx, id)
+	if err != nil {
+		return "", false, fmt.Errorf("lock Hysteria material: %w", err)
+	}
+	return row.Address, row.Missing, nil
+}
+
+func SaveHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID, data []byte, rotate bool) error {
+	if err := sqlcgen.New(tx).SaveHysteriaTLS(ctx, sqlcgen.SaveHysteriaTLSParams{ID: id, Material: data, Rotate: rotate}); err != nil {
+		return fmt.Errorf("store Hysteria material: %w", err)
+	}
+	return nil
+}
+
+func RegisterNodeWarp(ctx context.Context, tx pgx.Tx, id uuid.UUID, account []byte) error {
+	n, err := sqlcgen.New(tx).RegisterNodeWarp(ctx, sqlcgen.RegisterNodeWarpParams{ID: id, Account: account})
+	if err != nil {
+		return fmt.Errorf("register node WARP: %w", err)
+	}
+	if n == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func DisableNodeWarp(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	n, err := sqlcgen.New(tx).DisableNodeWarp(ctx, id)
+	if err != nil {
+		return fmt.Errorf("disable node WARP: %w", err)
+	}
+	if n == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (n *Nodes) PortInventory(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	cores, err := n.store.queries.NodePortInventory(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("read node port inventory: %w", err)
+	}
+	return cores, nil
+}
+
+type SessionTarget struct {
+	ID           uuid.UUID
+	Name, Status string
+}
+
+func (n *Nodes) SessionTargets(ctx context.Context) ([]SessionTarget, error) {
+	rows, err := n.store.queries.SessionTargets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read session targets: %w", err)
+	}
+	out := make([]SessionTarget, len(rows))
+	for i, r := range rows {
+		out[i] = SessionTarget(r)
+	}
+	return out, nil
+}
+
+func (n *Nodes) SessionTarget(ctx context.Context, id uuid.UUID) (SessionTarget, error) {
+	row, err := n.store.queries.SessionTarget(ctx, id)
+	if err != nil {
+		return SessionTarget{}, fmt.Errorf("read session target: %w", err)
+	}
+	return SessionTarget(row), nil
+}
+
+type NodeEditState struct {
+	Name, Address             string
+	CoreRecipes, CoreVersions []byte
+	IntendedEngines           []string
+}
+
+func LockNodeEdit(ctx context.Context, tx pgx.Tx, id uuid.UUID) (NodeEditState, error) {
+	row, err := sqlcgen.New(tx).LockNodeEdit(ctx, id)
+	if err != nil {
+		return NodeEditState{}, fmt.Errorf("read node edit state: %w", err)
+	}
+	return NodeEditState(row), nil
+}
+
+func OtherNodeName(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string) (bool, error) {
+	found, err := sqlcgen.New(tx).OtherNodeName(ctx, sqlcgen.OtherNodeNameParams{ID: id, Name: name})
+	if err != nil {
+		return false, fmt.Errorf("look up node name: %w", err)
+	}
+	return found, nil
+}
+
+func OtherNodeAddress(ctx context.Context, tx pgx.Tx, id uuid.UUID, address string) (bool, error) {
+	found, err := sqlcgen.New(tx).OtherNodeAddress(ctx, sqlcgen.OtherNodeAddressParams{ID: id, Address: address})
+	if err != nil {
+		return false, fmt.Errorf("look up node address: %w", err)
+	}
+	return found, nil
+}
+
+// NodeEdit preserves the distinction between an omitted field and an explicit reset.
+type NodeEdit struct {
+	Name, Address, CountryCode, Domain                             *string
+	RegionID                                                       *uuid.UUID
+	MaxUsers, Multiplier                                           *int32
+	Hardening, DNS, CoreRecipes, CoreVersions                      []byte
+	HasCountry, HasDomain, HasRegion, HasMax, HasHardening, HasDNS bool
+	LinkChanged                                                    bool
+}
+
+func SaveNodeEdit(ctx context.Context, tx pgx.Tx, id uuid.UUID, p NodeEdit) error {
+	q := sqlcgen.New(tx)
+	if err := q.SaveNodeEdit(ctx, sqlcgen.SaveNodeEditParams{
+		ID: id, Name: p.Name, Address: p.Address, CountryCode: p.CountryCode, Domain: p.Domain,
+		RegionID: p.RegionID, MaxUsers: p.MaxUsers, Multiplier: p.Multiplier,
+		HasCountry: p.HasCountry, HasDomain: p.HasDomain, HasRegion: p.HasRegion, HasMax: p.HasMax, HasHardening: p.HasHardening,
+		Hardening: p.Hardening, CoreRecipes: p.CoreRecipes, CoreVersions: p.CoreVersions,
+		LinkChanged: p.LinkChanged,
+	}); err != nil {
+		return fmt.Errorf("store node edit: %w", err)
+	}
+	if p.HasDNS {
+		if err := q.SaveNodeDNS(ctx, sqlcgen.SaveNodeDNSParams{ID: id, Dns: p.DNS}); err != nil {
+			return fmt.Errorf("store node DNS: %w", err)
+		}
+	}
+	return nil
+}

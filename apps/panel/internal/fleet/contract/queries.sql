@@ -218,3 +218,63 @@ FOR UPDATE;
 UPDATE nodes SET deleted_at=now(), chain_secret=NULL, hysteria_tls=NULL,
  warp_account=NULL, public_key=NULL, updated_at=now()
 WHERE id = @id AND deleted_at IS NULL;
+
+-- name: LockAWGGeometry :one
+SELECT (awg3_geometry IS NULL)::boolean AS missing FROM nodes WHERE id = @id AND deleted_at IS NULL FOR UPDATE;
+
+-- name: InitializeAWGGeometry :exec
+UPDATE nodes SET awg3_geometry = @geometry::jsonb, link_changed_at = now(), updated_at = now()
+WHERE id = @id AND awg3_geometry IS NULL AND deleted_at IS NULL;
+
+-- name: LockHysteriaTLS :one
+SELECT address, (hysteria_tls IS NULL)::boolean AS missing FROM nodes WHERE id = @id AND deleted_at IS NULL FOR UPDATE;
+
+-- name: SaveHysteriaTLS :exec
+UPDATE nodes SET hysteria_tls = @material::jsonb, link_changed_at = now(), updated_at = now()
+WHERE id = @id AND deleted_at IS NULL AND (@rotate::boolean OR hysteria_tls IS NULL);
+
+-- name: RegisterNodeWarp :execrows
+UPDATE nodes SET warp_enabled = true, warp_account = @account::jsonb, updated_at = now()
+WHERE id = @id AND deleted_at IS NULL;
+
+-- name: DisableNodeWarp :execrows
+UPDATE nodes SET warp_enabled = false, updated_at = now() WHERE id = @id AND deleted_at IS NULL;
+
+-- name: NodePortInventory :one
+SELECT cores FROM nodes WHERE id = @id AND deleted_at IS NULL;
+
+-- name: SessionTargets :many
+SELECT id, name, status FROM nodes WHERE deleted_at IS NULL ORDER BY name;
+
+-- name: SessionTarget :one
+SELECT id, name, status FROM nodes WHERE id = @id AND deleted_at IS NULL;
+
+-- name: LockNodeEdit :one
+SELECT name, address, core_recipes, core_versions, intended_engines
+FROM nodes WHERE id = @id AND deleted_at IS NULL FOR UPDATE;
+
+-- name: OtherNodeName :one
+SELECT EXISTS(SELECT 1 FROM nodes WHERE name = @name AND deleted_at IS NULL AND id <> @id);
+
+-- name: OtherNodeAddress :one
+SELECT EXISTS(SELECT 1 FROM nodes WHERE address = @address AND deleted_at IS NULL AND id <> @id);
+
+-- name: SaveNodeEdit :exec
+UPDATE nodes SET
+    updated_at = now(),
+    name = COALESCE(sqlc.narg(name)::varchar, name),
+    address = COALESCE(sqlc.narg(address)::varchar, address),
+    country_code = CASE WHEN @has_country::boolean THEN sqlc.narg(country_code)::varchar ELSE country_code END,
+    domain = CASE WHEN @has_domain::boolean THEN sqlc.narg(domain)::varchar ELSE domain END,
+    region_id = CASE WHEN @has_region::boolean THEN sqlc.narg(region_id)::uuid ELSE region_id END,
+    max_users = CASE WHEN @has_max::boolean THEN sqlc.narg(max_users)::int ELSE max_users END,
+    consumption_multiplier_tenths = COALESCE(sqlc.narg(multiplier)::int, consumption_multiplier_tenths),
+    hardening = CASE WHEN @has_hardening::boolean THEN sqlc.narg(hardening)::jsonb ELSE hardening END,
+    core_recipes = COALESCE(sqlc.narg(core_recipes)::jsonb, core_recipes),
+    core_versions = COALESCE(sqlc.narg(core_versions)::jsonb, core_versions),
+    link_changed_at = CASE WHEN @link_changed::boolean THEN now() ELSE link_changed_at END
+WHERE id = @id AND deleted_at IS NULL;
+
+-- name: SaveNodeDNS :exec
+-- Keep UPDATE OF dns triggers out of unrelated patches.
+UPDATE nodes SET dns = sqlc.narg(dns)::jsonb WHERE id = @id AND deleted_at IS NULL;

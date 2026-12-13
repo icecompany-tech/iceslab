@@ -266,3 +266,9 @@ SELECT c.name FROM cascades c WHERE c.id IN (
  UNION ALL
  SELECT d.cascade_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE n.node_id = @node_id
 ) ORDER BY c.name, c.id;
+
+-- name: HasNodePolicy :one
+SELECT EXISTS(SELECT 1 FROM node_policies WHERE id = @id);
+
+-- name: AssignNodePolicy :exec
+UPDATE nodes SET policy_id = sqlc.narg(policy_id)::uuid WHERE id = @id AND deleted_at IS NULL;

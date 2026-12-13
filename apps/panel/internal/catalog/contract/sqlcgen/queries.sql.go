@@ -181,6 +181,46 @@ func (q *Queries) LockAWGProfileSubnet(ctx context.Context, arg LockAWGProfileSu
 	return subnet, err
 }
 
+const nodePortBindings = `-- name: NodePortBindings :many
+SELECT b.port, b.transport, p.name
+FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.node_id = $1 AND b.port = $2
+ AND ($3::uuid IS NULL OR b.id <> $3::uuid)
+ORDER BY b.id
+`
+
+type NodePortBindingsParams struct {
+	NodeID   uuid.UUID
+	Port     int32
+	ExceptID *uuid.UUID
+}
+
+type NodePortBindingsRow struct {
+	Port      int32
+	Transport string
+	Name      string
+}
+
+func (q *Queries) NodePortBindings(ctx context.Context, arg NodePortBindingsParams) ([]NodePortBindingsRow, error) {
+	rows, err := q.db.Query(ctx, nodePortBindings, arg.NodeID, arg.Port, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NodePortBindingsRow
+	for rows.Next() {
+		var i NodePortBindingsRow
+		if err := rows.Scan(&i.Port, &i.Transport, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const profiles = `-- name: Profiles :many
 SELECT p.id, p.name, p.protocol, p.engine, p.awg_protocol, p.description, p.config, p.enabled, p.created_at, p.updated_at,
        (SELECT count(*) FROM profile_node_bindings b WHERE b.profile_id = p.id)::int AS binding_count

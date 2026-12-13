@@ -34,15 +34,8 @@ func registerDisableNodeWarp(api huma.API, w nodeWarpWriter, fleetNodes *contrac
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
 		}
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			var found bool
-			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&found); e != nil {
-				return fmt.Errorf("check WARP node: %w", e)
-			}
-			if !found {
-				return pgx.ErrNoRows
-			}
-			if _, e := tx.Exec(ctx, `UPDATE nodes SET warp_enabled=false, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id); e != nil {
-				return fmt.Errorf("disable WARP: %w", e)
+			if err := contract.DisableNodeWarp(ctx, tx, id); err != nil {
+				return fmt.Errorf("update WARP: %w", err)
 			}
 			if w.queue != nil {
 				return w.queue.EnqueueInboundSync(ctx, tx, id)

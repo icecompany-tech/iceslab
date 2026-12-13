@@ -12,6 +12,20 @@ import (
 	"github.com/google/uuid"
 )
 
+const assignNodePolicy = `-- name: AssignNodePolicy :exec
+UPDATE nodes SET policy_id = $1::uuid WHERE id = $2 AND deleted_at IS NULL
+`
+
+type AssignNodePolicyParams struct {
+	PolicyID *uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) AssignNodePolicy(ctx context.Context, arg AssignNodePolicyParams) error {
+	_, err := q.db.Exec(ctx, assignNodePolicy, arg.PolicyID, arg.ID)
+	return err
+}
+
 const cascadeMemberRows = `-- name: CascadeMemberRows :many
 SELECT 'position'::text AS kind, p.position AS ord, n.node_id
 FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id
@@ -733,6 +747,17 @@ func (q *Queries) GateDirections(ctx context.Context, cascadeID uuid.UUID) ([]Ga
 		return nil, err
 	}
 	return items, nil
+}
+
+const hasNodePolicy = `-- name: HasNodePolicy :one
+SELECT EXISTS(SELECT 1 FROM node_policies WHERE id = $1)
+`
+
+func (q *Queries) HasNodePolicy(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasNodePolicy, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const hopCascadeOf = `-- name: HopCascadeOf :many

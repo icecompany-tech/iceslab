@@ -93,24 +93,14 @@ func newSessionService(p Parts, pool *pgxpool.Pool, agent sessionAgent) *session
 }
 
 func (s *sessionService) List(ctx context.Context) (any, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,name,status FROM nodes WHERE deleted_at IS NULL ORDER BY name`)
+	rows, err := contract.NewNodes(s.pool).SessionTargets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list session nodes: %w", err)
 	}
-	nodes := []sessionNode{}
-	for rows.Next() {
-		var n sessionNode
-		if err := rows.Scan(&n.id, &n.name, &n.status); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan session node: %w", err)
-		}
-		nodes = append(nodes, n)
+	nodes := make([]sessionNode, len(rows))
+	for i, row := range rows {
+		nodes[i] = sessionNode{id: row.ID, name: row.Name, status: row.Status}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate session nodes: %w", err)
-	}
-	rows.Close()
 	out := map[string]any{"rows": []any{}, "coverage": []any{}}
 	results := pollSessionNodes(ctx, nodes, s.agent)
 	if err := ctx.Err(); err != nil {
@@ -356,8 +346,7 @@ func validSessionTime(s string) bool {
 }
 
 func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessions.RestartInput) (viewsessions.RestartResult, error) {
-	var name, status string
-	err := s.pool.QueryRow(ctx, "SELECT name,status FROM nodes WHERE id=$1 AND deleted_at IS NULL", id).Scan(&name, &status)
+	target, err := contract.NewNodes(s.pool).SessionTarget(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("NODE_NOT_FOUND", "Node not found"))
 	}
@@ -371,8 +360,8 @@ func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessi
 
 	// Record the actual result, not just the attempt. Never include a ticket,
 	// email or address. An audit outage cannot undo a completed remote restart.
-	result, restartErr := s.restartOnAgent(ctx, id, status, in)
-	entry := journal.Entry{Action: "node.sessions.restart", Actor: actor, Target: journal.Party{Kind: "node", ID: &id, Label: name}, Outcome: "ok"}
+	result, restartErr := s.restartOnAgent(ctx, id, target.Status, in)
+	entry := journal.Entry{Action: "node.sessions.restart", Actor: actor, Target: journal.Party{Kind: "node", ID: &id, Label: target.Name}, Outcome: "ok"}
 	if restartErr != nil {
 		entry.Outcome = "failed"
 		var refusal *kernel.Refusal

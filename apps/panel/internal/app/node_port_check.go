@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
@@ -80,19 +81,15 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 		}
 		var result map[string]any
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			var found bool
-			var cores []byte
-			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL), COALESCE((SELECT cores FROM nodes WHERE id=$1 AND deleted_at IS NULL),'null'::jsonb)`, id).Scan(&found, &cores); e != nil {
+			cores, e := contract.NewNodes(tx).PortInventory(ctx, id)
+			if e != nil {
 				return fmt.Errorf("check node existence: %w", e)
 			}
-			if !found {
-				return pgx.ErrNoRows
-			}
-			rows, e := tx.Query(ctx, `SELECT b.port,b.transport,p.name FROM profile_node_bindings b JOIN profiles p ON p.id=b.profile_id WHERE b.node_id=$1 AND b.port=$2 AND ($3::uuid IS NULL OR b.id<>$3) ORDER BY b.id`, id, body.Port, except)
+			rows, e := catalog.NodePortBindings(ctx, tx, id, int32(body.Port), except)
 			if e != nil {
 				return fmt.Errorf("load bound ports: %w", e)
 			}
-			defer rows.Close()
+
 			conflicts := []any{}
 			other := map[string]any(nil)
 			appendHolder := func(holder map[string]any, transport string) {
@@ -102,17 +99,9 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 					other = holder
 				}
 			}
-			for rows.Next() {
-				var port int
-				var tr, name string
-				if e = rows.Scan(&port, &tr, &name); e != nil {
-					return fmt.Errorf("scan port binding: %w", e)
-				}
-				holder := map[string]any{"kind": "profile", "name": name, "port": port, "transport": tr}
-				appendHolder(holder, tr)
-			}
-			if e = rows.Err(); e != nil {
-				return fmt.Errorf("iterate port bindings: %w", e)
+			for _, r := range rows {
+				holder := map[string]any{"kind": "profile", "name": r.Name, "port": r.Port, "transport": r.Transport}
+				appendHolder(holder, r.Transport)
 			}
 			type claim struct {
 				holder    map[string]any

@@ -55,15 +55,8 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 		}
 		data, _ := json.Marshal(creds)
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			var found bool
-			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&found); e != nil {
-				return fmt.Errorf("check WARP node: %w", e)
-			}
-			if !found {
-				return pgx.ErrNoRows
-			}
-			if _, e := tx.Exec(ctx, `UPDATE nodes SET warp_enabled=true, warp_account=$2::jsonb, updated_at=now() WHERE id=$1`, id, data); e != nil {
-				return fmt.Errorf("save WARP registration: %w", e)
+			if err := contract.RegisterNodeWarp(ctx, tx, id, data); err != nil {
+				return fmt.Errorf("update WARP: %w", err)
 			}
 			if w.queue != nil {
 				return w.queue.EnqueueInboundSync(ctx, tx, id)

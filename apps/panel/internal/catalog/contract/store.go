@@ -134,3 +134,20 @@ func DeleteNodeBindings(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
 	}
 	return nil
 }
+
+type PortBinding struct {
+	Port            int
+	Transport, Name string
+}
+
+func NodePortBindings(ctx context.Context, tx pgx.Tx, id uuid.UUID, port int32, except *uuid.UUID) ([]PortBinding, error) {
+	rows, err := sqlcgen.New(tx).NodePortBindings(ctx, sqlcgen.NodePortBindingsParams{NodeID: id, Port: port, ExceptID: except})
+	if err != nil {
+		return nil, fmt.Errorf("read profile port bindings: %w", err)
+	}
+	out := make([]PortBinding, len(rows))
+	for i, r := range rows {
+		out[i] = PortBinding{Port: int(r.Port), Transport: r.Transport, Name: r.Name}
+	}
+	return out, nil
+}

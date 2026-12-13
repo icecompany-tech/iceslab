@@ -23,6 +23,8 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
 )
 
@@ -260,117 +262,83 @@ func nodeSecretPatchAllowed(ctx context.Context) bool {
 
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
 	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var name, address string
-		var currentRecipes, currentVersions []byte
-		var intended []string
-		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id,name,address,core_recipes,core_versions,intended_engines FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &currentRecipes, &currentVersions, &intended); err != nil {
+		current, err := fleet.LockNodeEdit(ctx, tx, id)
+		if err != nil {
 			return fmt.Errorf("lock node for update: %w", err)
 		}
-		if p.Name != nil && *p.Name != name {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE name=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Name, id).Scan(&exists); err != nil {
+		if p.Name != nil && *p.Name != current.Name {
+			exists, err := fleet.OtherNodeName(ctx, tx, id, *p.Name)
+			if err != nil {
 				return fmt.Errorf("check node name: %w", err)
 			}
 			if exists {
 				return kernel.Refuse("CONFLICT", "node name already exists")
 			}
 		}
-		if p.Address != nil && *p.Address != address {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE address=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Address, id).Scan(&exists); err != nil {
+		if p.Address != nil && *p.Address != current.Address {
+			exists, err := fleet.OtherNodeAddress(ctx, tx, id, *p.Address)
+			if err != nil {
 				return fmt.Errorf("check node address: %w", err)
 			}
 			if exists {
 				return kernel.Refuse("CONFLICT", "node address already exists")
 			}
 		}
-		sets := []string{"updated_at=now()"}
-		args := []any{id}
-		add := func(c string, v any) {
-			args = append(args, v)
-			sets = append(sets, fmt.Sprintf("%s=$%d", c, len(args)))
+		configChanged := p.HasPolicy || p.HasHardening || p.HasDNS || p.HasCoreRecipes || p.HasCoreVersions
+		edit := fleet.NodeEdit{
+			Name: p.Name, Address: p.Address, CountryCode: p.CountryCode, Domain: p.Domain,
+			HasCountry: p.HasCountry, HasDomain: p.HasDomain, HasRegion: p.HasRegion, HasMax: p.HasMax,
+			RegionID: p.RegionID, MaxUsers: p.MaxUsers,
+			HasHardening: p.HasHardening, HasDNS: p.HasDNS,
+			LinkChanged: p.Address != nil || p.HasDomain || configChanged,
 		}
-		changedLink := false
-		changedConfig := false
-		if p.Name != nil {
-			add("name", *p.Name)
-		}
-		if p.Address != nil {
-			add("address", *p.Address)
-			changedLink = true
-		}
-		if p.HasCountry {
-			add("country_code", p.CountryCode)
-		}
-		if p.HasDomain {
-			add("domain", p.Domain)
-			changedLink = true
-		}
-		if p.HasRegion {
-			add("region_id", p.RegionID)
-		}
-		if p.HasPolicy {
-			if p.PolicyID != nil {
-				var exists bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM node_policies WHERE id=$1)`, *p.PolicyID).Scan(&exists); err != nil {
-					return fmt.Errorf("check node policy: %w", err)
-				}
-				if !exists {
-					return kernel.Refuse("NOT_FOUND", "node policy not found")
-				}
+		if p.HasPolicy && p.PolicyID != nil {
+			exists, err := topology.NewReader(tx).HasNodePolicy(ctx, *p.PolicyID)
+			if err != nil {
+				return fmt.Errorf("check node policy: %w", err)
 			}
-			add("policy_id", p.PolicyID)
-			changedConfig = true
-		}
-		if p.HasMax {
-			add("max_users", p.MaxUsers)
+			if !exists {
+				return kernel.Refuse("NOT_FOUND", "node policy not found")
+			}
 		}
 		if p.ConsumptionMultiplier != nil {
-			add("consumption_multiplier_tenths", int32(math.Round(*p.ConsumptionMultiplier*10)))
+			v := int32(math.Round(*p.ConsumptionMultiplier * 10))
+			edit.Multiplier = &v
 		}
-		if p.HasHardening {
-			if string(p.Hardening) == "null" {
-				add("hardening", nil)
-			} else {
-				add("hardening", p.Hardening)
-			}
-			changedConfig = true
+		if string(p.Hardening) != "null" {
+			edit.Hardening = p.Hardening
 		}
-		if p.HasDNS {
-			if string(p.DNS) == "null" {
-				add("dns", nil)
-			} else {
-				add("dns", p.DNS)
-			}
-			changedConfig = true
+		if string(p.DNS) != "null" {
+			edit.DNS = p.DNS
 		}
 		if p.HasCoreRecipes {
-			next, err := patchNodeRecipes(currentRecipes, p.CoreRecipes)
+			next, err := patchNodeRecipes(current.CoreRecipes, p.CoreRecipes)
 			if err != nil {
 				return kernel.Refuse("VALIDATION_ERROR", err.Error())
 			}
-			add("core_recipes", next)
-			changedConfig = true
+			edit.CoreRecipes = next
 		}
 		if p.HasCoreVersions {
-			next, err := nodecreate.ResolveCoreVersionPatch(ctx, tx, currentVersions, intended, p.CoreVersions, p.CoreVersionsReset)
+			next, err := nodecreate.ResolveCoreVersionPatch(ctx, tx, current.CoreVersions, current.IntendedEngines, p.CoreVersions, p.CoreVersionsReset)
 			if err != nil {
 				return kernel.Refuse("VALIDATION_ERROR", err.Error())
 			}
-			add("core_versions", next)
-			changedConfig = true
+			edit.CoreVersions = next
 		}
-		if changedLink || changedConfig {
-			sets = append(sets, "link_changed_at=now()")
-		}
-		if changedConfig {
-			sets = append(sets, "desired_revision=desired_revision+1", "config_changed_at=now()")
-		}
-		if _, err := tx.Exec(ctx, "UPDATE nodes SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
+		if err := fleet.SaveNodeEdit(ctx, tx, id, edit); err != nil {
 			return fmt.Errorf("save node changes: %w", err)
 		}
-		if changedLink || changedConfig {
+		if p.HasPolicy {
+			if err := topology.AssignNodePolicy(ctx, tx, id, p.PolicyID); err != nil {
+				return fmt.Errorf("save node policy: %w", err)
+			}
+		}
+		if configChanged {
+			if err := provisioning.RecordNodeEdit(ctx, tx, id); err != nil {
+				return fmt.Errorf("advance node revision: %w", err)
+			}
+		}
+		if edit.LinkChanged {
 			if err := w.queue.EnqueueInboundSync(ctx, tx, id); err != nil {
 				return fmt.Errorf("queue node configuration: %w", err)
 			}

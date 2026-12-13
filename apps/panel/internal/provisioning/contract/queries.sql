@@ -56,3 +56,8 @@ WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL AND status <> 'disable
 INSERT INTO node_geo_pins(node_id,geo_set_id,version_id,updated_at) VALUES(sqlc.arg(node_id),sqlc.arg(set_id),sqlc.arg(version_id),now())
 ON CONFLICT(node_id,geo_set_id) DO UPDATE SET version_id=EXCLUDED.version_id,updated_at=now()
 WHERE node_geo_pins.version_id <> EXCLUDED.version_id;
+
+-- name: RecordNodeEdit :exec
+-- Use transaction time to match the node edit's link_changed_at.
+UPDATE nodes SET desired_revision = desired_revision + 1, config_changed_at = now()
+WHERE id = @id AND deleted_at IS NULL;

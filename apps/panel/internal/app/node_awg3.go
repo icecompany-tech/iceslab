@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 )
 
 // Use the agent's baseline dimensions. Each node gets its own key and
@@ -47,8 +49,8 @@ func newAWG3Geometry() ([]byte, error) {
 // NodeName locks the live node before the binding checks. The conditional
 // write also protects existing material if the caller changes.
 func ensureAWG3Geometry(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
-	var missing bool
-	if err := tx.QueryRow(ctx, `SELECT awg3_geometry IS NULL FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, node).Scan(&missing); err != nil {
+	missing, err := fleet.LockAWGGeometry(ctx, tx, node)
+	if err != nil {
 		return fmt.Errorf("read AWG 3 material state: %w", err)
 	}
 	if !missing {
@@ -58,7 +60,7 @@ func ensureAWG3Geometry(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE nodes SET awg3_geometry=$2::jsonb,link_changed_at=now(),updated_at=now() WHERE id=$1 AND awg3_geometry IS NULL`, node, raw)
+	err = fleet.InitializeAWGGeometry(ctx, tx, node, raw)
 	if err != nil {
 		return fmt.Errorf("save AWG 3 geometry: %w", err)
 	}

@@ -64,3 +64,10 @@ FOR SHARE;
 
 -- name: DeleteNodeBindings :exec
 DELETE FROM profile_node_bindings WHERE node_id = @node_id;
+
+-- name: NodePortBindings :many
+SELECT b.port, b.transport, p.name
+FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.node_id = @node_id AND b.port = @port
+ AND (sqlc.narg(except_id)::uuid IS NULL OR b.id <> sqlc.narg(except_id)::uuid)
+ORDER BY b.id;

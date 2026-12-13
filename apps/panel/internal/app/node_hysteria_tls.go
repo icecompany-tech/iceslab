@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
@@ -45,8 +46,8 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 		}
 		var out map[string]any
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			var address string
-			if err := tx.QueryRow(ctx, `SELECT address FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&address); err != nil {
+			address, _, err := fleet.LockHysteriaTLS(ctx, tx, id)
+			if err != nil {
 				return fmt.Errorf("load Hysteria node address: %w", err)
 			}
 			host := hysteriaIP(address)
@@ -58,7 +59,7 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 				return e
 			}
 			stored, _ := json.Marshal(map[string]string{"certPem": certPEM, "keyPem": keyPEM, "host": host, "certSha256": fingerprint, "createdAt": created.Format(time.RFC3339Nano)})
-			if _, e = tx.Exec(ctx, `UPDATE nodes SET hysteria_tls=$2::jsonb, link_changed_at=now(), updated_at=now() WHERE id=$1`, id, stored); e != nil {
+			if e = fleet.SaveHysteriaTLS(ctx, tx, id, stored, true); e != nil {
 				return fmt.Errorf("save Hysteria certificate: %w", e)
 			}
 			if w.queue != nil {
@@ -94,9 +95,8 @@ func hysteriaIP(address string) string {
 // Initialize the first native IP binding in the same transaction as its
 // delivery job. Existing pins can only be replaced by explicit rotation.
 func ensureHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-	var address string
-	var missing bool
-	if err := tx.QueryRow(ctx, `SELECT address, hysteria_tls IS NULL FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&address, &missing); err != nil {
+	address, missing, err := fleet.LockHysteriaTLS(ctx, tx, id)
+	if err != nil {
 		return fmt.Errorf("check node certificate: %w", err)
 	}
 	host := hysteriaIP(address)
@@ -111,7 +111,7 @@ func ensureHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("encode Hysteria certificate: %w", err)
 	}
-	_, err = tx.Exec(ctx, `UPDATE nodes SET hysteria_tls=$2::jsonb,link_changed_at=now(),updated_at=now() WHERE id=$1 AND hysteria_tls IS NULL`, id, stored)
+	err = fleet.SaveHysteriaTLS(ctx, tx, id, stored, false)
 	if err != nil {
 		return fmt.Errorf("initialize Hysteria certificate: %w", err)
 	}

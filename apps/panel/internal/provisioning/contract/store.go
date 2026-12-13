@@ -96,3 +96,10 @@ func MoveGeoPin(ctx context.Context, tx pgx.Tx, node, set, version uuid.UUID) (b
 	}
 	return n != 0, nil
 }
+
+func RecordNodeEdit(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if err := sqlcgen.New(tx).RecordNodeEdit(ctx, id); err != nil {
+		return fmt.Errorf("record node configuration revision: %w", err)
+	}
+	return nil
+}

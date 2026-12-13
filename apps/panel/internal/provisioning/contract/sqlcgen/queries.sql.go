@@ -186,6 +186,17 @@ func (q *Queries) NodeSync(ctx context.Context, ids []uuid.UUID) ([]NodeSyncRow,
 	return items, nil
 }
 
+const recordNodeEdit = `-- name: RecordNodeEdit :exec
+UPDATE nodes SET desired_revision = desired_revision + 1, config_changed_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+// Use transaction time to match the node edit's link_changed_at.
+func (q *Queries) RecordNodeEdit(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, recordNodeEdit, id)
+	return err
+}
+
 const refuseInboundRevision = `-- name: RefuseInboundRevision :exec
 UPDATE nodes SET last_inbound_sync_error = $1::jsonb
 WHERE id = $2::uuid AND deleted_at IS NULL AND status <> 'disabled'
