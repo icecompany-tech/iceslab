@@ -36,7 +36,8 @@ import { Segmented } from '@/ui/Segmented/Segmented'
 import { hysteriaFile, isNativeHysteria, printHysteria, readHysteria } from '@/contours/profiles/console/hysteriaYaml'
 import { useRevisionConsole } from '@/contours/profiles/console/useRevisionConsole'
 import { CreateConsole } from '@/contours/profiles/console/CreateConsole'
-import { consoleError, fromForm, isObject, printInbound, readInbound, rebase, supportsConsole } from '@/contours/profiles/console/createInbound'
+import { ConsoleIssue, keyPositions } from '@/contours/profiles/console/jsonKeys'
+import { consoleError, fromForm, isObject, managedField, printInbound, readInbound, rebase, supportsConsole } from '@/contours/profiles/console/createInbound'
 import type { ProfileError } from '@/ui/CodeArea/text'
 import { Step } from '@/ui/Step/Step'
 import { useToast } from '@/ui/Toast/useToast'
@@ -195,7 +196,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const textFor = (next: FormValues) =>
     isNativeHysteria(next) ? printHysteria(next) : supportsConsole(next) ? printInbound(fromForm(next)) : null
   const [draft, setDraft] = useState(() => !isEdit && search.get('mode') === 'console' ? textFor(initial) : null)
-  const [editorError, setEditorError] = useState<ProfileError | null>(null)
+  const [editorError, setEditorError] = useState<(ProfileError & { rejectedEdit?: boolean }) | null>(null)
   const [switchTo, setSwitchTo] = useState<Tile | null>(null)
   const currentRaw = () => rebase(consoleState.base, fromForm(values), consoleState.raw)
   const currentText = () => hysteria ? printHysteria(values) : printInbound(currentRaw())
@@ -402,7 +403,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   }
 
   const submit = () => {
-    if (locked || revisions.preview) return
+    if (locked || revisions.preview || (draft !== null && editorError?.rejectedEdit)) return
     const parsed = canConsole ? readDraft() : { raw: null, values }
     if (!parsed) return
     const next = parsed.values
@@ -504,9 +505,15 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     if (hysteria) { setDraft(text); setEditorError(null); setRefusal(null); return }
     try {
       const proposed: unknown = JSON.parse(text)
-      if (isObject(proposed) && (proposed.tag !== null || proposed.listen !== '0.0.0.0' ||
-        proposed.port !== null || !isObject(proposed.settings) || JSON.stringify(proposed.settings.clients) !== '[]')) {
-        setEditorError({ line: 1, column: 1, reason: words.managedFields })
+      const field = isObject(proposed) && managedField(proposed)
+      if (field) {
+        // This edit is refused, so locate the row in the text that stays visible.
+        const visible = draft ?? ''
+        let offset = 0
+        try { offset = keyPositions(visible, words.duplicateKey).get(field) ?? 0 }
+        catch { /* A previous unfinished draft may not have a unique key. */ }
+        const error = consoleError(new ConsoleIssue(words.managedFields, offset), visible)
+        setEditorError({ ...error, rejectedEdit: true })
         return
       }
     } catch { /* Keep incomplete text while the operator types. */ }
@@ -525,7 +532,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const formActions = (
     <>
       <Button size={isEdit ? 'sm' : 'md'} onClick={() => guardedLeave(() => void navigate('/profiles'))}>{words.cancel}</Button>
-      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || (inConsole ? Boolean(problems.name) : blocked)} loading={create.isPending || update.isPending || check.isPending} onClick={submit}>
+      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || (inConsole ? Boolean(problems.name || editorError?.rejectedEdit) : blocked)} loading={create.isPending || update.isPending || check.isPending} onClick={submit}>
         {isEdit ? words.save : words.create}
       </Button>
     </>

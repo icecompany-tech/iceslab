@@ -46,6 +46,15 @@ export function rebase(base: JsonObject, next: JsonObject, raw: JsonObject): Jso
 export const printInbound = (raw: JsonObject) => JSON.stringify(raw, null, 2)
   .replace(/\[\n\s+((?:"(?:\\.|[^"\\])*"(?:,\n\s+)?)+)\n\s*\]/g, (_, entries: string) => '[' + entries.replace(/,\n\s+/g, ', ') + ']')
 
+export function managedField(raw: JsonObject) {
+  if (raw.tag !== null) return 'tag'
+  if (raw.listen !== '0.0.0.0') return 'listen'
+  if (raw.port !== null) return 'port'
+  const clients = pick(raw, 'settings').clients
+  if (!Array.isArray(clients) || clients.length) return 'settings.clients'
+  return null
+}
+
 function requireString(value: unknown, key: string): string {
   if (typeof value !== 'string') throw Error('Ожидалась строка в ' + key)
   return value
@@ -59,10 +68,9 @@ export function readInbound(text: string, v: FormValues, duplicate = 'Повто
   const positions = keyPositions(text, duplicate)
   const issue = (key: string, message: string) => new ConsoleIssue(message, positions.get(key) ?? 0)
   if (!isObject(raw)) throw Error('Конфигурация должна быть объектом JSON')
-  const settings = pick(raw, 'settings'), stream = pick(raw, 'streamSettings')
-  if (raw.tag !== null || raw.listen !== '0.0.0.0' || raw.port !== null || !Array.isArray(settings.clients) || settings.clients.length) {
-    throw Error('Поля tag, listen, port и clients задаёт панель')
-  }
+  const stream = pick(raw, 'streamSettings')
+  const managed = managedField(raw)
+  if (managed) throw issue(managed, 'Поля tag, listen, port и clients задаёт панель')
   if (raw.protocol !== v.xraySubprotocol) throw issue('protocol', 'Смените протокол через меню редактора')
   const network = stream.network, security = stream.security
   if (!['raw','grpc','ws','xhttp','httpupgrade','kcp'].some((n) => n === network)) throw issue('streamSettings.network', 'Неизвестный транспорт streamSettings.network')

@@ -55,6 +55,25 @@ describe('ProfileFormPage', () => {
     expect(area.value).toBe(original)
   })
 
+  it('does not submit the old draft after a managed edit is refused', async () => {
+    const api = server()
+    page('/profiles/new?type=vmess&mode=console')
+    const area = await screen.findByLabelText('config.json') as HTMLTextAreaElement
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'managed' } })
+    const original = area.value
+    const save = () => fireEvent.keyDown(area, { ctrlKey: true, key: 's', code: 'KeyS' })
+    for (const value of [original.replace('"port": null', '"port": 4545'), original.replace('"clients": []', '"clients": [{}]')]) {
+      fireEvent.change(area, { target: { value } })
+      expect(area.value).toBe(original)
+      expect((screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement).disabled).toBe(true)
+      save()
+      expect(api.writes()).toHaveLength(0)
+    }
+    fireEvent.change(area, { target: { value: original + ' ' } })
+    save()
+    await waitFor(() => expect(api.writes()).toHaveLength(1))
+  })
+
   it('загрузка', () => {
     server()
     page()
