@@ -92,3 +92,17 @@ func (s *store) value(ctx context.Context, key string) ([]byte, error) {
 	}
 	return rows[0], nil
 }
+
+func (s *Settings) RecipeSources(ctx context.Context) ([]byte, error) {
+	data, err := s.store.queries.RecipeSources(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read recipe sources: %w", err)
+	}
+	return data, nil
+}
+func (s *Settings) SaveRecipeSources(ctx context.Context, data []byte) error {
+	if err := s.store.queries.SaveRecipeSources(ctx, data); err != nil {
+		return fmt.Errorf("save recipe sources: %w", err)
+	}
+	return nil
+}

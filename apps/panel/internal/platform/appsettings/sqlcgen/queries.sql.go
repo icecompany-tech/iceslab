@@ -87,6 +87,19 @@ func (q *Queries) PublicSettings(ctx context.Context) ([]PublicSettingsRow, erro
 	return items, nil
 }
 
+const recipeSources = `-- name: RecipeSources :one
+SELECT value
+FROM app_settings
+WHERE key = 'recipeSources'
+`
+
+func (q *Queries) RecipeSources(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, recipeSources)
+	var value []byte
+	err := row.Scan(&value)
+	return value, err
+}
+
 const saveExistingSetting = `-- name: SaveExistingSetting :exec
 UPDATE app_settings SET value=$1::jsonb, updated_at=date_trunc('milliseconds',statement_timestamp())
 WHERE key=$2
@@ -99,6 +112,18 @@ type SaveExistingSettingParams struct {
 
 func (q *Queries) SaveExistingSetting(ctx context.Context, arg SaveExistingSettingParams) error {
 	_, err := q.db.Exec(ctx, saveExistingSetting, arg.Value, arg.Key)
+	return err
+}
+
+const saveRecipeSources = `-- name: SaveRecipeSources :exec
+INSERT INTO app_settings(key, value, is_public, updated_at)
+VALUES ('recipeSources', $1::jsonb, false, now())
+ON CONFLICT(key) DO UPDATE
+SET value = EXCLUDED.value, updated_at = now()
+`
+
+func (q *Queries) SaveRecipeSources(ctx context.Context, value []byte) error {
+	_, err := q.db.Exec(ctx, saveRecipeSources, value)
 	return err
 }
 

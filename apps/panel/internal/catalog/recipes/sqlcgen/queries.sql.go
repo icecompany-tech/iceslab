@@ -93,3 +93,28 @@ func (q *Queries) ListMine(ctx context.Context) ([]OperatorRecipe, error) {
 	}
 	return items, nil
 }
+
+const saveMine = `-- name: SaveMine :one
+INSERT INTO operator_recipes(id, recipe, source_url, created_at, updated_at)
+VALUES ($1, $2::jsonb, $3, now(), now())
+RETURNING id, recipe, source_url, created_at, updated_at
+`
+
+type SaveMineParams struct {
+	ID        string
+	Recipe    []byte
+	SourceUrl *string
+}
+
+func (q *Queries) SaveMine(ctx context.Context, arg SaveMineParams) (OperatorRecipe, error) {
+	row := q.db.QueryRow(ctx, saveMine, arg.ID, arg.Recipe, arg.SourceUrl)
+	var i OperatorRecipe
+	err := row.Scan(
+		&i.ID,
+		&i.Recipe,
+		&i.SourceUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
