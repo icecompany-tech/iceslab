@@ -720,6 +720,16 @@ func NewUserWriter(db membershipDB, effects UserUpdateEffects, clock kernel.Cloc
 	return &UserWriter{db: db, effects: effects, clock: clock}
 }
 
+func (w *UserWriter) withReadOnlyTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error {
+	err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return fn(sqlcgen.New(tx))
+	})
+	if err != nil {
+		return fmt.Errorf("read near-limit snapshot: %w", err)
+	}
+	return nil
+}
+
 // UpdateUser edits an undeleted user and returns the public projection of the
 // committed row. It serializes with the membership writer for the same user.
 func (w *UserWriter) UpdateUser(ctx context.Context, userID uuid.UUID, in UpdateUserInput) (User, error) {
@@ -1173,19 +1183,17 @@ func (w *UserWriter) ApplyObservationDisable(ctx context.Context, tx pgx.Tx, id 
 	}
 	q := sqlcgen.New(tx)
 	u, err := q.LockLimitUser(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) || u.Status != "active" {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("lock observation user: %w", err)
 	}
-	var changed int64
-	if err := tx.QueryRow(ctx, `UPDATE users SET status='disabled', updated_at=now() WHERE id=$1 AND status='active' RETURNING 1`, id).Scan(&changed); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		// UPDATE ... RETURNING keeps the affected-row count portable across
-		// the generated query versions.
+	if u.Status != "active" {
+		return false, nil
+	}
+	changed, err := q.DisableObservationUser(ctx, id)
+	if err != nil {
 		return false, fmt.Errorf("disable observation user: %w", err)
 	}
 	if changed != 1 {

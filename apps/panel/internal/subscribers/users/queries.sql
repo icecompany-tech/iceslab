@@ -284,3 +284,26 @@ SELECT used_traffic_bytes FROM user_traffic WHERE user_id = @id FOR UPDATE;
 -- name: ApplyLimitStatus :execrows
 UPDATE users SET status = @status, updated_at = @at::timestamptz
 WHERE id = @id AND status='active' AND deleted_at IS NULL;
+
+-- name: NearExpiringUsers :many
+SELECT username, expire_at
+FROM users
+WHERE deleted_at IS NULL AND status='active'
+  AND expire_at >= sqlc.arg(from_at)::timestamptz AND expire_at <= sqlc.arg(to_at)::timestamptz
+ORDER BY expire_at ASC LIMIT 50;
+
+-- name: NearCapUsers :many
+SELECT u.username,
+       FLOOR((t.used_traffic_bytes::numeric * 100) / u.traffic_limit_bytes)::int AS percent
+FROM users u JOIN user_traffic t ON t.user_id=u.id
+WHERE u.deleted_at IS NULL AND u.status='active'
+  AND u.traffic_limit_bytes > 0
+  AND t.used_traffic_bytes >= FLOOR(u.traffic_limit_bytes * 0.9)
+  AND t.used_traffic_bytes < u.traffic_limit_bytes
+ORDER BY (t.used_traffic_bytes::numeric / u.traffic_limit_bytes) DESC, u.id
+LIMIT 50;
+
+-- name: DisableObservationUser :execrows
+UPDATE users
+SET status='disabled', updated_at=now()
+WHERE id=sqlc.arg(id)::uuid AND status='active';

@@ -64,6 +64,20 @@ func (q *Queries) CountMembershipSquads(ctx context.Context, squadIds []uuid.UUI
 	return count, err
 }
 
+const disableObservationUser = `-- name: DisableObservationUser :execrows
+UPDATE users
+SET status='disabled', updated_at=now()
+WHERE id=$1::uuid AND status='active'
+`
+
+func (q *Queries) DisableObservationUser(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, disableObservationUser, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const groupsOfUsers = `-- name: GroupsOfUsers :many
 SELECT user_id, group_id
 FROM group_members
@@ -441,6 +455,81 @@ func (q *Queries) Memberships(ctx context.Context, subscriberID *uuid.UUID) ([]M
 	for rows.Next() {
 		var i MembershipsRow
 		if err := rows.Scan(&i.UserID, &i.GroupID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nearCapUsers = `-- name: NearCapUsers :many
+SELECT u.username,
+       FLOOR((t.used_traffic_bytes::numeric * 100) / u.traffic_limit_bytes)::int AS percent
+FROM users u JOIN user_traffic t ON t.user_id=u.id
+WHERE u.deleted_at IS NULL AND u.status='active'
+  AND u.traffic_limit_bytes > 0
+  AND t.used_traffic_bytes >= FLOOR(u.traffic_limit_bytes * 0.9)
+  AND t.used_traffic_bytes < u.traffic_limit_bytes
+ORDER BY (t.used_traffic_bytes::numeric / u.traffic_limit_bytes) DESC, u.id
+LIMIT 50
+`
+
+type NearCapUsersRow struct {
+	Username string
+	Percent  int32
+}
+
+func (q *Queries) NearCapUsers(ctx context.Context) ([]NearCapUsersRow, error) {
+	rows, err := q.db.Query(ctx, nearCapUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NearCapUsersRow
+	for rows.Next() {
+		var i NearCapUsersRow
+		if err := rows.Scan(&i.Username, &i.Percent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nearExpiringUsers = `-- name: NearExpiringUsers :many
+SELECT username, expire_at
+FROM users
+WHERE deleted_at IS NULL AND status='active'
+  AND expire_at >= $1::timestamptz AND expire_at <= $2::timestamptz
+ORDER BY expire_at ASC LIMIT 50
+`
+
+type NearExpiringUsersParams struct {
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+type NearExpiringUsersRow struct {
+	Username string
+	ExpireAt *time.Time
+}
+
+func (q *Queries) NearExpiringUsers(ctx context.Context, arg NearExpiringUsersParams) ([]NearExpiringUsersRow, error) {
+	rows, err := q.db.Query(ctx, nearExpiringUsers, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NearExpiringUsersRow
+	for rows.Next() {
+		var i NearExpiringUsersRow
+		if err := rows.Scan(&i.Username, &i.ExpireAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

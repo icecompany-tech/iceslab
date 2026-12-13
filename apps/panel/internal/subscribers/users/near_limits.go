@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/sqlcgen"
 )
 
 const (
@@ -29,48 +29,20 @@ type NearCap struct {
 func (w *UserWriter) ListNearLimits(ctx context.Context, at time.Time) ([]NearExpiry, []NearCap, error) {
 	var expiring []NearExpiry
 	var nearCap []NearCap
-	err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT username, expire_at
-FROM users
-WHERE deleted_at IS NULL AND status='active'
-  AND expire_at >= $1 AND expire_at <= $2
-ORDER BY expire_at ASC LIMIT 50`, at, at.AddDate(0, 0, NearExpiryDays))
+	err := w.withReadOnlyTx(ctx, func(q *sqlcgen.Queries) error {
+		rows, err := q.NearExpiringUsers(ctx, sqlcgen.NearExpiringUsersParams{FromAt: at, ToAt: at.AddDate(0, 0, NearExpiryDays)})
 		if err != nil {
 			return fmt.Errorf("query expiring users: %w", err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var v NearExpiry
-			if err := rows.Scan(&v.Username, &v.ExpireAt); err != nil {
-				return fmt.Errorf("scan expiring user: %w", err)
-			}
-			expiring = append(expiring, v)
+		for _, row := range rows {
+			expiring = append(expiring, NearExpiry{Username: row.Username, ExpireAt: row.ExpireAt})
 		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate expiring users: %w", err)
-		}
-		rows, err = tx.Query(ctx, `SELECT u.username,
-FLOOR((t.used_traffic_bytes::numeric * 100) / u.traffic_limit_bytes)::int
-FROM users u JOIN user_traffic t ON t.user_id=u.id
-WHERE u.deleted_at IS NULL AND u.status='active'
-  AND u.traffic_limit_bytes > 0
-  AND t.used_traffic_bytes >= FLOOR(u.traffic_limit_bytes * 0.9)
-  AND t.used_traffic_bytes < u.traffic_limit_bytes
-ORDER BY (t.used_traffic_bytes::numeric / u.traffic_limit_bytes) DESC, u.id
-LIMIT 50`)
+		capRows, err := q.NearCapUsers(ctx)
 		if err != nil {
 			return fmt.Errorf("query near-cap users: %w", err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var v NearCap
-			if err := rows.Scan(&v.Username, &v.Percent); err != nil {
-				return fmt.Errorf("scan near-cap user: %w", err)
-			}
-			nearCap = append(nearCap, v)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate near-cap users: %w", err)
+		for _, row := range capRows {
+			nearCap = append(nearCap, NearCap{Username: row.Username, Percent: int(row.Percent)})
 		}
 		return nil
 	})
