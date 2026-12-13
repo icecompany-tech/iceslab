@@ -18,22 +18,12 @@ Sign in → [https://panel.example.com](https://panel.example.com) · `admin` ·
 
 ## How it works
 
-```mermaid
-flowchart LR
-  O[Operator] -->|HTTPS| P[Caddy + nginx]
-  U[Client] -->|/sub| P
-  P --> UI[React]
-  P --> API[Go API]
-  P --> S[Go sub]
-  S <-->|mTLS| API
-  API --> DB[(PostgreSQL)]
-  API --> R[(Redis)]
-  W[Go workers] <--> DB
-  W --> R
-  W <-->|mTLS| N[Node agent]
-  N --> C[Cores]
-  U -->|Traffic| C
-  C -.->|Cascade| E[Exit node]
+```text
+Operator → Web UI → Go API ──┬→ PostgreSQL + Redis
+                             └→ River → Workers → Node agents
+
+Client → /sub → Go sub ↔ Go API
+Client → Entry node → [Exit node] → Internet
 ```
 
 **Stack** · Go, River, PostgreSQL 16, Redis 7, React, TypeScript, Vite, nginx, Caddy, Docker Compose.

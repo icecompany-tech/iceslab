@@ -18,22 +18,12 @@ PANEL_DOMAIN=panel.example.com bash <(curl -fsSL https://raw.githubusercontent.c
 
 ## Как это работает
 
-```mermaid
-flowchart LR
-  O[Оператор] -->|HTTPS| P[Caddy + nginx]
-  U[Клиент] -->|/sub| P
-  P --> UI[React]
-  P --> API[Go API]
-  P --> S[Go sub]
-  S <-->|mTLS| API
-  API --> DB[(PostgreSQL)]
-  API --> R[(Redis)]
-  W[Go workers] <--> DB
-  W --> R
-  W <-->|mTLS| N[Агент ноды]
-  N --> C[Ядра]
-  U -->|Трафик| C
-  C -.->|Каскад| E[Выходная нода]
+```text
+Оператор → Панель → Go API ──┬→ PostgreSQL + Redis
+                             └→ River → Воркеры → Агенты нод
+
+Клиент → /sub → Go sub ↔ Go API
+Клиент → Входная нода → [Выходная нода] → Интернет
 ```
 
 **Стек** · Go, River, PostgreSQL 16, Redis 7, React, TypeScript, Vite, nginx, Caddy, Docker Compose.
