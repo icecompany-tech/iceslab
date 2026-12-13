@@ -174,4 +174,44 @@ func TestCommittedPollAndReset(t *testing.T) {
 	prev = nil
 	prev = apply(c, false)
 	check("select used_traffic_bytes from user_traffic where user_id=$1", id, 6)
+	// A new engine may report its entire lifetime. Only the delta adapter
+	// bills immediately, even when both report the same user on this node.
+	const snapshot = "select cum_in+cum_out from node_user_traffic_snapshot where user_id=$1 and protocol='xray' and engine='singbox'"
+	const used = "select used_traffic_bytes from user_traffic where user_id=$1"
+	const day = "select sum(bytes_in+bytes_out) from node_user_usage_history where user_id=$1"
+	var before int64
+	if err := db.QueryRow(ctx, day, id).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	nextPoll := func(rows ...User) {
+		t.Helper()
+		s.At = s.At.Add(time.Minute)
+		s.StartedAt, s.FinishedAt = s.At, s.At
+		s.Uptime += 60
+		s.Users = rows
+		receipt := claim()
+		prev = apply(receipt, false)
+		if prev == nil || apply(receipt, false) != nil {
+			t.Fatal("poll not committed exactly once")
+		}
+	}
+	other := User{id, "xray", "singbox", 8_794_155, 0, &yes}
+	nextPoll(other, User{id, "hysteria", "hysteria", 3, 4, &no})
+	check(snapshot, id, 8_794_155)
+	check(used, id, 13)
+	check(day, id, before+7)
+	nextPoll() // A missing engine must not reset its durable counter.
+	check(snapshot, id, 8_794_155)
+	other.BytesIn += 101
+	prev = nil // Losing the in-process state must not change what gets billed.
+	nextPoll(other)
+	check(used, id, 114)
+	other.BytesIn = 12
+	nextPoll(other)
+	check(snapshot, id, 12)
+	check(used, id, 114)
+	other.BytesIn += 21
+	nextPoll(other)
+	check(used, id, 135)
+	check(day, id, before+129)
 }
