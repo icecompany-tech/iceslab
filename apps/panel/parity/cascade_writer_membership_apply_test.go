@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
@@ -140,6 +141,41 @@ VALUES(gen_random_uuid(),$1,$2,$3,1,'shadowsocks','{"protocol":"shadowsocks","po
 			t.Error("membership worker did not stop")
 		}
 	}()
+	waitApplied := func(want map[uuid.UUID]int64) bool {
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			all := true
+			for id, revision := range want {
+				var applied bool
+				if err := db.QueryRow(ctx, `SELECT desired_revision=$2 AND applied_revision=$2 AND last_inbound_sync_error IS NULL
+AND EXISTS (SELECT FROM panel.river_job j WHERE j.kind='apply_node_inbounds' AND j.args->>'nodeId'=n.id::text AND j.args->>'requestedRevision'=$2::text AND j.state='completed' AND j.metadata#>>'{output,state}'='acknowledged')
+FROM nodes n WHERE n.id=$1`, id, revision).Scan(&applied); err != nil {
+					t.Fatal(err)
+				}
+				if !applied {
+					all = false
+					break
+				}
+			}
+			if all {
+				return true
+			}
+			time.Sleep(75 * time.Millisecond)
+		}
+		return false
+	}
+	for _, id := range []uuid.UUID{a, b} {
+		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return queue.EnqueueInboundSync(ctx, tx, id) }); err != nil {
+			t.Fatal("enqueue initial cascade delivery")
+		}
+	}
+	if !waitApplied(map[uuid.UUID]int64{a: 1, b: 1}) {
+		t.Fatal("initial A->B delivery did not acknowledge")
+	}
+	var initialB wire.ApplyInboundsRequest
+	if err := json.Unmarshal(capB.latest(), &initialB); err != nil || initialB.Cascade == nil {
+		t.Fatal("initial B render did not contain the cascade")
+	}
 	writer := cascades.NewWriter(db, cascades.WriterDependencies{Effects: queue})
 	entry, link := "xray", "shadowsocks"
 	update := input.Update{
@@ -166,21 +202,7 @@ VALUES(gen_random_uuid(),$1,$2,$3,1,'shadowsocks','{"protocol":"shadowsocks","po
 		}
 		t.Fatalf("update cascade topology refused (%s, %T)", class, err)
 	}
-	var ok bool
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := db.QueryRow(ctx, `SELECT count(*)=3
-FROM nodes n
-WHERE n.id IN ($1,$2,$3) AND n.desired_revision=1 AND n.applied_revision=1 AND n.last_inbound_sync_error IS NULL
-AND EXISTS (SELECT FROM panel.river_job j WHERE j.kind='apply_node_inbounds' AND j.args->>'nodeId'=n.id::text AND j.args->>'requestedRevision'='1' AND j.state='completed' AND j.metadata#>>'{output,state}'='acknowledged')`, a, b, c).Scan(&ok); err != nil {
-			t.Fatal(err)
-		}
-		if ok && capA.latest() != nil && capB.latest() != nil && capC.latest() != nil {
-			break
-		}
-		time.Sleep(75 * time.Millisecond)
-	}
-	if !ok {
+	if !waitApplied(map[uuid.UUID]int64{a: 2, b: 2, c: 1}) || capA.latest() == nil || capB.latest() == nil || capC.latest() == nil {
 		for label, id := range map[string]uuid.UUID{"A": a, "B": b, "C": c} {
 			var desired, applied int64
 			var code string
@@ -197,10 +219,17 @@ AND EXISTS (SELECT FROM panel.river_job j WHERE j.kind='apply_node_inbounds' AND
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM cascade_links WHERE cascade_id=$1 AND from_node_id=$2 AND to_node_id=$3", cascade, a, b).Scan(&links); err != nil || links != 0 {
 		t.Fatal("removed cascade link A->B remains")
 	}
+	var bindingCount int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM profile_node_bindings WHERE id=$1 AND profile_id=$2 AND node_id=$3", bindingB, profileB, b).Scan(&bindingCount); err != nil || bindingCount != 1 {
+		t.Fatal("ordinary binding on removed node B was not preserved")
+	}
 	for name, body := range map[string][]byte{"A": capA.latest(), "B": capB.latest(), "C": capC.latest()} {
 		var req wire.ApplyInboundsRequest
 		if err := json.Unmarshal(body, &req); err != nil {
 			t.Fatalf("decode %s apply request: %v", name, err)
+		}
+		if name == "B" && (len(req.Inbounds) != 1 || req.Inbounds[0].ID != bindingB.String()) {
+			t.Fatal("clearing push did not preserve the ordinary binding on B")
 		}
 		if name == "B" && req.Cascade != nil {
 			t.Fatal("removed node B retained cascade fragment")
