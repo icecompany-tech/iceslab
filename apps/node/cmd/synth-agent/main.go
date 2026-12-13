@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/payload"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/server"
 )
@@ -87,6 +88,7 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 			Adapters:          []core.CoreAdapter{newStandInCore(node.Name, version, onlineShare, bytesPerPoll, events)},
 			AWGAbsent:         synthAWGAbsent,
 			InboundsStorePath: storePath,
+			Geo:               geo.NewStore(geoStorePath(storePath)),
 			AgentVersion:      version,
 		})
 		if err != nil {
@@ -100,6 +102,10 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 }
 
 type nodeRunner func(context.Context) error
+
+func geoStorePath(inboundsPath string) string {
+	return filepath.Join(filepath.Dir(inboundsPath), "geo")
+}
 
 func runFleet(parent context.Context, nodes []nodeSpec, events *eventLog, logger *slog.Logger, prepare func(nodeSpec, string) (nodeRunner, error)) error {
 	storeRoot, err := os.MkdirTemp("", "iceslab-synth-agent-")

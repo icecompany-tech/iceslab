@@ -16,6 +16,16 @@ func TestSynthAWGAbsentMarker(t *testing.T) {
 	}
 }
 
+func TestGeoStorePathIsSeparateFromInboundStore(t *testing.T) {
+	inbounds := filepath.Join(t.TempDir(), "node-0", "inbounds.json")
+	if got, want := geoStorePath(inbounds), filepath.Join(filepath.Dir(inbounds), "geo"); got != want {
+		t.Fatalf("geo store path %q, want %q", got, want)
+	}
+	if got := geoStorePath(inbounds); got == inbounds {
+		t.Fatal("geo store must not reuse the inbound store file")
+	}
+}
+
 func TestFleetWaitsBeforeStoreCleanup(t *testing.T) {
 	failure := errors.New("synthetic node failure")
 	for _, tc := range []struct {
