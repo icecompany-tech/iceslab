@@ -10,20 +10,29 @@ export class ConsoleIssue extends Error {
 }
 
 export function keyPositions(text: string, duplicate: string) {
-  const scopes: Set<string>[] = []
+  type Scope = { path: string; keys: Set<string>; index?: number }
+  const scopes: Scope[] = []
   const positions = new Map<string, number>()
-  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}]/g)) {
-    if (token[0] === '{') scopes.push(new Set())
-    else if (token[0] === '}') scopes.pop()
-    else {
+  let next = ''
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],]/g)) {
+    const scope = scopes.at(-1)
+    if (token[0] === '{' || token[0] === '[') {
+      const array = token[0] === '['
+      scopes.push({ path: next, keys: new Set(), index: array ? 0 : undefined })
+      if (array) next += '[0]'
+    } else if (token[0] === '}' || token[0] === ']') {
+      scopes.pop()
+    } else if (token[0] === ',') {
+      if (scope?.index !== undefined) next = scope.path + '[' + (++scope.index) + ']'
+    } else {
       let after = token.index + token[0].length
       while (after < text.length && /\s/.test(text.charAt(after))) after++
-      const scope = scopes.at(-1)
       if (!scope || text[after] !== ':') continue
       const key = JSON.parse(token[0]) as string
-      if (scope.has(key)) throw new ConsoleIssue(duplicate, token.index)
-      scope.add(key)
-      if (!positions.has(key)) positions.set(key, token.index)
+      if (scope.keys.has(key)) throw new ConsoleIssue(duplicate, token.index)
+      scope.keys.add(key)
+      next = scope.path ? scope.path + '.' + key : key
+      positions.set(next, token.index)
     }
   }
   return positions

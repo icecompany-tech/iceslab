@@ -35,9 +35,8 @@ import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/Quer
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { hysteriaFile, isNativeHysteria, printHysteria, readHysteria } from '@/contours/profiles/console/hysteriaYaml'
 import { useRevisionConsole } from '@/contours/profiles/console/useRevisionConsole'
-import { ConsoleIssue, keyPositions } from '@/contours/profiles/console/jsonKeys'
 import { CreateConsole } from '@/contours/profiles/console/CreateConsole'
-import { consoleError, unrepresentedField, fromForm, isObject, printInbound, readInbound, rebase, supportsConsole } from '@/contours/profiles/console/createInbound'
+import { consoleError, fromForm, isObject, printInbound, readInbound, rebase, supportsConsole } from '@/contours/profiles/console/createInbound'
 import type { ProfileError } from '@/ui/CodeArea/text'
 import { Step } from '@/ui/Step/Step'
 import { useToast } from '@/ui/Toast/useToast'
@@ -200,6 +199,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const [switchTo, setSwitchTo] = useState<Tile | null>(null)
   const currentRaw = () => rebase(consoleState.base, fromForm(values), consoleState.raw)
   const currentText = () => hysteria ? printHysteria(values) : printInbound(currentRaw())
+  const unsupported = reviewConsole ? undefined : words.unsupportedConsoleField
   function readDraft() {
     try {
       if (hysteria) {
@@ -207,14 +207,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         setEditorError(null)
         return { values: next, raw: null }
       }
-      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values, words.duplicateKey)
-      if (draft !== null && !reviewConsole) {
-        const field = unrepresentedField(parsed.raw, fromForm(parsed.values))
-        if (field) {
-          const key = (field.split('.').at(-1) ?? field).split('[')[0] ?? field
-          throw new ConsoleIssue(words.unsupportedConsoleField(field), keyPositions(draft, words.duplicateKey).get(key) ?? 0)
-        }
-      }
+      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values, words.duplicateKey, unsupported)
       setEditorError(null)
       return parsed
     } catch (error) {
@@ -228,13 +221,13 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     const timer = window.setTimeout(() => {
       try {
         if (hysteria) readHysteria(draft, values, locale)
-        else readInbound(draft, values, words.duplicateKey)
+        else readInbound(draft, values, words.duplicateKey, unsupported)
       } catch (error) {
         setEditorError(consoleError(error, draft))
       }
     }, 240)
     return () => window.clearTimeout(timer)
-  }, [draft, values, hysteria, locale, words.duplicateKey])
+  }, [draft, values, hysteria, locale, words.duplicateKey, unsupported])
 
   function changeMode(mode: 'form' | 'console') {
     if (example) { setExampleOpen(mode === 'console'); return }

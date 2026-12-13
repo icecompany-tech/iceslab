@@ -54,7 +54,7 @@ function stringList(value: unknown, key: string): string {
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) throw Error('Ожидался список строк в ' + key)
   return value.join(', ')
 }
-export function readInbound(text: string, v: FormValues, duplicate = 'Повторяющееся поле JSON'): { raw: JsonObject; values: FormValues } {
+export function readInbound(text: string, v: FormValues, duplicate = 'Повторяющееся поле JSON', unsupported?: (field: string) => string): { raw: JsonObject; values: FormValues } {
   const raw: unknown = JSON.parse(text)
   const positions = keyPositions(text, duplicate)
   const issue = (key: string, message: string) => new ConsoleIssue(message, positions.get(key) ?? 0)
@@ -65,27 +65,33 @@ export function readInbound(text: string, v: FormValues, duplicate = 'Повто
   }
   if (raw.protocol !== v.xraySubprotocol) throw issue('protocol', 'Смените протокол через меню редактора')
   const network = stream.network, security = stream.security
-  if (!['raw','grpc','ws','xhttp','httpupgrade','kcp'].some((n) => n === network)) throw issue('network', 'Неизвестный транспорт streamSettings.network')
-  if (security !== 'reality' && security !== 'tls' && security !== 'none') throw issue('security', 'Допустимая защита: reality, tls или none')
+  if (!['raw','grpc','ws','xhttp','httpupgrade','kcp'].some((n) => n === network)) throw issue('streamSettings.network', 'Неизвестный транспорт streamSettings.network')
+  if (security !== 'reality' && security !== 'tls' && security !== 'none') throw issue('streamSettings.security', 'Допустимая защита: reality, tls или none')
+  if (security === 'reality' && v.xraySubprotocol === 'vmess') {
+    throw issue('streamSettings.security', 'VMess не поддерживает REALITY. Выберите tls или none.')
+  }
+  if (security === 'reality' && !['raw', 'xhttp', 'grpc'].includes(String(network))) {
+    throw issue('streamSettings.network', 'Для REALITY выберите raw, xhttp или grpc.')
+  }
   const next = { ...v, xrayNetwork: network as FormValues['xrayNetwork'], xraySecurity: security } as FormValues
   if (security === 'reality') {
     const r = pick(stream, 'realitySettings')
     next.xrayDest = requireString(r.dest, 'dest')
     next.xrayServerNames = stringList(r.serverNames, 'serverNames')
     next.xrayShortIds = stringList(r.shortIds, 'shortIds')
-    if (r.xver !== 0 && r.xver !== 1 && r.xver !== 2) throw issue('xver', 'xver должен быть 0, 1 или 2')
+    if (r.xver !== 0 && r.xver !== 1 && r.xver !== 2) throw issue('streamSettings.realitySettings.xver', 'xver должен быть 0, 1 или 2')
     next.xrayRealityXver = r.xver
-    if (r.privateKey !== (v.xrayPrivateKey ? masked : '')) throw issue('privateKey', 'Измените пару ключей в шаге «Маскировка»')
+    if (r.privateKey !== (v.xrayPrivateKey ? masked : '')) throw issue('streamSettings.realitySettings.privateKey', 'Измените пару ключей в шаге «Маскировка»')
   }
   const tls = pick(stream, 'tlsSettings'), grpc = pick(stream, 'grpcSettings')
   if (security === 'tls') {
     next.xrayTlsServerName = requireString(tls.serverName ?? '', 'serverName')
-    if ('rejectUnknownSni' in tls && typeof tls.rejectUnknownSni !== 'boolean') throw issue('rejectUnknownSni', 'rejectUnknownSni должен быть true или false')
+    if ('rejectUnknownSni' in tls && typeof tls.rejectUnknownSni !== 'boolean') throw issue('streamSettings.tlsSettings.rejectUnknownSni', 'rejectUnknownSni должен быть true или false')
     next.xrayTlsRejectUnknownSni = tls.rejectUnknownSni === true
   }
   if (network === 'grpc') {
     next.xrayServiceName = requireString(grpc.serviceName ?? '', 'serviceName')
-    if ('multiMode' in grpc && typeof grpc.multiMode !== 'boolean') throw issue('multiMode', 'multiMode должен быть true или false')
+    if ('multiMode' in grpc && typeof grpc.multiMode !== 'boolean') throw issue('streamSettings.grpcSettings.multiMode', 'multiMode должен быть true или false')
     next.xrayGrpcMultiMode = grpc.multiMode === true
   }
   if (network === 'ws' || network === 'httpupgrade' || network === 'xhttp') {
@@ -94,16 +100,20 @@ export function readInbound(text: string, v: FormValues, duplicate = 'Повто
     next.xrayHostHeader = requireString((network === 'ws' ? pick(transport, 'headers').Host : transport.host) ?? '', 'host')
     if (network === 'xhttp' && transport.mode !== undefined) {
       const mode = transport.mode
-      if (!['auto','packet-up','stream-up','stream-one'].some((item) => item === mode)) throw issue('mode', 'Неизвестное значение xhttpSettings.mode')
+      if (!['auto','packet-up','stream-up','stream-one'].some((item) => item === mode)) throw issue('streamSettings.xhttpSettings.mode', 'Неизвестное значение xhttpSettings.mode')
       next.xrayXhttpMode = mode as FormValues['xrayXhttpMode']
     }
   }
   const sockopt = pick(stream, 'sockopt')
   for (const { key, max } of SOCKOPT_FIELDS) {
     const n = sockopt[key]
-    if (n !== undefined && (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max)) throw issue(key, 'Проверьте значение ' + key)
+    if (n !== undefined && (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max)) throw issue('streamSettings.sockopt.' + key, 'Проверьте значение ' + key)
   }
   Object.assign(next, sockoptFromConfig(sockopt))
+  if (unsupported) {
+    const field = unrepresentedField(raw, fromForm(next))
+    if (field) throw issue(field, unsupported(field))
+  }
   return { raw, values: next }
 }
 

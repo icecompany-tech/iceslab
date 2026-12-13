@@ -19,6 +19,12 @@ describe('profile console input', () => {
     expect(() => keyPositions(text, 'duplicate')).not.toThrow()
     expect(() => keyPositions('{"list":[{"a":0,"a":1}]}', 'duplicate')).toThrow('duplicate')
   })
+  it('distinguishes equal field names in sibling objects and array items', () => {
+    const text = '{"network":0,"items":[{"network":1},{"network":2}],"streamSettings":{"network":3}}'
+    const positions = keyPositions(text, 'duplicate')
+    expect(positions.get('items[1].network')).toBe(text.indexOf('"network":2'))
+    expect(positions.get('streamSettings.network')).toBe(text.indexOf('"network":3'))
+  })
   it('locates an invalid transport on its own line', () => {
     const text = source.replace(/"network": "[^"]+"/, '"network": "unknown"')
     expect.assertions(1)
@@ -32,7 +38,12 @@ describe('profile console input', () => {
       for (const xraySecurity of ['reality', 'tls', 'none'] as const) {
         const form = { ...values, xraySubprotocol, xraySecurity, xrayNetwork: network }
         const raw = fromForm(form)
-        expect(fromForm(readInbound(JSON.stringify(raw), form).values)).toEqual(raw)
+        const read = () => readInbound(JSON.stringify(raw), form)
+        if (xraySecurity === 'reality' && (xraySubprotocol === 'vmess' || !['raw', 'xhttp', 'grpc'].includes(network))) {
+          expect(read).toThrow(/REALITY/)
+        } else {
+          expect(fromForm(read().values)).toEqual(raw)
+        }
       }
     }
   })

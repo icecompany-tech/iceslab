@@ -242,6 +242,20 @@ describe('ProfileFormPage', () => {
     expect(s.writes()).toEqual([])
   })
 
+  it.each([
+    ['vless', 'VLESS'], ['vmess', 'VMess'], ['trojan', 'Trojan'], ['hysteria', 'Hysteria 2'],
+    ['amneziawg', 'AmneziaWG'], ['shadowsocks', 'Shadowsocks 2022'], ['naive', 'NaiveProxy'],
+    ['mieru', 'Mieru'], ['mtproto', 'MTProto'], ['socks5', 'SOCKS5'], ['http', 'HTTP'],
+    ['tuic', 'TUIC'], ['anytls', 'AnyTLS'], ['shadowtls', 'ShadowTLS'],
+  ])('opens the requested %s profile without saving a default', (key, label) => {
+    const api = server()
+    page('/profiles/new?type=' + key)
+    expect(screen.getByRole('radio', { name: label }).getAttribute('aria-checked')).toBe('true')
+    const protocols = within(screen.getByRole('radiogroup', { name: 'Протокол' }))
+    expect(protocols.getAllByRole('radio', { checked: true })).toHaveLength(1)
+    expect(api.writes()).toHaveLength(0)
+  })
+
   it('a new profile picks a protocol from flat tiles and creates', async () => {
     const s = server({ 'POST /api/profiles': { status: 201, body: { ...awg, id: 'p3', name: 'hy' } } })
     page('/profiles/new')
