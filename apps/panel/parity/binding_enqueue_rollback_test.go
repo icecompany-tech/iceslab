@@ -95,3 +95,75 @@ FROM profile_node_bindings b JOIN nodes n ON n.id=b.node_id WHERE b.id=$2`, node
 		assertNodeBindingQueue(t, f, node, 2, 2)
 	})
 }
+
+func TestNativeBindingCreateRollsBackWhenRiverInsertFails(t *testing.T) {
+	withNativeOperator(t, func(f nativeOperator) {
+		node, profile := uuid.New(), uuid.New()
+		f.exec(`INSERT INTO nodes(id,name,address,status,protocol,intended_engines,cores,core_versions,heartbeat_secret,updated_at)
+VALUES($1,$2,'127.0.0.1:9443','online','xray',ARRAY['xray'],
+       '{"cores":[{"engine":"xray","version":"26.7.27"}]}'::jsonb,
+       '{"xray":"26.7.27"}'::jsonb,decode(repeat('13',32),'hex'),now())`, node, "binding-create-rollback-"+node.String()[:8])
+		f.exec(`INSERT INTO profiles(id,name,protocol,config,updated_at)
+VALUES($1,$2,'xray','{"network":"raw","security":"none","subprotocol":"vless"}'::jsonb,now())`, profile, "binding-create-rollback-profile-"+profile.String()[:8])
+		f.cleanup(func() {
+			f.exec("DELETE FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$1", node.String())
+			f.exec("DELETE FROM hosts WHERE binding_id IN (SELECT id FROM profile_node_bindings WHERE node_id=$1)", node)
+			f.exec("DELETE FROM profile_node_bindings WHERE node_id=$1", node)
+			f.exec("DELETE FROM profiles WHERE id=$1", profile)
+			f.exec("DELETE FROM nodes WHERE id=$1", node)
+		})
+
+		trigger := "iceslab_test_reject_create_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		fn := trigger + "_fn"
+		f.exec(fmt.Sprintf(`CREATE FUNCTION public.%s() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.kind = 'apply_node_inbounds' AND NEW.args->>'nodeId' = '%s' THEN
+    RAISE EXCEPTION 'synthetic River insert refusal' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END
+$fn$`, fn, node.String()))
+		f.exec(fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON panel.river_job
+FOR EACH ROW EXECUTE FUNCTION public.%s()`, trigger, fn))
+		f.cleanup(func() {
+			f.exec(fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON panel.river_job", trigger))
+			f.exec(fmt.Sprintf("DROP FUNCTION IF EXISTS public.%s()", fn))
+		})
+
+		writer := f.token(`["bindings:write"]`, nil)
+		body := `{"profileId":"` + profile.String() + `","nodeId":"` + node.String() + `","port":6121}`
+		if code, response := f.call("POST", "/api/bindings", writer, body); code != 500 || response["error"] != "INTERNAL_ERROR" {
+			t.Fatalf("River refusal on create: status=%d body=%v", code, response)
+		}
+		var bindings, hosts, jobs int
+		var revision int64
+		if err := f.pool.QueryRow(f.ctx, `SELECT
+ (SELECT count(*) FROM profile_node_bindings WHERE profile_id=$1),
+ (SELECT count(*) FROM hosts h JOIN profile_node_bindings b ON b.id=h.binding_id WHERE b.profile_id=$1),
+ (SELECT desired_revision FROM nodes WHERE id=$2),
+ (SELECT count(*) FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$2::uuid::text)`, profile, node.String()).Scan(&bindings, &hosts, &revision, &jobs); err != nil {
+			t.Fatal("read create rollback state", err)
+		}
+		if bindings != 0 || hosts != 0 || revision != 0 || jobs != 0 {
+			t.Fatalf("create partially committed: bindings=%d hosts=%d revision=%d jobs=%d", bindings, hosts, revision, jobs)
+		}
+
+		f.exec(fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON panel.river_job", trigger))
+		f.exec(fmt.Sprintf("DROP FUNCTION IF EXISTS public.%s()", fn))
+		code, response := f.call("POST", "/api/bindings", writer, body)
+		if code != 201 {
+			t.Fatalf("successful retry: status=%d body=%v", code, response)
+		}
+		if err := f.pool.QueryRow(f.ctx, `SELECT
+ (SELECT count(*) FROM profile_node_bindings WHERE profile_id=$1),
+ (SELECT count(*) FROM hosts h JOIN profile_node_bindings b ON b.id=h.binding_id WHERE b.profile_id=$1),
+ (SELECT desired_revision FROM nodes WHERE id=$2),
+ (SELECT count(*) FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$2::uuid::text)`, profile, node.String()).Scan(&bindings, &hosts, &revision, &jobs); err != nil {
+			t.Fatal("read successful retry state", err)
+		}
+		if bindings != 1 || hosts != 1 || revision != 1 || jobs != 1 {
+			t.Fatalf("successful retry state: bindings=%d hosts=%d revision=%d jobs=%d", bindings, hosts, revision, jobs)
+		}
+	})
+}
