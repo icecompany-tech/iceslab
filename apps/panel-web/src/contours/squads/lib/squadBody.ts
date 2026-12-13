@@ -83,7 +83,7 @@ export function squadCreateBody(draft: SquadDraft, allHosts: readonly HostRef[])
   }
 }
 
-const NAME = /^[a-zA-Z0-9 _-]{1,64}$/
+const NAME = /^[a-zA-Z\u0400-\u0481\u048A-\u052F0-9 _-]{1,64}$/
 export const squadNameValid = (name: string) => NAME.test(name.trim())
 
 export interface Member {

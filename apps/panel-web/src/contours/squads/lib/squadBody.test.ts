@@ -69,7 +69,8 @@ describe('the body of a squad save, gates B2', () => {
 
   it('takes the name by the server rule', () => {
     expect(squadNameValid('premium 2_a-b')).toBe(true)
-    for (const bad of ['', 'премиум', 'a/b', 'x'.repeat(65)]) expect(squadNameValid(bad)).toBe(false)
+    for (const name of ['премиум', 'Ёж-1', 'Київ 2', 'Я'.repeat(64)]) expect(squadNameValid(name)).toBe(true)
+    for (const bad of ['', 'а/б', 'a/b', 'Я'.repeat(65), 'x'.repeat(65)]) expect(squadNameValid(bad)).toBe(false)
   })
 })
 

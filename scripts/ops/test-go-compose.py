@@ -59,7 +59,7 @@ def exercise(compose, root):
     def call(path, method="GET", payload=None):
         client = http.client.HTTPConnection("127.0.0.1", int(port.split(":")[1]), timeout=5)
         try:
-            headers = {"Authorization": "Bearer " + bearer} if bearer and method in ("POST", "PUT") else {}
+            headers = {"Authorization": "Bearer " + bearer} if bearer and path.startswith("/api/") else {}
             if payload is not None:
                 headers["Content-Type"] = "application/json"
             client.request(method, path, body=json.dumps(payload) if payload is not None else None, headers=headers)
@@ -114,7 +114,14 @@ def exercise(compose, root):
                    "realityPrivateKey": keys["privateKey"], "realityPublicKey": keys["publicKey"]}})
     host = create("/api/hosts", {"profileId": profile["id"], "nodeId": str(node_id),
                                  "port": 443, "remark": "qa-host"})
-    squad = create("/api/squads", {"name": "qa-squad", "profileIds": [profile["id"]], "hostIds": [host["id"]]})
+    squad = create("/api/squads", {"name": "Премиум", "profileIds": [profile["id"]], "hostIds": [host["id"]]})
+    require(squad["name"] == "Премиум", "Cyrillic squad name lost")
+    path = "/api/squads/" + squad["id"]
+    require(call(path, "PUT", {"name": "Ёж-1"})[0] == 200, "Cyrillic rename refused")
+    for bad in ("а/б", "Я" * 65):
+        require(call(path, "PUT", {"name": bad})[0] == 400, "invalid squad rename accepted")
+    status, data = call(path)
+    require(status == 200 and json.loads(data)["name"] == "Ёж-1", "squad rename not persisted")
 
     def wait_for(statement, message):
         for _ in range(60):

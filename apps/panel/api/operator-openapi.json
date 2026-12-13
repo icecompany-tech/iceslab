@@ -14242,7 +14242,7 @@
                   "name": {
                     "maxLength": 64,
                     "minLength": 1,
-                    "pattern": "^[A-Za-z0-9 _-]+$",
+                    "pattern": "^[A-Za-zЀ-ҁҊ-ԯ0-9 _-]+$",
                     "type": "string"
                   },
                   "policyIds": {
@@ -14517,7 +14517,7 @@
                   "name": {
                     "maxLength": 64,
                     "minLength": 1,
-                    "pattern": "^[A-Za-z0-9 _-]+$",
+                    "pattern": "^[A-Za-zЀ-ҁҊ-ԯ0-9 _-]+$",
                     "type": "string"
                   },
                   "policyIds": {

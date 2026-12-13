@@ -121,7 +121,7 @@ func idListSchema() *huma.Schema {
 
 func squadSchema(create bool) *huma.RequestBody {
 	fields := map[string]*huma.Schema{
-		"name":        {Type: "string", MinLength: new(1), MaxLength: new(64), Pattern: "^[A-Za-z0-9 _-]+$"},
+		"name":        {Type: "string", MinLength: new(1), MaxLength: new(64), Pattern: squadNamePattern},
 		"description": {Type: "string", MaxLength: new(1000), Nullable: true}, "routingPreset": {Type: "string", Nullable: true, Enum: []any{"proxy-all", "ru-split", "cn-split", nil}},
 		"customRoutingPresetId": {Type: "string", Nullable: true, Format: "uuid"}, "hwidDeviceLimit": {Type: "integer", Nullable: true, Minimum: new(1.0)},
 		"profileIds": idListSchema(), "hostIds": idListSchema(), "policyIds": idListSchema(),
@@ -252,6 +252,9 @@ func parseACL(c *httpjson.Check, value any) []ExitEntry {
 	return acl
 }
 
+// Cyrillic letters in U+0400..U+052F, excluding the thousands sign and combining marks.
+const squadNamePattern = "^[A-Za-z\u0400-\u0481\u048A-\u052F0-9 _-]+$"
+
 func parseWrite(ctx context.Context, create bool) (writeInput, *httpjson.Answer) {
 	obj, err := objectBody(ctx)
 	if err != nil {
@@ -271,7 +274,7 @@ func parseWrite(ctx context.Context, create bool) (writeInput, *httpjson.Answer)
 			if n > 64 {
 				c.Issue(map[string]any{"origin": "string", "code": "too_big", "maximum": 64, "inclusive": true, "path": []string{"name"}, "message": "Name too long"})
 			}
-			c.Regex("name", name, "^[A-Za-z0-9 _-]+$", "Letters, digits, space, underscore, hyphen")
+			c.Regex("name", name, squadNamePattern, "Letters, digits, space, underscore, hyphen")
 			in.Name = &name
 		} else {
 			c.Issue(httpjson.BodyTypeIssue("string", []any{"name"}, v))

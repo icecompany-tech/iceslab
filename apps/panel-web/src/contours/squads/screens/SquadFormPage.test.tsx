@@ -183,7 +183,9 @@ describe('SquadFormPage, gates B2', () => {
     server()
     page()
     fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'премиум' } })
-    await screen.findByText(/латиница, цифры/)
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'а/б' } })
+    await screen.findByText(/кириллицу, латиницу/)
     expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
