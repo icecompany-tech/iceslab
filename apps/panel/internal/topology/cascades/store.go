@@ -8,9 +8,22 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
+
+type cascadeTx = pgx.Tx
+type cascadePool = pgxpool.Pool
+
+func cascadeNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
+
+func beginCascadeTx(ctx context.Context, db *pgxpool.Pool, fn func(pgx.Tx) error) error {
+	if err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn); err != nil {
+		return fmt.Errorf("cascade transaction: %w", err)
+	}
+	return nil
+}
 
 // DBStore reads the module's tables.
 type DBStore struct{ queries *sqlcgen.Queries }

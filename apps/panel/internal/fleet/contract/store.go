@@ -8,13 +8,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/sqlcgen"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
-
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/sqlcgen"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
 type store struct {
@@ -663,6 +662,35 @@ func SaveNodeEdit(ctx context.Context, tx pgx.Tx, id uuid.UUID, p NodeEdit) erro
 		if err := q.SaveNodeDNS(ctx, sqlcgen.SaveNodeDNSParams{ID: id, Dns: p.DNS}); err != nil {
 			return fmt.Errorf("store node DNS: %w", err)
 		}
+	}
+	return nil
+}
+
+// LockCoreInstallTarget locks a live node row and distinguishes the refusal
+// cases needed by the operator API. expectedAddress, when non-empty, fences a
+// health response against an address change between the network probe and the
+// write transaction.
+func (n *Nodes) LockCoreInstallTarget(ctx context.Context, tx pgx.Tx, id uuid.UUID, expectedAddress string) (CoreInstallTarget, error) {
+	row, err := sqlcgen.New(tx).LockCoreInstallTarget(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CoreInstallTarget{}, ErrCoreInstallNodeNotFound
+	}
+	if err != nil {
+		return CoreInstallTarget{}, fmt.Errorf("lock core install target: %w", err)
+	}
+	if row.Status == "disabled" {
+		return CoreInstallTarget{}, ErrCoreInstallNodeDisabled
+	}
+	if expectedAddress != "" && row.Address != expectedAddress {
+		return CoreInstallTarget{}, ErrCoreInstallNodeChanged
+	}
+	return CoreInstallTarget{ID: row.ID, Name: row.Name, Address: row.Address, Status: row.Status}, nil
+}
+
+// InitializeNodeChainSecret only initializes live nodes without existing material.
+func InitializeNodeChainSecret(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, secret [32]byte) error {
+	if err := sqlcgen.New(conn).EnsureNodeChainSecret(ctx, sqlcgen.EnsureNodeChainSecretParams{ID: node, Secret: secret[:]}); err != nil {
+		return fmt.Errorf("initialize node chain secret: %w", err)
 	}
 	return nil
 }

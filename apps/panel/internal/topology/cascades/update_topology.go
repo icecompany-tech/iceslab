@@ -3,26 +3,24 @@ package cascades
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
-	"github.com/jackc/pgx/v5"
 )
 
 func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Update) error {
-	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		q := sqlcgen.New(tx)
 		if _, err := q.LockCascade(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if cascadeNoRows(err) {
 				return ErrNoRow
 			}
 			return fmt.Errorf("lock cascade: %w", err)
 		}
 		row, err := q.CascadeByID(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if cascadeNoRows(err) {
 			return ErrNoRow
 		}
 		if err != nil {
@@ -135,7 +133,7 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: row.Enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans}, nil
 }
 
-func replaceTopologyRows(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, req TopologyMaterialRequest, m TopologyMaterials) error {
+func replaceTopologyRows(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest, m TopologyMaterials) error {
 	if err := validateMaterials(m); err != nil {
 		return err
 	}

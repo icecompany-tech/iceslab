@@ -1,15 +1,12 @@
 package panelsettings
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/publicsub"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/subpage"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/appsettings"
@@ -20,27 +17,6 @@ import (
 type updateSettingsReply struct {
 	OK      bool     `json:"ok"`
 	Updated []string `json:"updated"`
-}
-
-func RegisterEdit(api huma.API, save func(context.Context, []appsettings.Edit) error) {
-	huma.Register(api, huma.Operation{OperationID: "updatePanelSettings", Method: http.MethodPut, Path: "/api/settings", Summary: "Save operator settings"}, func(ctx context.Context, _ *struct{}) (*struct{ Body updateSettingsReply }, error) {
-		body, ok := httpjson.ParsedBody(ctx)
-		if !ok {
-			return nil, fmt.Errorf("missing settings request parser")
-		}
-		edits, err := parseEdits(body)
-		if err != nil {
-			return nil, err
-		}
-		if err := save(ctx, edits); err != nil {
-			return nil, fmt.Errorf("persist settings: %w", err)
-		}
-		keys := make([]string, len(edits))
-		for i, e := range edits {
-			keys[i] = e.Key
-		}
-		return &struct{ Body updateSettingsReply }{updateSettingsReply{true, keys}}, nil
-	})
 }
 
 func parseEdits(body any) ([]appsettings.Edit, error) {

@@ -22,6 +22,40 @@ type listBody struct {
 	Fields []string `json:"fields"`
 }
 
+// RegisterTunnelRotate exposes the explicit credential-rotation action.
+func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readService) {
+	type item struct {
+		ID string `path:"id"`
+	}
+	op := huma.Operation{OperationID: "rotateCascadeTunnels", Method: http.MethodPost, Path: "/api/cascades/{id}/tunnels/rotate", DefaultStatus: http.StatusOK, Tags: []string{"cascades"}}
+	huma.Register(api, op, func(ctx context.Context, in *item) (*oneOutput, error) {
+		id, refusal := httpjson.ParseUUID("id", in.ID)
+		if refusal != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
+		}
+		raw, _ := httpjson.ParsedJSON(ctx)
+		pair, parseErr := parseRotatePair(raw)
+		if parseErr != nil {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", parseErr.Error()))
+		}
+		if err := writer.Rotate(ctx, id, pair); err != nil {
+			var missing *TunnelNotFoundError
+			if errors.As(err, &missing) {
+				return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("TUNNEL_NOT_FOUND", missing.Error()))
+			}
+			if errors.Is(err, ErrNoRow) {
+				return nil, httpjson.MissingID("Cascade", in.ID)
+			}
+			return nil, fmt.Errorf("rotate cascade tunnels: %w", err)
+		}
+		c, err := reader.Get(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("read rotated cascade: %w", err)
+		}
+		return &oneOutput{Body: c}, nil
+	})
+}
+
 type listOutput struct {
 	Body listBody
 }

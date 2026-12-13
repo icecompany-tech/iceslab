@@ -164,6 +164,21 @@ func (q *Queries) DisableNodeWarp(ctx context.Context, id uuid.UUID) (int64, err
 	return result.RowsAffected(), nil
 }
 
+const ensureNodeChainSecret = `-- name: EnsureNodeChainSecret :exec
+UPDATE nodes SET chain_secret = $1::bytea
+WHERE id = $2 AND chain_secret IS NULL AND deleted_at IS NULL
+`
+
+type EnsureNodeChainSecretParams struct {
+	Secret []byte
+	ID     uuid.UUID
+}
+
+func (q *Queries) EnsureNodeChainSecret(ctx context.Context, arg EnsureNodeChainSecretParams) error {
+	_, err := q.db.Exec(ctx, ensureNodeChainSecret, arg.Secret, arg.ID)
+	return err
+}
+
 const getPollNode = `-- name: GetPollNode :one
 SELECT n.id,n.address,n.status,(n.chain_sent_at IS NOT NULL)::boolean AS chain_expected,
  n.consumption_multiplier_tenths,n.applied_revision,n.desired_revision,n.xmin::text AS row_version,

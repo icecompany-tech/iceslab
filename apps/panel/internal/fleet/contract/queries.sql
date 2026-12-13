@@ -278,3 +278,7 @@ WHERE id = @id AND deleted_at IS NULL;
 -- name: SaveNodeDNS :exec
 -- Keep UPDATE OF dns triggers out of unrelated patches.
 UPDATE nodes SET dns = sqlc.narg(dns)::jsonb WHERE id = @id AND deleted_at IS NULL;
+
+-- name: EnsureNodeChainSecret :exec
+UPDATE nodes SET chain_secret = @secret::bytea
+WHERE id = @id AND chain_secret IS NULL AND deleted_at IS NULL;

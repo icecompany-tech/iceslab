@@ -7,8 +7,6 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
@@ -17,17 +15,17 @@ import (
 // cascade removal. Keeping it as a port prevents a deleted cascade from leaving
 // its member nodes with stale inbound configuration.
 type DeleteEffects interface {
-	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+	EnqueueInboundSync(context.Context, cascadeTx, uuid.UUID) error
 }
 
 // DeleteWriter removes a cascade and schedules every node which could have
 // rendered one of its links. Foreign keys remove the dependent topology rows.
 type DeleteWriter struct {
-	db      *pgxpool.Pool
+	db      *cascadePool
 	effects DeleteEffects
 }
 
-func NewDeleteWriter(db *pgxpool.Pool, effects DeleteEffects) *DeleteWriter {
+func NewDeleteWriter(db *cascadePool, effects DeleteEffects) *DeleteWriter {
 	return &DeleteWriter{db: db, effects: effects}
 }
 
@@ -41,10 +39,10 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 	if w == nil || w.db == nil || id == uuid.Nil {
 		return errors.New("invalid cascade delete request")
 	}
-	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		q := sqlcgen.New(tx)
 		// Serialize with topology edits before reading the nodes to resync.
-		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockCascade(ctx, id); cascadeNoRows(err) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade: %w", err)
@@ -63,7 +61,7 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
 
-		if _, err := q.DeleteCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.DeleteCascade(ctx, id); cascadeNoRows(err) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("delete cascade: %w", err)

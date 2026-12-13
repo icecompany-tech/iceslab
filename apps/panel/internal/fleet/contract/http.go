@@ -3,8 +3,10 @@ package contract
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +22,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -849,4 +850,245 @@ func (t *UserTransport) PollMetrics(ctx context.Context, nodeID uuid.UUID) (Host
 		return HostMetrics{}, e
 	}
 	return HostMetrics(wire), nil
+}
+
+// ListAssets reads GET /assets over the pinned/registered mTLS transport.
+func (t *UserTransport) ListAssets(ctx context.Context, nodeID uuid.UUID) ([]AssetFile, error) {
+	resp, err := t.requestAsset(ctx, nodeID, http.MethodGet, "/assets", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrAgentUnsupported
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAssetBytes+1))
+	if err != nil || len(body) > maxAssetBytes {
+		return nil, ErrAgentUnconfirmed
+	}
+	var out assetListResponse
+	if !decodeAssetJSON(body, &out) || out.Files == nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	seen := make(map[string]struct{}, len(out.Files))
+	for i := range out.Files {
+		if !validAssetFile(out.Files[i]) {
+			return nil, ErrAgentUnconfirmed
+		}
+		if _, ok := seen[out.Files[i].Name]; ok {
+			return nil, ErrAgentUnconfirmed
+		}
+		seen[out.Files[i].Name] = struct{}{}
+	}
+	return out.Files, nil
+}
+
+// PutAsset writes one complete asset using PUT /assets/{name}. The hash is
+// checked before any network request and again against the agent's response.
+func (t *UserTransport) PutAsset(ctx context.Context, nodeID uuid.UUID, name string, body []byte, sha256Hex string) (AssetFile, error) {
+	if !ValidAssetName(name) || len(body) > maxAssetBytes || !validAssetSHA(sha256Hex) {
+		return AssetFile{}, errInvalidAssetCommand
+	}
+	hash := sha256.Sum256(body)
+	got := hex.EncodeToString(hash[:])
+	if strings.ToLower(sha256Hex) != got {
+		return AssetFile{}, errInvalidAssetCommand
+	}
+	path := "/assets/" + name
+	resp, err := t.requestAsset(ctx, nodeID, http.MethodPut, path, body, got)
+	if err != nil {
+		return AssetFile{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return AssetFile{}, ErrAgentUnsupported
+	}
+	if resp.StatusCode != http.StatusOK {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10+1))
+	if err != nil || len(reply) > 16<<10 {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	var out AssetFile
+	if !decodeAssetJSON(reply, &out) || out.Name != name || out.Sha256 != got || out.Size != int64(len(body)) {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+// requestAsset is the raw-body sibling of requestAgent. Keeping it separate
+// prevents []byte from being JSON/base64 encoded while preserving the same
+// registered-address and client-certificate selection rules.
+func (t *UserTransport) requestAsset(ctx context.Context, nodeID uuid.UUID, method, path string, body []byte, sha256Hex string) (*http.Response, error) {
+	if nodeID == uuid.Nil {
+		return nil, errInvalidAssetCommand
+	}
+	target := t.pinned
+	if target == nil {
+		var err error
+		target, err = t.nodes.transportTarget(ctx, nodeID, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if target.node != nodeID {
+		return nil, ErrAgentUnavailable
+	}
+	client, err := t.httpClient(target.material)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := url.URL{Scheme: "https", Host: target.host, Path: path}
+	isPut := method == http.MethodPut
+	var reader io.Reader
+	if isPut {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), reader)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	if isPut {
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-Content-Sha256", sha256Hex)
+	}
+	if path == "/assets" {
+		if tr, ok := client.Transport.(*http.Transport); ok {
+			one := tr.Clone()
+			one.DisableKeepAlives = true
+			client = &http.Client{Transport: one, CheckRedirect: client.CheckRedirect, Timeout: client.Timeout}
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("read node assets: %w", ctx.Err())
+		}
+		return nil, ErrAgentUnconfirmed
+	}
+	return resp, nil
+}
+
+func (t *UserTransport) CoreInstallation(ctx context.Context, nodeID, jobID uuid.UUID) (CoreInstallation, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/core-installations/"+jobID.String(), nil)
+	if err != nil {
+		return CoreInstallation{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return CoreInstallation{}, fmt.Errorf("core installation status HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || len(body) > 1<<20 {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	var out CoreInstallation
+	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() || out.Engine == "" || out.Status == "" {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobID uuid.UUID, in SubmitCoreInstallationInput) (CoreInstallation, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPut, "/core-installations/"+jobID.String(), in)
+	if err != nil {
+		return CoreInstallation{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return CoreInstallation{}, fmt.Errorf("submit core installation HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || len(body) > 1<<20 {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	var out CoreInstallation
+	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (LiveSessions, error) {
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var out LiveSessions
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/sessions", nil)
+	if err != nil {
+		return LiveSessions{}, fmt.Errorf("read live sessions: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return LiveSessions{}, SessionHTTPError{Status: resp.StatusCode}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20+1))
+	if err != nil {
+		return LiveSessions{}, fmt.Errorf("read sessions response: %w", err)
+	}
+	if len(raw) > 8<<20 {
+		return LiveSessions{}, fmt.Errorf("sessions response too large")
+	}
+	if err := validateLiveSessionsEnvelope(raw); err != nil {
+		return LiveSessions{}, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return LiveSessions{}, fmt.Errorf("decode sessions response: %w", err)
+	}
+	return out, nil
+}
+
+func (t *UserTransport) RestartSession(ctx context.Context, nodeID uuid.UUID, in RestartSessionInput) (RestartSessionResult, error) {
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var out RestartSessionResult
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/sessions/restart", in)
+	if err != nil {
+		return RestartSessionResult{}, fmt.Errorf("restart sessions: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return RestartSessionResult{}, SessionHTTPError{Status: resp.StatusCode}
+	}
+	if err := readRestartResult(resp.Body, &out); err != nil {
+		return RestartSessionResult{}, err
+	}
+	return out, nil
+}
+
+// PollTorrentObservations reads the node's bounded torrent report. Validation
+// is deliberately strict because these values become durable metering rows.
+func (t *UserTransport) PollTorrentObservations(ctx context.Context, nodeID uuid.UUID, recording bool) (TorrentObservation, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/torrent-observations", struct {
+		Recording bool `json:"recording"`
+	}{recording})
+	if err != nil {
+		return TorrentObservation{}, time.Time{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.ContentLength > 2<<20 || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
+		return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+	}
+	var out TorrentObservation
+	dec := json.NewDecoder(io.LimitReader(res.Body, 2<<20))
+	if err := dec.Decode(&out); err != nil || len(out.Samples) > 8192 {
+		return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+	}
+	now := time.Now().Unix()
+	for _, s := range out.Samples {
+		if len(s.ID) != 32 || strings.TrimSpace(s.ID) != s.ID {
+			return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+		}
+		if _, err := hex.DecodeString(s.ID); err != nil || s.UserID == uuid.Nil || s.Count < 1 || s.Count > 2147483647 || s.At < now-180 || s.At > now+2 {
+			return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+		}
+	}
+	return out, res.TLS.PeerCertificates[0].NotAfter, nil
 }

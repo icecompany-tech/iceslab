@@ -7,16 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"sort"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 )
@@ -30,7 +23,7 @@ func (e *TunnelNotFoundError) Error() string {
 }
 
 type TunnelRotateWriter struct {
-	db      *pgxpool.Pool
+	db      *cascadePool
 	effects TunnelRotateEffects
 }
 
@@ -70,7 +63,7 @@ func parseRotatePair(raw []byte) (*[2]uuid.UUID, error) {
 	return &[2]uuid.UUID{from, to}, nil
 }
 
-func NewTunnelRotateWriter(db *pgxpool.Pool, effects TunnelRotateEffects) *TunnelRotateWriter {
+func NewTunnelRotateWriter(db *cascadePool, effects TunnelRotateEffects) *TunnelRotateWriter {
 	return &TunnelRotateWriter{db: db, effects: effects}
 }
 
@@ -81,9 +74,9 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 	if w == nil || w.db == nil || id == uuid.Nil {
 		return errors.New("invalid cascade tunnel rotation request")
 	}
-	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		q := sqlcgen.New(tx)
-		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockCascade(ctx, id); cascadeNoRows(err) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade for tunnel rotation: %w", err)
@@ -143,38 +136,4 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 		return fmt.Errorf("rotate cascade tunnels transaction: %w", err)
 	}
 	return nil
-}
-
-// RegisterTunnelRotate exposes the explicit credential-rotation action.
-func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readService) {
-	type item struct {
-		ID string `path:"id"`
-	}
-	op := huma.Operation{OperationID: "rotateCascadeTunnels", Method: http.MethodPost, Path: "/api/cascades/{id}/tunnels/rotate", DefaultStatus: http.StatusOK, Tags: []string{"cascades"}}
-	huma.Register(api, op, func(ctx context.Context, in *item) (*oneOutput, error) {
-		id, refusal := httpjson.ParseUUID("id", in.ID)
-		if refusal != nil {
-			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
-		}
-		raw, _ := httpjson.ParsedJSON(ctx)
-		pair, parseErr := parseRotatePair(raw)
-		if parseErr != nil {
-			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", parseErr.Error()))
-		}
-		if err := writer.Rotate(ctx, id, pair); err != nil {
-			var missing *TunnelNotFoundError
-			if errors.As(err, &missing) {
-				return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("TUNNEL_NOT_FOUND", missing.Error()))
-			}
-			if errors.Is(err, ErrNoRow) {
-				return nil, httpjson.MissingID("Cascade", in.ID)
-			}
-			return nil, fmt.Errorf("rotate cascade tunnels: %w", err)
-		}
-		c, err := reader.Get(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("read rotated cascade: %w", err)
-		}
-		return &oneOutput{Body: c}, nil
-	})
 }

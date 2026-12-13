@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
 	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 )
@@ -21,21 +19,6 @@ type geoManifestReader interface {
 
 type geoManifestPins interface {
 	GeoPins(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]provisioning.Pin, error)
-}
-
-// resolveGeoManifest reads selected versions and files from one transaction.
-// refs maps set name to the chain tags required by the node. An empty map is
-// the explicit no-geo case and returns nil without touching SQL.
-func resolveGeoManifest(ctx context.Context, tx pgx.Tx, node uuid.UUID, refs map[string][]string) (*routing.GeoManifest, error) {
-	if len(refs) == 0 {
-		return nil, nil
-	}
-	if tx == nil || node == uuid.Nil {
-		return nil, fmt.Errorf("resolve geo manifest: invalid snapshot")
-	}
-	sets := routing.NewGeoSets(nil).WithDB(tx)
-	pins := provisioning.NewPins(tx)
-	return resolveGeoManifestReaders(ctx, sets, pins, node, refs)
 }
 
 func resolveGeoManifestReaders(ctx context.Context, sets geoManifestReader, pins geoManifestPins, node uuid.UUID, refs map[string][]string) (*routing.GeoManifest, error) {

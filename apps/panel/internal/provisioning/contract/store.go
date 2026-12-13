@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"time"
 
@@ -20,6 +21,19 @@ import (
 )
 
 type store struct{ queries *sqlcgen.Queries }
+
+// EnsureNodeChainSecret preserves the first writer's secret and never revives a deleted node.
+func EnsureNodeChainSecret(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID) error {
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return fmt.Errorf("generate node chain secret: %w", err)
+	}
+	err := fleet.InitializeNodeChainSecret(ctx, conn, node, secret)
+	if err != nil {
+		return fmt.Errorf("store node chain secret: %w", err)
+	}
+	return nil
+}
 
 // NewPins reads Provisioning's pins.
 func NewPins(db sqlcgen.DBTX) *Pins { return &Pins{store: &store{queries: sqlcgen.New(db)}} }

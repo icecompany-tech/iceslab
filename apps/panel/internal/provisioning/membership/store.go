@@ -5,26 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract/sqlcgen"
 	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
+	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
-
-	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
-	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
-	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract/sqlcgen"
-	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
-	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
-	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
-	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
 type Queue struct{ client *river.Client[pgx.Tx] }
@@ -1235,4 +1234,19 @@ func reserveInboundPeer(ctx context.Context, conn *pgxpool.Conn, user, node uuid
 		return fmt.Errorf("commit inbound peer reservation: %w", err)
 	}
 	return nil
+}
+
+// resolveGeoManifest reads selected versions and files from one transaction.
+// refs maps set name to the chain tags required by the node. An empty map is
+// the explicit no-geo case and returns nil without touching SQL.
+func resolveGeoManifest(ctx context.Context, tx pgx.Tx, node uuid.UUID, refs map[string][]string) (*routing.GeoManifest, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	if tx == nil || node == uuid.Nil {
+		return nil, fmt.Errorf("resolve geo manifest: invalid snapshot")
+	}
+	sets := routing.NewGeoSets(nil).WithDB(tx)
+	pins := provision.NewPins(tx)
+	return resolveGeoManifestReaders(ctx, sets, pins, node, refs)
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
@@ -91,7 +90,7 @@ func (w *Writer) create(ctx context.Context, in input.Create, result *Cascade) (
 	if err != nil {
 		return uuid.Nil, &invalidCreateInput{cause: err}
 	}
-	err = pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err = beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		if err := w.deps.Gates.Validate(ctx, tx, request); err != nil {
 			if errors.Is(err, ErrInvalidWrite) {
 				return &invalidCreateInput{cause: err}
@@ -142,9 +141,9 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		}
 		return w.updateTopology(ctx, id, in)
 	}
-	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	if err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		q := sqlcgen.New(tx)
-		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockCascade(ctx, id); cascadeNoRows(err) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade: %w", err)

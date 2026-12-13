@@ -2,12 +2,10 @@ package cascades
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
@@ -46,7 +44,7 @@ func AllocateDirectionTags(next int, existing map[int]struct{}, count int) ([]in
 // BasicGates validates persisted topology and agent capability facts.
 type BasicGates struct{}
 
-func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialRequest) error {
+func (BasicGates) Validate(ctx context.Context, tx cascadeTx, req TopologyMaterialRequest) error {
 	ports, err := plannedReceivingSockets(req)
 	if err != nil {
 		return err
@@ -90,7 +88,7 @@ func (BasicGates) Validate(ctx context.Context, tx pgx.Tx, req TopologyMaterialR
 	return nil
 }
 
-func lockDirectionOutbounds(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+func lockDirectionOutbounds(ctx context.Context, tx cascadeTx, ids []uuid.UUID) (map[uuid.UUID]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -125,7 +123,7 @@ func checkEntryPolicy(ctx context.Context, q *sqlcgen.Queries, policy *uuid.UUID
 		return nil
 	}
 	if _, err := q.LockCascadeEntryPolicy(ctx, *policy); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if cascadeNoRows(err) {
 			return &EntryPolicyNotFoundError{PolicyID: *policy}
 		}
 		return fmt.Errorf("check cascade entry policy: %w", err)
@@ -146,7 +144,7 @@ func (e *NodeInOtherCascadeError) Error() string {
 // separate statement sees a competing cascade committed while the locks waited.
 func checkCascadeExclusivity(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, nodes []uuid.UUID) error {
 	row, err := q.ConflictingCascadeMembership(ctx, sqlcgen.ConflictingCascadeMembershipParams{CascadeID: id, NodeIds: nodes})
-	if errors.Is(err, pgx.ErrNoRows) {
+	if cascadeNoRows(err) {
 		return nil
 	}
 	if err != nil {

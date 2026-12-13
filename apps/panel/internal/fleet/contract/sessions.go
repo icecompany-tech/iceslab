@@ -1,15 +1,10 @@
 package contract
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"regexp"
-	"time"
-
-	"github.com/google/uuid"
 )
 
 type LiveSessions struct {
@@ -19,6 +14,7 @@ type LiveSessions struct {
 	Streams  []json.RawMessage `json:"streams,omitempty"`
 	Rows     []json.RawMessage `json:"rows"`
 }
+
 type RestartSessionInput struct {
 	Engine  string `json:"engine"`
 	Scope   string `json:"scope"`
@@ -26,43 +22,16 @@ type RestartSessionInput struct {
 	Email   string `json:"email"`
 	Address string `json:"address"`
 }
+
 type RestartSessionResult struct {
 	Restarted bool `json:"restarted"`
 }
+
 type SessionHTTPError struct{ Status int }
 
 var ticketRE = regexp.MustCompile(`^[a-f0-9]{48}$`)
 
 func (e SessionHTTPError) Error() string { return "session agent request failed" }
-
-func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (LiveSessions, error) {
-	var cancel context.CancelFunc
-	ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var out LiveSessions
-	resp, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/sessions", nil)
-	if err != nil {
-		return LiveSessions{}, fmt.Errorf("read live sessions: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		return LiveSessions{}, SessionHTTPError{Status: resp.StatusCode}
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20+1))
-	if err != nil {
-		return LiveSessions{}, fmt.Errorf("read sessions response: %w", err)
-	}
-	if len(raw) > 8<<20 {
-		return LiveSessions{}, fmt.Errorf("sessions response too large")
-	}
-	if err := validateLiveSessionsEnvelope(raw); err != nil {
-		return LiveSessions{}, err
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return LiveSessions{}, fmt.Errorf("decode sessions response: %w", err)
-	}
-	return out, nil
-}
 
 func validateLiveSessionsEnvelope(raw []byte) error {
 	var obj map[string]json.RawMessage
@@ -100,25 +69,6 @@ func validateLiveSessionsEnvelope(raw []byte) error {
 		}
 	}
 	return nil
-}
-
-func (t *UserTransport) RestartSession(ctx context.Context, nodeID uuid.UUID, in RestartSessionInput) (RestartSessionResult, error) {
-	var cancel context.CancelFunc
-	ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	var out RestartSessionResult
-	resp, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/sessions/restart", in)
-	if err != nil {
-		return RestartSessionResult{}, fmt.Errorf("restart sessions: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		return RestartSessionResult{}, SessionHTTPError{Status: resp.StatusCode}
-	}
-	if err := readRestartResult(resp.Body, &out); err != nil {
-		return RestartSessionResult{}, err
-	}
-	return out, nil
 }
 
 func readRestartResult(r io.Reader, out *RestartSessionResult) error {

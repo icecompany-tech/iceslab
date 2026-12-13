@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 )
@@ -63,27 +61,27 @@ type TunnelMaterial struct {
 // Engine admission and receiving port checks belong to the writer's gates.
 // Implementations must not perform network I/O or commit the transaction.
 type MaterialIssuer interface {
-	Issue(context.Context, pgx.Tx, TopologyMaterialRequest) (TopologyMaterials, error)
+	Issue(context.Context, cascadeTx, TopologyMaterialRequest) (TopologyMaterials, error)
 }
 
 // WriteEffects is the post-row side of a topology write. Effects are queued in
 // the same transaction; the caller publishes no external event before commit.
 type WriteEffects interface {
-	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+	EnqueueInboundSync(context.Context, cascadeTx, uuid.UUID) error
 }
 
 // TunnelRotateEffects is the post-commit side of an explicit tunnel rotation.
 // It is kept separate from topology writes so rotating credentials cannot be
 // confused with a normal cascade edit (which deliberately preserves them).
 type TunnelRotateEffects interface {
-	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+	EnqueueInboundSync(context.Context, cascadeTx, uuid.UUID) error
 }
 
 // TopologyGates owns cross-domain checks (node existence, core admission,
 // policy conflicts and port/cascade exclusivity). It runs in the writer
 // transaction before any topology row is inserted.
 type TopologyGates interface {
-	Validate(context.Context, pgx.Tx, TopologyMaterialRequest) error
+	Validate(context.Context, cascadeTx, TopologyMaterialRequest) error
 }
 
 // WriterDependencies are the explicit seams needed by the future cascade
@@ -97,11 +95,11 @@ type WriterDependencies struct {
 
 // Writer persists operator changes and their inbound-sync jobs together.
 type Writer struct {
-	db   *pgxpool.Pool
+	db   *cascadePool
 	deps WriterDependencies
 }
 
-func NewWriter(db *pgxpool.Pool, deps WriterDependencies) *Writer {
+func NewWriter(db *cascadePool, deps WriterDependencies) *Writer {
 	if deps.Materials == nil {
 		deps.Materials = StoredMaterialIssuer{}
 	}
