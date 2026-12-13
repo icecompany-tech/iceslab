@@ -62,6 +62,33 @@ func TestMissingMaterialIsNamed(t *testing.T) {
 	}
 }
 
+func TestXrayFlowUsesEffectiveBindingSecurity(t *testing.T) {
+	for _, tc := range []struct{ profile, override, want string }{
+		{"none", "", ""},
+		{"tls", "none", ""},
+		{"none", "tls", "xtls-rprx-vision"},
+		{"reality", "", "xtls-rprx-vision"},
+	} {
+		b := catalog.PushedBinding{ID: uuid.New(), Protocol: "xray", Port: 443,
+			Config: []byte(`{"security":"` + tc.profile + `","flow":"xtls-rprx-vision","subprotocol":"vless"}`)}
+		if tc.override != "" {
+			b.Overrides = []byte(`{"security":"` + tc.override + `"}`)
+		}
+		f := fake{bindings: []catalog.PushedBinding{b}, facts: fleet.RenderFacts{Address: "node.example.com"}}
+		req, err := New(f, f).Request(context.Background(), uuid.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct{ Flow string }
+		if err := json.Unmarshal(req.Inbounds[0].Config, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.Flow != tc.want {
+			t.Errorf("profile %q override %q got flow %q want %q", tc.profile, tc.override, wire.Flow, tc.want)
+		}
+	}
+}
+
 // Overrides win over the profile's config; a disabled node is sent nothing.
 func TestOverridesWinAndADisabledNodeGetsNothing(t *testing.T) {
 	f := fake{bindings: []catalog.PushedBinding{{

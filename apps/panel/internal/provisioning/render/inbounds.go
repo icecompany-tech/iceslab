@@ -149,6 +149,11 @@ func (r *Renderer) inbounds(ctx context.Context, node uuid.UUID, facts fleet.Ren
 		}
 		if b.Protocol == "xray" {
 			config["inboundId"] = id
+			// Both subscription clients omit Vision without TLS. Match the
+			// effective binding even when a profile supplied a default flow.
+			if config["security"] == "none" {
+				delete(config, "flow")
+			}
 		}
 		if b.Protocol == "amneziawg" {
 			config["listenPort"] = b.Port
