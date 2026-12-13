@@ -34,7 +34,7 @@ need_command() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-for command in bash curl docker git go mktemp tar; do
+for command in bash curl docker git go mktemp tar python3 sha256sum; do
     need_command "$command"
 done
 
@@ -56,16 +56,11 @@ COMPOSE_FILE="$TMP_ROOT/compose.yml"
 TREE="$TMP_ROOT/tree"
 BIN="$TMP_ROOT/iceslab"
 API_LOG="$TMP_ROOT/api.log"
-SCHEDULER_LOG="$TMP_ROOT/scheduler.log"
-GEO_LOG="$TMP_ROOT/geo.log"
-MEMBERSHIPS_LOG="$TMP_ROOT/memberships.log"
-readonly TMP_ROOT PROJECT_NAME COMPOSE_FILE TREE BIN API_LOG SCHEDULER_LOG GEO_LOG MEMBERSHIPS_LOG
+readonly TMP_ROOT PROJECT_NAME COMPOSE_FILE TREE BIN API_LOG
 
-API_PID=''
-SCHEDULER_PID=''
-GEO_PID=''
-MEMBERSHIPS_PID=''
 NOTIFICATIONS_PID=''
+SINK_PID=''
+API_PID=''
 PG_CONTAINER=''
 REDIS_CONTAINER=''
 PG_PORT=''
@@ -88,15 +83,11 @@ stop_pid() {
 
 stop_all_roles() {
     stop_pid "$API_PID"
-    stop_pid "$SCHEDULER_PID"
-    stop_pid "$GEO_PID"
-    stop_pid "$MEMBERSHIPS_PID"
     stop_pid "$NOTIFICATIONS_PID"
-    API_PID=''
-    SCHEDULER_PID=''
-    GEO_PID=''
-    MEMBERSHIPS_PID=''
     NOTIFICATIONS_PID=''
+    API_PID=''
+    stop_pid "$SINK_PID"
+    SINK_PID=''
 }
 
 cleanup() {
@@ -158,12 +149,13 @@ rm -f -- "$TMP_ROOT/tree.tar"
 
 (
     cd -- "$TREE/apps/panel"
-    GOPROXY=off go build -o "$BIN" ./cmd/iceslab
+    CGO_ENABLED=0 GOPROXY=off go build -o "$BIN" ./cmd/iceslab
 )
 
 cat >"$COMPOSE_FILE" <<EOF
 services:
   postgres:
+    networks: [default, private]
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
@@ -180,6 +172,7 @@ services:
       retries: 30
     restart: "no"
   redis:
+    networks: [default, private]
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
     ports:
@@ -192,6 +185,31 @@ services:
       timeout: 2s
       retries: 30
     restart: "no"
+  # The Go binary is static. Reuse the cached image only as a runtime.
+  # Built-in Geo downloads must encounter an offline network here.
+  geo: &worker
+    image: redis:7-alpine
+    entrypoint: ["/iceslab"]
+    command: ["api-stand", "worker", "geo"]
+    volumes: ["$BIN:/iceslab:ro"]
+    networks: [private]
+    environment: &stand
+      ICESLAB_STAND_DATABASE_URL: &database postgres://postgres:iceslab-go-stand-workers-local@postgres:5432/iceslab_go_stand_workers?sslmode=disable
+  scheduler:
+    <<: *worker
+    command: ["api-stand", "worker", "scheduler"]
+    environment:
+      <<: *stand
+      ICESLAB_STAND_REDIS_URL: redis://redis:6379/11
+      ICESLAB_STAND_PANEL_PUBLIC_IP: 127.0.0.1
+  memberships:
+    <<: *worker
+    command: ["worker", "memberships"]
+    environment:
+      DATABASE_URL: *database
+networks:
+  private:
+    internal: true
 volumes:
   pgdata:
   redisdata:
@@ -274,43 +292,40 @@ start_api() {
     die 'api-stand health timeout'
 }
 
-start_worker() {
-    local label=$1 log_file=$2
-    shift 2
-    local -a env_args=(env -i "PATH=$PATH" "HOME=${HOME:-/tmp}")
-    case "$label" in
-        scheduler)
-            env_args+=("ICESLAB_STAND_DATABASE_URL=$PG_DSN" "ICESLAB_STAND_REDIS_URL=$REDIS_URL" "ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1")
-            ;;
-        geo)
-            env_args+=("ICESLAB_STAND_DATABASE_URL=$PG_DSN" "ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1")
-            ;;
-        memberships)
-            env_args+=("DATABASE_URL=$PG_DSN")
-            ;;
-        notifications)
-            env_args+=("ICESLAB_STAND_DATABASE_URL=$PG_DSN" "ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1")
-            ;;
-        *)
-            die "unknown worker label: $label"
-            ;;
-    esac
-    (
-        cd -- "$TREE/apps/panel"
-        exec "${env_args[@]}" "$BIN" "$@"
-    ) >"$log_file" 2>&1 &
-    local pid=$!
-    case "$label" in
-        scheduler) SCHEDULER_PID=$pid ;;
-        geo) GEO_PID=$pid ;;
-        memberships) MEMBERSHIPS_PID=$pid ;;
-        notifications) NOTIFICATIONS_PID=$pid ;;
-    esac
-    if ! kill -0 "$pid" 2>/dev/null; then
-        tail -n 40 "$log_file" >&2 || true
-        die "$label worker exited before smoke check"
-    fi
-    printf '%s worker: live PID\n' "$label"
+compose() {
+    (cd -- "$TMP_ROOT" && docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" "$@")
+}
+
+start_notifications() {
+    python3 - "$TMP_ROOT" "$user_id" <<'PY' &
+import http.server, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+
+class Sink(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        valid = (self.path == '/notify' and payload['event'] == 'user.created'
+                 and payload['data']['userId'] == sys.argv[2])
+        with (root / 'deliveries').open('a') as f:
+            print('ok' if valid else 'invalid', file=f)
+        self.send_response(204 if valid else 400)
+        self.end_headers()
+
+with http.server.HTTPServer(('127.0.0.1', 0), Sink) as server:
+    (root / 'sink.port').write_text(str(server.server_port))
+    server.serve_forever()
+PY
+    SINK_PID=$!
+    for _ in {1..50}; do
+        [[ -s "$TMP_ROOT/sink.port" ]] && break
+        sleep 0.1
+    done
+    local url="http://127.0.0.1:$(cat "$TMP_ROOT/sink.port")/notify"
+    recipient="webhook:$(printf %s "$url" | sha256sum | cut -d ' ' -f1)"
+    env -i PATH="$PATH" HOME="${HOME:-/tmp}" ICESLAB_STAND_DATABASE_URL="$PG_DSN" \
+        ICESLAB_STAND_WEBHOOK_URLS="$url" "$BIN" user-update-stand worker notifications \
+        >"$TMP_ROOT/notifications.log" 2>&1 &
+    NOTIFICATIONS_PID=$!
 }
 
 run_stand_migrate
@@ -319,14 +334,13 @@ sql "CREATE TABLE IF NOT EXISTS public.__go_stand_workers_probe (marker text PRI
 [[ "$(sql "SELECT value FROM public.__go_stand_workers_probe WHERE marker='go-stand-workers'")" == "$COMMIT" ]] \
     || die 'synthetic control row was not preserved'
 start_api
-start_worker scheduler "$SCHEDULER_LOG" api-stand worker scheduler
-start_worker geo "$GEO_LOG" api-stand worker geo
-start_worker memberships "$MEMBERSHIPS_LOG" worker memberships
-start_worker notifications "$TMP_ROOT/notifications.log" user-update-stand worker notifications
+compose up -d --pull never geo scheduler memberships
+user_id='107f2198-4080-4614-9e6e-aac547e84d3c'
+start_notifications
 # Wait for queue registration, including the last process to start.
 for attempt in {1..40}; do
-    for pid in "$API_PID" "$SCHEDULER_PID" "$GEO_PID" "$MEMBERSHIPS_PID" "$NOTIFICATIONS_PID"; do
-        kill -0 "$pid" 2>/dev/null || die 'one of the API or four workers is not alive'
+    for pid in "$API_PID" "$SINK_PID" "$NOTIFICATIONS_PID"; do
+        kill -0 "$pid" 2>/dev/null || die 'API, local sink or notifications exited early'
     done
     panel_queues=$(sql "SELECT count(*) FROM panel.river_queue WHERE name IN ('geo_sets','inbound_sync','memberships','memberships_entry_roster','notifications')")
     scheduler_queues=$(sql "SELECT count(*) FROM panel_scheduler.river_queue WHERE name IN ('scheduler','scheduler_node_health','scheduler_node_metrics')")
@@ -336,6 +350,35 @@ for attempt in {1..40}; do
     (( attempt < 40 )) || die "River queue registration timed out (panel $panel_queues/5, scheduler $scheduler_queues/3)"
     sleep 1
 done
+# The membership producer runs through the real CLI. Only the notification
+# job is seeded directly so that the worker has a single synthetic destination.
+sql "INSERT INTO users (id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,
+    amneziawg_public_key,naive_password,xray_uuid,updated_at)
+    VALUES ('$user_id','worker01','worker-probe',gen_random_uuid()::text,'test','test','test','test',gen_random_uuid(),now())"
+env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$PG_DSN" \
+    "$BIN" memberships set "$user_id" --all >/dev/null
+sql "INSERT INTO panel.river_job (kind,queue,args,max_attempts)
+    VALUES ('user_notification','notifications',jsonb_build_object(
+    'event','user.created','userId','$user_id','username','worker-probe',
+    'recipient','$recipient','signatureRequired',false),3)"
+
+for attempt in {1..75}; do
+    completed=$(sql "SELECT
+        EXISTS (SELECT FROM panel.river_job WHERE kind='membership_reconcile' AND args->>'userId'='$user_id' AND state='completed')
+        AND NOT EXISTS (SELECT FROM panel.river_job WHERE kind='membership_node' AND args->>'userId'='$user_id'),
+        EXISTS (SELECT FROM panel.river_job WHERE kind='user_notification' AND args->>'userId'='$user_id' AND state='completed'),
+        EXISTS (SELECT FROM panel_scheduler.river_job WHERE kind='scheduled_operation' AND args->>'name' IN ('node-healthcheck-poll','node-stats-poll') AND state='completed'),
+        (SELECT count(DISTINCT g.id) FROM geo_sets g JOIN panel.river_job j ON j.args->>'setId'=g.id::text
+            WHERE j.kind='geo_fetch' AND j.state='completed' AND g.source_type='builtin'
+              AND g.status='broken' AND g.current_version_id IS NULL)=2")
+    [[ "$completed" == 't|t|t|t' ]] && break
+    (( attempt < 75 )) || die "worker results (memberships, notifications, scheduler, offline geo): $completed"
+    sleep 1
+done
+[[ "$(cat "$TMP_ROOT/deliveries")" == ok ]] || die 'expected one verified webhook'
+[[ "$(compose ps --status running -q geo scheduler memberships | wc -l)" -eq 3 ]] || die 'worker stopped early'
+kill -0 "$API_PID" "$NOTIFICATIONS_PID" "$SINK_PID" || die 'local process stopped early'
+printf 'PASS: membership reconcile, one webhook, scheduled poll and two offline Geo refusals\n'
 [[ "$(sql "SELECT value FROM public.__go_stand_workers_probe WHERE marker='go-stand-workers'")" == "$COMMIT" ]] \
     || die 'synthetic control row changed after worker smoke'
 stop_all_roles

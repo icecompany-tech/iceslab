@@ -255,6 +255,8 @@ run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" "old"
 sql "CREATE TABLE IF NOT EXISTS public.__go_stand_qa_probe (marker text PRIMARY KEY, value text NOT NULL); INSERT INTO public.__go_stand_qa_probe(marker,value) VALUES ('go-stand-upgrade','${OLD_COMMIT}') ON CONFLICT (marker) DO UPDATE SET value=EXCLUDED.value;"
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row was not written after old install'
+stream_id='a15149f7-63c9-4960-b5cc-910b0d878aba'
+sql "INSERT INTO panel.subscription_journal_streams(stream_id,last_sequence) VALUES ('$stream_id',35)"
 start_api "$OLD_BIN" "$OLD_TREE" 'old' "$OLD_LOG"
 stop_api
 
@@ -263,12 +265,18 @@ run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new upd
     || die 'control row changed during new update'
 [[ "$(sql "SELECT string_agg(nspname,',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('panel','panel_scheduler','public')")" == 'panel,panel_scheduler,public' ]] \
     || die 'expected panel schemas are missing after new update'
+stream_state="SELECT last_sequence,skipped_sequences FROM panel.subscription_journal_streams WHERE stream_id='$stream_id'"
+[[ "$(sql "$stream_state")" == '35|0' ]] || die 'upgrade changed journal position or invented historical gaps'
+sql "UPDATE panel.subscription_journal_streams SET last_sequence=40,skipped_sequences=2 WHERE stream_id='$stream_id'"
 start_api "$NEW_BIN" "$NEW_TREE" 'new' "$NEW_LOG"
 stop_api
 
 run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rollback'
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during old rollback'
+# The previous writer only advances last_sequence. Its update must preserve new evidence.
+sql "UPDATE panel.subscription_journal_streams SET last_sequence=41 WHERE stream_id='$stream_id' AND last_sequence=40"
+[[ "$(sql "$stream_state")" == '41|2' ]] || die 'application rollback lost journal gaps'
 start_api "$OLD_BIN" "$OLD_TREE" 'old rollback' "$OLD_LOG"
 stop_api
 
