@@ -62,7 +62,72 @@ func checkPanelWebDecoders(t *testing.T, backend string, payloads map[string]map
 
 type panelWebRoute struct{ Method, Path string }
 
-var panelWebRouteParameter = regexp.MustCompile(`:[a-zA-Z_][a-zA-Z_0-9]*`)
+// Compare methods and path shapes. A renamed parameter does not change a URL.
+// Body and authorization checks are exercised by the native HTTP fixtures.
+func checkOperatorInventory(t *testing.T, routes []panelWebRoute) {
+	t.Helper()
+	raw, err := OperatorOpenAPI("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	param := regexp.MustCompile(`\{[^/{}]+\}`)
+	seen := make(map[string]string)
+	for path, item := range doc.Paths {
+		if !strings.HasPrefix(path, "/api/") {
+			continue
+		}
+		for method, data := range item {
+			switch method {
+			case "get", "post", "put", "patch", "delete":
+			default:
+				continue
+			}
+			var op struct {
+				ID string `json:"operationId"`
+			}
+			if err := json.Unmarshal(data, &op); err != nil || op.ID == "" {
+				t.Fatalf("missing operationId on %s %s", method, path)
+			}
+			key := strings.ToUpper(method) + " " + param.ReplaceAllString(path, "{}")
+			if prev, ok := seen[key]; ok {
+				t.Fatalf("ambiguous operation %s: %s and %s", key, prev, op.ID)
+			}
+			seen[key] = op.ID
+		}
+	}
+	total := len(seen)
+	for _, route := range routes {
+		if !strings.HasPrefix(route.Path, "/api/") {
+			continue
+		}
+		key := route.Method + " " + panelWebRouteParameter.ReplaceAllString(route.Path, "{}")
+		if _, ok := seen[key]; !ok {
+			t.Errorf("Fastify operation missing from operator OpenAPI: %s", key)
+		}
+		delete(seen, key)
+	}
+	for key := range seen {
+		t.Errorf("operator operation absent from Fastify inventory: %s", key)
+	}
+	t.Logf("compared %d operator OpenAPI operations", total)
+}
+
+// Fastify printRoutes groups different names for a single dynamic segment
+// (e.g. :id|:userId). Substitute the whole segment once, including in probes.
+var panelWebRouteParameter = regexp.MustCompile(`:[a-zA-Z_][a-zA-Z_0-9]*(?:\|:[a-zA-Z_][a-zA-Z_0-9]*)*`)
+
+func TestPanelWebRouteParameter(t *testing.T) {
+	path := "/api/nodes/:id|:nodeId/core-recipe-selections/:engine"
+	if got := panelWebRouteParameter.ReplaceAllString(path, "fixture"); got != "/api/nodes/fixture/core-recipe-selections/fixture" {
+		t.Fatalf("incorrect probe URL: %s", got)
+	}
+}
 
 func checkPanelWebFirstOpening(t *testing.T, origin string, client *http.Client, backend, username, password, admin string) {
 	t.Helper()
@@ -535,6 +600,7 @@ func TestPanelWebNativeContract(t *testing.T) {
 	})
 	t.Run("Fastify registrations against standalone role", func(t *testing.T) {
 		routes := panelWebFastifyInventory(t, backend, dsn, r.Addr(), secret)
+		checkOperatorInventory(t, routes)
 		native, absent, other := 0, 0, 0
 		apiNative, apiAbsent, apiOther := 0, 0, 0
 		showMatrix := os.Getenv("ICESLAB_FRONT_CONTRACT_MATRIX") == "1"

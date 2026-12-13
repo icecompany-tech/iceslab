@@ -815,7 +815,7 @@ jobs:
           STATSPOLL_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
         run: go test -p 1 -count=1 ./...
 
-      - name: Run the six operator feature suites on isolated databases
+      - name: Run six operator feature suites and compare Fastify with OpenAPI
         working-directory: apps/panel
         env:
           PGHOST: 127.0.0.1
@@ -837,6 +837,12 @@ jobs:
             grep -F -- "--- PASS: $test_name (" "$RUNNER_TEMP/$test_name.log"
             dropdb iceslab_features_test
           done
+          createdb -T iceslab_features_base iceslab_front_contract_test
+          export ICESLAB_FRONT_CONTRACT_DSN=postgres://ice:ice@127.0.0.1:5432/iceslab_front_contract_test?sslmode=disable
+          export ICESLAB_BACKEND="$GITHUB_WORKSPACE/apps/panel-backend"
+          go test ./internal/app -count=1 -timeout 4m -v -run '^TestPanelWebNativeContract$' | tee "$RUNNER_TEMP/contract.log"
+          grep -F -- '--- PASS: TestPanelWebNativeContract (' "$RUNNER_TEMP/contract.log"
+          dropdb iceslab_front_contract_test
           dropdb iceslab_features_base
 
       - name: Rehearse Go stand upgrade and application rollback

@@ -15,15 +15,44 @@ func TestOperatorOpenAPIIsCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
+		OpenAPI string `json:"openapi"`
+		Info    struct {
+			Title string `json:"title"`
+		} `json:"info"`
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	if err := json.Unmarshal(got, &doc); err != nil {
 		t.Fatalf("decode generated operator OpenAPI: %v", err)
 	}
-	if len(doc.Paths) < 157 {
-		t.Fatalf("operator OpenAPI unexpectedly incomplete: %d paths", len(doc.Paths))
+	if doc.OpenAPI != "3.1.0" || doc.Info.Title != "Iceslab panel API" {
+		t.Fatalf("unexpected operator OpenAPI root: version=%q title=%q", doc.OpenAPI, doc.Info.Title)
 	}
-	for _, path := range []string{"/api/users/{id}", "/api/users/by-username/{username}", "/api/auth/password", heartbeatRoute, bootstrapRoute} {
+	seen := make(map[string]string)
+	for path, operations := range doc.Paths {
+		for method, data := range operations {
+			switch method {
+			case "get", "post", "put", "delete", "patch":
+			default:
+				continue
+			}
+			var op struct {
+				ID string `json:"operationId"`
+			}
+			if err := json.Unmarshal(data, &op); err != nil || op.ID == "" {
+				t.Fatalf("invalid operationId on %s %s", method, path)
+			}
+			if prior, exists := seen[op.ID]; exists {
+				t.Fatalf("duplicate operationId %s on %s and %s %s", op.ID, prior, method, path)
+			}
+			seen[op.ID] = method + " " + path
+		}
+	}
+	if len(doc.Paths) < 157 || len(seen) < 211 {
+		t.Fatalf("operator OpenAPI incomplete: paths=%d methods=%d", len(doc.Paths), len(seen))
+	}
+	for _, path := range []string{
+		"/api/users/{id}", "/api/users/by-username/{username}", "/api/auth/status", "/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/auth/password", heartbeatRoute, bootstrapRoute, "/api/internal/core-files/{sha}/{token}",
+	} {
 		if _, ok := doc.Paths[path]; !ok {
 			t.Fatalf("operator OpenAPI is missing %s", path)
 		}

@@ -30,7 +30,7 @@ try {
     if (!methods) continue;
     for (const method of methods.split(',').map(value => value.trim())) {
       if (method === 'HEAD' || method === 'OPTIONS') continue;
-      const concrete = path.replace(/:[a-zA-Z_][a-zA-Z_0-9]*/g, 'fixture').replaceAll('*', 'fixture');
+      const concrete = path.replace(/:[a-zA-Z_][a-zA-Z_0-9]*(?:\|:[a-zA-Z_][a-zA-Z_0-9]*)*/g, 'fixture').replaceAll('*', 'fixture');
       if (!app.hasRoute({ method, url: path }) && !app.findRoute({ method, url: concrete })) {
         unverified.push(method + ' ' + path);
       }
