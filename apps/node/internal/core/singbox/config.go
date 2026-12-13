@@ -524,6 +524,11 @@ func renderShadowtlsConfig(statsListen string, inbound InboundConfig, users map[
 		},
 	}
 
+	// sing-box rejects a ShadowTLS listener with no users. Until the first
+	// grant and after the last removal, withdraw both halves of the pair.
+	if len(stUsers) == 0 {
+		inbounds = []any{}
+	}
 	doc := map[string]any{
 		"log":       map[string]any{"level": "warn", "timestamp": true},
 		"inbounds":  inbounds,

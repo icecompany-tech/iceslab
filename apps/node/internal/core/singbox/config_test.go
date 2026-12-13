@@ -352,6 +352,24 @@ func TestRenderShadowsocksConfig(t *testing.T) {
 	}
 }
 
+func TestShadowTLSWithdrawsBothListenersWithoutUsers(t *testing.T) {
+	const secret = "fixture-inner-key"
+	cfg := InboundConfig{ListenPort: 443, ShadowtlsHandshake: "test.invalid", ServerPSK: secret}
+	for _, stats := range []string{"", "127.0.0.1:8087"} {
+		blob, err := renderShadowtlsConfig(stats, cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Inbounds []json.RawMessage }
+		if err := json.Unmarshal(blob, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Inbounds == nil || len(doc.Inbounds) != 0 || strings.Contains(string(blob), secret) {
+			t.Fatal("empty roster kept a listener or server key")
+		}
+	}
+}
+
 func TestRenderShadowtlsConfig(t *testing.T) {
 	users := map[string]userEntry{"u1": {Password: "stpw1"}}
 	blob, err := renderShadowtlsConfig("127.0.0.1:8087", InboundConfig{
