@@ -23,11 +23,13 @@ type queueSpec struct {
 	rivers []string
 }
 
-var queueSpecs = []queueSpec{
-	{public: "inbound-sync", rivers: []string{"inbound_sync"}},
-	{public: "node-users", rivers: []string{"memberships"}},
-	{public: "geo-sets", rivers: []string{"geo_sets"}},
-	{public: "cron-tasks", rivers: []string{"scheduler", "scheduler_node_health", "scheduler_node_metrics"}},
+func queueSpecs() []queueSpec {
+	return []queueSpec{
+		{public: "inbound-sync", rivers: []string{"inbound_sync"}},
+		{public: "node-users", rivers: []string{"memberships"}},
+		{public: "geo-sets", rivers: []string{"geo_sets"}},
+		{public: "cron-tasks", rivers: []string{"scheduler", "scheduler_node_health", "scheduler_node_metrics"}},
+	}
 }
 
 type Summary struct {
@@ -65,8 +67,9 @@ func (s *Store) client() (*river.Client[pgx.Tx], error) {
 }
 
 func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
-	result := make([]Summary, 0, len(queueSpecs))
-	for _, spec := range queueSpecs {
+	specs := queueSpecs()
+	result := make([]Summary, 0, len(specs))
+	for _, spec := range specs {
 		var out Summary
 		out.Name = spec.public
 		var pausedAt *time.Time
@@ -96,7 +99,7 @@ func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
 }
 
 func findSpec(name string) (queueSpec, bool) {
-	for _, spec := range queueSpecs {
+	for _, spec := range queueSpecs() {
 		if spec.public == name {
 			return spec, true
 		}
@@ -269,15 +272,15 @@ func (s *Store) Pause(ctx context.Context, name string, paused bool) error {
 	}
 	client, err := s.client()
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize queue client: %w", err)
 	}
 	for _, riverQueue := range spec.rivers {
 		if paused {
 			if err := client.QueuePause(ctx, riverQueue, nil); err != nil {
-				return err
+				return fmt.Errorf("pause queue %s: %w", riverQueue, err)
 			}
 		} else if err := client.QueueResume(ctx, riverQueue, nil); err != nil {
-			return err
+			return fmt.Errorf("resume queue %s: %w", riverQueue, err)
 		}
 	}
 	return nil

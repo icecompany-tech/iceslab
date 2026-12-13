@@ -2,6 +2,7 @@ package queues
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -25,7 +26,7 @@ func Register(api huma.API, store storeAPI) {
 	huma.Register(api, huma.Operation{OperationID: "listQueues", Method: http.MethodGet, Path: "/api/queues", Tags: []string{"queues"}}, func(ctx context.Context, _ *struct{}) (*listOut, error) {
 		rows, err := store.Summary(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list queues: %w", err)
 		}
 		out := &listOut{}
 		out.Body.Queues = rows

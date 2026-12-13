@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"regexp"
@@ -103,7 +104,7 @@ func Register(readAPI, writeAPI huma.API, read Snapshot, restart Restarter) {
 func restartFailure(err error) error {
 	var refusal *kernel.Refusal
 	if !errors.As(err, &refusal) {
-		return huma.Error500InternalServerError("Internal server error")
+		return fmt.Errorf("restart failed: %w", huma.Error500InternalServerError("Internal server error"))
 	}
 	var status int
 	switch refusal.Code {
@@ -114,7 +115,7 @@ func restartFailure(err error) error {
 	case "RESTART_UNCONFIRMED":
 		status = http.StatusBadGateway
 	default:
-		return huma.Error500InternalServerError("Internal server error")
+		return fmt.Errorf("restart failed: %w", huma.Error500InternalServerError("Internal server error"))
 	}
 	return &httpjson.Answer{Status: status, Body: map[string]any{"error": refusal.Code}}
 }
