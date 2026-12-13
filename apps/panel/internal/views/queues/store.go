@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/queues/sqlcgen"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -68,27 +69,22 @@ func (s *Store) client() (*river.Client[pgx.Tx], error) {
 
 func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
 	specs := queueSpecs()
+	queries := sqlcgen.New(s.pool)
 	result := make([]Summary, 0, len(specs))
 	for _, spec := range specs {
 		var out Summary
 		out.Name = spec.public
-		var pausedAt *time.Time
-		var completed24h int64
-		if err := s.pool.QueryRow(ctx, `
-			SELECT count(*) FILTER (WHERE state IN ('discarded','cancelled')),
-			       count(*) FILTER (WHERE state IN ('available','pending')),
-			       count(*) FILTER (WHERE state='running'),
-			       count(*) FILTER (WHERE state='scheduled'),
-			       count(*) FILTER (WHERE state='completed'),
-			       count(*) FILTER (WHERE state='completed' AND finalized_at >= now()-interval '24 hours')
-			FROM panel.river_job WHERE queue = ANY($1::text[])`, spec.rivers).
-			Scan(&out.Failed, &out.Waiting, &out.Active, &out.Delayed, &out.Completed, &completed24h); err != nil {
+		counts, err := queries.QueueSummary(ctx, spec.rivers)
+		if err != nil {
 			return nil, fmt.Errorf("read queue %s: %w", spec.public, err)
 		}
+		out.Failed, out.Waiting, out.Active = counts.FailedCount, counts.WaitingCount, counts.ActiveCount
+		out.Delayed, out.Completed = counts.DelayedCount, counts.CompletedCount
+		completed24h := counts.Completed24hCount
 		out.Completed24h = &completed24h
 		for _, riverQueue := range spec.rivers {
-			pausedAt = nil
-			if err := s.pool.QueryRow(ctx, `SELECT paused_at FROM panel.river_queue WHERE name=$1`, riverQueue).Scan(&pausedAt); err == nil && pausedAt != nil {
+			pausedAt, err := queries.QueuePausedAt(ctx, riverQueue)
+			if err == nil && pausedAt != nil {
 				out.Paused = true
 				break
 			}

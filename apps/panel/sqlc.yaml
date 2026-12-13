@@ -447,3 +447,14 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/fleet/heartbeat/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/views/queues/river_schema.sql
+    queries: internal/views/queues/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/views/queues/sqlcgen
