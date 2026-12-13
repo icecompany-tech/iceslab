@@ -20,25 +20,42 @@ func renderedGeoRefs(data []byte) (map[string][]string, error) {
 	}
 	refs := map[string][]string{}
 	seen := map[string]bool{}
-	var visit func(any) error
-	visit = func(v any) error {
+	var visit func(any, string) error
+	visit = func(v any, path string) error {
 		switch x := v.(type) {
 		case []any:
 			for _, child := range x {
-				if err := visit(child); err != nil {
+				if err := visit(child, path); err != nil {
 					return err
 				}
 			}
 		case map[string]any:
-			for _, child := range x {
-				if err := visit(child); err != nil {
+			for key, child := range x {
+				if strings.Contains(key, ".") {
+					continue
+				}
+				if err := visit(child, path+"."+key); err != nil {
 					return err
 				}
 			}
 		case string:
+			// Only routing matchers and rule-set file locations carry Geo
+			// references. Credentials and endpoint names are opaque.
+			switch path {
+			case ".policy.rules.match.domain", ".policy.rules.match.ip",
+				".dns.servers.domains", ".dns.servers.expectIps",
+				".cascade.fragments.routingRules.domain", ".cascade.fragments.routingRules.ip",
+				".chain.userCore.fragments.routingRules.domain", ".chain.userCore.fragments.routingRules.ip":
+			case ".chain.config.route.rule_set.path":
+				if !strings.HasPrefix(x, "/etc/iceslab-node/geo/") && !strings.HasPrefix(x, "iceslab-") {
+					return errGeoRef
+				}
+			default:
+				return nil
+			}
 			file := strings.TrimPrefix(x, "/etc/iceslab-node/geo/")
-			if strings.HasPrefix(file, "iceslab-") && strings.HasSuffix(file, ".json") {
-				if !fleet.ValidAssetName(file) {
+			if path == ".chain.config.route.rule_set.path" {
+				if !strings.HasPrefix(file, "iceslab-") || !strings.HasSuffix(file, ".json") || !fleet.ValidAssetName(file) {
 					return errGeoRef
 				}
 				if !seen[file] {
@@ -71,7 +88,7 @@ func renderedGeoRefs(data []byte) (map[string][]string, error) {
 		}
 		return nil
 	}
-	if err := visit(value); err != nil {
+	if err := visit(value, ""); err != nil {
 		return nil, err
 	}
 	return refs, nil
