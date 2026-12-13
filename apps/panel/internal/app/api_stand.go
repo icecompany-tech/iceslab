@@ -223,6 +223,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		return nil, err
 	}
 	registerNodeRedeem(readsAndWrites, p, pool, cfg, clientIP)
+	registerHeartbeat(readsAndWrites, p, pool, writers, cfg.HeartbeatPerMinute, clientIP)
 	gated := edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.RouteLimits(readsAndWrites, readsAndWrites.Handles)))
 	return withLiveness(p.Version, measureDashboard(windows, readsAndWrites, gated)), nil
 }

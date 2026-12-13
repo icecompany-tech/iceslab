@@ -18,7 +18,8 @@ type heartbeatStatusReader interface {
 }
 
 type heartbeatHTTP struct {
-	reader heartbeatStatusReader
+	reader  heartbeatStatusReader
+	observe func(context.Context, uuid.UUID, string)
 }
 
 func newHeartbeatHTTP(reader heartbeatStatusReader) http.Handler {
@@ -37,13 +38,16 @@ func (h heartbeatHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpjson.Write(w, http.StatusInternalServerError, map[string]string{"error": "INTERNAL_ERROR", "message": "Internal server error"})
 		return
 	}
-	_, status, err := h.reader.HeartbeatStatus(r.Context(), token)
+	id, status, err := h.reader.HeartbeatStatus(r.Context(), token)
 	if err != nil {
 		httpjson.Write(w, http.StatusInternalServerError, map[string]string{"error": "INTERNAL_ERROR", "message": "Internal server error"})
 		return
 	}
 	switch status {
 	case "active", "disabled":
+		if start := strings.TrimSpace(r.Header.Get("X-Agent-Start-Time")); h.observe != nil && start != "" {
+			h.observe(r.Context(), id, start)
+		}
 		httpjson.Write(w, http.StatusOK, map[string]string{"status": status})
 	case "gone":
 		httpjson.Write(w, http.StatusGone, map[string]string{"error": "GONE"})

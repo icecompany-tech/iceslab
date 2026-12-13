@@ -212,6 +212,7 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 		strings.Contains(body, legacySHA) || strings.Contains(body, legacyToken) {
 		t.Fatalf("legacy core-file URL did not fail closed: HTTP %d", status)
 	}
+	assertNativeHeartbeat(t, pool, public, origin, store)
 	store.FastForward(900 * time.Second)
 	status, headers, _ = call(public, "GET", link.RequestURI(), "", "")
 	if status != 404 || headers.Get("Cache-Control") != "no-store" || headers.Get("Referrer-Policy") != "no-referrer" {
