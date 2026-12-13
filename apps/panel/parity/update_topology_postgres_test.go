@@ -1,4 +1,4 @@
-package cascades
+package parity_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 )
 
@@ -83,7 +84,7 @@ func TestCascadeTopologyUpdateFixtureRollsBackAndSyncsRemovedNode(t *testing.T) 
 		t.Fatal(err)
 	}
 	effects := &topologyUpdateEffects{queue: jobs}
-	writer := NewWriter(db, WriterDependencies{Effects: effects})
+	writer := cascades.NewWriter(db, cascades.WriterDependencies{Effects: effects})
 	a, b, c := uuid.New(), uuid.New(), uuid.New()
 	name := "topology-update-" + uuid.NewString()
 	defer func() {

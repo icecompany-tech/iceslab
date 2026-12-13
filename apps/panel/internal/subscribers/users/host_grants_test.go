@@ -26,7 +26,7 @@ func TestSquadGrantsIncludeEveryStoredHost(t *testing.T) {
 	}
 	squad, node := uuid.NewString(), uuid.NewString()
 	exec(`INSERT INTO groups (id,name,updated_at) VALUES ($1,$2,now())`, squad, "s-"+squad)
-	exec(`INSERT INTO nodes (id,name,address,heartbeat_secret,updated_at) VALUES ($1,$2,'127.0.0.1',$3,now())`, node, "n-"+node, []byte("fixture"))
+	exec(`INSERT INTO nodes (id,name,address,heartbeat_secret,updated_at) VALUES ($1,$2,($2::varchar || '.invalid'),$3,now())`, node, "n-"+node, []byte("fixture"))
 	var profiles, hosts []string
 	for i := 0; i < 2; i++ {
 		profile, binding, host := uuid.NewString(), uuid.NewString(), uuid.NewString()

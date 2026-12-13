@@ -39,7 +39,7 @@ func TestDeleteProfileSchedulesAffectedNodes(t *testing.T) {
 	profileID, nodeA, nodeB := uuid.New(), uuid.New(), uuid.New()
 	name := "pd-" + profileID.String()
 	for _, node := range []uuid.UUID{nodeA, nodeB} {
-		if _, err := pool.Exec(ctx, `INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,'127.0.0.1',decode('00','hex'),now())`, node, "pd-node-"+node.String()[:8]); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,($2::varchar || '.invalid'),decode('00','hex'),now())`, node, "pd-node-"+node.String()[:8]); err != nil {
 			t.Fatal(err)
 		}
 	}

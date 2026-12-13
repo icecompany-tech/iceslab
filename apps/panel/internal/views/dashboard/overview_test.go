@@ -69,7 +69,7 @@ func TestTrafficSeriesMeasuredZeroGapAndReset(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	exec("INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,'127.0.0.1','fixture',now())", node, "dash-"+node.String())
+	exec("INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,($2::varchar || '.invalid'),'fixture',now())", node, "dash-"+node.String())
 	// Historical windows keep these observations separate from normal data and other test fixtures.
 	end := time.Date(1911, 3, 15, 0, 0, 0, 0, time.UTC)
 	o := NewOverview(db, nil, kernel.FixedClock(end.Add(4*time.Second)))
