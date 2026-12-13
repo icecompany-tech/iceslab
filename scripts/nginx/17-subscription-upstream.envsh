@@ -1,9 +1,26 @@
 #!/bin/sh
 # Sourced by the nginx image before 20-envsubst-on-templates.sh.
 SUBSCRIPTION_GO_HOST=${SUBSCRIPTION_GO_HOST:-}
+ICESLAB_PANEL_UPSTREAM=backend:3000
+export ICESLAB_PANEL_UPSTREAM
 ICESLAB_SUB_MODE=fastify
 ICESLAB_SUB_PRIORITY=
 ICESLAB_SUB_PAGE_INCLUDE=
+
+case "${ICESLAB_LOCAL_GO:-0}" in
+    0) ;;
+    1)
+        if [ -n "$SUBSCRIPTION_GO_HOST" ]; then
+            echo 'Local Go and remote subscription origins are mutually exclusive' >&2
+            exit 1
+        fi
+        ICESLAB_PANEL_UPSTREAM=127.0.0.1:3181
+        ICESLAB_SUB_MODE=local
+        ICESLAB_SUB_PRIORITY='^~ '
+        ICESLAB_SUB_PAGE_INCLUDE='include /etc/nginx/iceslab/subscription-local-page.inc;'
+        ;;
+    *) echo 'ICESLAB_LOCAL_GO must be 0 or 1' >&2; exit 1 ;;
+esac
 
 if [ -n "$SUBSCRIPTION_GO_HOST" ]; then
     # Only a TLS authority can enter the nginx template. The public links

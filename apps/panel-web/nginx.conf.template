@@ -167,7 +167,7 @@ server {
     # path. With a static upstream{} block (the previous setup), nginx
     # short-circuits the resolver entirely, leading to the stale-IP bug.
     set $iceslab_first_secret $iceslab_routed_secret;
-    set $backend "backend:3000";
+    set $backend "${ICESLAB_PANEL_UPSTREAM}";
     set $subscription_go "${SUBSCRIPTION_GO_HOST}";
     ${ICESLAB_SUB_PAGE_INCLUDE}
 

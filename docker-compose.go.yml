@@ -1,0 +1,146 @@
+# Independent project. Never attach these writers to a running legacy panel.
+name: iceslab-go
+x-dsn: &dsn "postgres://postgres:${GO_PG_PASSWORD:?use a random hex password}@postgres:5432/iceslab?sslmode=disable"
+x-image: &image "${GO_PANEL_IMAGE:-iceslab-go-panel:local}"
+x-notify: &notify
+  ICESLAB_STAND_WEBHOOK_URLS: ${GO_WEBHOOK_URLS:-}
+  ICESLAB_STAND_WEBHOOK_SECRET: ${GO_WEBHOOK_SECRET:-}
+  ICESLAB_STAND_TELEGRAM_BOT_TOKEN: ${GO_TELEGRAM_BOT_TOKEN:-}
+  ICESLAB_STAND_TELEGRAM_CHAT_ID: ${GO_TELEGRAM_CHAT_ID:-}
+x-worker: &worker
+  image: *image
+  restart: unless-stopped
+  healthcheck: {disable: true}
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    redis: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: iceslab
+      POSTGRES_PASSWORD: ${GO_PG_PASSWORD:?required}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "iceslab"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes", --maxmemory-policy, noeviction]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+  migrate:
+    image: *image
+    build:
+      context: .
+      dockerfile: apps/panel/Dockerfile
+      target: stand
+    command: [api-stand, migrate]
+    environment:
+      ICESLAB_STAND_DATABASE_URL: *dsn
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck: {disable: true}
+    restart: "no"
+  api:
+    <<: *worker
+    command: [api-stand]
+    # Only nginx listens on port 80 in this shared network namespace.
+    ports: ["127.0.0.1:${GO_HTTP_PORT:-8080}:80"]
+    environment:
+      <<: *notify
+      ICESLAB_STAND_DATABASE_URL: *dsn
+      ICESLAB_STAND_REDIS_URL: redis://redis:6379/0
+      ICESLAB_STAND_JWT_SECRET: ${GO_JWT_SECRET:?required}
+      ICESLAB_STAND_LISTEN: 127.0.0.1:3181
+      ICESLAB_STAND_NODE_ENV: production
+      ICESLAB_STAND_PUBLIC_URL: ${GO_PUBLIC_URL:?required}
+      ICESLAB_STAND_PANEL_PUBLIC_IP: ${GO_PANEL_PUBLIC_IP:?required}
+      ICESLAB_STAND_SUBSCRIPTION_PATH_PREFIX: ${GO_SUB_PREFIX:-/sub}
+      ICESLAB_STAND_API_TRUST_PROXY_HOPS: ${GO_PROXY_HOPS:-1}
+      ICESLAB_STAND_API_SNAPSHOT_LISTEN: 127.0.0.1:3443
+      ICESLAB_STAND_API_SNAPSHOT_TLS_CERT: /tls/server.crt
+      ICESLAB_STAND_API_SNAPSHOT_TLS_KEY: /tls/server.key
+      ICESLAB_STAND_API_SNAPSHOT_CLIENT_CA: /tls/ca.crt
+    volumes:
+      - type: bind
+        source: ${GO_TLS_DIR:?required}/api
+        target: /tls
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3181/health"]
+      interval: 5s
+      retries: 12
+  sub:
+    image: *image
+    command: [sub]
+    network_mode: service:api
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy, restart: true}
+    environment:
+      SUB_LISTEN: 127.0.0.1:3100
+      SUB_SNAPSHOT_URL: https://127.0.0.1:3443/snapshot
+      SUB_TLS_CERT: /tls/client.crt
+      SUB_TLS_KEY: /tls/client.key
+      SUB_TLS_CA: /tls/ca.crt
+      SUB_TRUST_PROXY_HOPS: ${GO_PROXY_HOPS:-1}
+      SUB_JOURNAL_CAPACITY: ${GO_JOURNAL_CAPACITY:-10000}
+      SUBSCRIPTION_PATH_PREFIX: ${GO_SUB_PREFIX:-/sub}
+      PUBLIC_URL: ${GO_PUBLIC_URL:?required}
+    volumes:
+      - type: bind
+        source: ${GO_TLS_DIR:?required}/sub
+        target: /tls
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/-/live | grep -q checkedAt"]
+      interval: 5s
+      retries: 12
+  frontend:
+    image: ${GO_WEB_IMAGE:-iceslab-go-web:local}
+    build:
+      context: .
+      dockerfile: apps/panel-web/Dockerfile
+    network_mode: service:api
+    depends_on:
+      api: {condition: service_healthy, restart: true}
+      sub: {condition: service_healthy, restart: true}
+    restart: unless-stopped
+    environment:
+      ICESLAB_LOCAL_GO: "1"
+      SUBSCRIPTION_PATH_PREFIX: ${GO_SUB_PREFIX:-/sub}
+  memberships:
+    <<: *worker
+    command: [worker, memberships]
+    environment:
+      DATABASE_URL: *dsn
+  scheduler:
+    <<: *worker
+    command: [api-stand, worker, scheduler]
+    environment:
+      ICESLAB_STAND_DATABASE_URL: *dsn
+      ICESLAB_STAND_REDIS_URL: redis://redis:6379/0
+  geo:
+    <<: *worker
+    command: [api-stand, worker, geo]
+    environment:
+      ICESLAB_STAND_DATABASE_URL: *dsn
+  notifications:
+    <<: *worker
+    command: [user-update-stand, worker, notifications]
+    environment:
+      <<: *notify
+      ICESLAB_STAND_DATABASE_URL: *dsn
+volumes:
+  pgdata:
+  redisdata:
