@@ -6,6 +6,46 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestNativeHysteriaBindingTLS(t *testing.T) {
+	withNativeOperator(t, func(f nativeOperator) {
+		node, profile := uuid.New(), uuid.New()
+		f.exec(`INSERT INTO nodes(id,name,address,status,protocol,intended_engines,cores,core_versions,heartbeat_secret,updated_at)
+VALUES($1,$2,'127.0.0.1:9443','online','hysteria',ARRAY['hysteria'],
+'{"cores":[{"engine":"hysteria","version":"2.12.3"}]}'::jsonb,
+'{"hysteria":"2.12.3"}'::jsonb,decode(repeat('11',32),'hex'),now())`, node, "hy-node-"+node.String()[:8])
+		f.cleanup(func() {
+			f.exec("DELETE FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$1", node.String())
+			f.exec("DELETE FROM profile_node_bindings WHERE node_id=$1", node)
+			f.exec("DELETE FROM profiles WHERE id=$1", profile)
+			f.exec("DELETE FROM nodes WHERE id=$1", node)
+		})
+		f.exec(`INSERT INTO profiles(id,name,protocol,config,updated_at) VALUES($1,$2,'hysteria','{}',now())`, profile, "hy-profile-"+profile.String()[:8])
+		token := f.token(`["bindings:write"]`, nil)
+		var previous string
+		for _, port := range []string{"6101", "6102"} {
+			post := `{"profileId":"` + profile.String() + `","nodeId":"` + node.String() + `","port":` + port + `}`
+			code, body := f.call("POST", "/api/bindings", token, post)
+			if code != 201 {
+				t.Fatalf("create binding port=%s status=%d error=%v", port, code, body["error"])
+			}
+			if port == "6101" {
+				if code, _ := f.call("DELETE", "/api/bindings/"+body["id"].(string), token, ""); code != 204 {
+					t.Fatalf("delete status=%d", code)
+				}
+			}
+			var host, pin string
+			if err := f.pool.QueryRow(f.ctx, `SELECT hysteria_tls->>'host',hysteria_tls->>'certSha256' FROM nodes WHERE id=$1`, node).Scan(&host, &pin); err != nil {
+				t.Fatal(err)
+			}
+			if host != "127.0.0.1" || pin == "" || previous != "" && previous != pin {
+				t.Fatal("missing or changed native pin")
+			}
+			previous = pin
+		}
+		assertNodeBindingQueue(t, f, node, 3, 3)
+	})
+}
+
 // TestNativeBindingWrites follows both operator binding mutations through the
 // real stand.  The fixture is intentionally local and leaves River jobs queued:
 // this test checks the writer's transaction boundary, not agent delivery.

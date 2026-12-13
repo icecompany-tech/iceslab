@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+func TestHysteriaIP(t *testing.T) {
+	for address, want := range map[string]string{"127.0.0.1:9443": "127.0.0.1", "[2001:db8::1]:443": "2001:db8::1", "2001:DB8::1": "2001:db8::1", "example.invalid:443": "", "localhost": "", "": ""} {
+		if got := hysteriaIP(address); got != want {
+			t.Errorf("address %q got %q want %q", address, got, want)
+		}
+	}
+}
+
 func TestMintHysteriaTLSBindsIPAndFingerprint(t *testing.T) {
 	certPEM, keyPEM, fingerprint, created, err := mintHysteriaTLS("203.0.113.9")
 	if err != nil {

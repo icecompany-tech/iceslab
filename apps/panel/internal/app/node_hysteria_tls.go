@@ -48,11 +48,8 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 			if err := tx.QueryRow(ctx, `SELECT address FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&address); err != nil {
 				return err
 			}
-			host := strings.TrimSpace(address)
-			if h, _, e := net.SplitHostPort(host); e == nil {
-				host = strings.Trim(h, "[]")
-			}
-			if net.ParseIP(host) == nil {
+			host := hysteriaIP(address)
+			if host == "" {
 				return kernel.Refuse("HYSTERIA_TLS_NOT_SELF_SIGNED", "node address does not use a self-signed certificate")
 			}
 			certPEM, keyPEM, fingerprint, created, e := mintHysteriaTLS(host)
@@ -79,6 +76,42 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 		}
 		return &struct{ Body map[string]any }{Body: map[string]any{"hysteriaTls": out}}, nil
 	})
+}
+
+func hysteriaIP(address string) string {
+	host := strings.ToLower(strings.TrimSpace(address))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
+}
+
+// Initialize the first native IP binding in the same transaction as its
+// delivery job. Existing pins can only be replaced by explicit rotation.
+func ensureHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var address string
+	var missing bool
+	if err := tx.QueryRow(ctx, `SELECT address, hysteria_tls IS NULL FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&address, &missing); err != nil {
+		return fmt.Errorf("check node certificate: %w", err)
+	}
+	host := hysteriaIP(address)
+	if !missing || host == "" {
+		return nil
+	}
+	cert, key, fingerprint, created, err := mintHysteriaTLS(host)
+	if err != nil {
+		return err
+	}
+	stored, err := json.Marshal(map[string]string{"certPem": cert, "keyPem": key, "host": host, "certSha256": fingerprint, "createdAt": created.Format(time.RFC3339Nano)})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE nodes SET hysteria_tls=$2::jsonb,link_changed_at=now(),updated_at=now() WHERE id=$1 AND hysteria_tls IS NULL`, id, stored)
+	return err
 }
 
 func mintHysteriaTLS(host string) (certPEM, keyPEM, fingerprint string, created time.Time, err error) {
