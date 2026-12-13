@@ -34,6 +34,8 @@ type cascadeApplyCapture struct {
 	geoRequiredName    string
 	geoExpected        map[string]cascadeAsset
 	geoNames           map[string]bool
+	geoRejectOnce      bool
+	geoRejected        bool
 	assets             map[string]cascadeAsset
 	assetGET           int
 	assetPUT           int
@@ -137,6 +139,13 @@ func (c *cascadeApplyCapture) handler(t *testing.T) http.HandlerFunc {
 				_ = json.NewEncoder(w).Encode(map[string]any{"error": "GEO_MISSING"})
 				return
 			}
+			if needsGeo && c.geoRejectOnce && !c.geoRejected {
+				c.geoRejected = true
+				c.mu.Unlock()
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "GEO_MISSING"})
+				return
+			}
 			c.mu.Unlock()
 			c.mu.Lock()
 			c.requests = append(c.requests, bytes.Clone(body))
@@ -180,6 +189,12 @@ func (c *cascadeApplyCapture) geoAssets() map[string]cascadeAsset {
 	return out
 }
 
+func (c *cascadeApplyCapture) wasGeoRejected() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.geoRejected
+}
+
 func assertGeoApplyBody(t *testing.T, body []byte, wantGeo bool, expected cascadeAsset, uploaded map[string]cascadeAsset) {
 	t.Helper()
 	var req wire.ApplyInboundsRequest
@@ -197,11 +212,16 @@ func assertGeoApplyBody(t *testing.T, body []byte, wantGeo bool, expected cascad
 	}
 	files := make([]routing.GeoFile, 0, len(req.Geo.Files))
 	wantReaders := map[string]string{"geosite.dat": "xray", "iceslab-geosite.google.json": "chain", "iceslab-geosite.category-ads-all.json": "chain"}
+	wantChain := map[string]cascadeAsset{
+		"iceslab-geosite.google.json":           {Sha256: "f6a1c359344eed387d3d33e96a2e7b6dca2793c996ebeb8eab5e59b1fd31d6bb", Size: 71},
+		"iceslab-geosite.category-ads-all.json": {Sha256: "f6a1c359344eed387d3d33e96a2e7b6dca2793c996ebeb8eab5e59b1fd31d6bb", Size: 71},
+	}
 	for _, file := range req.Geo.Files {
 		reader, ok := wantReaders[file.Name]
 		if !ok || file.Reader != reader {
 			t.Fatalf("unexpected geo asset or reader: %s", file.Name)
 		}
+		delete(wantReaders, file.Name)
 		got, ok := uploaded[file.Name]
 		if !ok || got.Sha256 != file.Sha256 || got.Size != file.Size {
 			t.Fatalf("geo asset acknowledgement mismatch: %s", file.Name)
@@ -209,9 +229,12 @@ func assertGeoApplyBody(t *testing.T, body []byte, wantGeo bool, expected cascad
 		if file.Name == "geosite.dat" && (file.Sha256 != expected.Sha256 || file.Size != expected.Size) {
 			t.Fatalf("geosite.dat acknowledgement mismatch")
 		}
+		if want, ok := wantChain[file.Name]; ok && (file.Sha256 != want.Sha256 || file.Size != want.Size) {
+			t.Fatalf("chain asset mismatch: %s", file.Name)
+		}
 		files = append(files, routing.GeoFile{Name: file.Name, Sha256: file.Sha256, Size: int(file.Size), Reader: file.Reader})
 	}
-	if len(uploaded) != len(wantReaders) || routing.GeoVersionOf(files) != req.Geo.Version {
+	if len(wantReaders) != 0 || len(uploaded) != 3 || routing.GeoVersionOf(files) != req.Geo.Version {
 		t.Fatalf("geo version/files mismatch")
 	}
 }
@@ -226,14 +249,18 @@ func (c *cascadeApplyCapture) latest() []byte {
 }
 
 func TestCascadeMembershipApplyUpdatesBothLocalAgents(t *testing.T) {
-	runCascadeMembershipApply(t, false)
+	runCascadeMembershipApply(t, false, false)
 }
 
 func TestCascadeMembershipGeoApply(t *testing.T) {
-	runCascadeMembershipApply(t, true)
+	runCascadeMembershipApply(t, true, false)
 }
 
-func runCascadeMembershipApply(t *testing.T, withGeo bool) {
+func TestCascadeMembershipGeoRetry(t *testing.T) {
+	runCascadeMembershipApply(t, true, true)
+}
+
+func runCascadeMembershipApply(t *testing.T, withGeo, geoRetry bool) {
 	dsn := os.Getenv("CASCADE_APPLY_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set the dedicated loopback CASCADE_APPLY_TEST_DATABASE_URL")
@@ -309,7 +336,7 @@ func runCascadeMembershipApply(t *testing.T, withGeo bool) {
 		geoExpected["geosite.dat"] = cascadeAsset{Sha256: fmt.Sprintf("%x", sha256.Sum256(geoBody)), Size: int64(len(geoBody))}
 	}
 	geoNames := map[string]bool{"geosite.dat": true, "iceslab-geosite.google.json": true, "iceslab-geosite.category-ads-all.json": true}
-	capA, capB := &cascadeApplyCapture{geo: withGeo, geoRequiredName: "geosite.dat", geoExpected: geoExpected, geoNames: geoNames, assets: make(map[string]cascadeAsset)}, &cascadeApplyCapture{geo: withGeo, geoRequiredName: "geosite.dat", geoExpected: geoExpected, geoNames: geoNames, assets: make(map[string]cascadeAsset)}
+	capA, capB := &cascadeApplyCapture{geo: withGeo, geoRequiredName: "geosite.dat", geoExpected: geoExpected, geoNames: geoNames, geoRejectOnce: geoRetry, assets: make(map[string]cascadeAsset)}, &cascadeApplyCapture{geo: withGeo, geoRequiredName: "geosite.dat", geoExpected: geoExpected, geoNames: geoNames, assets: make(map[string]cascadeAsset)}
 	agentA := jobAgent(t, ca, serverAPEM, serverAKey, capA.handler(t))
 	agentB := jobAgent(t, ca, serverBPEM, serverBKey, capB.handler(t))
 	defer agentA.Close()
@@ -407,9 +434,41 @@ VALUES(gen_random_uuid(),$1,$2,$3,1,'shadowsocks','{"protocol":"shadowsocks","po
 		t.Logf("capture lengths %d %d", len(capA.latest()), len(capB.latest()))
 		t.Fatalf("revision %d did not apply to both local agents", revision)
 	}
-	waitApplied(1)
+	var retryJobID int64
+	waitGeoRetry := func() {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			if err := db.QueryRow(ctx, `SELECT coalesce(max(j.id),0)
+FROM nodes n JOIN panel.river_job j ON j.args->>'nodeId'=n.id::text
+WHERE n.id=$1 AND n.desired_revision=1 AND n.applied_revision<1
+AND n.last_inbound_sync_error->>'code'='geo-preparation'
+AND j.kind='apply_node_inbounds' AND j.args->>'requestedRevision'='1'
+AND j.attempt>=1 AND j.state IN ('retryable','available','scheduled')`, a).Scan(&retryJobID); err != nil {
+				t.Fatal(err)
+			}
+			if capA.wasGeoRejected() && retryJobID > 0 {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatal("geo retry did not expose a pending River delivery")
+	}
 	geoPutA1 := 0
 	geoPutB1 := 0
+	if withGeo && geoRetry {
+		waitGeoRetry()
+		_, _, geoPutA1, _ = capA.geoSnapshot()
+		_, _, geoPutB1, _ = capB.geoSnapshot()
+	}
+	waitApplied(1)
+	if geoRetry {
+		var confirmed bool
+		if err := db.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(id=$2 AND state='completed' AND attempt=2 AND metadata#>>'{output,state}'='acknowledged')
+FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$1 AND args->>'requestedRevision'='1'`, a.String(), retryJobID).Scan(&confirmed); err != nil || !confirmed {
+			t.Fatal("expected the original Geo job to acknowledge on its second attempt")
+		}
+	}
 	if withGeo {
 		count, gets, puts, without := capA.geoSnapshot()
 		if count == 0 || gets == 0 || puts == 0 || without {
@@ -423,7 +482,9 @@ VALUES(gen_random_uuid(),$1,$2,$3,1,'shadowsocks','{"protocol":"shadowsocks","po
 		if exitPuts != 0 || exitWithout {
 			t.Fatalf("exit agent received an unjustified geo PUT: puts=%d without=%v", exitPuts, exitWithout)
 		}
-		geoPutA1, geoPutB1 = puts, exitPuts
+		if !geoRetry {
+			geoPutA1, geoPutB1 = puts, exitPuts
+		}
 	}
 	oldA, oldB := capA.latest(), capB.latest()
 	if withGeo {
