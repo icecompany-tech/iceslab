@@ -49,7 +49,7 @@ func NewPublisher(source Source, clock kernel.Clock) *Publisher {
 // whether it did.
 func (p *Publisher) Rebuild(ctx context.Context) (bool, error) {
 	if err := p.lockBuild(ctx); err != nil {
-		return false, err
+		return false, fmt.Errorf("acquire snapshot rebuild lock: %w", err)
 	}
 	defer p.unlockBuild()
 	return p.rebuild(ctx)
@@ -60,7 +60,7 @@ func (p *Publisher) lockBuild(ctx context.Context) error {
 	case p.building <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait for snapshot rebuild lock: %w", ctx.Err())
 	}
 }
 
@@ -69,7 +69,7 @@ func (p *Publisher) unlockBuild() { <-p.building }
 // rebuild runs with the build lock held so each successful read supersedes the previous one.
 func (p *Publisher) rebuild(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, fmt.Errorf("snapshot rebuild context: %w", err)
 	}
 	readID := p.started.Add(1)
 	readAt := p.clock.Now()
@@ -114,7 +114,7 @@ func (p *Publisher) readAfter(ctx context.Context, barrier uint64) (*Built, time
 		return built, at, nil
 	}
 	if err := p.lockBuild(ctx); err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, fmt.Errorf("acquire snapshot rebuild lock: %w", err)
 	}
 	defer p.unlockBuild()
 	if built, at := p.confirmedAfter(barrier); built != nil {

@@ -57,7 +57,7 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 	q := sqlcgen.New(db)
 	plans, err := q.SubscriptionCascadePlans(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load cascade plans: %w", err)
 	}
 	names := make(map[string]string)
 	for _, p := range plans {
@@ -73,7 +73,7 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 	}
 	exits, err := q.SubscriptionCascadeExits(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load cascade exits: %w", err)
 	}
 	for _, e := range exits {
 		id := pgconv.UUID(e.CascadeID)
@@ -89,7 +89,7 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 	}
 	access, err := q.SubscriptionCascadeAccess(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load cascade access: %w", err)
 	}
 	for _, a := range access {
 		id := pgconv.UUID(a.CascadeID)
@@ -104,7 +104,7 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 	}
 	policies, err := q.SubscriptionRoutePolicies(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load subscription route policies: %w", err)
 	}
 	for _, p := range policies {
 		out = append(out, CascadeRecord{Type: "policy", SquadID: pgconv.UUID(p.GroupID), Tag: int(p.Ordinal), Name: p.Name})

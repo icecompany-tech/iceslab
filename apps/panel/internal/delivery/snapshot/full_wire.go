@@ -78,7 +78,7 @@ func encodeConfigRecords(enc *json.Encoder, full *FullSettings) error {
 			return fmt.Errorf("%w: invalid preset list failure record", ErrBroken)
 		}
 		if err := enc.Encode(record); err != nil {
-			return err
+			return fmt.Errorf("encode preset list failure: %w", err)
 		}
 	}
 	return nil
@@ -87,7 +87,7 @@ func encodeConfigRecords(enc *json.Encoder, full *FullSettings) error {
 func writeConfigValue(enc *json.Encoder, id string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return fmt.Errorf("marshal configuration value %q: %w", id, err)
 	}
 	if len(data) > configWireLimit(id) {
 		return fmt.Errorf("%w: configuration value too large", ErrBroken)
@@ -95,7 +95,10 @@ func writeConfigValue(enc *json.Encoder, id string, value any) error {
 	record := configPartLine{Kind: "fullConfigPart", Preset: id}
 	if len(data) <= configChunkSize {
 		record.Value = data
-		return enc.Encode(record)
+		if err := enc.Encode(record); err != nil {
+			return fmt.Errorf("encode configuration value %q: %w", id, err)
+		}
+		return nil
 	}
 	record.Parts = (len(data) + configChunkSize - 1) / configChunkSize
 	for len(data) > 0 {
@@ -103,7 +106,7 @@ func writeConfigValue(enc *json.Encoder, id string, value any) error {
 		record.Part++
 		record.Data = data[:n]
 		if err := enc.Encode(record); err != nil {
-			return err
+			return fmt.Errorf("encode configuration value %q part %d: %w", id, record.Part, err)
 		}
 		data = data[n:]
 	}
