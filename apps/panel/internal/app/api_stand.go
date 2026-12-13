@@ -199,6 +199,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		registerDeleteHost(operations, hostWriter)
 		registerUpdateHost(operations, hostWriter)
 		registerProfileKeypair(operations)
+		registerTestConnect(operations, newProfileConnectService(newProfileConnectProjection(pool), profileConnectPeer{peers: cfg.ProfileConnectPeers}))
 		registerCreateProfile(operations, profilecreate.NewWriter(pool, writers))
 		registerDeleteProfile(operations, profilecreate.NewDeleteWriter(pool, writers.nodes))
 		registerCreateNode(operations, nodeWriter, cfg.PanelOrigin, nodeIP.resolve, p.Alerts)

@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -19,6 +21,43 @@ type APIStand struct {
 	BootstrapPerMinute       int
 	HeartbeatPerMinute       int
 	PanelPublicIP, ACMEEmail string
+	ProfileConnectPeers      map[string]string
+}
+
+func profileConnectPeersFromEnv(lookup func(string) (string, bool)) (map[string]string, error) {
+	raw, ok := lookup("PROFILE_CONNECT_PEERS")
+	if !ok || strings.TrimSpace(raw) == "" {
+		return map[string]string{}, nil
+	}
+	var peers map[string]string
+	if err := json.Unmarshal([]byte(raw), &peers); err != nil || peers == nil {
+		return nil, fmt.Errorf("PROFILE_CONNECT_PEERS must be a JSON object")
+	}
+	result := make(map[string]string, len(peers))
+	for source, destination := range peers {
+		host, port, err := net.SplitHostPort(source)
+		if err != nil || host == "" || host == "*" || !validTCPPort(port) {
+			return nil, fmt.Errorf("PROFILE_CONNECT_PEERS contains an invalid source")
+		}
+		if sourceIP, err := netip.ParseAddr(host); err == nil {
+			if sourceIP.Zone() != "" || sourceIP.IsUnspecified() || sourceIP.IsMulticast() {
+				return nil, fmt.Errorf("PROFILE_CONNECT_PEERS contains an invalid source")
+			}
+		} else if strings.Contains(host, "%") {
+			return nil, fmt.Errorf("PROFILE_CONNECT_PEERS contains an invalid source")
+		}
+		literal, err := netip.ParseAddrPort(destination)
+		if err != nil || literal.Addr().Zone() != "" || literal.Addr().IsUnspecified() || literal.Addr().IsMulticast() || !literal.IsValid() || literal.Port() == 0 || strconv.Itoa(int(literal.Port())) != port {
+			return nil, fmt.Errorf("PROFILE_CONNECT_PEERS contains an invalid destination")
+		}
+		result[source] = literal.String()
+	}
+	return result, nil
+}
+
+func validTCPPort(port string) bool {
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0
 }
 
 func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
@@ -78,5 +117,9 @@ func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
 		}
 	}
 	email, _ := stand("ACME_DEFAULT_EMAIL")
-	return APIStand{BootstrapPerMinute: limit, HeartbeatPerMinute: heartbeatLimit, PanelPublicIP: ip, ACMEEmail: strings.TrimSpace(email), PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
+	peers, err := profileConnectPeersFromEnv(stand)
+	if err != nil {
+		return APIStand{}, fmt.Errorf("stand profile connect peers: %w", err)
+	}
+	return APIStand{BootstrapPerMinute: limit, HeartbeatPerMinute: heartbeatLimit, PanelPublicIP: ip, ACMEEmail: strings.TrimSpace(email), ProfileConnectPeers: peers, PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
 }
