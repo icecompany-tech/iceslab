@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -68,9 +69,9 @@ func (s Subscriber) configOptions(format string, request ClientRequest, frame *r
 			if format == "xkeen" {
 				switch f.OwnPresetListFailures[selected.id] {
 				case snapshot.PresetListMissing:
-					return opts, kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "A referenced device rule list is unavailable")
+					return opts, fmt.Errorf("prepare device routing: %w", kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "A referenced device rule list is unavailable"))
 				case snapshot.PresetListTooLarge:
-					return opts, kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "Device routing rules exceed the client file limit")
+					return opts, fmt.Errorf("prepare device routing: %w", kernel.Refuse("DEVICE_RULE_LIST_UNAVAILABLE", "Device routing rules exceed the client file limit"))
 				}
 			}
 			return opts, ErrConfigUnavailable
@@ -280,21 +281,27 @@ func (s Subscriber) buildConfig(rows []subscriptionLine, format string, opts ren
 	}
 	switch format {
 	case "singbox":
-		return render.BuildSingbox(endpoints, opts)
+		body, err := render.BuildSingbox(endpoints, opts)
+		return body, wrapRenderError("singbox", err)
 	case "mihomo":
-		return render.BuildMihomo(endpoints, opts)
+		body, err := render.BuildMihomo(endpoints, opts)
+		return body, wrapRenderError("mihomo", err)
 	case "stash":
-		return render.BuildStash(endpoints, opts)
+		body, err := render.BuildStash(endpoints, opts)
+		return body, wrapRenderError("stash", err)
 	case "clash-legacy":
-		return render.BuildClashLegacy(endpoints, opts)
+		body, err := render.BuildClashLegacy(endpoints, opts)
+		return body, wrapRenderError("clash", err)
 	case "xrayjson":
-		return render.BuildXrayJSON(endpoints, opts)
+		body, err := render.BuildXrayJSON(endpoints, opts)
+		return body, wrapRenderError("xrayjson", err)
 	case "xrayjson-array":
 		f := s.settings.Full
 		if len(endpoints) > 0 && opts.Frame.UsesDomainLists() && (f.MihomoUnavailable || f.XrayRulesUnavailable) {
 			return "", ErrConfigUnavailable
 		}
-		return render.BuildXrayJSONArray(endpoints, opts)
+		body, err := render.BuildXrayJSONArray(endpoints, opts)
+		return body, wrapRenderError("xrayjson-array", err)
 	default:
 		return "", ErrDirectUnsupported
 	}

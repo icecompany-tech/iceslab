@@ -65,7 +65,7 @@ func (m *Mirror) Prepare(token string, req ClientRequest) (Prepared, error) {
 		return Prepared{}, err
 	}
 	if token == "" {
-		return Prepared{}, kernel.Refuse("NOT_FOUND", "Subscription not found")
+		return Prepared{}, fmt.Errorf("prepare direct subscription: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
 	}
 	format, ruleTemplate, err := s.selectFormat(req)
 	if err != nil {

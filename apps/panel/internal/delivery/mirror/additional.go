@@ -3,6 +3,7 @@ package mirror
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -10,6 +11,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
+
+func wrapRenderError(format string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("render %s: %w", format, err)
+}
 
 func additionalFormat(format string) bool {
 	switch format {
@@ -176,15 +184,19 @@ func (s Subscriber) additionalBody(rows []subscriptionLine, format string, req C
 	}
 	switch format {
 	case "xkeen":
-		return render.BuildXKeen(endpoints, opts)
+		body, err := render.BuildXKeen(endpoints, opts)
+		return body, wrapRenderError("xkeen", err)
 	case "outline":
 		return narrowing.checkFile(render.BuildOutline(endpoints, ""))
 	case "surge":
-		return render.BuildSurge(endpoints)
+		body, err := render.BuildSurge(endpoints)
+		return body, wrapRenderError("surge", err)
 	case "loon":
-		return render.BuildLoon(endpoints)
+		body, err := render.BuildLoon(endpoints)
+		return body, wrapRenderError("loon", err)
 	case "quantumultx":
-		return render.BuildQuantumultX(endpoints)
+		body, err := render.BuildQuantumultX(endpoints)
+		return body, wrapRenderError("quantumultx", err)
 	}
 	return "", ErrDirectUnsupported
 }

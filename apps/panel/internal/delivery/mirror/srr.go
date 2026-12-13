@@ -53,7 +53,7 @@ func indexRequestRules(p *snapshot.RequestPolicy) []requestRule {
 func compileRequestRule(pattern string) (*ruleProgram, bool, error) {
 	tree, fold, err := jsregexp.LinearTree(pattern)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("linear rule tree: %w", err)
 	}
 	program, err := compileRuleProgram(tree)
 	if err != nil {

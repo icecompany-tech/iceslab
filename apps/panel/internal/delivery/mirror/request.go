@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -45,31 +46,31 @@ func (r *ClientRequest) validate() error {
 		case "base64":
 			r.Format = "plain"
 		default:
-			return kernel.Refuse("UNKNOWN_CLIENT", "unknown subscription client")
+			return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("UNKNOWN_CLIENT", "unknown subscription client"))
 		}
 	}
 	if r.Format != "" && !slices.Contains(supportedFormats(), r.Format) {
-		return kernel.Refuse("UNKNOWN_FORMAT", "unknown subscription format")
+		return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("UNKNOWN_FORMAT", "unknown subscription format"))
 	}
 	if r.Template != nil {
 		name := strings.TrimFunc(*r.Template, jsSpace)
 		if name == "" || len(utf16.Encode([]rune(name))) > 64 {
-			return kernel.Refuse("VALIDATION_ERROR", "invalid subscription template name")
+			return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("VALIDATION_ERROR", "invalid subscription template name"))
 		}
 		r.Template = &name
 	}
 	if r.Node != nil && (*r.Node == "" || len(utf16.Encode([]rune(*r.Node))) > 64) {
-		return kernel.Refuse("VALIDATION_ERROR", "invalid subscription node")
+		return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("VALIDATION_ERROR", "invalid subscription node"))
 	}
 	switch r.Bundle {
 	case "", "selector", "url-test", "balancer", "flat":
 	default:
-		return kernel.Refuse("VALIDATION_ERROR", "invalid bundle")
+		return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("VALIDATION_ERROR", "invalid bundle"))
 	}
 	switch r.Routing {
 	case "", "proxy-all", "cn-split", "ru-split":
 	default:
-		return kernel.Refuse("VALIDATION_ERROR", "invalid routing preset")
+		return fmt.Errorf("resolve subscription request: %w", kernel.Refuse("VALIDATION_ERROR", "invalid routing preset"))
 	}
 	return nil
 }
@@ -182,7 +183,7 @@ func (s Subscriber) selectFrame(format, fromRule string, explicit *string) (fram
 	typ := templateType(format)
 	if typ == "" {
 		if explicit != nil {
-			return nil, kernel.Refuse("TEMPLATE_NOT_FOR_FORMAT", "the "+format+" format takes no template")
+			return nil, fmt.Errorf("resolve subscription request: %w", kernel.Refuse("TEMPLATE_NOT_FOR_FORMAT", "the "+format+" format takes no template"))
 		}
 		return nil, nil
 	}
@@ -196,7 +197,7 @@ func (s Subscriber) selectFrame(format, fromRule string, explicit *string) (fram
 			return nil, ErrConfigUnavailable
 		}
 		if _, ok := s.policy.templateNames[snapshot.TemplateKey{Type: typ, Name: *explicit}]; !ok {
-			return nil, kernel.Refuse("TEMPLATE_NOT_FOUND", "no "+typ+" template with the requested name")
+			return nil, fmt.Errorf("resolve subscription request: %w", kernel.Refuse("TEMPLATE_NOT_FOUND", "no "+typ+" template with the requested name"))
 		}
 		return nil, nil
 	}
@@ -224,7 +225,7 @@ func (s Subscriber) selectFrame(format, fromRule string, explicit *string) (fram
 	frame := s.policy.frames[templateKey{typ, name}]
 	if frame == nil && name != "Default" {
 		if explicit != nil {
-			return nil, kernel.Refuse("TEMPLATE_NOT_FOUND", "no "+typ+" template with the requested name")
+			return nil, fmt.Errorf("resolve subscription request: %w", kernel.Refuse("TEMPLATE_NOT_FOUND", "no "+typ+" template with the requested name"))
 		}
 		frame = s.policy.frames[templateKey{typ, "Default"}]
 	}

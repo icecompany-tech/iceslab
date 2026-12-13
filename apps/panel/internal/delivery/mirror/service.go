@@ -5,6 +5,7 @@ package mirror
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -207,7 +208,7 @@ func (m *Mirror) lookup(tokenSHA256 string) (Subscriber, error) {
 	}
 	u, ok := m.users[tokenSHA256]
 	if !ok || tokenSHA256 == "" {
-		return Subscriber{}, kernel.Refuse("NOT_FOUND", "Subscription not found")
+		return Subscriber{}, fmt.Errorf("look up subscriber: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
 	}
 	return Subscriber{policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers}, nil
 }
