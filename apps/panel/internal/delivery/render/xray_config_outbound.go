@@ -80,7 +80,8 @@ func xrayProxy(e ConfigEndpoint, tag string, fragment bool) frameObject {
 	case "grpc":
 		stream.set("grpcSettings", frameObject{{"serviceName", link.ServiceName}})
 	case "kcp":
-		stream.set("kcpSettings", frameObject{{"header", frameObject{{"type", "none"}}}})
+		// New Xray versions reject even a no-op legacy header.
+		stream.set("kcpSettings", frameObject{})
 	}
 	if fragment {
 		stream.set("sockopt", frameObject{{"dialerProxy", "fragment"}})

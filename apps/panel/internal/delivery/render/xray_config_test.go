@@ -191,7 +191,7 @@ func TestXrayArrayLegacyTransportsAndPins(t *testing.T) {
 	kcp.Link.Network = &k
 	opts := render.ConfigOptions{TLSFragment: true}
 	got, err := render.BuildXrayJSONArray([]render.ConfigEndpoint{hy, vmess, kcp, invalid, all[13]}, opts)
-	if err != nil || strings.Count(got, `"remarks":`) != 4 || !strings.Contains(got, `"mode": ""`) || !strings.Contains(got, `"kcpSettings":`) || !strings.Contains(got, `"up": "0mbps"`) || !strings.Contains(got, `"down": "100mbps"`) || !strings.Contains(got, `"pinnedPeerCertSha256": "aabb"`) || strings.Contains(got, "salamander") {
+	if err != nil || strings.Count(got, `"remarks":`) != 4 || !strings.Contains(got, `"mode": ""`) || !strings.Contains(got, `"kcpSettings": {}`) || !strings.Contains(got, `"up": "0mbps"`) || !strings.Contains(got, `"down": "100mbps"`) || !strings.Contains(got, `"pinnedPeerCertSha256": "aabb"`) || strings.Contains(got, "salamander") {
 		t.Fatal("HY2 and legacy transports", err)
 	}
 	// SOCKS/HTTP keep the fragment outbound but never attach sockopt to their door.

@@ -1387,7 +1387,7 @@ func buildStreamSettings(cfg InboundConfig) map[string]any {
 			"congestion":       false,
 			"readBufferSize":   2,
 			"writeBufferSize":  2,
-			"header":           map[string]any{"type": "none"},
+			// Xray 26 rejects the obsolete header field even for type "none".
 		}
 	}
 	return stream
