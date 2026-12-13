@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
@@ -265,13 +266,13 @@ func (c AWGClient) VPNLink() (string, error) {
 	b.Write(header[:])
 	w, err := zlib.NewWriterLevel(&b, 8)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("initialize AWG compressor: %w", err)
 	}
 	if _, err = w.Write(data); err != nil {
-		return "", err
+		return "", fmt.Errorf("compress AWG configuration: %w", err)
 	}
 	if err = w.Close(); err != nil {
-		return "", err
+		return "", fmt.Errorf("finish AWG compression: %w", err)
 	}
 	return "vpn://" + base64.RawURLEncoding.EncodeToString(b.Bytes()), nil
 }
@@ -325,8 +326,11 @@ func (c AWGClient) vpnLastConfig(lines []awgField) ([]byte, error) {
 
 func awgVPNJSON(value any) ([]byte, error) {
 	data, err := httpjson.Marshal(value)
-	if err != nil || !bytes.Contains(data, []byte(`\u202`)) {
-		return data, err
+	if err != nil {
+		return nil, fmt.Errorf("encode AWG configuration: %w", err)
+	}
+	if !bytes.Contains(data, []byte(`\u202`)) {
+		return data, nil
 	}
 	// JSON.stringify emits line and paragraph separators literally. Skip
 	// escaped backslashes so a literal "\u2028" in a setting stays literal.

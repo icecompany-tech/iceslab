@@ -41,27 +41,33 @@ func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			var err error
 			if result.Users, err = users.NewReader(tx).SnapshotUsers(ctx); err != nil {
-				return err
+				return fmt.Errorf("read users: %w", err)
 			}
 			if result.Squads, err = squads.NewReader(tx).SnapshotSquads(ctx); err != nil {
-				return err
+				return fmt.Errorf("read squads: %w", err)
 			}
 			result.DirectSettings, err = snapshot.ReadDirectSettings(ctx, tx)
 			if err != nil {
-				return err
+				return fmt.Errorf("read direct settings: %w", err)
 			}
 			result.DirectHosts, err = snapshot.ReadDirectHosts(ctx, tx)
 			if err != nil {
-				return err
+				return fmt.Errorf("read direct hosts: %w", err)
 			}
 			result.AWGPeers, err = snapshot.ReadAWGPeers(ctx, tx, result.DirectHosts)
 			if err != nil {
-				return err
+				return fmt.Errorf("read AWG peers: %w", err)
 			}
 			result.CascadeRecords, err = snapshot.ReadCascadeRecords(ctx, tx, result.DirectHosts)
-			return err
+			if err != nil {
+				return fmt.Errorf("read cascades: %w", err)
+			}
+			return nil
 		})
-		return result, err
+		if err != nil {
+			return snapshot.Snapshot{}, fmt.Errorf("read subscription snapshot: %w", err)
+		}
+		return result, nil
 	}
 }
 

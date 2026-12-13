@@ -60,15 +60,17 @@ func RenderClientRequest(ctx context.Context, cfg settings.Sub, request mirror.C
 		return err
 	}
 	if err := puller.Once(ctx); err != nil {
-		return err
+		return fmt.Errorf("pull subscription snapshot: %w", err)
 	}
 	if held.Fingerprint() == "" {
 		return mirror.ErrCatalogUnavailable
 	}
 	body, err := held.RequestBody(string(line), request)
 	if err != nil {
-		return err
+		return fmt.Errorf("build client body: %w", err)
 	}
-	_, err = io.WriteString(out, body)
-	return err
+	if _, err = io.WriteString(out, body); err != nil {
+		return fmt.Errorf("write subscription: %w", err)
+	}
+	return nil
 }
