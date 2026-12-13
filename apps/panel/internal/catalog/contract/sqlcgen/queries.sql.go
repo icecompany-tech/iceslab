@@ -12,6 +12,15 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteNodeBindings = `-- name: DeleteNodeBindings :exec
+DELETE FROM profile_node_bindings WHERE node_id = $1
+`
+
+func (q *Queries) DeleteNodeBindings(ctx context.Context, nodeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteNodeBindings, nodeID)
+	return err
+}
+
 const hosts = `-- name: Hosts :many
 SELECT h.id, h.binding_id, h.remark, h.priority, h.enabled, h.address_override, h.port_override, h.sni_override,
        h.host_header_override, h.path_override, h.fingerprint_override, h.alpn, h.allow_insecure, h.security_layer,

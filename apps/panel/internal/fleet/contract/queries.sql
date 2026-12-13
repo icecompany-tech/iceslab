@@ -213,3 +213,8 @@ SELECT id,name,address,status
 FROM nodes
 WHERE id = @id AND deleted_at IS NULL
 FOR UPDATE;
+
+-- name: RetireLiveNode :execrows
+UPDATE nodes SET deleted_at=now(), chain_secret=NULL, hysteria_tls=NULL,
+ warp_account=NULL, public_key=NULL, updated_at=now()
+WHERE id = @id AND deleted_at IS NULL;

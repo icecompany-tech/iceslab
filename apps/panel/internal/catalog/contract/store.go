@@ -126,3 +126,11 @@ func (p *Pushed) LockAWGProfileSubnet(ctx context.Context, profileID uuid.UUID, 
 	}
 	return subnet, true, nil
 }
+
+// DeleteNodeBindings runs in the retirement transaction after the cascade check.
+func DeleteNodeBindings(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
+	if err := sqlcgen.New(tx).DeleteNodeBindings(ctx, node); err != nil {
+		return fmt.Errorf("delete node bindings: %w", err)
+	}
+	return nil
+}

@@ -317,11 +317,11 @@ func (n *Nodes) RecordInboundChain(ctx context.Context, node uuid.UUID, at *time
 	return nil
 }
 
-// NodeName locks the live node for the host editor before looking up or building a binding.
+// NodeName locks a live node before binding changes or retirement.
 func NodeName(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, error) {
 	name, err := sqlcgen.New(tx).LockHostCreationNode(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("lock host node: %w", err)
+		return "", fmt.Errorf("lock live node: %w", err)
 	}
 	return name, nil
 }
@@ -509,4 +509,16 @@ func (n *Nodes) PollNode(ctx context.Context, id uuid.UUID) (PollNode, bool, err
 		return PollNode{}, false, fmt.Errorf("read health poll target: %w", err)
 	}
 	return mapPollNode(sqlcgen.ListPollNodesRow(r)), true, nil
+}
+
+// RetireLiveNode clears credentials on the node locked by NodeName.
+func RetireLiveNode(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	count, err := sqlcgen.New(tx).RetireLiveNode(ctx, id)
+	if err != nil {
+		return fmt.Errorf("retire live node: %w", err)
+	}
+	if count != 1 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }

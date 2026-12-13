@@ -61,3 +61,6 @@ SELECT coalesce(config ->> 'subnet', sqlc.arg(default_subnet)::text)::text AS su
 FROM profiles
 WHERE id = sqlc.arg(profile_id) AND protocol = 'amneziawg' AND enabled
 FOR SHARE;
+
+-- name: DeleteNodeBindings :exec
+DELETE FROM profile_node_bindings WHERE node_id = @node_id;

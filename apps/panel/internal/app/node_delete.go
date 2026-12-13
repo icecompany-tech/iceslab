@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -12,8 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/alerts/webhooks"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 )
 
 func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhooks.Queue) {
@@ -26,28 +30,22 @@ func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhook
 			return nil, httpjson.Refused(400, kernel.Refuse("VALIDATION_ERROR", "invalid node id"))
 		}
 		err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			var locked uuid.UUID
-			if e := tx.QueryRow(ctx, `SELECT id FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked); errors.Is(e, pgx.ErrNoRows) {
-				return pgx.ErrNoRows
-			} else if e != nil {
-				return fmt.Errorf("lock node for deletion: %w", e)
+			name, err := fleet.NodeName(ctx, tx, id)
+			if err != nil {
+				return fmt.Errorf("lock node for deletion: %w", err)
 			}
-			var cascade bool
-			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cascade_hops WHERE node_id=$1 UNION ALL SELECT 1 FROM cascade_position_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM cascade_direction_nodes WHERE node_id=$1)`, id).Scan(&cascade); e != nil {
-				return fmt.Errorf("check cascade membership: %w", e)
+			names, err := topology.NewReader(tx).CascadesUsingNode(ctx, id)
+			if err != nil {
+				return fmt.Errorf("check cascade membership: %w", err)
 			}
-			if cascade {
-				return kernel.Refuse("NODE_IN_USE", "node is referenced by a cascade")
+			if len(names) > 0 {
+				return nodeCascadeConflict(name, names)
 			}
-			if _, e := tx.Exec(ctx, `DELETE FROM profile_node_bindings WHERE node_id=$1`, id); e != nil {
-				return fmt.Errorf("remove node bindings: %w", e)
+			if err := catalog.DeleteNodeBindings(ctx, tx, id); err != nil {
+				return fmt.Errorf("remove node bindings: %w", err)
 			}
-			result, e := tx.Exec(ctx, `UPDATE nodes SET deleted_at=now(), chain_secret=NULL, hysteria_tls=NULL, warp_account=NULL, public_key=NULL, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
-			if e != nil {
-				return fmt.Errorf("mark node deleted: %w", e)
-			}
-			if result.RowsAffected() != 1 {
-				return pgx.ErrNoRows
+			if err := fleet.RetireLiveNode(ctx, tx, id); err != nil {
+				return fmt.Errorf("mark node deleted: %w", err)
 			}
 			if notifications == nil {
 				return errors.New("node deletion notifications are not configured")
@@ -62,4 +60,16 @@ func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhook
 		}
 		return &struct{}{}, nil
 	})
+}
+
+// Keep the operator response compatible with NodeInUseByCascadeError.
+func nodeCascadeConflict(name string, names []string) *httpjson.Answer {
+	noun, chains, object, subject := "cascade", "that chain", "it", "it is"
+	if len(names) > 1 {
+		noun, chains, object, subject = "cascades", "those chains", "them", "they are"
+	}
+	message := fmt.Sprintf(`Node "%s" is part of the %s "%s". Deleting it would leave %s pointing at a node that is gone, and the panel would stop pushing config to every node in %s, now or the day %s switched on. Move this node out of the cascade, or delete the cascade, and then delete this one.`, name, noun, strings.Join(names, `", "`), chains, object, subject)
+	refusal := kernel.Refuse("NODE_IN_USE_BY_CASCADE", message)
+	refusal.Fields = map[string]any{"cascades": names}
+	return httpjson.Refused(http.StatusConflict, refusal)
 }

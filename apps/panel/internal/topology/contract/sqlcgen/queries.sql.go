@@ -215,6 +215,36 @@ func (q *Queries) CascadesOfNodes(ctx context.Context, ids []uuid.UUID) ([]Casca
 	return items, nil
 }
 
+const cascadesUsingNode = `-- name: CascadesUsingNode :many
+SELECT c.name FROM cascades c WHERE c.id IN (
+ SELECT h.cascade_id FROM cascade_hops h WHERE h.node_id = $1
+ UNION ALL
+ SELECT p.cascade_id FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id WHERE n.node_id = $1
+ UNION ALL
+ SELECT d.cascade_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE n.node_id = $1
+) ORDER BY c.name, c.id
+`
+
+func (q *Queries) CascadesUsingNode(ctx context.Context, nodeID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, cascadesUsingNode, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chainCascade = `-- name: ChainCascade :one
 SELECT auto_profile, entry_policy_id
 FROM cascades

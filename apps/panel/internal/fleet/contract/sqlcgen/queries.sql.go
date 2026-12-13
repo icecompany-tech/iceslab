@@ -1209,6 +1209,20 @@ func (q *Queries) RenderNode(ctx context.Context, id uuid.UUID) ([]RenderNodeRow
 	return items, nil
 }
 
+const retireLiveNode = `-- name: RetireLiveNode :execrows
+UPDATE nodes SET deleted_at=now(), chain_secret=NULL, hysteria_tls=NULL,
+ warp_account=NULL, public_key=NULL, updated_at=now()
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) RetireLiveNode(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, retireLiveNode, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateRegion = `-- name: UpdateRegion :one
 UPDATE regions SET
     name = COALESCE($1::varchar, name),

@@ -300,3 +300,12 @@ func (r *Reader) ReceivingPortCascades(ctx context.Context, id uuid.UUID, port i
 	}
 	return rows, nil
 }
+
+// CascadesUsingNode includes disabled cascades and historical hop layouts.
+func (r *Reader) CascadesUsingNode(ctx context.Context, node uuid.UUID) ([]string, error) {
+	names, err := r.store.queries.CascadesUsingNode(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("read node cascade references: %w", err)
+	}
+	return names, nil
+}

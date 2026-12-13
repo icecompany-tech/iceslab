@@ -257,3 +257,12 @@ WHERE CASE WHEN x.cell='shadowsocks' THEN @transport::text IN ('tcp','udp')
            WHEN x.cell IN ('hy2','tuic') THEN @transport::text='udp'
            ELSE @transport::text='tcp' END
 GROUP BY c.name ORDER BY min(x.source_order), c.name;
+
+-- name: CascadesUsingNode :many
+SELECT c.name FROM cascades c WHERE c.id IN (
+ SELECT h.cascade_id FROM cascade_hops h WHERE h.node_id = @node_id
+ UNION ALL
+ SELECT p.cascade_id FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id WHERE n.node_id = @node_id
+ UNION ALL
+ SELECT d.cascade_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE n.node_id = @node_id
+) ORDER BY c.name, c.id;

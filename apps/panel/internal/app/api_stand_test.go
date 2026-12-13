@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,6 +106,7 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 		}
 		return string(body)
 	}
+	checkCascadeNodeDeletion(t, pool, call)
 	call("GET", "/-/live", "", false, 200)
 	call("GET", "/health", "", false, 200)
 	publicKey, privateKey := name+"-public", name+"-private"
@@ -241,4 +243,64 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 	if upstreamCalls.Load() != 0 {
 		t.Fatal("stand forwarded a request to the legacy service")
 	}
+}
+
+func checkCascadeNodeDeletion(t *testing.T, pool *pgxpool.Pool, call func(string, string, string, bool, int) string) {
+	t.Helper()
+	ctx := t.Context()
+	node := uuid.New()
+	label := "guard-" + node.String()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,$3,'fixture',now())`, node, label, label+".invalid")
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM nodes WHERE id=$1", node); err != nil {
+			t.Error(err)
+		}
+	})
+	path := "/api/nodes/" + node.String()
+	var want []string
+	var ids []uuid.UUID
+	for i, kind := range []string{"direction", "hop", "position"} {
+		cid := uuid.New()
+		ids = append(ids, cid)
+		cascade := kind + "-" + node.String()
+		exec(`INSERT INTO cascades(id,name,enabled,updated_at) VALUES($1,$2,$3,now())`, cid, cascade, i != 0)
+		t.Cleanup(func() {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM cascades WHERE id=$1", cid); err != nil {
+				t.Error(err)
+			}
+		})
+		switch kind {
+		case "direction":
+			exec(`INSERT INTO cascade_directions(id,cascade_id,tag,country_code) VALUES($1,$1,1,'NL')`, cid)
+			exec(`INSERT INTO cascade_direction_nodes(direction_id,node_id) VALUES($1,$2)`, cid, node)
+		case "hop":
+			exec(`INSERT INTO cascade_hops(id,cascade_id,node_id,position) VALUES($1,$1,$2,0)`, cid, node)
+		case "position":
+			exec(`INSERT INTO cascade_positions(id,cascade_id,position) VALUES($1,$1,0)`, cid)
+			exec(`INSERT INTO cascade_position_nodes(position_id,node_id) VALUES($1,$2)`, cid, node)
+		}
+		want = append(want, cascade)
+		got := call("DELETE", path, "", true, 409)
+		var body struct {
+			Error, Message string
+			Cascades       []string
+		}
+		if err := json.Unmarshal([]byte(got), &body); err != nil || body.Error != "NODE_IN_USE_BY_CASCADE" || !strings.Contains(body.Message, label) || !slices.Equal(body.Cascades, want) {
+			t.Fatalf("unexpected %s refusal: %s", kind, got)
+		}
+		var intact bool
+		if err := pool.QueryRow(ctx, `SELECT deleted_at IS NULL AND heartbeat_secret='fixture' FROM nodes WHERE id=$1`, node).Scan(&intact); err != nil || !intact {
+			t.Fatal("refused deletion changed node")
+		}
+	}
+
+	exec("DELETE FROM cascades WHERE id=ANY($1::uuid[])", ids)
+	call("DELETE", path, "", true, 204)
+	call("DELETE", path, "", true, 404)
 }
