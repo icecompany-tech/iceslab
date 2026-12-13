@@ -184,7 +184,12 @@ test('curated RC publishes both languages and leaves the stable channel alone', 
   assert.match(body, /Что изменилось/);
   assert.match(body, /What changed/);
   assert.match(body, /iceslab-panel:0\.4\.0-rc\.1/);
-  assert.doesNotMatch(body, /<!-- curated -->|## Changes since|[\u2013\u2014]/);
+  assert.doesNotMatch(body, /<!-- curated -->|[\u2013\u2014]/);
+  assert.match(body, /<details>\s*<summary>На русском<\/summary>[\s\S]*<\/details>/);
+  assert.deepEqual(body.match(/^## .+$/gm), [
+    '## What changed', '## Fixed', '## Upgrading', '## Known limitations',
+    '## Changes since v0.3.1', '## Container images', '## Node agent binaries',
+  ]);
 });
 
 test('11. скрипт целиком: мусорный тег отказывает до git и до сети', () => {
