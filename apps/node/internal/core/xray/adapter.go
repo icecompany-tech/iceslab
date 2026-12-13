@@ -421,6 +421,15 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		}
 	}
 	remaining := len(a.inbounds)
+	// ApplyCascade(nil) deliberately defers clearing the node-level drawing so
+	// an inbound copy arriving later in the same transitional push can win.
+	// When this push carries no inbounds at all, there is no later copy: retain
+	// must remove the last cascade rather than render it forever by itself.
+	previousCascade := a.cascade
+	clearCascade := remaining == 0 && !a.cascadeFromNode && previousCascade != nil
+	if clearCascade {
+		a.cascade = nil
+	}
 	// The install-time inbound has no panel id and is not managed here; it only
 	// applies while the panel has pushed nothing identified, and only when it is
 	// usable at all. On a node installed empty it carries no REALITY key, so
@@ -430,13 +439,21 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 	servesNobody := remaining == 0 && !legacyOnly
 	a.mu.Unlock()
 
-	if len(dropped) == 0 {
+	if len(dropped) == 0 && !clearCascade {
 		return nil
 	}
 	a.logger.Info("xray: inbounds removed by the panel, regenerating",
-		"dropped", dropped, "remaining", remaining,
+		"dropped", dropped, "remaining", remaining, "cascadeRemoved", clearCascade,
 		"fallingBackToInstallTime", legacyOnly, "servesNobody", servesNobody)
-	return a.regenerateAndRestart(context.Background())
+	err := a.regenerateAndRestart(context.Background())
+	if err != nil && clearCascade {
+		a.mu.Lock()
+		if a.cascade == nil {
+			a.cascade = previousCascade
+		}
+		a.mu.Unlock()
+	}
+	return err
 }
 
 // inboundTagFor derives a per-inbound xray tag from the panel's inbound id.
