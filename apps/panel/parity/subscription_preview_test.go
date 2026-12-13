@@ -202,6 +202,16 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 		!strings.Contains(html, "https://subscription.example.test/connect/preview-token") {
 		t.Fatalf("public preview did not render the synthetic draft and split origin: HTTP %d", status)
 	}
+	// Already-issued legacy core-file URLs must fail closed without exposing
+	// either path credential. Keep this probe synthetic; no installer material
+	// is needed to prove the native API's 410 contract.
+	legacySHA, legacyToken := strings.Repeat("a", 64), "fixture-token"
+	status, headers, body := call(public, "GET", "/api/internal/core-files/"+legacySHA+"/"+legacyToken, "", "")
+	if status != 410 || headers.Get("Cache-Control") != "no-store" ||
+		!strings.Contains(body, `"error":"FRESH_INSTALL_DATA_REQUIRED"`) ||
+		strings.Contains(body, legacySHA) || strings.Contains(body, legacyToken) {
+		t.Fatalf("legacy core-file URL did not fail closed: HTTP %d", status)
+	}
 	store.FastForward(900 * time.Second)
 	status, headers, _ = call(public, "GET", link.RequestURI(), "", "")
 	if status != 404 || headers.Get("Cache-Control") != "no-store" || headers.Get("Referrer-Policy") != "no-referrer" {
