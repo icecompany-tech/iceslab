@@ -57,7 +57,7 @@ func readAWGPeers(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost, user
 	}
 	rows, err := sqlcgen.New(db).SubscriptionAWGPeers(ctx, sqlcgen.SubscriptionAWGPeersParams{ProfileIds: profiles, HostIds: hostIDs, GateIds: gateIDs, SubscriberID: userID})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query subscription AWG peers: %w", err)
 	}
 	result := make([]AWGPeer, 0, len(rows))
 	for _, row := range rows {

@@ -93,7 +93,7 @@ func writeRequestPolicy(enc *json.Encoder, full *FullSettings) error {
 			e := json.NewEncoder(&data)
 			e.SetEscapeHTML(false)
 			if err := e.Encode(full.CustomRules); err != nil {
-				return err
+				return fmt.Errorf("encode custom routing rules: %w", err)
 			}
 			returned := bytes.TrimSuffix(data.Bytes(), []byte{'\n'})
 			if len(returned) > maxCustomRulesBytes || !validCustomRules(full.CustomRules) {
@@ -104,11 +104,11 @@ func writeRequestPolicy(enc *json.Encoder, full *FullSettings) error {
 		}
 	}
 	if err := enc.Encode(h); err != nil {
-		return err
+		return fmt.Errorf("encode request policy header: %w", err)
 	}
 	for _, rule := range p.Rules {
 		if err := enc.Encode(requestRuleLine{"requestRule", rule}); err != nil {
-			return err
+			return fmt.Errorf("encode request rule: %w", err)
 		}
 	}
 	writeTemplates := func(extended bool) error {
@@ -138,7 +138,7 @@ func writeRequestPolicy(enc *json.Encoder, full *FullSettings) error {
 					n := min(len(body), configChunkSize)
 					rec.Part, rec.Data = part, body[:n]
 					if err := enc.Encode(rec); err != nil {
-						return err
+						return fmt.Errorf("encode request template part %d: %w", part, err)
 					}
 					body = body[n:]
 				}
@@ -161,7 +161,7 @@ func writeRequestPolicy(enc *json.Encoder, full *FullSettings) error {
 			return fmt.Errorf("%w: invalid template name record", ErrBroken)
 		}
 		if err := enc.Encode(requestTemplateNameLine{Kind: "requestTemplateName", Type: key.Type, Name: &key.Name}); err != nil {
-			return err
+			return fmt.Errorf("encode request template name: %w", err)
 		}
 	}
 	if err := writeTemplates(true); err != nil {
@@ -170,7 +170,7 @@ func writeRequestPolicy(enc *json.Encoder, full *FullSettings) error {
 	for part := 1; part <= h.RoutingParts; part++ {
 		n := min(len(routeData), configChunkSize)
 		if err := enc.Encode(requestRoutingPart{"requestRoutingPart", part, routeData[:n]}); err != nil {
-			return err
+			return fmt.Errorf("encode request routing part %d: %w", part, err)
 		}
 		routeData = routeData[n:]
 	}

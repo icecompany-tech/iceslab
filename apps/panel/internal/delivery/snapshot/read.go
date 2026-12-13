@@ -171,7 +171,7 @@ func content(s Snapshot) ([]byte, error) {
 	enc.SetEscapeHTML(false)
 	if s.DirectHosts != nil {
 		if err := enc.Encode(hostCatalogLine{Kind: "directHostCatalog", Count: len(s.DirectHosts), Settings: s.DirectSettings}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode direct host catalog: %w", err)
 		}
 		if s.DirectSettings != nil && s.DirectSettings.Full != nil {
 			if err := encodeConfigRecords(enc, s.DirectSettings.Full); err != nil {
@@ -186,22 +186,22 @@ func content(s Snapshot) ([]byte, error) {
 		}
 		for _, host := range s.DirectHosts {
 			if err := enc.Encode(directHostLine{"directHost", host}); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("encode direct host: %w", err)
 			}
 		}
 	}
 	for _, peer := range s.AWGPeers {
 		if err := enc.Encode(awgPeerLine{"awgPeer", peer}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode awg peer: %w", err)
 		}
 	}
 	if s.CascadeRecords != nil {
 		if err := enc.Encode(cascadeHeader{"cascadeCatalog", len(s.CascadeRecords)}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode cascade catalog: %w", err)
 		}
 		for _, row := range s.CascadeRecords {
 			if err := enc.Encode(cascadeLine{"cascadeRelation", row}); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("encode cascade relation: %w", err)
 			}
 		}
 	}
