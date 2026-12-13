@@ -18,6 +18,14 @@ import (
 // revoked token or exceeded ceiling consumes the event without enrolling it.
 type EnrollFunc func(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash, hwid, family string) error
 
+// CheckSchema verifies the receiver can persist sequence gaps before serving sub.
+func CheckSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	if err := sqlcgen.New(pool).CheckJournalSchema(ctx); err != nil {
+		return fmt.Errorf("check subscription journal schema (run api-stand migrate): %w", err)
+	}
+	return nil
+}
+
 type store struct {
 	pool   *pgxpool.Pool
 	enroll EnrollFunc
@@ -42,6 +50,8 @@ func (s store) accept(ctx context.Context, b batch) error {
 		}
 		if err := q.ConfirmJournalStream(ctx, sqlcgen.ConfirmJournalStreamParams{
 			StreamID: b.Stream, LastSequence: events[len(events)-1].Sequence,
+			// firstNew already excluded a committed prefix under the row lock.
+			Skipped: events[0].Sequence - through - 1,
 		}); err != nil {
 			return fmt.Errorf("confirm journal stream: %w", err)
 		}

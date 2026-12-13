@@ -517,8 +517,9 @@ type OperatorRecipe struct {
 }
 
 type PanelSubscriptionJournalStream struct {
-	StreamID     uuid.UUID
-	LastSequence int64
+	StreamID         uuid.UUID
+	LastSequence     int64
+	SkippedSequences int64
 }
 
 type Profile struct {

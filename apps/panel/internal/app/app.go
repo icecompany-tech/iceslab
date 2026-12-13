@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
@@ -79,6 +80,9 @@ func runHTTPRole(ctx, startCtx context.Context, cfg settings.Settings, version s
 	}
 
 	if cfg.Snapshot.On() {
+		if err := journal.CheckSchema(startCtx, pool); err != nil {
+			return fmt.Errorf("snapshot: %w", err)
+		}
 		stop, err := startSnapshot(ctx, cfg.Snapshot, pool, logger)
 		if err != nil {
 			return fmt.Errorf("snapshot: %w", err)

@@ -123,14 +123,15 @@ func (q *Queue) Run(ctx context.Context, client *http.Client, endpoint string) e
 			if len(b.Events) == 0 {
 				break
 			}
-			if err := post(ctx, &hc, endpoint, b); err != nil {
+			// Keep the copied prefix through retries. The bounded ring can
+			// wrap while the receiver is unavailable or its ACK is lost.
+			for post(ctx, &hc, endpoint, b) != nil {
 				select {
 				case <-ctx.Done():
 					return nil
 				case <-time.After(delay):
 				}
 				delay = min(delay*2, 30*time.Second)
-				continue
 			}
 			delay = time.Second
 			q.confirm(b.Events[len(b.Events)-1].Sequence)

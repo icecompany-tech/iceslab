@@ -1,3 +1,6 @@
+-- name: CheckJournalSchema :exec
+SELECT stream_id, last_sequence, skipped_sequences FROM panel.subscription_journal_streams WHERE false;
+
 -- name: OpenJournalStream :exec
 INSERT INTO panel.subscription_journal_streams (stream_id, last_sequence)
 VALUES (sqlc.arg(stream_id)::uuid, 0) ON CONFLICT (stream_id) DO NOTHING;
@@ -7,7 +10,8 @@ SELECT last_sequence FROM panel.subscription_journal_streams
 WHERE stream_id = sqlc.arg(stream_id)::uuid FOR UPDATE;
 
 -- name: ConfirmJournalStream :exec
-UPDATE panel.subscription_journal_streams SET last_sequence = sqlc.arg(last_sequence)::bigint
+UPDATE panel.subscription_journal_streams SET last_sequence = sqlc.arg(last_sequence)::bigint,
+    skipped_sequences = skipped_sequences + sqlc.arg(skipped)::bigint
 WHERE stream_id = sqlc.arg(stream_id)::uuid;
 
 -- name: RecordJournalFetches :exec

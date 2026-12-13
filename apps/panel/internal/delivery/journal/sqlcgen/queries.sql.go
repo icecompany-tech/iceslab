@@ -12,18 +12,29 @@ import (
 	"github.com/google/uuid"
 )
 
+const checkJournalSchema = `-- name: CheckJournalSchema :exec
+SELECT stream_id, last_sequence, skipped_sequences FROM panel.subscription_journal_streams WHERE false
+`
+
+func (q *Queries) CheckJournalSchema(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, checkJournalSchema)
+	return err
+}
+
 const confirmJournalStream = `-- name: ConfirmJournalStream :exec
-UPDATE panel.subscription_journal_streams SET last_sequence = $1::bigint
-WHERE stream_id = $2::uuid
+UPDATE panel.subscription_journal_streams SET last_sequence = $1::bigint,
+    skipped_sequences = skipped_sequences + $2::bigint
+WHERE stream_id = $3::uuid
 `
 
 type ConfirmJournalStreamParams struct {
 	LastSequence int64
+	Skipped      int64
 	StreamID     uuid.UUID
 }
 
 func (q *Queries) ConfirmJournalStream(ctx context.Context, arg ConfirmJournalStreamParams) error {
-	_, err := q.db.Exec(ctx, confirmJournalStream, arg.LastSequence, arg.StreamID)
+	_, err := q.db.Exec(ctx, confirmJournalStream, arg.LastSequence, arg.Skipped, arg.StreamID)
 	return err
 }
 

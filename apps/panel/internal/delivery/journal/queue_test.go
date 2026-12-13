@@ -68,10 +68,15 @@ func TestSenderRequiresExactCommitACKAndDoesNotRedirect(t *testing.T) {
 		mu.Unlock()
 		switch n {
 		case 1:
+			// Advance the ring before the first ACK. A fresh peek would now
+			// lose sequence 1 and send the new event in the retry.
+			q.Record(id, "plain", "", nil)
 			_ = json.NewEncoder(w).Encode(ack{Stream: b.Stream, Through: 999})
-		case 2:
+		case 2, 3:
 			_ = json.NewEncoder(w).Encode(ack{Stream: b.Stream, Through: b.Events[len(b.Events)-1].Sequence})
-			close(delivered)
+			if n == 3 {
+				close(delivered)
+			}
 		default:
 			t.Error("unexpected extra POST")
 		}
@@ -96,6 +101,9 @@ func TestSenderRequiresExactCommitACKAndDoesNotRedirect(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if len(attempts) != 3 || len(attempts[2].Events) != 1 || attempts[2].Events[0].Sequence != maxBatch+1 {
+		t.Fatal("new observation did not follow the original retry")
+	}
 	a, _ := json.Marshal(attempts[0])
 	b, _ := json.Marshal(attempts[1])
 	if !bytes.Equal(a, b) || len(q.peek().Events) != 0 {

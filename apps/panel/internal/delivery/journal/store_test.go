@@ -154,4 +154,56 @@ func TestJournalPostgresReplayRollbackAndDeviceRemoval(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hwid_user_devices WHERE user_id=$1", u).Scan(&count); err != nil || count != 0 {
 		t.Fatal("touch resurrected a removed device")
 	}
+
+	if err := CheckSchema(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	// A stream can lose its leading prefix before the first successful POST.
+	small := NewQueue(2)
+	defer exec("DELETE FROM panel.subscription_journal_streams WHERE stream_id=$1", small.stream)
+	check := func(last, skipped int64, records int) {
+		t.Helper()
+		var gotLast, gotSkipped int64
+		var gotRecords int
+		if err := pool.QueryRow(ctx, "SELECT last_sequence, skipped_sequences FROM panel.subscription_journal_streams WHERE stream_id=$1", small.stream).Scan(&gotLast, &gotSkipped); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM subscription_request_history WHERE user_id=$1", u).Scan(&gotRecords); err != nil {
+			t.Fatal(err)
+		}
+		if gotLast != last || gotSkipped != skipped || gotRecords != records {
+			t.Fatalf("last=%d skipped=%d records=%d, want %d/%d/%d", gotLast, gotSkipped, gotRecords, last, skipped, records)
+		}
+	}
+	for range 5 {
+		small.Record(u, "raw", "", nil)
+	}
+	first := small.peek()
+	if err := receiver.accept(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	check(5, 3, 4)
+	small.confirm(5)
+	for range 4 {
+		small.Record(u, "raw", "", nil)
+	}
+	second := small.peek()
+	for range 2 {
+		wg.Go(func() {
+			if err := receiver.accept(ctx, second); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	check(9, 5, 6)
+	// An old batch cannot repair an already skipped prefix or double count it.
+	if err := receiver.accept(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	small.Record(u, "raw", "", nil)
+	if err := receiver.accept(ctx, small.peek()); err != nil {
+		t.Fatal(err)
+	}
+	check(10, 5, 7)
 }

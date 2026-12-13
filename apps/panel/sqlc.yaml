@@ -141,6 +141,7 @@ sql:
     schema:
       - db/public.sql
       - internal/platform/schema/migrations/delivery/00001_journal_streams.sql
+      - internal/platform/schema/migrations/delivery/00002_journal_gaps.sql
     queries: internal/delivery/journal/queries.sql
     gen:
       go:
