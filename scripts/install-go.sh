@@ -24,7 +24,9 @@ cd "$base"
 exec 9>install.lock
 flock -n 9 || die 'another installation is running'
 if [[ ! -e src ]]; then
-    git clone --quiet --depth=1 --single-branch --branch blackhole https://github.com/icecompany-tech/iceslab.git src
+    # Docker COPY preserves checkout modes. Migration SQL and nginx includes
+    # must be readable by the non-root image users. Keep secrets under 077.
+    (umask 022; git clone --quiet --depth=1 --single-branch --branch blackhole https://github.com/icecompany-tech/iceslab.git src)
 fi
 sha=$(git -C src rev-parse HEAD)
 [[ $(git -C src branch --show-current) == blackhole && -z $(git -C src status --porcelain) ]] || die 'expected a clean blackhole checkout'
