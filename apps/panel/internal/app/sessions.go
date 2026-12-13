@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"regexp"
@@ -94,30 +95,30 @@ func newSessionService(p Parts, pool *pgxpool.Pool, agent sessionAgent) *session
 func (s *sessionService) List(ctx context.Context) (any, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,name,status FROM nodes WHERE deleted_at IS NULL ORDER BY name`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list session nodes: %w", err)
 	}
 	nodes := []sessionNode{}
 	for rows.Next() {
 		var n sessionNode
 		if err := rows.Scan(&n.id, &n.name, &n.status); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, fmt.Errorf("scan session node: %w", err)
 		}
 		nodes = append(nodes, n)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
+		return nil, fmt.Errorf("iterate session nodes: %w", err)
 	}
 	rows.Close()
 	out := map[string]any{"rows": []any{}, "coverage": []any{}}
 	results := pollSessionNodes(ctx, nodes, s.agent)
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list live sessions: %w", err)
 	}
 	for i, n := range nodes {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list live sessions: %w", err)
 		}
 		if n.status == "disabled" {
 			out["coverage"] = append(out["coverage"].([]any), map[string]any{"nodeId": n.id, "nodeName": n.name, "state": "unavailable"})
@@ -129,7 +130,7 @@ func (s *sessionService) List(ctx context.Context) (any, error) {
 			if errors.As(e, &he) && he.Status == http.StatusNotFound && s.presence != nil {
 				if old, pe := s.presence.Lingering(ctx, []uuid.UUID{n.id}); pe == nil {
 					if err := ctx.Err(); err != nil {
-						return nil, err
+						return nil, fmt.Errorf("list lingering sessions: %w", err)
 					}
 					names := make([]string, 0, len(old[n.id].Users))
 					for _, u := range old[n.id].Users {
@@ -181,7 +182,7 @@ func (s *sessionService) List(ctx context.Context) (any, error) {
 			}
 			people, e = subscribers.NewPeople(s.pool).ByXrayNames(ctx, names)
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("list session people: %w", err)
 			}
 			if e != nil {
 				valid = false
@@ -253,7 +254,7 @@ func (s *sessionService) List(ctx context.Context) (any, error) {
 		return str(a["address"]) < str(b["address"])
 	})
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("sort live sessions: %w", err)
 	}
 	return out, nil
 }
@@ -361,11 +362,11 @@ func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessi
 		return viewsessions.RestartResult{}, kernel.Refuse("NODE_NOT_FOUND", "Node not found")
 	}
 	if err != nil {
-		return viewsessions.RestartResult{}, err
+		return viewsessions.RestartResult{}, fmt.Errorf("read session node: %w", err)
 	}
 	actor, err := operatorAuditActor(ctx)
 	if err != nil {
-		return viewsessions.RestartResult{}, err
+		return viewsessions.RestartResult{}, fmt.Errorf("resolve session restart actor: %w", err)
 	}
 
 	// Record the actual result, not just the attempt. Never include a ticket,

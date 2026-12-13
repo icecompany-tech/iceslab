@@ -143,9 +143,15 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		}
 		return nil
 	case "core-release-import":
-		return corereleases.New(r.pool).ScanHysteria(ctx, false)
+		if err := corereleases.New(r.pool).ScanHysteria(ctx, false); err != nil {
+			return fmt.Errorf("scan hysteria releases: %w", err)
+		}
+		return nil
 	case "xray-release-import":
-		return corereleases.New(r.pool).ScanDueManaged(ctx)
+		if err := corereleases.New(r.pool).ScanDueManaged(ctx); err != nil {
+			return fmt.Errorf("scan managed releases: %w", err)
+		}
+		return nil
 	case "node-drawing-check":
 		return r.checkNodeDrawings(ctx)
 	case "node-cert-renew":
@@ -229,7 +235,7 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 	}
 	rows, err := r.coreInst.ListActive(ctx, 32)
 	if err != nil {
-		return err
+		return fmt.Errorf("list active core installations: %w", err)
 	}
 	transport := fleet.NewUserTransport(r.nodes)
 	return runScheduledItems(ctx, rows, func(ctx context.Context, row coreinstall.Record) error {
@@ -254,7 +260,10 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 		}
 		patch := coreinstall.Reconcile(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, true, time.Now().UTC())
 		_, err = r.coreInst.Apply(ctx, jobID, row.Status, row.Accepted, patch)
-		return err
+		if err != nil {
+			return fmt.Errorf("apply core installation reconciliation: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -267,12 +276,15 @@ func (r *standScheduleRuntime) checkNodeDrawings(ctx context.Context) error {
 		if n.DesiredRevision <= n.AppliedRevision || r.writers == nil || r.writers.nodes == nil {
 			return nil
 		}
-		return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			if err := r.writers.nodes.EnqueueExistingInboundSync(ctx, tx, n.ID, n.DesiredRevision); err != nil {
 				return fmt.Errorf("queue stale drawing for %s: %w", n.ID, err)
 			}
 			return nil
-		})
+		}); err != nil {
+			return fmt.Errorf("repair stale node drawing: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -283,7 +295,7 @@ type rotationStore struct{ nodes *fleet.Nodes }
 func (s rotationStore) Node(ctx context.Context, id uuid.UUID) (certrotation.Node, error) {
 	n, ok, err := s.nodes.Live(ctx, id)
 	if err != nil {
-		return certrotation.Node{}, err
+		return certrotation.Node{}, fmt.Errorf("read node for certificate rotation: %w", err)
 	}
 	if !ok {
 		return certrotation.Node{}, certrotation.ErrNotFound
@@ -291,7 +303,10 @@ func (s rotationStore) Node(ctx context.Context, id uuid.UUID) (certrotation.Nod
 	return certrotation.Node{ID: n.ID, Name: n.Name, Address: n.Address}, nil
 }
 func (s rotationStore) SaveCertificate(ctx context.Context, id uuid.UUID, at time.Time) error {
-	return s.nodes.SaveCertificate(ctx, id, at)
+	if err := s.nodes.SaveCertificate(ctx, id, at); err != nil {
+		return fmt.Errorf("save rotated node certificate: %w", err)
+	}
+	return nil
 }
 
 type rotationIssuer struct{ pool *pgxpool.Pool }
@@ -299,15 +314,15 @@ type rotationIssuer struct{ pool *pgxpool.Pool }
 func (i rotationIssuer) Issue(ctx context.Context, n certrotation.Node, sans []string) (certrotation.Pair, error) {
 	tx, err := i.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return certrotation.Pair{}, err
+		return certrotation.Pair{}, fmt.Errorf("begin certificate rotation transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	pair, err := nodematerial.IssueRotationCertificate(ctx, tx, n.Name, n.Address, sans)
 	if err != nil {
-		return certrotation.Pair{}, err
+		return certrotation.Pair{}, fmt.Errorf("issue rotation certificate: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return certrotation.Pair{}, err
+		return certrotation.Pair{}, fmt.Errorf("commit certificate rotation: %w", err)
 	}
 	return certrotation.Pair{CertPEM: pair.CertPEM, KeyPEM: pair.KeyPEM}, nil
 }
@@ -315,21 +330,28 @@ func (i rotationIssuer) Issue(ctx context.Context, n certrotation.Node, sans []s
 type rotationAgent struct{ transport *fleet.UserTransport }
 
 func (a rotationAgent) PresentedCertificate(ctx context.Context, id uuid.UUID) (*x509.Certificate, error) {
-	return a.transport.PresentedCertificate(ctx, id)
+	cert, err := a.transport.PresentedCertificate(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("read presented certificate: %w", err)
+	}
+	return cert, nil
 }
 func (a rotationAgent) RotateCertificate(ctx context.Context, id uuid.UUID, cert, key string) (certrotation.RotateReply, error) {
 	r, err := a.transport.RotateCertificate(ctx, id, cert, key)
 	if err != nil {
-		return certrotation.RotateReply{}, err
+		return certrotation.RotateReply{}, fmt.Errorf("rotate node certificate: %w", err)
 	}
 	at, err := time.Parse(time.RFC3339, r.ConfirmBy)
 	if err != nil {
-		return certrotation.RotateReply{}, err
+		return certrotation.RotateReply{}, fmt.Errorf("parse certificate confirmation deadline: %w", err)
 	}
 	return certrotation.RotateReply{Fingerprint: r.Fingerprint, ConfirmBy: at}, nil
 }
 func (a rotationAgent) ConfirmCertificate(ctx context.Context, id uuid.UUID, fp string) error {
-	return a.transport.ConfirmCertificate(ctx, id, fp)
+	if err := a.transport.ConfirmCertificate(ctx, id, fp); err != nil {
+		return fmt.Errorf("confirm rotated certificate: %w", err)
+	}
+	return nil
 }
 
 func (r *standScheduleRuntime) renewNodeCertificates(ctx context.Context, now time.Time) error {
@@ -337,7 +359,7 @@ func (r *standScheduleRuntime) renewNodeCertificates(ctx context.Context, now ti
 	for _, status := range []string{"online", "degraded"} {
 		rows, _, err := r.nodes.Page(ctx, fleet.NodeFilter{Status: &status, Page: 1, Limit: 1000})
 		if err != nil {
-			return err
+			return fmt.Errorf("list nodes for certificate renewal: %w", err)
 		}
 		for _, n := range rows {
 			if n.CertFromHandshake || n.CertNotAfter == nil || n.CertNotAfter.After(deadline) {
