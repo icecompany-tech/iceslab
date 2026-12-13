@@ -9,6 +9,9 @@ for tool in docker git curl openssl getent flock python3; do
 done
 docker compose version >/dev/null
 docker info >/dev/null
+release=${ICESLAB_RELEASE-blackhole}
+[[ $release == blackhole || $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die 'invalid ICESLAB_RELEASE'
+repo=https://github.com/icecompany-tech/iceslab.git
 domain=${PANEL_DOMAIN:?set PANEL_DOMAIN}
 [[ $domain =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}$ ]] || die 'invalid panel domain'
 project=${GO_PROJECT:-iceslab-go}
@@ -26,10 +29,16 @@ flock -n 9 || die 'another installation is running'
 if [[ ! -e src ]]; then
     # Docker COPY preserves checkout modes. Migration SQL and nginx includes
     # must be readable by the non-root image users. Keep secrets under 077.
-    (umask 022; git clone --quiet --depth=1 --single-branch --branch blackhole https://github.com/icecompany-tech/iceslab.git src)
+    (umask 022; git clone --quiet --depth=1 --single-branch --branch "$release" "$repo" src)
 fi
 sha=$(git -C src rev-parse HEAD)
-[[ $(git -C src branch --show-current) == blackhole && -z $(git -C src status --porcelain) ]] || die 'expected a clean blackhole checkout'
+[[ $(git -C src remote get-url origin) == "$repo" && -z $(git -C src status --porcelain) ]] || die 'expected a clean IceSLab checkout'
+branch=$(git -C src branch --show-current)
+if [[ $release == blackhole ]]; then
+    [[ $branch == blackhole ]] || die 'expected blackhole branch'
+else
+    [[ -z $branch && $(git -C src rev-parse --verify "refs/tags/$release^{commit}") == "$sha" ]] || die 'checkout differs from release tag'
+fi
 [[ -z ${ICESLAB_REF_SHA:-} || $sha == "$ICESLAB_REF_SHA" ]] || die 'unexpected commit'
 [[ ! -e installed ]] || die 'already installed; use the upgrade procedure'
 containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project")
@@ -97,9 +106,11 @@ EOF
 fi
 dc() { docker compose -p "$project" --env-file "$base/go.env" "${files[@]}" "$@"; }
 dc config --quiet
-printf 'Building blackhole %s\n' "$sha"
+printf 'Building %s at %s\n' "$release" "$sha"
 if [[ ! -f prepared || $(cat prepared) != "$sha" ]]; then
-    dc build migrate
+    version=$release
+    if [[ $version == blackhole ]]; then version=${sha:0:7}; fi
+    dc build --build-arg "PANEL_VERSION=$version" migrate
     dc build frontend
     printf '%s\n' "$sha" >prepared
 fi

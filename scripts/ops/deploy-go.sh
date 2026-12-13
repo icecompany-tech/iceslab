@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 die() { printf 'iceslab: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
-    --help|-h) echo 'usage: GO_PROJECT=iceslab-go bash scripts/iceslab.sh deploy-go [--cache|--no-cache]'; exit 0 ;;
+    --help|-h) echo 'usage: [ICESLAB_RELEASE=vX.Y.Z] GO_PROJECT=iceslab-go bash scripts/iceslab.sh deploy-go [--cache|--no-cache]'; exit 0 ;;
     --no-cache) build=(--no-cache); shift ;;
     --cache) build=(); shift ;;
     '') build=() ;;
@@ -14,6 +14,7 @@ esac
 project=${GO_PROJECT:-iceslab-go}
 [[ $project =~ ^iceslab-go(-[a-z0-9]+)*$ ]] || die 'invalid project'
 for key in ${!GO_@} ${!COMPOSE_@}; do unset "$key"; done
+ops=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base=/opt/$project
 [[ ! -L $base && ! -L $base/src && -f $base/installed && -f $base/go.env ]] || die 'no completed Go installation'
 cd "$base"
@@ -21,7 +22,16 @@ exec 9>install.lock
 flock -n 9 || die 'another installation is running'
 repo=https://github.com/icecompany-tech/iceslab.git
 [[ $(git -C src remote get-url origin) == "$repo" ]] || die 'unexpected origin'
-[[ $(git -C src branch --show-current) == blackhole ]] || die 'expected blackhole'
+branch=$(git -C src branch --show-current)
+release=${ICESLAB_RELEASE-blackhole}
+if [[ $release == blackhole ]]; then
+    [[ $branch == blackhole ]] || die 'set ICESLAB_RELEASE to the next release tag'
+    ref=refs/heads/blackhole
+else
+    [[ $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || die 'invalid ICESLAB_RELEASE'
+    [[ -z $branch || $branch == blackhole ]] || die 'unexpected installed branch'
+    ref=refs/tags/$release
+fi
 old=$(git -C src rev-parse HEAD)
 [[ $old == "$(cat installed)" && -z $(git -C src status --porcelain) ]] || die 'checkout changed since installation'
 port=$(awk -F= '$1=="GO_HTTP_PORT" {print $2}' go.env)
@@ -34,7 +44,7 @@ dc() { docker compose -p "$project" --env-file go.env -f src/docker-compose.go.y
 health() {
     [[ $(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health") == 200 ]]
 }
-source src/scripts/ops/go-workers.sh
+source "$ops/go-workers.sh"
 dc config --quiet
 health || die 'current API unhealthy'
 for service in api sub frontend postgres redis memberships scheduler geo notifications; do
@@ -44,8 +54,8 @@ for service in api sub frontend postgres redis memberships scheduler geo notific
         memberships|scheduler|geo|notifications) old_worker_ids[$service]=$id ;;
     esac
 done
-git -C src fetch origin refs/heads/blackhole
-target=$(git -C src rev-parse FETCH_HEAD)
+git -C src fetch --no-tags origin "$ref"
+target=$(git -C src rev-parse --verify 'FETCH_HEAD^{commit}')
 [[ -z ${ICESLAB_REF_SHA:-} || $target == "$ICESLAB_REF_SHA" ]] || die 'unexpected target SHA'
 git -C src merge-base --is-ancestor "$old" "$target" || die 'not a fast-forward'
 mkdir -p rollback
@@ -57,13 +67,19 @@ for f in storage.yml edge.yml Caddyfile; do
     if [[ -f $f ]]; then cp "$f" "$saved/"; fi
 done
 # The staging checkout includes its own git metadata. Only public files use 022.
-(umask 022; git clone --quiet --depth=1 --single-branch --branch blackhole "$repo" "$saved/next")
+(umask 022; git clone --quiet --depth=1 --single-branch --branch "$release" "$repo" "$saved/next")
 [[ $(git -C "$saved/next" rev-parse HEAD) == "$target" ]] || die 'branch moved during build preparation'
 sed -E '/^GO_(PANEL|WEB)_IMAGE=/d' go.env >"$saved/next.env"
 printf '\nGO_PANEL_IMAGE=iceslab-go-panel:%s\nGO_WEB_IMAGE=iceslab-go-web:%s\n' "$tag" "$tag" >>"$saved/next.env"
 stage() { docker compose -p "$project" --env-file "$saved/next.env" -f "$saved/next/docker-compose.go.yml" "${extra[@]}" "$@"; }
 stage config --quiet
-stage build "${build[@]}" migrate
+version=$release
+if [[ $release == blackhole ]]; then
+    version=${target:0:7}
+else
+    [[ -z $(git -C "$saved/next" branch --show-current) && $(git -C "$saved/next" rev-parse --verify "$ref^{commit}") == "$target" ]] || die 'release checkout mismatch'
+fi
+stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
 stage build "${build[@]}" frontend
 
 rollback() {
