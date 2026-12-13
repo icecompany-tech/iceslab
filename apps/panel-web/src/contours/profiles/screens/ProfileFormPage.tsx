@@ -1,5 +1,5 @@
 import { useOpenSteps } from '@/ui/Step/useOpenSteps'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import styles from '@/contours/profiles/components/profiles.module.css'
 import { useProtocolSteps, type StepDef } from '@/contours/profiles/components/ProtocolSteps'
@@ -35,6 +35,7 @@ import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/Quer
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { hysteriaFile, isNativeHysteria, printHysteria, readHysteria } from '@/contours/profiles/console/hysteriaYaml'
 import { useRevisionConsole } from '@/contours/profiles/console/useRevisionConsole'
+import { ConsoleIssue, keyPositions } from '@/contours/profiles/console/jsonKeys'
 import { CreateConsole } from '@/contours/profiles/console/CreateConsole'
 import { consoleError, unrepresentedField, fromForm, isObject, printInbound, readInbound, rebase, supportsConsole } from '@/contours/profiles/console/createInbound'
 import type { ProfileError } from '@/ui/CodeArea/text'
@@ -206,10 +207,13 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         setEditorError(null)
         return { values: next, raw: null }
       }
-      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values)
+      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values, words.duplicateKey)
       if (draft !== null && !reviewConsole) {
         const field = unrepresentedField(parsed.raw, fromForm(parsed.values))
-        if (field) throw Error(words.unsupportedConsoleField(field))
+        if (field) {
+          const key = (field.split('.').at(-1) ?? field).split('[')[0] ?? field
+          throw new ConsoleIssue(words.unsupportedConsoleField(field), keyPositions(draft, words.duplicateKey).get(key) ?? 0)
+        }
       }
       setEditorError(null)
       return parsed
@@ -218,6 +222,20 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
       return null
     }
   }
+  // Never rewrite the textarea during typing. Save still parses synchronously.
+  useEffect(() => {
+    if (draft === null) return
+    const timer = window.setTimeout(() => {
+      try {
+        if (hysteria) readHysteria(draft, values, locale)
+        else readInbound(draft, values, words.duplicateKey)
+      } catch (error) {
+        setEditorError(consoleError(error, draft))
+      }
+    }, 240)
+    return () => window.clearTimeout(timer)
+  }, [draft, values, hysteria, locale, words.duplicateKey])
+
   function changeMode(mode: 'form' | 'console') {
     if (example) { setExampleOpen(mode === 'console'); return }
     if (mode === 'console') {
@@ -432,7 +450,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const switchProtocol = (target: Tile) => {
     let transferable = values
     if (draft !== null && supportsConsole(values) && target.protocol === 'xray') {
-      try { transferable = readInbound(draft, values).values } catch { /* Keep the last valid form values. */ }
+      try { transferable = readInbound(draft, values, words.duplicateKey).values } catch { /* Keep the last valid form values. */ }
     }
     const fresh = forTile(target, transferable)
     const raw = fromForm(fresh)
@@ -475,7 +493,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     // The value under the cursor may still be incomplete. Repair only that token before parsing.
     const normalized = draft.replace(/("security"\s*:\s*)"[^"\n]*"/, (_, prefix: string) => prefix + JSON.stringify(values.xraySecurity))
     try {
-      const parsed = readInbound(normalized, values)
+      const parsed = readInbound(normalized, values, words.duplicateKey)
       const next = { ...parsed.values, xraySecurity: security }
       updateInConsole(next, rebase(fromForm(parsed.values), fromForm(next), parsed.raw))
     } catch (err) { setEditorError(consoleError(err, draft)) }
@@ -528,9 +546,9 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const deleteLock = lastOf === null ? words.deleteSquadsUnknown : lastOf.length > 0 ? words.deleteLastHost(lastOf.join(', ')) : null
   return (
     <div className={isEdit ? styles.page + ' ' + styles.profileForm + (inConsole ? ' '+styles.editConsole : '') : styles.creation} onKeyDown={(event) => {
-      if (inConsole && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (inConsole && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
         event.preventDefault()
-        if (changed) submit()
+        if (changed && !event.repeat) submit()
       }
     }}>
       <header className={styles.formHeader}>

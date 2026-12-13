@@ -39,6 +39,22 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('ProfileFormPage', () => {
+  it('проверяет ввод с задержкой, исправление не оставляет прежнюю ошибку', async () => {
+    const api = server()
+    page('/profiles/new?type=vless&mode=console')
+    const area = await screen.findByLabelText('config.json') as HTMLTextAreaElement
+    const original = area.value
+    const edit = (value: string) => fireEvent.change(area, { target: { value } })
+    edit(original.slice(0, -1))
+    edit(original.replace('"port": null', '"port": 7777, "port": null'))
+    await screen.findByText(/Поле повторяется/)
+    fireEvent.keyDown(area, { ctrlKey: true, key: 'ы', code: 'KeyS' })
+    expect(api.writes()).toHaveLength(0)
+    edit(original)
+    expect(screen.queryByText(/Поле повторяется/)).toBeNull()
+    expect(area.value).toBe(original)
+  })
+
   it('загрузка', () => {
     server()
     page()
