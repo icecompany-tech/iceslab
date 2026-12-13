@@ -89,6 +89,7 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 	nodeWriter := nodecreate.NewWriter(pool, nodeMaterials{version: p.Version, email: cfg.ACMEEmail, clock: clock}, writers)
 	readsAndWrites := operatorRoutes(pool, p.Redis, kernel.SystemClock{}, agent, p.Version, p.Auth, func(api huma.API) {
 		public := publicOperatorRoutes(api)
+		registerLegacyCoreFiles(public)
 		health.register(public)
 		appsettings.RegisterPublic(public, appsettings.New(pool))
 		operations := authenticatedRoutes(api, p.Auth, func(ctx huma.Context, next func(huma.Context)) {
