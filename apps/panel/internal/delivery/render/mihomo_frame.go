@@ -5,7 +5,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -17,9 +16,22 @@ type mihomoFrame struct {
 }
 
 // Same insertion slots, order, and scalar values as templates.defaults.ts.
-var builtinMihomoFrame = sync.OnceValues(func() (*mihomoFrame, error) {
-	return parseMihomoFrame("iceslab: {routing: preset}\nproxies:\nproxy-groups:\n  - name: Auto\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\nrules: [\"MATCH,Auto\"]\n")
-})
+func builtinMihomoFrame() *mihomoFrame {
+	// Build the ordered tree directly, without parsing YAML on the request path.
+	group := &mihomoValue{kind: yaml.MappingNode, fields: []mihomoField{
+		{"name", mhString("Auto")},
+		{"type", mhString("url-test")},
+		{"url", mhString("http://www.gstatic.com/generate_204")},
+		{"interval", &mihomoValue{kind: yaml.ScalarNode, tag: "num", text: "300"}},
+	}}
+	root := &mihomoValue{kind: yaml.MappingNode, fields: []mihomoField{
+		{"iceslab", &mihomoValue{kind: yaml.MappingNode, fields: []mihomoField{{"routing", mhString("preset")}}}},
+		{"proxies", &mihomoValue{kind: yaml.ScalarNode, tag: "null", text: "null"}},
+		{"proxy-groups", mhSeq(group)},
+		{"rules", mhSeq(mhString("MATCH,Auto"))},
+	}}
+	return &mihomoFrame{root: root, routing: true}
+}
 
 func parseMihomoFrame(body string) (*mihomoFrame, error) {
 	root, err := readMihomoYAML(body)

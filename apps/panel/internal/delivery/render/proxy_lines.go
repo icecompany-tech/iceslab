@@ -21,15 +21,13 @@ func BuildLoon(endpoints []ConfigEndpoint) (string, error) {
 	return buildProxyLines(endpoints, "loon", loonLine), nil
 }
 
-var proxyNamePunctuation = strings.NewReplacer(",", "-", "=", "-")
-
 func buildProxyLines(endpoints []ConfigEndpoint, format string, line func(ConfigEndpoint, string, string) string) string {
 	var out strings.Builder
 	for _, e := range endpoints {
 		if e.Protocol == "xray" && !e.TransportServed(format) {
 			continue
 		}
-		name := strings.TrimFunc(proxyNamePunctuation.Replace(e.Link.Name), func(r rune) bool {
+		name := strings.TrimFunc(strings.ReplaceAll(strings.ReplaceAll(e.Link.Name, ",", "-"), "=", "-"), func(r rune) bool {
 			// ECMAScript String.trim includes BOM and excludes NEXT LINE.
 			return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r))
 		})

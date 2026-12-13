@@ -124,17 +124,20 @@ type xrayConfigFrame struct {
 }
 
 // The code Default for each Xray format, in templates.defaults.ts field order.
-var defaultXray = frameObject{
-	{"log", frameObject{{"loglevel", "warning"}}},
-	{"inbounds", []any{frameObject{{"tag", "socks-in"}, {"port", 10808}, {"listen", "127.0.0.1"}, {"protocol", "socks"}, {"settings", frameObject{{"auth", "noauth"}, {"udp", true}}}}}},
-	{"outbounds", []any{frameObject{{"tag", "direct"}, {"protocol", "freedom"}}, frameObject{{"tag", "block"}, {"protocol", "blackhole"}}}},
-	{"routing", frameObject{}},
+func defaultXray() frameObject {
+	return frameObject{
+		{"log", frameObject{{"loglevel", "warning"}}},
+		{"inbounds", []any{frameObject{{"tag", "socks-in"}, {"port", 10808}, {"listen", "127.0.0.1"}, {"protocol", "socks"}, {"settings", frameObject{{"auth", "noauth"}, {"udp", true}}}}}},
+		{"outbounds", []any{frameObject{{"tag", "direct"}, {"protocol", "freedom"}}, frameObject{{"tag", "block"}, {"protocol", "blackhole"}}}},
+		{"routing", frameObject{}},
+	}
 }
 
 var errXrayFrameMismatch = errors.New("xray template format mismatch")
 
 func prepareXrayFrame(opts ConfigOptions, array bool) (xrayConfigFrame, error) {
-	root, routing := defaultXray, true
+	var root frameObject
+	routing := true
 	if opts.Frame != nil {
 		want := "xrayjson"
 		if array {
@@ -144,8 +147,10 @@ func prepareXrayFrame(opts ConfigOptions, array bool) (xrayConfigFrame, error) {
 			return xrayConfigFrame{}, errXrayFrameMismatch
 		}
 		root, routing = opts.Frame.jsonRoot.without("iceslab"), opts.Frame.routing
-	} else if array {
-		root = root.without()
+	} else {
+		root = defaultXray()
+	}
+	if array && opts.Frame == nil {
 		torrent := frameObject{{"type", "field"}, {"protocol", []string{"bittorrent"}}, {"outboundTag", "direct"}}
 		root.set("routing", frameObject{{"rules", []any{torrent}}})
 	}
@@ -192,7 +197,7 @@ func xrayFillFrame(f xrayConfigFrame, root frameObject, head []any, fragment boo
 	ownOutbounds, _ := cfg.value("outbounds").([]any)
 	outbounds := frameList{head, ownOutbounds}
 	if fragment {
-		outbounds = append(outbounds, []any{xrayFragment})
+		outbounds = append(outbounds, []any{xrayFragment()})
 	}
 	cfg.set("outbounds", outbounds)
 

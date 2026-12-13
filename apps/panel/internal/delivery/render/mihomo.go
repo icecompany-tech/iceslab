@@ -65,19 +65,18 @@ func buildClashYAML(dialect string, endpoints []ConfigEndpoint, opts ConfigOptio
 		return opts.Frame.mihomo.render(opts, proxies, names)
 	}
 	// All three template types have the same bundled CLASH_FAMILY body.
-	frame, err := builtinMihomoFrame()
-	if err != nil {
-		return "", err
-	}
-	return frame.render(opts, proxies, names)
+	return builtinMihomoFrame().render(opts, proxies, names)
 }
 
 var mihomoBare = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
-var mihomoJSONUnescape = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
 
 func mihomoJSON(s string) string {
 	data, _ := httpjson.Marshal(s)
-	return mihomoJSONUnescape.Replace(string(data))
+	if !strings.ContainsAny(s, "\u2028\u2029") {
+		return string(data)
+	}
+	// Protect literal backslashes before unescaping JS line separators.
+	return strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029").Replace(string(data))
 }
 
 // Matches yamlString in clash.ts: printable identifier characters stay bare;

@@ -113,7 +113,9 @@ func xrayHysteria(e ConfigEndpoint, tag string) (frameObject, error) {
 
 // All generated peer tags begin with "proxy-", so "fragment" is available
 // independent of node names, route labels and collisions between peer IDs.
-var xrayFragment = frameObject{
-	{"tag", "fragment"}, {"protocol", "freedom"},
-	{"settings", frameObject{{"fragment", frameObject{{"packets", "tlshello"}, {"length", "100-200"}, {"interval", "10-20"}}}}},
+func xrayFragment() frameObject {
+	return frameObject{
+		{"tag", "fragment"}, {"protocol", "freedom"},
+		{"settings", frameObject{{"fragment", frameObject{{"packets", "tlshello"}, {"length", "100-200"}, {"interval", "10-20"}}}}},
+	}
 }
