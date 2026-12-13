@@ -23,11 +23,11 @@ func TestFirstAdminLocalOnly(t *testing.T) {
 		}
 		switch body["username"] {
 		case "owner":
-			w.WriteHeader(201)
+			w.WriteHeader(http.StatusCreated)
 		case "existing":
-			http.Error(w, secret, 403)
+			http.Error(w, secret, http.StatusForbidden)
 		case "redirect":
-			http.Redirect(w, r, "/other", 307)
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 		default:
 			t.Error("unexpected request destination")
 		}

@@ -53,7 +53,7 @@ func runAPIStand(ctx context.Context, args []string, logger *slog.Logger) error 
 		if err != nil {
 			return errors.New("first admin requires a configured api-stand")
 		}
-		return firstAdmin(ctx, cfg.Settings.Listen, args[1], os.Stdin)
+		return firstAdmin(ctx, cfg.Listen, args[1], os.Stdin)
 	}
 	if len(args) != 0 {
 		if args[0] != "migrate" || len(args) > 2 {
