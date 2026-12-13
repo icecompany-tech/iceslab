@@ -93,6 +93,15 @@ func TestProfileEditsAgainstFastify(t *testing.T) {
 					initialProtected = protect()
 				}
 			}
+			if protocol == "shadowsocks" {
+				// A refused method must leave the revision sequence and key intact.
+				ed := profileinput.Edit{"config": map[string]any{"method": "2022-blake3-chacha20-poly1305"}}
+				_, err := s.Update(ctx, fx, id, ed, nil, nil, true)
+				var validation *profileinput.ValidationError
+				if !errors.As(err, &validation) || !reflect.DeepEqual(initialProtected, protect()) {
+					t.Fatal("unsupported multi-user cipher was not rejected cleanly")
+				}
+			}
 			before := protect()
 			_, e := s.Update(ctx, fx, id, profileinput.Edit{"description": nil}, nil, nil, true)
 			if e != nil {

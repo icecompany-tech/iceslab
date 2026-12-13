@@ -243,7 +243,7 @@
         "document": {
           "name": "oracle-edit-shadowsocks",
           "config": {
-            "method": "2022-blake3-chacha20-poly1305"
+            "method": "chacha20-ietf-poly1305"
           },
           "engine": null,
           "enabled": true,
