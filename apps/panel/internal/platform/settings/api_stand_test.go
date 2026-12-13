@@ -45,3 +45,19 @@ func TestNodeInstallStandSettings(t *testing.T) {
 		t.Fatal("accepted invalid IP")
 	}
 }
+
+func TestHeartbeatRateSettings(t *testing.T) {
+	cfg, err := settings.APIStandFromEnv(standEnv(nil))
+	if err != nil || cfg.HeartbeatPerMinute != 120 {
+		t.Fatalf("heartbeat default=%d err=%v, want 120", cfg.HeartbeatPerMinute, err)
+	}
+	values := map[string]string{"ICESLAB_STAND_RATE_LIMIT_HEARTBEAT_PER_MIN": "240"}
+	cfg, err = settings.APIStandFromEnv(standEnv(values))
+	if err != nil || cfg.HeartbeatPerMinute != 240 {
+		t.Fatalf("heartbeat override=%d err=%v, want 240", cfg.HeartbeatPerMinute, err)
+	}
+	values["ICESLAB_STAND_RATE_LIMIT_HEARTBEAT_PER_MIN"] = "0"
+	if _, err = settings.APIStandFromEnv(standEnv(values)); err == nil {
+		t.Fatal("accepted disabled heartbeat budget")
+	}
+}

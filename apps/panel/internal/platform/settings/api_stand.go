@@ -17,6 +17,7 @@ type APIStand struct {
 	PublicOrigin             string
 	PathPrefix               string
 	BootstrapPerMinute       int
+	HeartbeatPerMinute       int
 	PanelPublicIP, ACMEEmail string
 }
 
@@ -62,6 +63,13 @@ func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
 			return APIStand{}, fmt.Errorf("RATE_LIMIT_BOOTSTRAP_PER_MIN must be a positive integer")
 		}
 	}
+	heartbeatLimit := 120
+	if raw, ok := stand("RATE_LIMIT_HEARTBEAT_PER_MIN"); ok {
+		heartbeatLimit, err = strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || heartbeatLimit < 1 {
+			return APIStand{}, fmt.Errorf("RATE_LIMIT_HEARTBEAT_PER_MIN must be a positive integer")
+		}
+	}
 	ip, _ := stand("PANEL_PUBLIC_IP")
 	ip = strings.TrimSpace(ip)
 	if ip != "" {
@@ -70,5 +78,5 @@ func APIStandFromEnv(lookup func(string) (string, bool)) (APIStand, error) {
 		}
 	}
 	email, _ := stand("ACME_DEFAULT_EMAIL")
-	return APIStand{BootstrapPerMinute: limit, PanelPublicIP: ip, ACMEEmail: strings.TrimSpace(email), PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
+	return APIStand{BootstrapPerMinute: limit, HeartbeatPerMinute: heartbeatLimit, PanelPublicIP: ip, ACMEEmail: strings.TrimSpace(email), PanelOrigin: panelOrigin, Session: session, Settings: base, PublicOrigin: origin, PathPrefix: prefix, GitHubRepo: repo, GitHubToken: token}, nil
 }
