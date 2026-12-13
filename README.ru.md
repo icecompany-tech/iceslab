@@ -1,8 +1,14 @@
-# IceSLab
+# Iceslab
+
+[![Лицензия](https://img.shields.io/github/license/icecompany-tech/iceslab?color=97ca00)](./LICENSE)
+[![Загрузки файлов релизов](https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&color=007ec6)](https://github.com/icecompany-tech/iceslab/releases)
+[![Версия](https://img.shields.io/github/v/release/icecompany-tech/iceslab?include_prereleases&label=release)](https://github.com/icecompany-tech/iceslab/releases)
+[![Звёзды](https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social)](https://github.com/icecompany-tech/iceslab/stargazers)
+[![Открытые задачи](https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317)](https://github.com/icecompany-tech/iceslab/issues)
 
 [English](README.md) · Русский
 
-IceSLab объединяет ваши VPN-серверы и прокси в одной панели. Добавьте сервер, выберите протоколы и отправьте каждому пользователю одну ссылку на подписку. Если вы измените настройки, пользователю достаточно обновить подписку в приложении.
+Iceslab объединяет ваши VPN-серверы и прокси в одной панели. Добавьте сервер, выберите протоколы и отправьте каждому пользователю одну ссылку на подписку. Если вы измените настройки, пользователю достаточно обновить подписку в приложении.
 
 ## Установка панели
 
@@ -23,7 +29,7 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
 
 ## Какие образы нужны
 
-Установщик сам соберёт панель и интерфейс. Если вы используете GitHub Packages, выбирайте образы из столбца своей версии.
+Установщик собирает панель и интерфейс из исходников. Если вы скачиваете готовые образы, может потребоваться вход в GitHub Container Registry.
 
 | Компонент | Версия на Go (0.4.0 RC 1) | Стабильная версия (0.3.1) |
 | --- | --- | --- |

@@ -1,4 +1,10 @@
-# IceSLab
+# Iceslab
+
+[![License](https://img.shields.io/github/license/icecompany-tech/iceslab?color=97ca00)](./LICENSE)
+[![Release asset downloads](https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&color=007ec6)](https://github.com/icecompany-tech/iceslab/releases)
+[![Release](https://img.shields.io/github/v/release/icecompany-tech/iceslab?include_prereleases&label=release)](https://github.com/icecompany-tech/iceslab/releases)
+[![Stars](https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social)](https://github.com/icecompany-tech/iceslab/stargazers)
+[![Open issues](https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317)](https://github.com/icecompany-tech/iceslab/issues)
 
 English · [Русский](README.ru.md)
 
@@ -23,7 +29,7 @@ For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/ice
 
 ## Which packages do I need?
 
-The installer builds the panel and web interface for you. If you use GitHub Packages, choose the images for your version.
+The installer builds the panel and web interface from source. If you pull images directly, you may need to sign in to GitHub Container Registry.
 
 | Component | Go preview (0.4.0 RC 1) | Stable (0.3.1) |
 | --- | --- | --- |
