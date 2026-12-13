@@ -814,6 +814,30 @@ jobs:
           STATSPOLL_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
         run: go test -p 1 -count=1 ./...
 
+      - name: Run the six operator feature suites on isolated databases
+        working-directory: apps/panel
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: ice
+          PGPASSWORD: ice
+          ICESLAB_STAND_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_features_base?sslmode=disable
+          ICESLAB_FEATURES_DSN: postgres://ice:ice@127.0.0.1:5432/iceslab_features_test?sslmode=disable
+        run: |
+          set -euo pipefail
+          # Child builds deliberately run offline. Warm the agent dependencies first.
+          (cd ../node && go build -o "$RUNNER_TEMP/synth-agent" ./cmd/synth-agent)
+          createdb iceslab_features_base
+          go run ./cmd/iceslab api-stand migrate "$GITHUB_WORKSPACE/apps/panel-backend/prisma/migrations"
+          for scenario in LoginHarness SquadNarrowing TrafficLimit SubscriptionFormats SubscriptionRefusals OperatorDisable; do
+            createdb -T iceslab_features_base iceslab_features_test
+            test_name="TestPanelFeatures${scenario}"
+            go test ./internal/app -count=1 -timeout 8m -v -run "^${test_name}$" | tee "$RUNNER_TEMP/$test_name.log"
+            grep -F -- "--- PASS: $test_name (" "$RUNNER_TEMP/$test_name.log"
+            dropdb iceslab_features_test
+          done
+          dropdb iceslab_features_base
+
       - name: Build the panel image
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: docker build -f apps/panel/Dockerfile .
