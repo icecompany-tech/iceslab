@@ -21,3 +21,30 @@ WITH people AS (
 SELECT coalesce((SELECT jsonb_agg(to_jsonb(page) ORDER BY "lastAttemptAt" DESC,"userId","nodeId") FROM page),'[]'::jsonb)::jsonb AS rows,
  (SELECT count(*) FROM visible)::bigint AS total,(SELECT count(*) FROM grouped)::bigint AS all_rows,
  (SELECT count(*) FROM grouped WHERE disabled)::bigint AS disabled_rows;
+
+-- name: SaveObservationSamples :many
+WITH input(node_id,sample_id,user_id,at,attempts) AS (
+    SELECT unnest(@nodes::uuid[]), unnest(@ids::text[]), unnest(@users::uuid[]),
+           unnest(@times::timestamptz[]), unnest(@counts::int4[])
+)
+INSERT INTO torrent_samples(node_id,sample_id,user_id,at,attempts)
+SELECT node_id,sample_id,user_id,at,attempts FROM input
+ON CONFLICT (node_id,sample_id) DO UPDATE
+SET attempts=EXCLUDED.attempts
+WHERE torrent_samples.user_id=EXCLUDED.user_id
+  AND torrent_samples.at=EXCLUDED.at
+  AND torrent_samples.attempts < EXCLUDED.attempts
+RETURNING node_id,sample_id,user_id,at;
+
+-- name: PruneObservationSamples :execrows
+DELETE FROM torrent_samples WHERE at < @cutoff;
+
+-- name: ObservationWindow :one
+SELECT COALESCE(sum(attempts),0)::bigint AS total,
+       COALESCE(bool_or(action <> 'record'),false)::boolean AS acted
+FROM torrent_samples WHERE user_id = @user_id AND at >= @since;
+
+-- name: AnnotateObservation :execrows
+UPDATE torrent_samples SET action = @action, policy_threshold = @threshold::bigint,
+    policy_window_hours = @hours::integer, observed_count = @observed::bigint
+WHERE node_id = @node_id AND sample_id = @sample_id AND user_id = @user_id;

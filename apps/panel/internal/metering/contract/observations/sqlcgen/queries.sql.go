@@ -12,6 +12,38 @@ import (
 	"github.com/google/uuid"
 )
 
+const annotateObservation = `-- name: AnnotateObservation :execrows
+UPDATE torrent_samples SET action = $1, policy_threshold = $2::bigint,
+    policy_window_hours = $3::integer, observed_count = $4::bigint
+WHERE node_id = $5 AND sample_id = $6 AND user_id = $7
+`
+
+type AnnotateObservationParams struct {
+	Action    string
+	Threshold int64
+	Hours     int32
+	Observed  int64
+	NodeID    uuid.UUID
+	SampleID  string
+	UserID    uuid.UUID
+}
+
+func (q *Queries) AnnotateObservation(ctx context.Context, arg AnnotateObservationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, annotateObservation,
+		arg.Action,
+		arg.Threshold,
+		arg.Hours,
+		arg.Observed,
+		arg.NodeID,
+		arg.SampleID,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const attempts = `-- name: Attempts :one
 WITH people AS (
  SELECT unnest($1::uuid[]) AS id,unnest($2::text[]) AS name,unnest($3::boolean[]) AS disabled
@@ -81,6 +113,41 @@ func (q *Queries) Attempts(ctx context.Context, arg AttemptsParams) (AttemptsRow
 	return i, err
 }
 
+const observationWindow = `-- name: ObservationWindow :one
+SELECT COALESCE(sum(attempts),0)::bigint AS total,
+       COALESCE(bool_or(action <> 'record'),false)::boolean AS acted
+FROM torrent_samples WHERE user_id = $1 AND at >= $2
+`
+
+type ObservationWindowParams struct {
+	UserID uuid.UUID
+	Since  time.Time
+}
+
+type ObservationWindowRow struct {
+	Total int64
+	Acted bool
+}
+
+func (q *Queries) ObservationWindow(ctx context.Context, arg ObservationWindowParams) (ObservationWindowRow, error) {
+	row := q.db.QueryRow(ctx, observationWindow, arg.UserID, arg.Since)
+	var i ObservationWindowRow
+	err := row.Scan(&i.Total, &i.Acted)
+	return i, err
+}
+
+const pruneObservationSamples = `-- name: PruneObservationSamples :execrows
+DELETE FROM torrent_samples WHERE at < $1
+`
+
+func (q *Queries) PruneObservationSamples(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneObservationSamples, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sampleUsers = `-- name: SampleUsers :many
 SELECT DISTINCT user_id FROM torrent_samples WHERE at>= $1::timestamptz
 `
@@ -98,6 +165,67 @@ func (q *Queries) SampleUsers(ctx context.Context, since time.Time) ([]uuid.UUID
 			return nil, err
 		}
 		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveObservationSamples = `-- name: SaveObservationSamples :many
+WITH input(node_id,sample_id,user_id,at,attempts) AS (
+    SELECT unnest($1::uuid[]), unnest($2::text[]), unnest($3::uuid[]),
+           unnest($4::timestamptz[]), unnest($5::int4[])
+)
+INSERT INTO torrent_samples(node_id,sample_id,user_id,at,attempts)
+SELECT node_id,sample_id,user_id,at,attempts FROM input
+ON CONFLICT (node_id,sample_id) DO UPDATE
+SET attempts=EXCLUDED.attempts
+WHERE torrent_samples.user_id=EXCLUDED.user_id
+  AND torrent_samples.at=EXCLUDED.at
+  AND torrent_samples.attempts < EXCLUDED.attempts
+RETURNING node_id,sample_id,user_id,at
+`
+
+type SaveObservationSamplesParams struct {
+	Nodes  []uuid.UUID
+	Ids    []string
+	Users  []uuid.UUID
+	Times  []time.Time
+	Counts []int32
+}
+
+type SaveObservationSamplesRow struct {
+	NodeID   uuid.UUID
+	SampleID string
+	UserID   uuid.UUID
+	At       time.Time
+}
+
+func (q *Queries) SaveObservationSamples(ctx context.Context, arg SaveObservationSamplesParams) ([]SaveObservationSamplesRow, error) {
+	rows, err := q.db.Query(ctx, saveObservationSamples,
+		arg.Nodes,
+		arg.Ids,
+		arg.Users,
+		arg.Times,
+		arg.Counts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SaveObservationSamplesRow
+	for rows.Next() {
+		var i SaveObservationSamplesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.SampleID,
+			&i.UserID,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

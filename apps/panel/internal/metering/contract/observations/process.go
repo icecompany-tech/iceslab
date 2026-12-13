@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type ProcessPolicy struct {
@@ -36,7 +35,7 @@ func firstChangedByUser(rows []ChangedSample) map[uuid.UUID]ChangedSample {
 // Process filters by reach, persists idempotently, then evaluates each changed
 // user inside the same transaction. The caller owns status updates and events;
 // this function never performs side effects outside the supplied transaction.
-func Process(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, samples []Sample, allowed map[uuid.UUID]bool, policy ProcessPolicy, now time.Time) (ProcessResult, error) {
+func Process(ctx context.Context, tx Tx, nodeID uuid.UUID, samples []Sample, allowed map[uuid.UUID]bool, policy ProcessPolicy, now time.Time) (ProcessResult, error) {
 	filtered := FilterReach(samples, allowed)
 	changedRows, err := SaveSamplesDetailed(ctx, tx, nodeID, filtered)
 	if err != nil {
@@ -54,9 +53,8 @@ func Process(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID, samples []Sample,
 			continue
 		}
 		seen[sample.UserID] = struct{}{}
-		var count int64
-		var acted bool
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(attempts),0), COALESCE(bool_or(action <> 'record'),false) FROM torrent_samples WHERE user_id=$1 AND at >= $2`, sample.UserID, since).Scan(&count, &acted); err != nil {
+		count, acted, err := readWindow(ctx, tx, sample.UserID, since)
+		if err != nil {
 			return ProcessResult{}, fmt.Errorf("read torrent threshold for %s: %w", sample.UserID, err)
 		}
 		result.Decisions[sample.UserID] = Decide(policy.Action, count, policy.Threshold, policy.WindowHours, acted)
