@@ -31,6 +31,10 @@ paths = [
 ]
 
 regexes = [
+  # Empty process IDs in test-go-stand-workers.sh (cb12f4ec). The generic
+  # API rule spans the newline after API_PID='' and captures the next name.
+  '''^SCHEDULER_PID=$''',
+
   # SQL identifier in the historical poll lease UPSERT and its sqlc output.
   # PostgreSQL EXCLUDED refers to the proposed row; no credential is stored here.
   '''^lease_until=EXCLUDED\.lease_until$''',
