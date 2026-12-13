@@ -9,6 +9,16 @@ import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAdmin } from '../../../tests/helpers/auth.js';
 import { resetLoginCapCountersForTest, setLoginCapCounterForTest, setLoginCapLimitsForTest } from './login-cap.js';
 
+// Pin only the audit window. Fastify, Redis expiry and account locks keep real time.
+const auditClock = vi.hoisted(() => ({ now: 0 }));
+vi.mock('./login-cap.js', async (load) => {
+  const actual = await load<typeof import('./login-cap.js')>();
+  return {
+    ...actual,
+    admitRefusedSignIn: (network: string) => actual.admitRefusedSignIn(network, auditClock.now),
+  };
+});
+
 vi.mock('../../lib/notify/telegram-notify.js', async (real) => ({
   ...(await real<typeof import('../../lib/notify/telegram-notify.js')>()),
   notifyTelegramAsync: () => undefined,
@@ -23,6 +33,7 @@ vi.mock('../../lib/notify/telegram-notify.js', async (real) => ({
 let app: FastifyInstance;
 
 beforeEach(async () => {
+  auditClock.now = Date.UTC(2026, 11, 13, 15, 59, 59, 999);
   app = await buildApp();
   await cleanDatabase();
   await resetLoginCapCountersForTest();
@@ -127,6 +138,24 @@ describe('refused sign-ins past the cap of their hour', () => {
     const summaries = (await refusals()).filter((r) => (r.detail as { suppressed?: number }).suppressed !== undefined);
     expect(summaries).toHaveLength(1);
     expect((summaries[0]!.detail as { suppressed: number }).suppressed).toBe(2);
+  });
+
+  it('an hour boundary starts a fresh counter and a separate summary', async () => {
+    setLoginCapLimitsForTest({ perNetwork: 1, all: 300, windowSeconds: 3600 });
+    for (const suffix of [41, 42, 43, 44]) {
+      if (suffix === 43) auditClock.now += 1;
+      expect((await signIn(`192.0.2.${suffix}`, 'nobody', 'x')).statusCode).toBe(401);
+    }
+    const rows = await refusals();
+    expect(rows).toHaveLength(4);
+    const summaries = rows
+      .map((row) => row.detail as { windowStart?: string; suppressed?: number })
+      .filter((detail) => detail.suppressed !== undefined);
+    expect(summaries).toHaveLength(2);
+    expect(summaries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ windowStart: '2026-12-13T15:00:00.000Z', suppressed: 1 }),
+      expect.objectContaining({ windowStart: '2026-12-13T16:00:00.000Z', suppressed: 1 }),
+    ]));
   });
 
   it('with Redis away every refusal is written', async () => {
