@@ -136,7 +136,8 @@ func serverSideOpen(t *testing.T, port int) bool {
 func deadConnection(t *testing.T, bin, extra string, inFlight bool, wait time.Duration) time.Duration {
 	t.Helper()
 	setLoopback(t, "up")
-	socksPort, api := freePort(t), freePort(t)
+	target, socksPort, api := sockoptEndpoints(t)
+	go serveTarget(target, inFlight)
 	a := New(Config{
 		ConfigPath: filepath.Join(t.TempDir(), "config.json"),
 		BinaryPath: bin,
@@ -159,13 +160,7 @@ func deadConnection(t *testing.T, bin, extra string, inFlight bool, wait time.Du
 		t.Fatalf("the config the core runs does not carry the value:\n%s", raw)
 	}
 
-	target, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer target.Close()
-	go serveTarget(target, inFlight)
-
+	var err error
 	var stream net.Conn
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if stream, err = socksDial(socksPort, "alice", alice.ID, target.Addr().String()); err == nil {
@@ -283,6 +278,32 @@ func tcpInfo(port int) string {
 		return fmt.Sprintf("ss: %v %s", err, out)
 	}
 	return strings.Join(strings.Fields(string(out)), " ")
+}
+
+// Xray starts asynchronously. If the streaming target binds after ApplyInbound,
+// it can claim the SOCKS port first and answer the greeting with its own "xx".
+// Hold both sockets while choosing the API port in this private namespace.
+func sockoptEndpoints(t *testing.T) (net.Listener, int, int) {
+	t.Helper()
+	socks, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socks.Close()
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	return target, socks.Addr().(*net.TCPAddr).Port, freePort(t)
+}
+
+func TestSockoptEndpoints(t *testing.T) {
+	target, socks, api := sockoptEndpoints(t)
+	port := target.Addr().(*net.TCPAddr).Port
+	if port == socks || port == api || socks == api {
+		t.Fatalf("overlapping target, SOCKS and API ports: %d, %d, %d", port, socks, api)
+	}
 }
 
 // serveTarget answers each connection with one chunk, and with stream set goes
