@@ -31,12 +31,30 @@ services:
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET: ${GO_JWT_SECRET}
       NODE_ENV: production
+      TRUST_PROXY_HOPS: "1"
       PUBLIC_URL: https://panel.invalid
       PANEL_PUBLIC_IP: 127.0.0.1
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 2s
       retries: 35
+"""
+
+# Fastify hides nodes after 90s without agent contact. Keep the test node
+# reachable on each private network, without generating extra traffic.
+FLEET = """
+  synth:
+    image: ${GO_SYNTH_IMAGE:?required}
+    command: ["-nodes=/fixture/fleet.json", "-events=/tmp/events.ndjson", "-online=0"]
+    networks:
+      default:
+        aliases: [qa-node.invalid]
+    volumes:
+      - type: bind
+        source: ${GO_TLS_DIR}/fleet.json
+        target: /fixture/fleet.json
+        read_only: true
+        bind: {create_host_path: false}
 """
 
 REQUEST = """
@@ -143,7 +161,7 @@ class Project:
         self.dc("down", "--volumes", "--remove-orphans", "--timeout", "15")
 
 
-def seed(old, admin):
+def bootstrap(old, admin):
     old.up("postgres", "redis")
     version = old.dc("run", "--rm", "--no-deps", "--pull", "never", "-T", "legacy",
                      "node", "-p", "require('./package.json').version")
@@ -152,9 +170,21 @@ def seed(old, admin):
            "pnpm", "exec", "prisma", "migrate", "deploy")
     old.start(False)
     old.api("auth/register", admin)
+
+
+def seed(old, admin):
+    bootstrap(old, admin)
     old.login(admin)
     node = old.api("nodes", {"name": "qa-node", "countryCode": "DE", "address": "qa-node.invalid:20000",
                              "intendedEngines": ["xray"]})
+    fleet = Path(old.env["GO_TLS_DIR"]) / "fleet.json"
+    fleet.write_text(json.dumps([{"name": "qa-node", "port": 20000, "payload": node["payload"]}]), encoding="ascii")
+    fleet.chmod(0o600)
+    old.up("synth")
+    deadline = time.monotonic() + 75
+    while old.sql("SELECT status FROM nodes WHERE name='qa-node'") != "online":
+        check(time.monotonic() < deadline, "Fastify could not reach the synthetic agent")
+        time.sleep(2)
     keys = old.api("profiles/generate-keypair?protocol=xray", {})
     profile = old.api("profiles", {
         "name": "qa-profile", "protocol": "xray",
@@ -243,6 +273,7 @@ def exercise(source, target):
     restore(source, target, marker)
     check(target.receipts(98) == baseline, "restored migration history changed")
     print("PASS pg_dump and Redis RDB restored on separate volumes", flush=True)
+    target.up("synth")
     target.start(True)
     target.login(admin)
     verify(target, users, False)
@@ -271,18 +302,35 @@ def exercise(source, target):
     print("PASS original volumes stayed at 98 migrations and both pre-cutover links still work", flush=True)
 
 
-def main(root):
+def main(root, scenario=exercise, web=None):
     certificates(root)
-    (root / "offline.yml").write_text(OVERLAY, encoding="ascii")
+    overlay = OVERLAY
+    if web:
+        # The Godog fleet binds to loopback in the API container.
+        overlay += """
+  scheduler:
+    network_mode: service:api
+  memberships:
+    network_mode: service:api
+"""
+    else:
+        overlay += FLEET
+    (root / "offline.yml").write_text(overlay, encoding="ascii")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GO_", "COMPOSE_", "ICESLAB_"))}
     env.update(GO_TLS_DIR=root.as_posix(), GO_PG_PASSWORD=secrets.token_hex(24),
                GO_JWT_SECRET=secrets.token_hex(32), GO_PUBLIC_URL="https://panel.invalid",
                GO_PANEL_PUBLIC_IP="127.0.0.1", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
                LEGACY_IMAGE=os.environ["LEGACY_IMAGE"])
     name = "iceslab-cutover-" + secrets.token_hex(6)
+    if web:
+        env["GO_WEB_IMAGE"] = web
+        # Isolated runner supplies one scenario IP, nginx appends its peer.
+        env["GO_PROXY_HOPS"] = "2"
+    else:
+        env["GO_SYNTH_IMAGE"] = os.environ["GO_SYNTH_IMAGE"]
     source, target = Project(env, name + "-old"), Project(env, name + "-new")
     try:
-        exercise(source, target)
+        scenario(source, target)
     finally:
         try:
             target.close()

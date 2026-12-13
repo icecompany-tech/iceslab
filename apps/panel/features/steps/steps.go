@@ -23,6 +23,8 @@ type Config struct {
 	AdminPassword string
 	// SynthAgent is the built apps/node/cmd/synth-agent.
 	SynthAgent string
+	// LocalSub runs in the same network namespace and on the same clock as the runner.
+	LocalSub bool
 }
 
 // ConfigFromEnv reads PANEL_URL, PANEL_ADMIN_USER, PANEL_ADMIN_PASSWORD and
@@ -33,6 +35,7 @@ func ConfigFromEnv() (Config, bool, error) {
 		AdminUser:     os.Getenv("PANEL_ADMIN_USER"),
 		AdminPassword: os.Getenv("PANEL_ADMIN_PASSWORD"),
 		SynthAgent:    os.Getenv("SYNTH_AGENT"),
+		LocalSub:      os.Getenv("FEATURES_LOCAL_SUB") == "1",
 	}
 	if c.PanelURL == "" {
 		return c, false, nil
@@ -70,7 +73,8 @@ type world struct {
 	squads  map[string]string
 	users   map[string]*userState
 	// batch is the users a step named together, for «these users».
-	batch []string
+	batch          []string
+	waitForFixture bool
 }
 
 type nodeState struct {

@@ -56,6 +56,7 @@ func (w *world) userInAll(ctx context.Context, short string) error {
 	}
 	w.users[short] = &userState{id: out.ID, name: w.name(short), token: out.SubscriptionToken}
 	w.batch = append(w.batch, short)
+	w.waitForFixture = w.cfg.LocalSub
 	return nil
 }
 
@@ -95,11 +96,42 @@ func (w *world) revoke(ctx context.Context, short string) error {
 // fetch asks for a subscription once, the way a client does; a 429 is an answer
 // here, not something to wait out.
 func (w *world) fetch(ctx context.Context, token, query, device string) (answer, error) {
+	if w.waitForFixture {
+		// All fixture writes have returned. Wait for a DB read started after
+		// them, without spending the scenario's IP or token request budget.
+		if err := w.waitForSnapshot(ctx, time.Now()); err != nil {
+			return answer{}, err
+		}
+		w.waitForFixture = false
+	}
 	headers := map[string]string{"User-Agent": clientAgent}
 	if device != "" {
 		headers["X-Hwid"] = device
 	}
 	return w.p.once(ctx, http.MethodGet, "/sub/"+token+query, nil, headers)
+}
+
+func (w *world) waitForSnapshot(ctx context.Context, after time.Time) error {
+	// A proof dates from the start of the long poll, up to 25s before
+	// delivery. A new build can establish freshness sooner. If builtAt
+	// rounds down to the same second, wait for the next confirmation.
+	const timeout = 35 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	health := panel{base: "http://127.0.0.1:3100", client: w.p.client}
+	return eventually(ctx, timeout, func() error {
+		var live struct {
+			BuiltAt   time.Time `json:"builtAt"`
+			CheckedAt time.Time `json:"checkedAt"`
+		}
+		if err := health.must(ctx, http.MethodGet, "/-/live", nil, &live); err != nil {
+			return err
+		}
+		if !live.BuiltAt.After(after) && !live.CheckedAt.After(after) {
+			return fmt.Errorf("subscription snapshot predates the fixture")
+		}
+		return nil
+	})
 }
 
 func (w *world) fetchedBy(ctx context.Context, short, device string) error {

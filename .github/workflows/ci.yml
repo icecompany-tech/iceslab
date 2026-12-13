@@ -96,6 +96,7 @@ jobs:
               - 'scripts/ops/go-workers.sh'
               - 'scripts/ops/test-go-compose.py'
               - 'scripts/ops/test-go-legacy-upgrade.py'
+              - 'scripts/ops/test-go-paired-features.py'
               - 'scripts/loadstand/**'
               - 'scripts/nginx/**'
               - 'packages/shared/**'
@@ -1607,6 +1608,7 @@ jobs:
         if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         env:
           GO_PANEL_IMAGE: iceslab-go:compose-probe
+          GO_SYNTH_IMAGE: iceslab-synth:compose-probe
           LEGACY_IMAGE: iceslab-legacy-qa:5db461a9
           LEGACY_SHA: 5db461a9bb486d67992abec21a69ee7e04ab7950
         run: |
@@ -1617,6 +1619,22 @@ jobs:
           docker build --build-arg "NODE_VERSION=$(cat "$legacy/.nvmrc")-alpine" \
             -f "$legacy/apps/panel-backend/Dockerfile" -t "$LEGACY_IMAGE" "$legacy"
           python3 -I scripts/ops/test-go-legacy-upgrade.py
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: |
+            apps/panel/go.sum
+            apps/node/go.sum
+
+      - name: Compare Fastify and Go on the same Gherkin scenarios
+        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GO_PANEL_IMAGE: iceslab-go:compose-probe
+          GO_WEB_IMAGE: iceslab-frontend:proxy
+          LEGACY_IMAGE: iceslab-legacy-qa:5db461a9
+        run: python3 -I scripts/ops/test-go-paired-features.py
 
       # The stand-in answers every request with the path it received, so the
       # check reads where a request went, not just that something answered.
