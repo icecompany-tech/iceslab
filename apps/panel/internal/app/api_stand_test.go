@@ -219,6 +219,12 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 			t.Fatal("expected the host writer's missing-ID response")
 		}
 	}
+	redisServer.SetError("LOADING Redis is loading the dataset in memory")
+	call("GET", "/health", "", false, http.StatusServiceUnavailable)
+	redisServer.SetError("")
+	if got := call("GET", "/health", "", false, http.StatusOK); !strings.Contains(got, `"redis":"ok"`) || !strings.Contains(got, `"db":"ok"`) {
+		t.Fatalf("unexpected recovered dependency state %s", got)
+	}
 	redisServer.Close()
 	if got := call("GET", "/health", "", false, 503); !strings.Contains(got, `"redis":"down"`) || !strings.Contains(got, `"db":"ok"`) {
 		t.Fatalf("unexpected dependency state %s", got)
