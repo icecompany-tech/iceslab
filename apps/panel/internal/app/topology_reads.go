@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -67,5 +68,8 @@ func topologySnapshot[T any](ctx context.Context, pool *pgxpool.Pool, read func(
 		out, err = read(tx)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, fmt.Errorf("read topology snapshot: %w", err)
+	}
+	return out, nil
 }

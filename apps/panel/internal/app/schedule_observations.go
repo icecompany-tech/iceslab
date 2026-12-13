@@ -28,29 +28,29 @@ func (r *standScheduleRuntime) pollTorrentObservations(ctx context.Context) erro
 		}
 		transport, err := fleetcontract.NewInboundTransport(ctx, r.nodes, n.ID, n.Address)
 		if err != nil {
-			return err
+			return fmt.Errorf("open observation transport: %w", err)
 		}
 		observation, _, err := transport.PollTorrentObservations(ctx, n.ID, policy.Recording)
 		transport.CloseIdleConnections()
 		if err != nil {
 			_ = observations.SetCoverage(ctx, r.redis, n.ID, false, false, false)
-			return err
+			return fmt.Errorf("poll torrent observations: %w", err)
 		}
 		if err := r.applyTorrentObservation(ctx, n.ID, observation, policy, version); err != nil {
 			return err
 		}
 		if err := observations.SetCoverage(ctx, r.redis, n.ID, policy.Recording, observation.Reporting, observation.Complete); err != nil {
-			return err
+			return fmt.Errorf("update observation coverage: %w", err)
 		}
 		return nil
 	})
 }
 
 func (r *standScheduleRuntime) applyTorrentObservation(ctx context.Context, nodeID uuid.UUID, report fleetcontract.TorrentObservation, policy torrents.Policy, version time.Time) error {
-	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		current, currentVersion, err := torrents.LoadPolicy(ctx, tx)
 		if err != nil {
-			return err
+			return fmt.Errorf("reload torrent policy: %w", err)
 		}
 		if !currentVersion.Equal(version) {
 			return nil
@@ -71,11 +71,15 @@ func (r *standScheduleRuntime) applyTorrentObservation(ctx context.Context, node
 		}
 		result, err := observations.Process(ctx, tx, nodeID, samples, allowed, observations.ProcessPolicy{Action: observations.Action(current.Action), Threshold: int64(current.Threshold), WindowHours: int32(current.WindowHours)}, time.Now().UTC())
 		if err != nil {
-			return err
+			return fmt.Errorf("process torrent observations: %w", err)
 		}
 		if _, err := observations.ApplyEffects(ctx, tx, result, r.writers.UserWriter); err != nil {
-			return err
+			return fmt.Errorf("apply torrent effects: %w", err)
 		}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("apply observation transaction: %w", err)
+	}
+	return nil
 }

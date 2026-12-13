@@ -127,7 +127,7 @@ func registerNodeBootstrap(api huma.API, pool *pgxpool.Pool, materials nodeMater
 			var err error
 			req, err = nodecreate.RedeemMaterial(ctx, tx, id, origin)
 			if err != nil {
-				return err
+				return fmt.Errorf("read node bootstrap material: %w", err)
 			}
 			mat, err = materials.Issue(ctx, tx, req)
 			if err != nil {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -45,17 +46,17 @@ func newProfileConnectService(projection ProfileConnectProjectionReader, probe P
 // preserved as context.Canceled/context.DeadlineExceeded.
 func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.UUID) ([]ProfileConnectResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start profile probes: %w", err)
 	}
 	if s == nil || s.projection == nil || s.probe == nil {
 		return nil, ErrProfileConnectProbe
 	}
 	projection, err := s.projection.Projection(ctx, profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load profile projection: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("prepare profile probes: %w", err)
 	}
 	targets := profileConnectTargets(projection)
 	if len(targets) == 0 {
@@ -103,7 +104,7 @@ dispatch:
 	close(jobs)
 	wg.Wait()
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("complete profile probes: %w", ctx.Err())
 	}
 	return results, nil
 }

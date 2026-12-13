@@ -359,7 +359,7 @@ func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessi
 	var name, status string
 	err := s.pool.QueryRow(ctx, "SELECT name,status FROM nodes WHERE id=$1 AND deleted_at IS NULL", id).Scan(&name, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return viewsessions.RestartResult{}, kernel.Refuse("NODE_NOT_FOUND", "Node not found")
+		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("NODE_NOT_FOUND", "Node not found"))
 	}
 	if err != nil {
 		return viewsessions.RestartResult{}, fmt.Errorf("read session node: %w", err)
@@ -391,26 +391,26 @@ func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessi
 
 func (s *sessionService) restartOnAgent(ctx context.Context, id uuid.UUID, status string, in viewsessions.RestartInput) (viewsessions.RestartResult, error) {
 	if status == "disabled" {
-		return viewsessions.RestartResult{}, kernel.Refuse("NODE_DISABLED", "Node disabled")
+		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("NODE_DISABLED", "Node disabled"))
 	}
 	if s.agent == nil {
-		return viewsessions.RestartResult{}, kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed")
+		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed"))
 	}
 	r, err := s.agent.RestartSession(ctx, id, contract.RestartSessionInput{Engine: in.Engine, Scope: in.Scope, Ticket: in.Ticket, Email: in.Email, Address: in.Address})
 	if err != nil {
 		var se contract.SessionHTTPError
 		if errors.As(err, &se) {
 			if se.Status == http.StatusConflict {
-				return viewsessions.RestartResult{}, kernel.Refuse("STALE_SESSION", "Session is stale")
+				return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("STALE_SESSION", "Session is stale"))
 			}
 			if se.Status == http.StatusNotFound {
-				return viewsessions.RestartResult{}, kernel.Refuse("UPDATE_AGENT", "Update agent")
+				return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("UPDATE_AGENT", "Update agent"))
 			}
 		}
-		return viewsessions.RestartResult{}, kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed")
+		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed"))
 	}
 	if !r.Restarted {
-		return viewsessions.RestartResult{}, kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed")
+		return viewsessions.RestartResult{}, fmt.Errorf("restart session: %w", kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed"))
 	}
 	return viewsessions.RestartResult{Restarted: true}, nil
 }

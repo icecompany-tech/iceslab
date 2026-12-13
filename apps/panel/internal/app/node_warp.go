@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -35,13 +36,13 @@ func registerDisableNodeWarp(api huma.API, w nodeWarpWriter, fleetNodes *contrac
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			var found bool
 			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&found); e != nil {
-				return e
+				return fmt.Errorf("check WARP node: %w", e)
 			}
 			if !found {
 				return pgx.ErrNoRows
 			}
 			if _, e := tx.Exec(ctx, `UPDATE nodes SET warp_enabled=false, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id); e != nil {
-				return e
+				return fmt.Errorf("disable WARP: %w", e)
 			}
 			if w.queue != nil {
 				return w.queue.EnqueueInboundSync(ctx, tx, id)
@@ -52,11 +53,11 @@ func registerDisableNodeWarp(api huma.API, w nodeWarpWriter, fleetNodes *contrac
 			return nil, httpjson.MissingID("Node", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("disable WARP transaction: %w", err)
 		}
 		row, ok, err := fleetNodes.Live(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read node after disabling WARP: %w", err)
 		}
 		if !ok {
 			return nil, httpjson.MissingID("Node", in.ID)

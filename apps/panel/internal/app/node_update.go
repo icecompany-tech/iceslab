@@ -259,18 +259,18 @@ func nodeSecretPatchAllowed(ctx context.Context) bool {
 }
 
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
-	return pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var name, address string
 		var currentRecipes, currentVersions []byte
 		var intended []string
 		var locked uuid.UUID
 		if err := tx.QueryRow(ctx, `SELECT id,name,address,core_recipes,core_versions,intended_engines FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked, &name, &address, &currentRecipes, &currentVersions, &intended); err != nil {
-			return err
+			return fmt.Errorf("lock node for update: %w", err)
 		}
 		if p.Name != nil && *p.Name != name {
 			var exists bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE name=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Name, id).Scan(&exists); err != nil {
-				return err
+				return fmt.Errorf("check node name: %w", err)
 			}
 			if exists {
 				return kernel.Refuse("CONFLICT", "node name already exists")
@@ -279,7 +279,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		if p.Address != nil && *p.Address != address {
 			var exists bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE address=$1 AND deleted_at IS NULL AND id<>$2)`, *p.Address, id).Scan(&exists); err != nil {
-				return err
+				return fmt.Errorf("check node address: %w", err)
 			}
 			if exists {
 				return kernel.Refuse("CONFLICT", "node address already exists")
@@ -314,7 +314,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 			if p.PolicyID != nil {
 				var exists bool
 				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM node_policies WHERE id=$1)`, *p.PolicyID).Scan(&exists); err != nil {
-					return err
+					return fmt.Errorf("check node policy: %w", err)
 				}
 				if !exists {
 					return kernel.Refuse("NOT_FOUND", "node policy not found")
@@ -368,15 +368,19 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 			sets = append(sets, "desired_revision=desired_revision+1", "config_changed_at=now()")
 		}
 		if _, err := tx.Exec(ctx, "UPDATE nodes SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
-			return err
+			return fmt.Errorf("save node changes: %w", err)
 		}
 		if changedLink || changedConfig {
 			if err := w.queue.EnqueueInboundSync(ctx, tx, id); err != nil {
-				return err
+				return fmt.Errorf("queue node configuration: %w", err)
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("update node transaction: %w", err)
+	}
+	return nil
 }
 
 func patchNodeRecipes(current, patch json.RawMessage) ([]byte, error) {
@@ -413,7 +417,11 @@ func patchNodeRecipes(current, patch json.RawMessage) ([]byte, error) {
 		}
 		stored[engine] = row
 	}
-	return json.Marshal(stored)
+	data, err := json.Marshal(stored)
+	if err != nil {
+		return data, fmt.Errorf("encode core recipes: %w", err)
+	}
+	return data, nil
 }
 
 func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Nodes) {
@@ -442,7 +450,7 @@ func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Node
 		}
 		row, ok, e := fleetNodes.Live(ctx, id)
 		if e != nil {
-			return nil, e
+			return nil, fmt.Errorf("read live node: %w", e)
 		}
 		if !ok {
 			return nil, httpjson.MissingID("Node", in.ID)
@@ -557,7 +565,7 @@ func registerUpdateNodeDNS(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.N
 		}
 		row, ok, e := fleetNodes.Live(ctx, id)
 		if e != nil {
-			return nil, e
+			return nil, fmt.Errorf("read live node: %w", e)
 		}
 		if !ok {
 			return nil, httpjson.MissingID("Node", in.ID)

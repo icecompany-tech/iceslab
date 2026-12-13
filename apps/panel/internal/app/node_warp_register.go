@@ -43,11 +43,11 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 		}
 		var priv [32]byte
 		if _, err = rand.Read(priv[:]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("generate WARP key: %w", err)
 		}
 		pub, err := curve25519.X25519(priv[:], curve25519.Basepoint)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("derive WARP public key: %w", err)
 		}
 		creds, err := registerWarpDevice(ctx, w.client, base64.StdEncoding.EncodeToString(pub), base64.StdEncoding.EncodeToString(priv[:]))
 		if err != nil {
@@ -57,13 +57,13 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			var found bool
 			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&found); e != nil {
-				return e
+				return fmt.Errorf("check WARP node: %w", e)
 			}
 			if !found {
 				return pgx.ErrNoRows
 			}
 			if _, e := tx.Exec(ctx, `UPDATE nodes SET warp_enabled=true, warp_account=$2::jsonb, updated_at=now() WHERE id=$1`, id, data); e != nil {
-				return e
+				return fmt.Errorf("save WARP registration: %w", e)
 			}
 			if w.queue != nil {
 				return w.queue.EnqueueInboundSync(ctx, tx, id)
@@ -74,11 +74,11 @@ func registerNodeWarp(api huma.API, w warpRegisterWriter, fleetNodes *contract.N
 			return nil, httpjson.MissingID("Node", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("register WARP transaction: %w", err)
 		}
 		row, ok, err := fleetNodes.Live(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read node after WARP registration: %w", err)
 		}
 		if !ok {
 			return nil, httpjson.MissingID("Node", in.ID)
@@ -106,13 +106,13 @@ func registerWarpDevice(ctx context.Context, client *http.Client, publicKey, pri
 	body, _ := json.Marshal(map[string]any{"install_id": "", "tos": time.Now().UTC().Format(time.RFC3339), "key": publicKey, "fcm_token": "", "type": "Android", "model": "PC", "locale": "en_US"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.cloudflareclient.com/v0a884/reg", bytes.NewReader(body))
 	if err != nil {
-		return warpCredentials{}, err
+		return warpCredentials{}, fmt.Errorf("prepare WARP request: %w", err)
 	}
 	req.Header.Set("User-Agent", "okhttp/3.12.1")
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	res, err := client.Do(req)
 	if err != nil {
-		return warpCredentials{}, err
+		return warpCredentials{}, fmt.Errorf("send WARP request: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode/100 != 2 {
@@ -120,7 +120,7 @@ func registerWarpDevice(ctx context.Context, client *http.Client, publicKey, pri
 	}
 	payload, err := io.ReadAll(res.Body)
 	if err != nil {
-		return warpCredentials{}, err
+		return warpCredentials{}, fmt.Errorf("read WARP response: %w", err)
 	}
 	return parseWarpRegistration(payload, privateKey)
 }
@@ -143,7 +143,7 @@ func parseWarpRegistration(payload []byte, privateKey string) (warpCredentials, 
 		} `json:"account"`
 	}
 	if err := json.Unmarshal(payload, &root); err != nil {
-		return warpCredentials{}, err
+		return warpCredentials{}, fmt.Errorf("decode WARP registration: %w", err)
 	}
 	if root.Config.Interface.Addresses.V4 == "" || len(root.Config.Peers) == 0 || root.Config.Peers[0].PublicKey == "" || root.Config.Peers[0].Endpoint.Host == "" {
 		return warpCredentials{}, errors.New("WARP registration: incomplete config")

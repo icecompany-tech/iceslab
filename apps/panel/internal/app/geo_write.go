@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
@@ -23,7 +24,7 @@ func registerGeoWrites(operations, uploads huma.API, pool *pgxpool.Pool, writers
 		References: func(ctx context.Context, tx pgx.Tx, name string) ([]geosets.Reference, error) {
 			refs, e := r.open(tx).References(ctx, name)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("read geo references: %w", e)
 			}
 			out := make([]geosets.Reference, 0, len(refs))
 			for _, u := range refs {
@@ -34,7 +35,7 @@ func registerGeoWrites(operations, uploads huma.API, pool *pgxpool.Pool, writers
 		Plan: func(ctx context.Context, tx pgx.Tx, id uuid.UUID) (geosets.RolloutFacts, error) {
 			p, e := r.open(tx).Plan(ctx, id)
 			if e != nil {
-				return geosets.RolloutFacts{}, e
+				return geosets.RolloutFacts{}, fmt.Errorf("plan geo rollout: %w", e)
 			}
 			f := geosets.RolloutFacts{Breaks: p.Breaks}
 			for _, b := range p.Breaks {

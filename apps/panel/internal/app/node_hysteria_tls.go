@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -46,7 +47,7 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 		err = pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			var address string
 			if err := tx.QueryRow(ctx, `SELECT address FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&address); err != nil {
-				return err
+				return fmt.Errorf("load Hysteria node address: %w", err)
 			}
 			host := hysteriaIP(address)
 			if host == "" {
@@ -58,21 +59,21 @@ func registerHysteriaTLSRotate(api huma.API, w hysteriaTLSWriter) {
 			}
 			stored, _ := json.Marshal(map[string]string{"certPem": certPEM, "keyPem": keyPEM, "host": host, "certSha256": fingerprint, "createdAt": created.Format(time.RFC3339Nano)})
 			if _, e = tx.Exec(ctx, `UPDATE nodes SET hysteria_tls=$2::jsonb, link_changed_at=now(), updated_at=now() WHERE id=$1`, id, stored); e != nil {
-				return e
+				return fmt.Errorf("save Hysteria certificate: %w", e)
 			}
 			if w.queue != nil {
 				if e = w.queue.EnqueueInboundSync(ctx, tx, id); e != nil {
-					return e
+					return fmt.Errorf("schedule Hysteria refresh: %w", e)
 				}
 			}
 			out = map[string]any{"certSha256": fingerprint, "host": host, "createdAt": created.Format(time.RFC3339Nano)}
 			return nil
 		})
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, httpjson.MissingID("Node", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("update Hysteria certificate: %w", err)
 		}
 		return &struct{ Body map[string]any }{Body: map[string]any{"hysteriaTls": out}}, nil
 	})
@@ -108,10 +109,13 @@ func ensureHysteriaTLS(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	}
 	stored, err := json.Marshal(map[string]string{"certPem": cert, "keyPem": key, "host": host, "certSha256": fingerprint, "createdAt": created.Format(time.RFC3339Nano)})
 	if err != nil {
-		return err
+		return fmt.Errorf("encode Hysteria certificate: %w", err)
 	}
 	_, err = tx.Exec(ctx, `UPDATE nodes SET hysteria_tls=$2::jsonb,link_changed_at=now(),updated_at=now() WHERE id=$1 AND hysteria_tls IS NULL`, id, stored)
-	return err
+	if err != nil {
+		return fmt.Errorf("initialize Hysteria certificate: %w", err)
+	}
+	return nil
 }
 
 func mintHysteriaTLS(host string) (certPEM, keyPEM, fingerprint string, created time.Time, err error) {

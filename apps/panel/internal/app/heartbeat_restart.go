@@ -54,5 +54,8 @@ if current ~= ARGV[1] then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 return 1`
 	_, err := cache.Eval(ctx, script, []string{key}, current, previous, int(heartbeatStartTTL/time.Second)).Result()
-	return err
+	if err != nil {
+		return fmt.Errorf("restore heartbeat marker: %w", err)
+	}
+	return nil
 }

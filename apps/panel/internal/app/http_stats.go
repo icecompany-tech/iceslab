@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -24,7 +25,11 @@ func (w *statusObserver) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("write HTTP response: %w", err)
+	}
+	return n, nil
 }
 
 func measureDashboard(stats *dashboard.Windows, routes *Shadow, next http.Handler) http.Handler {

@@ -133,6 +133,15 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 			t.Fatal("unexpected template history refusal")
 		}
 	}
+	if got := call("POST", "/api/nodes/"+id.String()+"/hysteria-tls/rotate", "", true, 404); !strings.Contains(got, "NOT_FOUND") {
+		t.Fatal("unexpected missing Hysteria node response")
+	}
+	if got := call("POST", "/api/route-policies", "[]", true, 400); !strings.Contains(got, "VALIDATION_ERROR") || strings.Contains(got, "read route policy") {
+		t.Fatal("unexpected route policy body refusal")
+	}
+	if got := call("POST", "/api/named-outbounds", `{"name":"invalid-port","type":"socks","config":{"server":"test.invalid","port":0}}`, true, 400); !strings.Contains(got, "VALIDATION_ERROR") || !strings.Contains(got, `["config","port"]`) {
+		t.Fatal("missing nested outbound validation issue")
+	}
 	call("POST", "/api/hosts", "{}", false, 401)
 	call("POST", "/api/hosts", "{}", true, 400)
 	if got := call("POST", "/api/hosts", `{"remark":"fixture","bindingId":"80000000-0000-4000-8000-000000000001"}`, true, 404); !strings.Contains(got, "NOT_FOUND") {

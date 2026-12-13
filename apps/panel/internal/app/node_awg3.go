@@ -37,7 +37,11 @@ func newAWG3Geometry() ([]byte, error) {
 		seen[id] = true
 		g["h"+strconv.Itoa(len(seen))] = strconv.FormatUint(uint64(id), 10)
 	}
-	return json.Marshal(g)
+	data, err := json.Marshal(g)
+	if err != nil {
+		return data, fmt.Errorf("encode AWG 3 geometry: %w", err)
+	}
+	return data, nil
 }
 
 // NodeName locks the live node before the binding checks. The conditional
@@ -55,5 +59,8 @@ func ensureAWG3Geometry(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE nodes SET awg3_geometry=$2::jsonb,link_changed_at=now(),updated_at=now() WHERE id=$1 AND awg3_geometry IS NULL`, node, raw)
-	return err
+	if err != nil {
+		return fmt.Errorf("save AWG 3 geometry: %w", err)
+	}
+	return nil
 }

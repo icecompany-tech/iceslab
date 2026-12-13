@@ -83,14 +83,14 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 			var found bool
 			var cores []byte
 			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND deleted_at IS NULL), COALESCE((SELECT cores FROM nodes WHERE id=$1 AND deleted_at IS NULL),'null'::jsonb)`, id).Scan(&found, &cores); e != nil {
-				return e
+				return fmt.Errorf("check node existence: %w", e)
 			}
 			if !found {
 				return pgx.ErrNoRows
 			}
 			rows, e := tx.Query(ctx, `SELECT b.port,b.transport,p.name FROM profile_node_bindings b JOIN profiles p ON p.id=b.profile_id WHERE b.node_id=$1 AND b.port=$2 AND ($3::uuid IS NULL OR b.id<>$3) ORDER BY b.id`, id, body.Port, except)
 			if e != nil {
-				return e
+				return fmt.Errorf("load bound ports: %w", e)
 			}
 			defer rows.Close()
 			conflicts := []any{}
@@ -106,13 +106,13 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 				var port int
 				var tr, name string
 				if e = rows.Scan(&port, &tr, &name); e != nil {
-					return e
+					return fmt.Errorf("scan port binding: %w", e)
 				}
 				holder := map[string]any{"kind": "profile", "name": name, "port": port, "transport": tr}
 				appendHolder(holder, tr)
 			}
 			if e = rows.Err(); e != nil {
-				return e
+				return fmt.Errorf("iterate port bindings: %w", e)
 			}
 			type claim struct {
 				holder    map[string]any
@@ -123,14 +123,14 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 			for _, transport := range []string{"tcp", "udp"} {
 				owners, e := contract.ReservedPortOwners(ctx, tx, id, body.Port, transport)
 				if e != nil {
-					return e
+					return fmt.Errorf("read reserved port owners: %w", e)
 				}
 				for _, owner := range owners {
 					coreClaims = append(coreClaims, claim{holder: map[string]any{"ownerKey": owner, "port": body.Port, "transport": transport, "kind": "core-service"}, transport: transport})
 				}
 				cascadeNames, e := topology.NewReader(tx).ReceivingPortCascades(ctx, id, int32(body.Port), transport)
 				if e != nil {
-					return e
+					return fmt.Errorf("read cascade port claims: %w", e)
 				}
 				for _, name := range cascadeNames {
 					cascadeClaims = append(cascadeClaims, claim{holder: map[string]any{"name": name, "port": body.Port, "transport": transport, "kind": "cascade"}, transport: transport})

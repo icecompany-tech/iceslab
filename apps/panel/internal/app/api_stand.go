@@ -167,7 +167,7 @@ func newStandRoutes(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, wri
 				result, err = coreStore.CreateBinary(ctx, nodes, input, corereleases.New(pool))
 			}
 			if err != nil {
-				return coreinstall.BinaryCreateResult{}, err
+				return coreinstall.BinaryCreateResult{}, fmt.Errorf("create core installation: %w", err)
 			}
 			if record, ok, e := coreStore.Get(ctx, nodeID, result.ID); e == nil && ok {
 				result.CreatedAt, result.UpdatedAt = record.CreatedAt, record.UpdatedAt

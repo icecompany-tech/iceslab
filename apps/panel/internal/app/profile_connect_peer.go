@@ -19,8 +19,11 @@ type profileConnectPeer struct {
 
 func (p profileConnectPeer) Probe(ctx context.Context, t ProfileConnectTarget) (ProfileConnectResult, error) {
 	var result ProfileConnectResult
-	if err := ctx.Err(); err != nil {
-		return result, err
+	switch ctx.Err() {
+	case context.Canceled:
+		return result, context.Canceled
+	case context.DeadlineExceeded:
+		return result, context.DeadlineExceeded
 	}
 	key := net.JoinHostPort(t.Endpoint, strconv.Itoa(int(t.Port)))
 	addr, err := netip.ParseAddrPort(p.peers[key])

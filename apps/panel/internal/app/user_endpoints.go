@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -47,25 +48,25 @@ func (r userEndpointReader) Endpoints(ctx context.Context, id uuid.UUID) (contra
 	result, err := topologySnapshot(ctx, r.pool, func(tx pgx.Tx) (contract.EndpointList, error) {
 		u, token, found, err := users.NewReader(tx).EndpointUser(ctx, id)
 		if err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("read endpoint user: %w", err)
 		}
 		if !found {
 			return contract.EndpointList{}, kernel.Refuse("NOT_FOUND", "user not found")
 		}
 		if err := (mirror.Subscriber{User: u}).SubscriptionAccess(); err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("check subscription access: %w", err)
 		}
 		groups, err := squads.NewReader(tx).UserSnapshotSquads(ctx, id)
 		if err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("load endpoint squads: %w", err)
 		}
 		data, err := snapshot.OperatorCatalog(ctx, tx, id, u, groups)
 		if err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("build endpoint catalog: %w", err)
 		}
 		held := mirror.New(r.clock)
 		if err := held.Apply("operator", data, nil); err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("apply endpoint catalog: %w", err)
 		}
 		s, ok := held.Lookup(u.TokenSHA256)
 		if !ok {
@@ -73,7 +74,7 @@ func (r userEndpointReader) Endpoints(ctx context.Context, id uuid.UUID) (contra
 		}
 		host, err := appsettings.New(tx).SubscriptionPublicHost(ctx)
 		if err != nil {
-			return contract.EndpointList{}, err
+			return contract.EndpointList{}, fmt.Errorf("load subscription host: %w", err)
 		}
 		origin := strings.TrimSuffix(r.config.Origin, "/")
 		if host != "" {

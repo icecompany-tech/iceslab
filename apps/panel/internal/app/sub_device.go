@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -98,7 +99,7 @@ func askDevice(ctx context.Context, client *http.Client, endpoint string, p devi
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return result, ctx.Err()
+			return result, fmt.Errorf("check subscription device: %w", ctx.Err())
 		}
 		return result, errDeviceOffline
 	}

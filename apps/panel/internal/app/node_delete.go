@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -29,21 +30,21 @@ func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhook
 			if e := tx.QueryRow(ctx, `SELECT id FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked); errors.Is(e, pgx.ErrNoRows) {
 				return pgx.ErrNoRows
 			} else if e != nil {
-				return e
+				return fmt.Errorf("lock node for deletion: %w", e)
 			}
 			var cascade bool
 			if e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cascade_hops WHERE node_id=$1 UNION ALL SELECT 1 FROM cascade_position_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM cascade_direction_nodes WHERE node_id=$1)`, id).Scan(&cascade); e != nil {
-				return e
+				return fmt.Errorf("check cascade membership: %w", e)
 			}
 			if cascade {
 				return kernel.Refuse("NODE_IN_USE", "node is referenced by a cascade")
 			}
 			if _, e := tx.Exec(ctx, `DELETE FROM profile_node_bindings WHERE node_id=$1`, id); e != nil {
-				return e
+				return fmt.Errorf("remove node bindings: %w", e)
 			}
 			result, e := tx.Exec(ctx, `UPDATE nodes SET deleted_at=now(), chain_secret=NULL, hysteria_tls=NULL, warp_account=NULL, public_key=NULL, updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id)
 			if e != nil {
-				return e
+				return fmt.Errorf("mark node deleted: %w", e)
 			}
 			if result.RowsAffected() != 1 {
 				return pgx.ErrNoRows
@@ -57,7 +58,7 @@ func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhook
 			return nil, httpjson.MissingID("Node", in.ID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("delete node transaction: %w", err)
 		}
 		return &struct{}{}, nil
 	})
