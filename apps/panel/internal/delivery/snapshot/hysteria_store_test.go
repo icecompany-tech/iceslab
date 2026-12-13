@@ -52,7 +52,7 @@ func TestHysteriaProjectionEnginesAndPinRotation(t *testing.T) {
 	exec(`UPDATE nodes SET hysteria_tls=jsonb_set(hysteria_tls,'{certSha256}','"second"') WHERE id=$1`, node)
 	check("second", "client-fixture")
 	exec(`UPDATE profiles SET engine='singbox' WHERE id=$1`, profile)
-	check("", "client-fixture")
+	check("second", "client-fixture")
 	exec(`UPDATE profiles SET engine='xray' WHERE id=$1`, profile)
 	check("", "")
 	exec(`UPDATE profiles SET engine='hysteria' WHERE id=$1`, profile)

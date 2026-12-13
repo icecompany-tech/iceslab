@@ -229,7 +229,7 @@ CROSS JOIN LATERAL (
     SELECT CASE WHEN jsonb_typeof(cfg.settings->'obfsPassword') IN ('array','object') THEN '{}'::jsonb ELSE cfg.settings->'obfsPassword' END AS obfs,
            CASE WHEN jsonb_typeof(cfg.settings->'brutalUpMbps') IN ('array','object') THEN '{}'::jsonb ELSE cfg.settings->'brutalUpMbps' END AS server_up,
            CASE WHEN jsonb_typeof(cfg.settings->'brutalDownMbps') IN ('array','object') THEN '{}'::jsonb ELSE cfg.settings->'brutalDownMbps' END AS server_down,
-           COALESCE(p.engine, p.protocol) = 'hysteria' AND NOT EXISTS (
+           COALESCE(p.engine, p.protocol) IN ('hysteria','singbox') AND NOT EXISTS (
                SELECT 1 FROM unnest(ARRAY['certPem','keyPem','host','certSha256','createdAt']) AS required(field)
                WHERE jsonb_typeof(n.hysteria_tls->required.field) IS DISTINCT FROM 'string'
                   OR n.hysteria_tls->>required.field = ''

@@ -1,6 +1,7 @@
 package singbox
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -82,6 +83,8 @@ type sbUser struct {
 }
 
 type sbTLS struct {
+	Certificate     []string   `json:"certificate,omitempty"`
+	Key             []string   `json:"key,omitempty"`
 	Enabled         bool       `json:"enabled"`
 	ServerName      string     `json:"server_name,omitempty"`
 	ALPN            []string   `json:"alpn,omitempty"`
@@ -132,6 +135,8 @@ type sbStats struct {
 // ApplyInbound config blob). All fields are comparable so the adapter can
 // diff old vs new with `==` and skip a restart on no-op pushes.
 type InboundConfig struct {
+	TLSCertPEM        string
+	TLSKeyPEM         string
 	ListenPort        int
 	ServerName        string
 	CongestionControl string
@@ -449,6 +454,14 @@ func renderHysteria2Config(certPath, keyPath, statsListen string, inbound Inboun
 			CertificatePath: certPath,
 			KeyPath:         keyPath,
 		},
+	}
+	if inbound.TLSCertPEM != "" || inbound.TLSKeyPEM != "" {
+		if _, err := tls.X509KeyPair([]byte(inbound.TLSCertPEM), []byte(inbound.TLSKeyPEM)); err != nil {
+			return nil, fmt.Errorf("invalid Hysteria TLS pair")
+		}
+		in.TLS.CertificatePath, in.TLS.KeyPath = "", ""
+		in.TLS.Certificate = strings.Split(strings.TrimSpace(inbound.TLSCertPEM), "\n")
+		in.TLS.Key = strings.Split(strings.TrimSpace(inbound.TLSKeyPEM), "\n")
 	}
 	if inbound.BrutalUpMbps > 0 {
 		in.UpMbps = inbound.BrutalUpMbps

@@ -6,6 +6,45 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestNativeAWG3BindingMaterial(t *testing.T) {
+	withNativeOperator(t, func(f nativeOperator) {
+		node, profile := uuid.New(), uuid.New()
+		f.exec(`INSERT INTO nodes(id,name,address,status,protocol,intended_engines,cores,core_versions,heartbeat_secret,updated_at)
+ VALUES($1,$2,'127.0.0.1:9443','online','amneziawg',ARRAY['amneziawg'],
+ '{"cores":[{"engine":"amneziawg","name":"amneziawg","awgProtocol":3,"awgGenerations":[1,3]}]}'::jsonb,
+ '{"amneziawg":"3.1.0"}'::jsonb,decode(repeat('13',32),'hex'),now())`, node, "awg-node-"+node.String()[:8])
+		f.cleanup(func() {
+			f.exec("DELETE FROM panel.river_job WHERE kind='apply_node_inbounds' AND args->>'nodeId'=$1", node.String())
+			f.exec("DELETE FROM profile_node_bindings WHERE node_id=$1", node)
+			f.exec("DELETE FROM profiles WHERE id=$1", profile)
+			f.exec("DELETE FROM nodes WHERE id=$1", node)
+		})
+		f.exec(`INSERT INTO profiles(id,name,protocol,awg_protocol,config,updated_at) VALUES($1,$2,'amneziawg',3,'{}',now())`, profile, "awg-profile-"+profile.String()[:8])
+		token := f.token(`["bindings:write"]`, nil)
+		var previous string
+		for _, port := range []string{"6101", "6102"} {
+			post := `{"profileId":"` + profile.String() + `","nodeId":"` + node.String() + `","port":` + port + `}`
+			code, body := f.call("POST", "/api/bindings", token, post)
+			if code != 201 {
+				t.Fatalf("create binding status=%d code=%v", code, body["error"])
+			}
+			var fingerprint string
+			var valid bool
+			if err := f.pool.QueryRow(f.ctx, `SELECT md5(awg3_geometry::text),octet_length(decode(awg3_geometry->>'headerProtectionKey','base64'))=32 FROM nodes WHERE id=$1`, node).Scan(&fingerprint, &valid); err != nil {
+				t.Fatal(err)
+			}
+			if !valid || previous != "" && previous != fingerprint {
+				t.Fatal("invalid or changed material")
+			}
+			previous = fingerprint
+			if code, _ := f.call("DELETE", "/api/bindings/"+body["id"].(string), token, ""); code != 204 {
+				t.Fatalf("delete status=%d", code)
+			}
+		}
+		assertNodeBindingQueue(t, f, node, 4, 4)
+	})
+}
+
 func TestNativeHysteriaBindingTLS(t *testing.T) {
 	withNativeOperator(t, func(f nativeOperator) {
 		node, profile := uuid.New(), uuid.New()

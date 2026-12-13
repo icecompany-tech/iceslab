@@ -962,6 +962,8 @@ func (w xrayFamilyWire) toInboundConfig(port int) (InboundConfig, error) {
 // engine renders. All fields are optional; there are no unsupported-feature
 // guards (unlike the xray family) because obfs/masquerade/bandwidth all map 1:1.
 type hy2FamilyWire struct {
+	TLSCertPEM     string `json:"tlsCertPem"`
+	TLSKeyPEM      string `json:"tlsKeyPem"`
 	ObfsPassword   string `json:"obfsPassword"`
 	MasqueradeURL  string `json:"masqueradeUrl"`
 	BrutalUpMbps   int    `json:"brutalUpMbps"`
@@ -977,6 +979,8 @@ func (w hy2FamilyWire) toInboundConfig(port int) InboundConfig {
 		ServerName:     w.ServerName,
 		ObfsPassword:   w.ObfsPassword,
 		MasqueradeURL:  w.MasqueradeURL,
+		TLSCertPEM:     w.TLSCertPEM,
+		TLSKeyPEM:      w.TLSKeyPEM,
 		BrutalUpMbps:   w.BrutalUpMbps,
 		BrutalDownMbps: w.BrutalDownMbps,
 	}

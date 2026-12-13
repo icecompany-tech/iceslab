@@ -183,17 +183,17 @@ func (r *Renderer) inbounds(ctx context.Context, node uuid.UUID, facts fleet.Ren
 				}
 			}
 		} else if host := selfSignedHost(facts.Address); host != "" {
-			native := false
+			usesNodePair := false
 			for _, b := range list {
-				native = native || (b.dto.Protocol == "hysteria" && (b.dto.Engine == "" || b.dto.Engine == "hysteria"))
+				usesNodePair = usesNodePair || (b.dto.Protocol == "hysteria" && (b.dto.Engine == "" || b.dto.Engine == "hysteria" || b.dto.Engine == "singbox"))
 			}
-			if native {
+			if usesNodePair {
 				pair := hysteriaPair(facts.HysteriaTLS)
 				if pair == nil || pair["host"] != host {
 					return nil, false, &MaterialMissing{Node: node, Material: "hysteria_tls"}
 				}
 				for _, b := range list {
-					if b.dto.Protocol == "hysteria" && (b.dto.Engine == "" || b.dto.Engine == "hysteria") {
+					if b.dto.Protocol == "hysteria" && (b.dto.Engine == "" || b.dto.Engine == "hysteria" || b.dto.Engine == "singbox") {
 						b.config["tlsCertPem"], b.config["tlsKeyPem"] = pair["certPem"], pair["keyPem"]
 					}
 				}

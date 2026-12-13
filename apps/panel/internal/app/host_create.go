@@ -46,7 +46,10 @@ func (d hostDependencies) CheckNewBinding(ctx context.Context, tx pgx.Tx, id uui
 	if e := fleet.CheckRenderableCore(ctx, tx, id, p.Protocol, p.Engine); e != nil {
 		return fmt.Errorf("check node render engine: %w", e)
 	}
-	if p.Protocol == "hysteria" && (p.Engine == nil || *p.Engine == "" || *p.Engine == "hysteria") {
+	if p.Protocol == "amneziawg" && p.AWGProtocol != nil && *p.AWGProtocol == 3 {
+		return ensureAWG3Geometry(ctx, tx, id)
+	}
+	if p.Protocol == "hysteria" && (p.Engine == nil || *p.Engine == "" || *p.Engine == "hysteria" || *p.Engine == "singbox") {
 		return ensureHysteriaTLS(ctx, tx, id)
 	}
 	return nil

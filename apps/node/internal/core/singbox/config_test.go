@@ -1,7 +1,10 @@
 package singbox
 
 import (
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -251,6 +254,50 @@ func TestRenderXrayFamilyConfigVmessTrojan(t *testing.T) {
 	ut := ct.Inbounds[0].Users[0]
 	if ut.Password != "pw" || ut.UUID != "" {
 		t.Errorf("trojan user = %+v, want password-only", ut)
+	}
+}
+
+func TestHysteriaPrefersPushedPair(t *testing.T) {
+	s := httptest.NewTLSServer(nil)
+	defer s.Close()
+	c := s.TLS.Certificates[0]
+	key, err := x509.MarshalPKCS8PrivateKey(c.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]}))
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
+	wire, err := json.Marshal(map[string]string{"tlsCertPem": certPEM, "tlsKeyPem": keyPEM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Adapter{protocol: "hysteria"}
+	in, err := a.parseInbound(443, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := renderHysteria2Config("fallback.pem", "fallback.key", "", in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc sbConfig
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Inbounds) != 1 || doc.Inbounds[0].TLS == nil {
+		t.Fatal("missing TLS")
+	}
+	pair := doc.Inbounds[0].TLS
+	if pair.CertificatePath != "" || pair.KeyPath != "" || strings.Join(pair.Certificate, "\n") != strings.TrimSpace(certPEM) || strings.Join(pair.Key, "\n") != strings.TrimSpace(keyPEM) {
+		t.Fatal("unexpected TLS source")
+	}
+}
+
+func TestHysteriaRejectsIncompleteNodePair(t *testing.T) {
+	for _, in := range []InboundConfig{{TLSKeyPEM: "fixture"}, {TLSCertPEM: "fixture"}, {TLSCertPEM: "wrong", TLSKeyPEM: "fixture"}} {
+		if _, err := renderHysteria2Config("fallback.pem", "fallback.key", "", in, nil); err == nil || strings.Contains(err.Error(), "fixture") {
+			t.Fatal("invalid node pair accepted or exposed")
+		}
 	}
 }
 
