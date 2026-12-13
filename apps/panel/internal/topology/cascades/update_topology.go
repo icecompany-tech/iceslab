@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
@@ -16,8 +15,7 @@ import (
 func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Update) error {
 	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
+		if _, err := q.LockCascade(ctx, id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNoRow
 			}
@@ -48,40 +46,26 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		if err = replaceTopologyRows(ctx, tx, q, req, materials); err != nil {
 			return fmt.Errorf("replace cascade topology: %w", err)
 		}
-		sets := []string{"updated_at=now()"}
-		args := []any{id}
-		add := func(c string, v any) {
-			args = append(args, v)
-			sets = append(sets, fmt.Sprintf("%s=$%d", c, len(args)))
-		}
-		if in.Name != "" {
-			add("name", in.Name)
-		}
-		if in.EnabledSet {
-			add("enabled", in.Enabled)
-		}
-		if in.ModeSet {
-			add("mode", in.Mode)
-		}
-		if in.HideHopsFromSubSet {
-			add("hide_hops_from_sub", in.HideHopsFromSub)
-		}
-		if in.AutoProfileSet {
-			add("auto_profile", in.AutoProfile)
-		}
-		if in.EntryPolicySet {
-			add("entry_policy_id", req.EntryPolicyID)
-		}
+		var nextDirectionTag int32
+		nextDirectionTagSet := len(req.DirectionPlans) > 0
 		if len(req.DirectionPlans) > 0 {
-			next := int32(1)
+			nextDirectionTag = 1
 			for _, plan := range req.DirectionPlans {
-				if candidate := int32(plan.Tag + 1); candidate > next {
-					next = candidate
+				if candidate := int32(plan.Tag + 1); candidate > nextDirectionTag {
+					nextDirectionTag = candidate
 				}
 			}
-			add("next_direction_tag", next)
 		}
-		if _, err = tx.Exec(ctx, "UPDATE cascades SET "+strings.Join(sets, ",")+" WHERE id=$1", args...); err != nil {
+		if err = q.UpdateCascadeFields(ctx, sqlcgen.UpdateCascadeFieldsParams{
+			NameSet: in.Name != "", Name: in.Name,
+			EnabledSet: in.EnabledSet, Enabled: in.Enabled,
+			ModeSet: in.ModeSet, Mode: in.Mode,
+			HideHopsFromSubSet: in.HideHopsFromSubSet, HideHopsFromSub: in.HideHopsFromSub,
+			AutoProfileSet: in.AutoProfileSet, AutoProfile: in.AutoProfile,
+			EntryPolicySet: in.EntryPolicySet, EntryPolicyID: req.EntryPolicyID,
+			NextDirectionTagSet: nextDirectionTagSet, NextDirectionTag: nextDirectionTag,
+			ID: id,
+		}); err != nil {
 			return fmt.Errorf("update cascade fields: %w", err)
 		}
 		for _, n := range updatedTopologyMembers(parts[id], req) {
@@ -155,33 +139,33 @@ func replaceTopologyRows(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, req
 	if err := validateMaterials(m); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_links WHERE cascade_id=$1`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadeLinks(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade links: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_tunnels WHERE cascade_id=$1`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadeTunnels(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade tunnels: %w", err)
 	}
 	// All old tunnel rows were removed above. The issuer's dropped list is
 	// meaningful when updating in place, but must not be replayed against an
 	// already-empty table or a valid update would fail its row-count check.
 	m.DroppedTunnelIDs = nil
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_hops WHERE cascade_id=$1`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadeHops(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade hops: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_position_nodes WHERE position_id IN (SELECT id FROM cascade_positions WHERE cascade_id=$1)`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadePositionNodes(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade position nodes: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_positions WHERE cascade_id=$1`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadePositions(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade positions: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_direction_nodes WHERE direction_id IN (SELECT id FROM cascade_directions WHERE cascade_id=$1)`, req.CascadeID); err != nil {
+	if err := q.DeleteCascadeDirectionNodes(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade direction nodes: %w", err)
 	}
 	ids := make([]uuid.UUID, 0, len(req.DirectionPlans))
 	for _, p := range req.DirectionPlans {
 		ids = append(ids, p.ID)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM cascade_directions WHERE cascade_id=$1 AND NOT (id=ANY($2::uuid[]))`, req.CascadeID, ids); err != nil {
+	if err := q.DeleteCascadeDirectionsExcept(ctx, sqlcgen.DeleteCascadeDirectionsExceptParams{CascadeID: req.CascadeID, KeepIds: ids}); err != nil {
 		return fmt.Errorf("delete cascade directions: %w", err)
 	}
 	for _, h := range req.Hops {
@@ -206,7 +190,7 @@ func replaceTopologyRows(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, req
 	}
 	for _, p := range req.DirectionPlans {
 		b, _ := marshalLegParams(p.Input.LinkParams)
-		if _, err := tx.Exec(ctx, `INSERT INTO cascade_directions(id,cascade_id,tag,country_code,outbound_id,link_protocol,link_params) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET tag=EXCLUDED.tag,country_code=EXCLUDED.country_code,outbound_id=EXCLUDED.outbound_id,link_protocol=EXCLUDED.link_protocol,link_params=EXCLUDED.link_params`, p.ID, req.CascadeID, p.Tag, p.Input.CountryCode, p.Input.OutboundID, p.Input.LinkProtocol, b); err != nil {
+		if err := q.UpsertCascadeDirection(ctx, sqlcgen.UpsertCascadeDirectionParams{ID: p.ID, CascadeID: req.CascadeID, Tag: int32(p.Tag), CountryCode: p.Input.CountryCode, OutboundID: p.Input.OutboundID, LinkProtocol: p.Input.LinkProtocol, LinkParams: b}); err != nil {
 			return fmt.Errorf("save cascade direction: %w", err)
 		}
 		for _, n := range p.Input.NodeIDs {

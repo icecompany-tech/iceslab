@@ -135,3 +135,73 @@ SELECT b.node_id, n.name AS node_name, b.port, b.transport, p.name AS profile_na
 FROM profile_node_bindings b JOIN nodes n ON n.id = b.node_id JOIN profiles p ON p.id = b.profile_id
 WHERE b.node_id = ANY(@node_ids::uuid[]) AND b.port = ANY(@ports::int[])
 ORDER BY b.node_id, b.port, b.transport, p.name;
+
+-- name: LockCascade :one
+SELECT id FROM cascades WHERE id = @id FOR UPDATE;
+
+-- name: CascadePolicyReferences :many
+SELECT DISTINCT p.name
+FROM node_policy_rules r
+JOIN node_policies p ON p.id = r.policy_id
+JOIN cascade_directions d ON d.id = r.action_direction_id
+WHERE d.cascade_id = @cascade_id
+ORDER BY p.name;
+
+-- name: CascadeDeleteMemberIDs :many
+SELECT h.node_id FROM cascade_hops h WHERE h.cascade_id = @cascade_id
+UNION SELECT n.node_id FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id WHERE p.cascade_id = @cascade_id
+UNION SELECT n.node_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE d.cascade_id = @cascade_id
+UNION SELECT t.from_node_id FROM cascade_tunnels t WHERE t.cascade_id = @cascade_id
+UNION SELECT t.to_node_id FROM cascade_tunnels t WHERE t.cascade_id = @cascade_id;
+
+-- name: DeleteCascade :one
+DELETE FROM cascades WHERE id = @id RETURNING id;
+
+-- name: CascadeTunnelsForRotate :many
+SELECT id, from_node_id, to_node_id FROM cascade_tunnels WHERE cascade_id = @cascade_id;
+
+-- name: CascadeTunnelsForRotatePair :many
+SELECT id, from_node_id, to_node_id FROM cascade_tunnels
+WHERE cascade_id = @cascade_id AND from_node_id = @from_node_id AND to_node_id = @to_node_id;
+
+-- name: UpdateTunnelConfig :exec
+UPDATE cascade_tunnels SET config = @config WHERE id = @id AND cascade_id = @cascade_id;
+
+-- name: UpdateCascadeFields :exec
+UPDATE cascades
+SET name = CASE WHEN @name_set::boolean THEN @name::text ELSE name END,
+    enabled = CASE WHEN @enabled_set::boolean THEN @enabled::boolean ELSE enabled END,
+    mode = CASE WHEN @mode_set::boolean THEN @mode::text ELSE mode END,
+    hide_hops_from_sub = CASE WHEN @hide_hops_from_sub_set::boolean THEN @hide_hops_from_sub::boolean ELSE hide_hops_from_sub END,
+    auto_profile = CASE WHEN @auto_profile_set::boolean THEN @auto_profile::boolean ELSE auto_profile END,
+    entry_policy_id = CASE WHEN @entry_policy_set::boolean THEN sqlc.narg(entry_policy_id)::uuid ELSE entry_policy_id END,
+    next_direction_tag = CASE WHEN @next_direction_tag_set::boolean THEN @next_direction_tag::int ELSE next_direction_tag END,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = @id;
+
+-- name: DeleteCascadeLinks :exec
+DELETE FROM cascade_links WHERE cascade_id = @cascade_id;
+
+-- name: DeleteCascadeTunnels :exec
+DELETE FROM cascade_tunnels WHERE cascade_id = @cascade_id;
+
+-- name: DeleteCascadeHops :exec
+DELETE FROM cascade_hops WHERE cascade_id = @cascade_id;
+
+-- name: DeleteCascadePositionNodes :exec
+DELETE FROM cascade_position_nodes WHERE position_id IN (SELECT id FROM cascade_positions WHERE cascade_id = @cascade_id);
+
+-- name: DeleteCascadePositions :exec
+DELETE FROM cascade_positions WHERE cascade_id = @cascade_id;
+
+-- name: DeleteCascadeDirectionNodes :exec
+DELETE FROM cascade_direction_nodes WHERE direction_id IN (SELECT id FROM cascade_directions WHERE cascade_id = @cascade_id);
+
+-- name: DeleteCascadeDirectionsExcept :exec
+DELETE FROM cascade_directions WHERE cascade_id = @cascade_id AND NOT (id = ANY(@keep_ids::uuid[]));
+
+-- name: UpsertCascadeDirection :exec
+INSERT INTO cascade_directions(id,cascade_id,tag,country_code,outbound_id,link_protocol,link_params)
+VALUES (@id,@cascade_id,@tag,@country_code,@outbound_id,@link_protocol,@link_params)
+ON CONFLICT(id) DO UPDATE SET tag=EXCLUDED.tag,country_code=EXCLUDED.country_code,
+  outbound_id=EXCLUDED.outbound_id,link_protocol=EXCLUDED.link_protocol,link_params=EXCLUDED.link_params;

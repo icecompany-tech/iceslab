@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 )
 
 // DeleteEffects contains the post-delete work which must be committed with the
@@ -40,68 +42,28 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		return errors.New("invalid cascade delete request")
 	}
 	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
 		// Serialize with topology edits before reading the nodes to resync.
-		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, "SELECT id FROM cascades WHERE id=$1 FOR UPDATE", id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade: %w", err)
 		}
-		var policies []string
-		rows, err := tx.Query(ctx, `
-			SELECT DISTINCT p.name
-			FROM node_policy_rules r
-			JOIN node_policies p ON p.id = r.policy_id
-			JOIN cascade_directions d ON d.id = r.action_direction_id
-			WHERE d.cascade_id = $1
-			ORDER BY p.name`, id)
+		policies, err := q.CascadePolicyReferences(ctx, id)
 		if err != nil {
 			return fmt.Errorf("read cascade policy references: %w", err)
 		}
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				rows.Close()
-				return fmt.Errorf("read cascade policy reference: %w", err)
-			}
-			policies = append(policies, name)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("read cascade policy references: %w", err)
-		}
-		rows.Close()
 		if len(policies) > 0 {
 			return &DirectionInUseError{Policies: policies}
 		}
 
-		rows, err = tx.Query(ctx, `
-			SELECT node_id FROM cascade_hops WHERE cascade_id = $1
-			UNION SELECT n.node_id FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id WHERE p.cascade_id = $1
-			UNION SELECT n.node_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE d.cascade_id = $1
-			UNION SELECT from_node_id FROM cascade_tunnels WHERE cascade_id = $1
-			UNION SELECT to_node_id FROM cascade_tunnels WHERE cascade_id = $1`, id)
+		members, err := q.CascadeDeleteMemberIDs(ctx, id)
 		if err != nil {
 			return fmt.Errorf("read cascade members: %w", err)
 		}
-		members := make([]uuid.UUID, 0, 8)
-		for rows.Next() {
-			var node uuid.UUID
-			if err := rows.Scan(&node); err != nil {
-				rows.Close()
-				return fmt.Errorf("read cascade member: %w", err)
-			}
-			members = append(members, node)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("read cascade members: %w", err)
-		}
-		rows.Close()
 		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
 
-		var deleted uuid.UUID
-		if err := tx.QueryRow(ctx, `DELETE FROM cascades WHERE id = $1 RETURNING id`, id).Scan(&deleted); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.DeleteCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("delete cascade: %w", err)

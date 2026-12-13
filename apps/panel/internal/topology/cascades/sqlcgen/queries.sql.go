@@ -123,6 +123,34 @@ func (q *Queries) CascadeByID(ctx context.Context, id uuid.UUID) (CascadeByIDRow
 	return i, err
 }
 
+const cascadeDeleteMemberIDs = `-- name: CascadeDeleteMemberIDs :many
+SELECT h.node_id FROM cascade_hops h WHERE h.cascade_id = $1
+UNION SELECT n.node_id FROM cascade_positions p JOIN cascade_position_nodes n ON n.position_id = p.id WHERE p.cascade_id = $1
+UNION SELECT n.node_id FROM cascade_directions d JOIN cascade_direction_nodes n ON n.direction_id = d.id WHERE d.cascade_id = $1
+UNION SELECT t.from_node_id FROM cascade_tunnels t WHERE t.cascade_id = $1
+UNION SELECT t.to_node_id FROM cascade_tunnels t WHERE t.cascade_id = $1
+`
+
+func (q *Queries) CascadeDeleteMemberIDs(ctx context.Context, cascadeID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cascadeDeleteMemberIDs, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var node_id uuid.UUID
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cascadeMemberIDs = `-- name: CascadeMemberIDs :many
 SELECT h.node_id FROM cascade_hops h WHERE h.cascade_id = $1
 UNION
@@ -147,6 +175,102 @@ func (q *Queries) CascadeMemberIDs(ctx context.Context, cascadeID uuid.UUID) ([]
 			return nil, err
 		}
 		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cascadePolicyReferences = `-- name: CascadePolicyReferences :many
+SELECT DISTINCT p.name
+FROM node_policy_rules r
+JOIN node_policies p ON p.id = r.policy_id
+JOIN cascade_directions d ON d.id = r.action_direction_id
+WHERE d.cascade_id = $1
+ORDER BY p.name
+`
+
+func (q *Queries) CascadePolicyReferences(ctx context.Context, cascadeID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, cascadePolicyReferences, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cascadeTunnelsForRotate = `-- name: CascadeTunnelsForRotate :many
+SELECT id, from_node_id, to_node_id FROM cascade_tunnels WHERE cascade_id = $1
+`
+
+type CascadeTunnelsForRotateRow struct {
+	ID         uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+}
+
+func (q *Queries) CascadeTunnelsForRotate(ctx context.Context, cascadeID uuid.UUID) ([]CascadeTunnelsForRotateRow, error) {
+	rows, err := q.db.Query(ctx, cascadeTunnelsForRotate, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CascadeTunnelsForRotateRow
+	for rows.Next() {
+		var i CascadeTunnelsForRotateRow
+		if err := rows.Scan(&i.ID, &i.FromNodeID, &i.ToNodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cascadeTunnelsForRotatePair = `-- name: CascadeTunnelsForRotatePair :many
+SELECT id, from_node_id, to_node_id FROM cascade_tunnels
+WHERE cascade_id = $1 AND from_node_id = $2 AND to_node_id = $3
+`
+
+type CascadeTunnelsForRotatePairParams struct {
+	CascadeID  uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+}
+
+type CascadeTunnelsForRotatePairRow struct {
+	ID         uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+}
+
+func (q *Queries) CascadeTunnelsForRotatePair(ctx context.Context, arg CascadeTunnelsForRotatePairParams) ([]CascadeTunnelsForRotatePairRow, error) {
+	rows, err := q.db.Query(ctx, cascadeTunnelsForRotatePair, arg.CascadeID, arg.FromNodeID, arg.ToNodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CascadeTunnelsForRotatePairRow
+	for rows.Next() {
+		var i CascadeTunnelsForRotatePairRow
+		if err := rows.Scan(&i.ID, &i.FromNodeID, &i.ToNodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -243,6 +367,85 @@ func (q *Queries) ConflictingCascadeMembership(ctx context.Context, arg Conflict
 		&i.NodeName,
 	)
 	return i, err
+}
+
+const deleteCascade = `-- name: DeleteCascade :one
+DELETE FROM cascades WHERE id = $1 RETURNING id
+`
+
+func (q *Queries) DeleteCascade(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, deleteCascade, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const deleteCascadeDirectionNodes = `-- name: DeleteCascadeDirectionNodes :exec
+DELETE FROM cascade_direction_nodes WHERE direction_id IN (SELECT id FROM cascade_directions WHERE cascade_id = $1)
+`
+
+func (q *Queries) DeleteCascadeDirectionNodes(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadeDirectionNodes, cascadeID)
+	return err
+}
+
+const deleteCascadeDirectionsExcept = `-- name: DeleteCascadeDirectionsExcept :exec
+DELETE FROM cascade_directions WHERE cascade_id = $1 AND NOT (id = ANY($2::uuid[]))
+`
+
+type DeleteCascadeDirectionsExceptParams struct {
+	CascadeID uuid.UUID
+	KeepIds   []uuid.UUID
+}
+
+func (q *Queries) DeleteCascadeDirectionsExcept(ctx context.Context, arg DeleteCascadeDirectionsExceptParams) error {
+	_, err := q.db.Exec(ctx, deleteCascadeDirectionsExcept, arg.CascadeID, arg.KeepIds)
+	return err
+}
+
+const deleteCascadeHops = `-- name: DeleteCascadeHops :exec
+DELETE FROM cascade_hops WHERE cascade_id = $1
+`
+
+func (q *Queries) DeleteCascadeHops(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadeHops, cascadeID)
+	return err
+}
+
+const deleteCascadeLinks = `-- name: DeleteCascadeLinks :exec
+DELETE FROM cascade_links WHERE cascade_id = $1
+`
+
+func (q *Queries) DeleteCascadeLinks(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadeLinks, cascadeID)
+	return err
+}
+
+const deleteCascadePositionNodes = `-- name: DeleteCascadePositionNodes :exec
+DELETE FROM cascade_position_nodes WHERE position_id IN (SELECT id FROM cascade_positions WHERE cascade_id = $1)
+`
+
+func (q *Queries) DeleteCascadePositionNodes(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadePositionNodes, cascadeID)
+	return err
+}
+
+const deleteCascadePositions = `-- name: DeleteCascadePositions :exec
+DELETE FROM cascade_positions WHERE cascade_id = $1
+`
+
+func (q *Queries) DeleteCascadePositions(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadePositions, cascadeID)
+	return err
+}
+
+const deleteCascadeTunnels = `-- name: DeleteCascadeTunnels :exec
+DELETE FROM cascade_tunnels WHERE cascade_id = $1
+`
+
+func (q *Queries) DeleteCascadeTunnels(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCascadeTunnels, cascadeID)
+	return err
 }
 
 const directions = `-- name: Directions :many
@@ -564,6 +767,17 @@ func (q *Queries) Links(ctx context.Context, cascadeIds []uuid.UUID) ([]LinksRow
 	return items, nil
 }
 
+const lockCascade = `-- name: LockCascade :one
+SELECT id FROM cascades WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockCascade(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockCascade, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const lockCascadeEntryPolicy = `-- name: LockCascadeEntryPolicy :one
 SELECT id FROM route_policies WHERE id = $1 FOR KEY SHARE
 `
@@ -835,6 +1049,103 @@ func (q *Queries) Tunnels(ctx context.Context, cascadeIds []uuid.UUID) ([]Tunnel
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateCascadeFields = `-- name: UpdateCascadeFields :exec
+UPDATE cascades
+SET name = CASE WHEN $1::boolean THEN $2::text ELSE name END,
+    enabled = CASE WHEN $3::boolean THEN $4::boolean ELSE enabled END,
+    mode = CASE WHEN $5::boolean THEN $6::text ELSE mode END,
+    hide_hops_from_sub = CASE WHEN $7::boolean THEN $8::boolean ELSE hide_hops_from_sub END,
+    auto_profile = CASE WHEN $9::boolean THEN $10::boolean ELSE auto_profile END,
+    entry_policy_id = CASE WHEN $11::boolean THEN $12::uuid ELSE entry_policy_id END,
+    next_direction_tag = CASE WHEN $13::boolean THEN $14::int ELSE next_direction_tag END,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $15
+`
+
+type UpdateCascadeFieldsParams struct {
+	NameSet             bool
+	Name                string
+	EnabledSet          bool
+	Enabled             bool
+	ModeSet             bool
+	Mode                string
+	HideHopsFromSubSet  bool
+	HideHopsFromSub     bool
+	AutoProfileSet      bool
+	AutoProfile         bool
+	EntryPolicySet      bool
+	EntryPolicyID       *uuid.UUID
+	NextDirectionTagSet bool
+	NextDirectionTag    int32
+	ID                  uuid.UUID
+}
+
+func (q *Queries) UpdateCascadeFields(ctx context.Context, arg UpdateCascadeFieldsParams) error {
+	_, err := q.db.Exec(ctx, updateCascadeFields,
+		arg.NameSet,
+		arg.Name,
+		arg.EnabledSet,
+		arg.Enabled,
+		arg.ModeSet,
+		arg.Mode,
+		arg.HideHopsFromSubSet,
+		arg.HideHopsFromSub,
+		arg.AutoProfileSet,
+		arg.AutoProfile,
+		arg.EntryPolicySet,
+		arg.EntryPolicyID,
+		arg.NextDirectionTagSet,
+		arg.NextDirectionTag,
+		arg.ID,
+	)
+	return err
+}
+
+const updateTunnelConfig = `-- name: UpdateTunnelConfig :exec
+UPDATE cascade_tunnels SET config = $1 WHERE id = $2 AND cascade_id = $3
+`
+
+type UpdateTunnelConfigParams struct {
+	Config    []byte
+	ID        uuid.UUID
+	CascadeID uuid.UUID
+}
+
+func (q *Queries) UpdateTunnelConfig(ctx context.Context, arg UpdateTunnelConfigParams) error {
+	_, err := q.db.Exec(ctx, updateTunnelConfig, arg.Config, arg.ID, arg.CascadeID)
+	return err
+}
+
+const upsertCascadeDirection = `-- name: UpsertCascadeDirection :exec
+INSERT INTO cascade_directions(id,cascade_id,tag,country_code,outbound_id,link_protocol,link_params)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT(id) DO UPDATE SET tag=EXCLUDED.tag,country_code=EXCLUDED.country_code,
+  outbound_id=EXCLUDED.outbound_id,link_protocol=EXCLUDED.link_protocol,link_params=EXCLUDED.link_params
+`
+
+type UpsertCascadeDirectionParams struct {
+	ID           uuid.UUID
+	CascadeID    uuid.UUID
+	Tag          int32
+	CountryCode  *string
+	OutboundID   *uuid.UUID
+	LinkProtocol *string
+	LinkParams   []byte
+}
+
+func (q *Queries) UpsertCascadeDirection(ctx context.Context, arg UpsertCascadeDirectionParams) error {
+	_, err := q.db.Exec(ctx, upsertCascadeDirection,
+		arg.ID,
+		arg.CascadeID,
+		arg.Tag,
+		arg.CountryCode,
+		arg.OutboundID,
+		arg.LinkProtocol,
+		arg.LinkParams,
+	)
+	return err
 }
 
 const usedTunnelIndexes = `-- name: UsedTunnelIndexes :many

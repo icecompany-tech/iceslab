@@ -17,6 +17,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 )
 
@@ -81,37 +82,31 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 		return errors.New("invalid cascade tunnel rotation request")
 	}
 	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var cascadeID uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&cascadeID); errors.Is(err, pgx.ErrNoRows) {
+		q := sqlcgen.New(tx)
+		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade for tunnel rotation: %w", err)
 		}
-		query := `SELECT id, from_node_id, to_node_id FROM cascade_tunnels WHERE cascade_id=$1`
-		args := []any{id}
-		if pair != nil {
-			query += ` AND from_node_id=$2 AND to_node_id=$3`
-			args = append(args, pair[0], pair[1])
-		}
-		rows, err := tx.Query(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("read cascade tunnels to rotate: %w", err)
-		}
 		type tunnel struct{ id, from, to uuid.UUID }
 		var tunnels []tunnel
-		for rows.Next() {
-			var t tunnel
-			if err := rows.Scan(&t.id, &t.from, &t.to); err != nil {
-				rows.Close()
-				return fmt.Errorf("read cascade tunnel: %w", err)
+		if pair != nil {
+			rows, err := q.CascadeTunnelsForRotatePair(ctx, sqlcgen.CascadeTunnelsForRotatePairParams{CascadeID: id, FromNodeID: pair[0], ToNodeID: pair[1]})
+			if err != nil {
+				return fmt.Errorf("read cascade tunnels to rotate: %w", err)
 			}
-			tunnels = append(tunnels, t)
+			for _, row := range rows {
+				tunnels = append(tunnels, tunnel{id: row.ID, from: row.FromNodeID, to: row.ToNodeID})
+			}
+		} else {
+			rows, err := q.CascadeTunnelsForRotate(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read cascade tunnels to rotate: %w", err)
+			}
+			for _, row := range rows {
+				tunnels = append(tunnels, tunnel{id: row.ID, from: row.FromNodeID, to: row.ToNodeID})
+			}
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("read cascade tunnels to rotate: %w", err)
-		}
-		rows.Close()
 		if pair != nil && len(tunnels) == 0 {
 			return &TunnelNotFoundError{FromNodeID: pair[0], ToNodeID: pair[1]}
 		}
@@ -125,7 +120,7 @@ func (w *TunnelRotateWriter) Rotate(ctx context.Context, id uuid.UUID, pair *[2]
 			if err != nil {
 				return fmt.Errorf("encode cascade tunnel credentials: %w", err)
 			}
-			if _, err := tx.Exec(ctx, `UPDATE cascade_tunnels SET config=$1 WHERE id=$2 AND cascade_id=$3`, raw, t.id, id); err != nil {
+			if err := q.UpdateTunnelConfig(ctx, sqlcgen.UpdateTunnelConfigParams{Config: raw, ID: t.id, CascadeID: id}); err != nil {
 				return fmt.Errorf("save cascade tunnel credentials: %w", err)
 			}
 			members[t.from] = struct{}{}

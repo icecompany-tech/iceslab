@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -144,13 +143,12 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		return w.updateTopology(ctx, id, in)
 	}
 	if err := pgx.BeginTxFunc(ctx, w.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var locked uuid.UUID
-		if err := tx.QueryRow(ctx, `SELECT id FROM cascades WHERE id=$1 FOR UPDATE`, id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
+		q := sqlcgen.New(tx)
+		if _, err := q.LockCascade(ctx, id); errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
 		} else if err != nil {
 			return fmt.Errorf("lock cascade: %w", err)
 		}
-		q := sqlcgen.New(tx)
 		var members []uuid.UUID
 		if in.EnabledSet && in.Enabled {
 			var err error
@@ -170,35 +168,19 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 				return err
 			}
 		}
-		sets := make([]string, 0, 5)
-		args := []any{id}
-		add := func(column string, value any) {
-			args = append(args, value)
-			sets = append(sets, fmt.Sprintf("%s=$%d", column, len(args)))
-		}
-		if in.Name != "" {
-			add("name", in.Name)
-		}
-		if in.EnabledSet {
-			add("enabled", in.Enabled)
-		}
-		if in.ModeSet {
-			add("mode", in.Mode)
-		}
-		if in.HideHopsFromSubSet {
-			add("hide_hops_from_sub", in.HideHopsFromSub)
-		}
-		if in.AutoProfileSet {
-			add("auto_profile", in.AutoProfile)
-		}
-		if in.EntryPolicySet {
-			add("entry_policy_id", in.EntryPolicyID)
-		}
-		if len(sets) == 0 {
+		nameSet := in.Name != ""
+		if !nameSet && !in.EnabledSet && !in.ModeSet && !in.HideHopsFromSubSet && !in.AutoProfileSet && !in.EntryPolicySet {
 			return nil
 		}
-		sets = append(sets, "updated_at=CURRENT_TIMESTAMP")
-		if _, err := tx.Exec(ctx, `UPDATE cascades SET `+strings.Join(sets, ",")+` WHERE id=$1`, args...); err != nil {
+		if err := q.UpdateCascadeFields(ctx, sqlcgen.UpdateCascadeFieldsParams{
+			NameSet: nameSet, Name: in.Name,
+			EnabledSet: in.EnabledSet, Enabled: in.Enabled,
+			ModeSet: in.ModeSet, Mode: in.Mode,
+			HideHopsFromSubSet: in.HideHopsFromSubSet, HideHopsFromSub: in.HideHopsFromSub,
+			AutoProfileSet: in.AutoProfileSet, AutoProfile: in.AutoProfile,
+			EntryPolicySet: in.EntryPolicySet, EntryPolicyID: in.EntryPolicyID,
+			ID: id,
+		}); err != nil {
 			return fmt.Errorf("update cascade: %w", err)
 		}
 		if w.deps.Effects == nil {
