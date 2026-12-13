@@ -132,13 +132,14 @@ func linearShape(re *syntax.Regexp, bounds []ruleBounds) ruleShape {
 		return shape
 	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
 		minimum, maximum := re.Min, re.Max
-		switch {
-		case re.Op == syntax.OpStar:
+		if re.Op != syntax.OpRepeat {
 			minimum, maximum = 0, -1
-		case re.Op == syntax.OpPlus:
-			minimum, maximum = 1, -1
-		case re.Op == syntax.OpQuest:
-			minimum, maximum = 0, 1
+			if re.Op == syntax.OpPlus {
+				minimum = 1
+			}
+			if re.Op == syntax.OpQuest {
+				maximum = 1
+			}
 		}
 		child := linearShape(re.Sub[0], bounds)
 		if child.emptyOnly {

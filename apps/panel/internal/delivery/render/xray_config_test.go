@@ -269,7 +269,9 @@ func TestXraySplitDNSPreservesLiteralFields(t *testing.T) {
 	}
 	opts.RoutingPreset = "cn-split"
 	text, err = render.BuildXrayJSON(nil, opts)
-	if err != nil || strings.Contains(text, `"__proto__"`) || !(strings.Index(text, `"2":`) < strings.Index(text, `"10":`) && strings.Index(text, `"10":`) < strings.Index(text, `"dns":`) && strings.Index(text, `"dns":`) < strings.Index(text, `"dns-label":`)) {
+	two, ten := strings.Index(text, `"2":`), strings.Index(text, `"10":`)
+	dns, label := strings.Index(text, `"dns":`), strings.Index(text, `"dns-label":`)
+	if err != nil || strings.Contains(text, `"__proto__"`) || two < 0 || two >= ten || ten >= dns || dns >= label {
 		t.Fatal("split DNS insertion order", err)
 	}
 }

@@ -24,12 +24,6 @@ type recipeUpdateInput struct {
 		ExpectedRevision int             `json:"expectedRevision"`
 	}
 }
-type recipeBody struct {
-	Body struct {
-		Recipe           json.RawMessage `json:"recipe"`
-		ExpectedRevision int             `json:"expectedRevision"`
-	}
-}
 type recipeReply struct{ Body json.RawMessage }
 
 var recipeTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?$`)

@@ -198,8 +198,10 @@ func (r *mhYAMLReader) read(n *yaml.Node, depth int) (*mihomoValue, error) {
 			}
 			return 0
 		})
-	default:
+	case yaml.DocumentNode, yaml.AliasNode:
 		return nil, errors.New("mihomo: unsupported YAML node")
+	default:
+		return nil, errors.New("mihomo: unknown YAML node")
 	}
 	if n.Anchor != "" {
 		r.anchors[n] = v
@@ -348,7 +350,9 @@ func (w *mhWriter) emit(v *mihomoValue, indent, lead string) {
 			}
 			lead = indent
 		}
-	default:
+	case yaml.DocumentNode, yaml.AliasNode:
+		w.err = errors.New("mihomo: unsupported YAML node")
+	case yaml.ScalarNode:
 		if v.tag != "str" {
 			w.line(lead, v.text)
 			return
@@ -401,6 +405,10 @@ func (v *mihomoValue) jsString() string {
 			}
 		}
 		return strings.Join(parts, ",")
+	case yaml.DocumentNode, yaml.AliasNode:
+		return "" // Rejected by the reader.
+	case yaml.ScalarNode:
+		// Convert the scalar below.
 	}
 	if v.tag == "num" {
 		switch v.text {

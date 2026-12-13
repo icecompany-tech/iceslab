@@ -100,7 +100,7 @@ func xrayHysteria(e ConfigEndpoint, tag string) (frameObject, error) {
 	tls := frameObject{{"serverName", e.Link.Host}}
 	if e.Hysteria != nil && e.Hysteria.PinSHA256 != "" {
 		if e.CertServerName == "" {
-			return nil, errors.New("Xray: incomplete Hysteria certificate pin")
+			return nil, errors.New("xray: incomplete Hysteria certificate pin")
 		}
 		tls = frameObject{{"serverName", e.CertServerName}, {"pinnedPeerCertSha256", e.Hysteria.PinSHA256}}
 	}

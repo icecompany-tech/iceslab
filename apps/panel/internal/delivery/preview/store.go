@@ -53,7 +53,7 @@ func newService(cache redis.Cmdable, reader func(context.Context) (*snapshot.Pub
 		parsed, err := url.Parse(raw)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" ||
 			parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery || parsed.User != nil ||
-			strings.IndexAny(raw, "?#\\\r\n\t") >= 0 {
+			strings.ContainsAny(raw, "?#\\\r\n\t") {
 			return nil, errors.New("invalid subscription preview origin")
 		}
 	}
@@ -66,7 +66,7 @@ func newService(cache redis.Cmdable, reader func(context.Context) (*snapshot.Pub
 		cfg.PathPrefix = "/sub"
 	}
 	if !strings.HasPrefix(cfg.PathPrefix, "/") || strings.HasPrefix(cfg.PathPrefix, "//") ||
-		strings.HasSuffix(cfg.PathPrefix, "/") || strings.IndexAny(cfg.PathPrefix, "?#\\\r\n\t") >= 0 {
+		strings.HasSuffix(cfg.PathPrefix, "/") || strings.ContainsAny(cfg.PathPrefix, "?#\\\r\n\t") {
 		return nil, errors.New("invalid subscription preview path prefix")
 	}
 	return &Service{redis: cache, readSettings: reader, now: now, cfg: cfg}, nil

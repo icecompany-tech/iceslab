@@ -38,15 +38,15 @@ func (c *ctx) add(p []any, code, msg string, meta Issue) {
 	c.issues = append(c.issues, meta)
 }
 func kind(v any) string {
-	switch v.(type) {
+	switch v := v.(type) {
 	case absent:
 		return "undefined"
 	case string:
 		return "string"
 	case float64:
-		if f := v.(float64); math.IsInf(f, 1) {
+		if math.IsInf(v, 1) {
 			return "Infinity"
-		} else if math.IsInf(f, -1) {
+		} else if math.IsInf(v, -1) {
 			return "-Infinity"
 		}
 		return "number"

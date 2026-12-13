@@ -29,15 +29,16 @@ func assertCascadeApplyBody(body []byte, wantPort int, wantRole string) error {
 	if err := dec.Decode(&fragment); err != nil {
 		return fmt.Errorf("decode cascade fragment: %w", err)
 	}
-	if wantRole == "entry" {
+	switch wantRole {
+	case "entry":
 		if !entryPortIsExact(fragment, wantPort) {
 			return fmt.Errorf("entry cascade fragment has no exact outbound server port %d", wantPort)
 		}
-	} else if wantRole == "exit" {
+	case "exit":
 		if !exitPortIsExact(fragment, wantPort) {
 			return fmt.Errorf("exit cascade fragment has no exact ingress/inbound port %d", wantPort)
 		}
-	} else {
+	default:
 		return fmt.Errorf("unknown cascade role %q", wantRole)
 	}
 	return nil

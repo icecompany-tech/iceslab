@@ -79,7 +79,9 @@ func TestDeleteNodeConcurrent(t *testing.T) {
 	for code := range statuses {
 		got = append(got, code)
 	}
-	if !((got[0] == http.StatusNoContent && got[1] == http.StatusNotFound) || (got[1] == http.StatusNoContent && got[0] == http.StatusNotFound)) {
+	firstDeleted := got[0] == http.StatusNoContent && got[1] == http.StatusNotFound
+	secondDeleted := got[1] == http.StatusNoContent && got[0] == http.StatusNotFound
+	if !firstDeleted && !secondDeleted {
 		t.Fatalf("concurrent delete statuses = %v", got)
 	}
 	var deleted, jobs int

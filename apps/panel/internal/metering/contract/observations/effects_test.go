@@ -10,7 +10,6 @@ import (
 )
 
 type effectDisabler struct {
-	ids []uuid.UUID
 	err error
 }
 

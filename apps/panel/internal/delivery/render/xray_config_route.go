@@ -103,7 +103,7 @@ func xrayCustomRules(raw []json.RawMessage) ([]any, error) {
 	for _, data := range raw {
 		rule, err := parseFrameValue(string(data))
 		if err != nil {
-			return nil, errors.New("Xray: invalid custom routing rule")
+			return nil, errors.New("xray: invalid custom routing rule")
 		}
 		switch rule.(type) {
 		case frameObject, []any:
@@ -131,7 +131,7 @@ var defaultXray = frameObject{
 	{"routing", frameObject{}},
 }
 
-var errXrayFrameMismatch = errors.New("Xray template format mismatch")
+var errXrayFrameMismatch = errors.New("xray template format mismatch")
 
 func prepareXrayFrame(opts ConfigOptions, array bool) (xrayConfigFrame, error) {
 	root, routing := defaultXray, true
@@ -165,7 +165,7 @@ func prepareXrayFrame(opts ConfigOptions, array bool) (xrayConfigFrame, error) {
 			for _, key := range []string{"outbounds", "routing"} {
 				_, own := root.get(key)
 				if _, inherited := proto.get(key); inherited && !own {
-					return xrayConfigFrame{}, errors.New("Xray template requires inherited configuration")
+					return xrayConfigFrame{}, errors.New("xray template requires inherited configuration")
 				}
 			}
 			f.root = root.without("__proto__")

@@ -65,7 +65,7 @@ func BuildXrayJSONArray(endpoints []ConfigEndpoint, opts ConfigOptions) (string,
 	count := 0
 	for _, e := range endpoints {
 		isXray := e.Protocol == "xray"
-		if !(isXray && e.TransportServed("xrayjson")) && e.Protocol != "hysteria" {
+		if (!isXray || !e.TransportServed("xrayjson")) && e.Protocol != "hysteria" {
 			continue
 		}
 		if count == 0 {

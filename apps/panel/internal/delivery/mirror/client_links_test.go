@@ -103,7 +103,7 @@ func TestVMessCompetesForCascadeTagsWithoutChangingUUID(t *testing.T) {
 	s.CascadeRecords = s.CascadeRecords[:2] // one plan, one direction, both entries speak
 	m := mirror.New(kernel.FixedClock(at))
 	foundVMess, foundVLESS := false, false
-	for i := 0; i < 256 && !(foundVMess && foundVLESS); i++ {
+	for i := 0; i < 256 && (!foundVMess || !foundVLESS); i++ {
 		s.Users[0].ID = fmt.Sprintf("subscriber-%d", i)
 		applyClientLinks(t, m, s)
 		got, err := m.DirectBody(testToken, "raw")

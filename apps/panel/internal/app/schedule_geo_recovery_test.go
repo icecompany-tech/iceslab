@@ -106,8 +106,8 @@ func TestHealthGeoRecoveryRiver(t *testing.T) {
 	}
 	base := poll()
 	desired, applied, jobs := readState()
-	if desired != applied {
-		t.Fatalf("fixture starts behind: desired=%d applied=%d", desired, applied)
+	if desired != applied || jobs != 0 {
+		t.Fatalf("unexpected initial state: desired=%d applied=%d jobs=%d", desired, applied, jobs)
 	}
 	falseHealth := &fleet.PollHealth{Status: "ok", Cores: []fleet.PollAdapter{}, GeoRestorePending: false}
 	if err := runtime.recordHealth(ctx, base, falseHealth, nil); err != nil {
