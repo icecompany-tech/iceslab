@@ -356,24 +356,39 @@ func validSessionTime(s string) bool {
 
 func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessions.RestartInput) (viewsessions.RestartResult, error) {
 	var name, status string
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		e := tx.QueryRow(ctx, `SELECT name,status FROM nodes WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&name, &status)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return kernel.Refuse("NODE_NOT_FOUND", "Node not found")
-		}
-		if e != nil {
-			return e
-		}
-		actor, e := operatorAuditActor(ctx)
-		if e != nil {
-			return e
-		}
-		detail, _ := json.Marshal(map[string]any{"engine": in.Engine, "scope": in.Scope})
-		return journal.NewWriter(tx, s.p.Redis, kernel.SystemClock{}, s.p.Logger).Record(ctx, journal.Entry{Action: "node.sessions.restart", Actor: actor, Target: journal.Party{Kind: "node", ID: &id, Label: name}, Outcome: "ok", Detail: detail})
-	})
+	err := s.pool.QueryRow(ctx, "SELECT name,status FROM nodes WHERE id=$1 AND deleted_at IS NULL", id).Scan(&name, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return viewsessions.RestartResult{}, kernel.Refuse("NODE_NOT_FOUND", "Node not found")
+	}
 	if err != nil {
 		return viewsessions.RestartResult{}, err
 	}
+	actor, err := operatorAuditActor(ctx)
+	if err != nil {
+		return viewsessions.RestartResult{}, err
+	}
+
+	// Record the actual result, not just the attempt. Never include a ticket,
+	// email or address. An audit outage cannot undo a completed remote restart.
+	result, restartErr := s.restartOnAgent(ctx, id, status, in)
+	entry := journal.Entry{Action: "node.sessions.restart", Actor: actor, Target: journal.Party{Kind: "node", ID: &id, Label: name}, Outcome: "ok"}
+	if restartErr != nil {
+		entry.Outcome = "failed"
+		var refusal *kernel.Refusal
+		if errors.As(restartErr, &refusal) && refusal.Code != "RESTART_UNCONFIRMED" {
+			entry.Outcome = "refused"
+			entry.Refusal = refusal.Code
+		}
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := journal.NewWriter(s.pool, s.p.Redis, kernel.SystemClock{}, s.p.Logger).Record(auditCtx, entry); err != nil {
+		s.p.Logger.Error("session restart audit write failed")
+	}
+	return result, restartErr
+}
+
+func (s *sessionService) restartOnAgent(ctx context.Context, id uuid.UUID, status string, in viewsessions.RestartInput) (viewsessions.RestartResult, error) {
 	if status == "disabled" {
 		return viewsessions.RestartResult{}, kernel.Refuse("NODE_DISABLED", "Node disabled")
 	}
@@ -393,7 +408,10 @@ func (s *sessionService) Restart(ctx context.Context, id uuid.UUID, in viewsessi
 		}
 		return viewsessions.RestartResult{}, kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed")
 	}
-	return viewsessions.RestartResult{Restarted: r.Restarted}, nil
+	if !r.Restarted {
+		return viewsessions.RestartResult{}, kernel.Refuse("RESTART_UNCONFIRMED", "Restart unconfirmed")
+	}
+	return viewsessions.RestartResult{Restarted: true}, nil
 }
 
 var _ viewsessions.Snapshot = (*sessionService)(nil)

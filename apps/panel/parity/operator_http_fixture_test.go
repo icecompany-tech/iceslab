@@ -24,6 +24,7 @@ import (
 )
 
 type nativeOperator struct {
+	origin  string
 	cleanup func(func())
 	ctx     context.Context
 	pool    *pgxpool.Pool
@@ -141,5 +142,5 @@ func withNativeOperatorPeers(t *testing.T, peers string, run func(nativeOperator
 			clean[i]()
 		}
 	}()
-	run(nativeOperator{cleanup: func(fn func()) { clean = append(clean, fn) }, ctx: ctx, pool: pool, admin: admin, token: token, exec: exec, call: call})
+	run(nativeOperator{origin: origin, cleanup: func(fn func()) { clean = append(clean, fn) }, ctx: ctx, pool: pool, admin: admin, token: token, exec: exec, call: call})
 }
