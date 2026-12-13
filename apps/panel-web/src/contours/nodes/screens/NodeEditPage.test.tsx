@@ -59,6 +59,26 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('NodeEditPage', () => {
+  it('limits a successful Hysteria check to TCP and filters out other nodes', async () => {
+    const result = { bindingId: 'b1', hostId: null, kind: 'endpoint', hostRemark: 'Direct', port: 443, probe: 'tcp', protocol: 'hysteria', ok: true, latencyMs: 6 }
+    server(node(), {
+      'GET /api/bindings': { body: { bindings: [{ id: 'b1', nodeId: 'n1', profileId: 'p1' }] } },
+      'POST /api/profiles/p1/test-connect': { body: { results: [
+        { ...result, nodeName: 'de-01', endpoint: 'local.test' },
+        { ...result, nodeName: 'de-02', endpoint: 'other.test' },
+      ] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Обслуживание' }))
+    const section = await screen.findByText('Подключение снаружи')
+    const check = within(section.parentElement!).getByRole('button', { name: 'Проверить' })
+    await waitFor(() => expect(check.hasAttribute('disabled')).toBe(false))
+    await userEvent.click(check)
+    const row = await screen.findByText(/local\.test:443/)
+    expect(row.textContent).toContain('проверен только TCP-порт')
+    expect(screen.queryByText(/other\.test/)).toBeNull()
+  })
+
   it('загрузка', () => {
     server(node())
     page()
