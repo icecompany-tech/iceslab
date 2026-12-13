@@ -89,6 +89,8 @@ jobs:
             web:
               - *common
               - 'apps/panel-web/**'
+              - 'docker-compose.go.yml'
+              - 'scripts/ops/test-go-compose.py'
               - 'scripts/nginx/**'
               - 'packages/shared/**'
             node:
@@ -1550,7 +1552,7 @@ jobs:
   frontend-proxy:
     name: smoke (frontend proxies the subscription prefix)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     needs: [docker]
     if: "!cancelled() && needs.docker.result == 'success'"
     permissions:
@@ -1599,6 +1601,18 @@ jobs:
           load: true
           tags: iceslab-frontend:proxy
           cache-from: type=gha,scope=${{ matrix.image.name }}
+
+      - name: Verify standalone Go Compose through panel-web
+        if: matrix.image.name == 'iceslab-panel-web' && github.ref == 'refs/heads/blackhole' && github.event_name == 'push'
+        env:
+          GO_PANEL_IMAGE: iceslab-go:compose-probe
+          GO_WEB_IMAGE: iceslab-frontend:proxy
+        run: |
+          set -euo pipefail
+          docker pull postgres:16-alpine
+          docker pull redis:7-alpine
+          docker build -f apps/panel/Dockerfile --target stand -t "$GO_PANEL_IMAGE" .
+          python3 -I scripts/ops/test-go-compose.py
 
       # The stand-in answers every request with the path it received, so the
       # check reads where a request went, not just that something answered.
