@@ -144,7 +144,11 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 			return errors.New("invalid snapshot URL")
 		}
 		endpoint := func(path string) string { return upstream.ResolveReference(&url.URL{Path: path}).String() }
-		queue := journal.NewQueue(10000)
+		capacity := cfg.JournalCapacity
+		if capacity == 0 {
+			capacity = settings.DefaultJournalCapacity
+		}
+		queue := journal.NewQueue(capacity)
 		workers.Go(func() {
 			if err := queue.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
 				logger.Error("subscription journal stopped")
@@ -236,6 +240,7 @@ func subHealth(held *mirror.Mirror, version string, queue *journal.Queue) http.H
 		}
 		if queue != nil {
 			pending, dropped := queue.Stats()
+			body["journalCapacity"] = queue.Capacity()
 			body["journalPending"], body["journalDropped"] = pending, dropped
 		}
 		if !s.BuiltAt.IsZero() {

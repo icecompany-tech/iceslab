@@ -61,6 +61,7 @@ func (s SnapshotListener) On() bool { return s.Listen != "" }
 
 // Sub is what the role `sub` needs.
 type Sub struct {
+	JournalCapacity             int
 	TrustProxyHops              int
 	RateLimitIP, RateLimitToken int
 	// PublicOrigin and PathPrefix build client links independently of request headers.
@@ -130,6 +131,9 @@ func hwidMaxDevices(lookup func(string) (string, bool)) (int, error) {
 	return n, nil
 }
 
+// DefaultJournalCapacity is the process-local event budget used by sub.
+const DefaultJournalCapacity = 10000
+
 // SubFromEnv reads the role `sub`'s settings.
 func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 	var missing []string
@@ -145,7 +149,14 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 	if err != nil {
 		return Sub{}, err
 	}
-	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin, RateLimitIP: 120, RateLimitToken: 30}
+	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin, RateLimitIP: 120, RateLimitToken: 30, JournalCapacity: DefaultJournalCapacity}
+	if raw, ok := lookup("SUB_JOURNAL_CAPACITY"); ok {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n < 64 || n > 32768 {
+			return Sub{}, errors.New("SUB_JOURNAL_CAPACITY must be between 64 and 32768 events")
+		}
+		s.JournalCapacity = n
+	}
 	for key, dest := range map[string]*int{"RATE_LIMIT_SUB_IP_PER_MIN": &s.RateLimitIP, "RATE_LIMIT_SUB_PER_MIN": &s.RateLimitToken} {
 		if raw, ok := lookup(key); ok {
 			n, e := strconv.Atoi(strings.TrimSpace(raw))

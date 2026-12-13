@@ -64,6 +64,9 @@ func NewQueue(capacity int) *Queue {
 	return &Queue{stream: uuid.New(), ring: make([]event, capacity), wake: make(chan struct{}, 1)}
 }
 
+// Capacity is fixed for the lifetime of the queue.
+func (q *Queue) Capacity() int { return len(q.ring) }
+
 func (q *Queue) Record(userID uuid.UUID, format, ip string, userAgent *string) {
 	e := event{Kind: "fetch", UserID: userID, Format: format, IP: ip, UserAgent: userAgent}
 	q.push(e)

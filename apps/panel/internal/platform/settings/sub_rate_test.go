@@ -21,7 +21,7 @@ func TestSubFromEnvRateAndProxyDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RateLimitIP != 120 || got.RateLimitToken != 30 || got.TrustProxyHops != 0 {
+	if got.RateLimitIP != 120 || got.RateLimitToken != 30 || got.TrustProxyHops != 0 || got.JournalCapacity != 10000 {
 		t.Fatalf("defaults: %+v", got)
 	}
 	got, err = settings.SubFromEnv(lookup(map[string]string{"RATE_LIMIT_SUB_IP_PER_MIN": "7", "RATE_LIMIT_SUB_PER_MIN": "3", "SUB_TRUST_PROXY_HOPS": "8"}))
@@ -34,6 +34,17 @@ func TestSubFromEnvRateAndProxyDefaults(t *testing.T) {
 	for _, raw := range []string{"9", "-1", "invalid"} {
 		if _, err := settings.SubFromEnv(lookup(map[string]string{"SUB_TRUST_PROXY_HOPS": raw})); err == nil {
 			t.Fatalf("accepted hops=%q", raw)
+		}
+	}
+	for _, raw := range []string{"", "-1", "0", "63", "32769", "invalid"} {
+		if _, err := settings.SubFromEnv(lookup(map[string]string{"SUB_JOURNAL_CAPACITY": raw})); err == nil {
+			t.Fatalf("accepted journal capacity %q", raw)
+		}
+	}
+	for raw, want := range map[string]int{"64": 64, " 24000 ": 24000, "32768": 32768} {
+		cfg, err := settings.SubFromEnv(lookup(map[string]string{"SUB_JOURNAL_CAPACITY": raw}))
+		if err != nil || cfg.JournalCapacity != want {
+			t.Fatalf("journal capacity %q: got %d, err %v", raw, cfg.JournalCapacity, err)
 		}
 	}
 	for _, explicitHops := range []string{"0", "1"} {

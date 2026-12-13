@@ -37,7 +37,8 @@ func TestSubHealthOfflineDeadlineAndJournal(t *testing.T) {
 	now = now.Add(29 * 24 * time.Hour)
 	body := read()
 	if body["retentionWarning"] != true || body["alarm"] == nil || body["checkedAt"] != "2026-01-01T00:00:00Z" ||
-		body["expiresAt"] != "2026-01-31T00:00:00Z" || body["journalPending"] != float64(1) || body["journalDropped"] != float64(1) {
+		body["expiresAt"] != "2026-01-31T00:00:00Z" ||
+		body["journalCapacity"] != float64(1) || body["journalPending"] != float64(1) || body["journalDropped"] != float64(1) {
 		t.Fatal("missing warning or journal count", body)
 	}
 	now = now.Add(24 * time.Hour)
