@@ -102,6 +102,7 @@ jobs:
               - 'go.work'
               - 'apps/panel/**'
               - 'scripts/ops/test-go-stand-upgrade.sh'
+              - 'scripts/ops/test-go-stand-workers.sh'
               - 'packages/contract/**'
               - 'apps/node/go.mod'
               - 'apps/node/internal/dto/**'
@@ -846,6 +847,11 @@ jobs:
           go test ./internal/app -count=1 -timeout 4m -v -run '^TestPanelWebNativeContract$' | tee "$RUNNER_TEMP/contract.log"
           grep -F -- '--- PASS: TestPanelWebNativeContract (' "$RUNNER_TEMP/contract.log"
           dropdb iceslab_front_contract_test
+          createdb -T iceslab_features_base iceslab_journal_test
+          export PANEL_JOURNAL_TEST_DATABASE_URL=postgres://ice:ice@127.0.0.1:5432/iceslab_journal_test?sslmode=disable
+          go test ./internal/delivery/journal -count=1 -v -run '^TestJournalPostgresReplayRollbackAndDeviceRemoval$' | tee "$RUNNER_TEMP/journal.log"
+          grep -F -- '--- PASS: TestJournalPostgresReplayRollbackAndDeviceRemoval (' "$RUNNER_TEMP/journal.log"
+          dropdb iceslab_journal_test
           dropdb iceslab_features_base
 
       - name: Rehearse Go stand upgrade and application rollback
@@ -857,6 +863,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$PREVIOUS_COMMIT"
           docker pull redis:7-alpine
           bash scripts/ops/test-go-stand-upgrade.sh "$PREVIOUS_COMMIT" "$GITHUB_SHA"
+          bash scripts/ops/test-go-stand-workers.sh "$GITHUB_SHA"
 
       - name: Build the panel image
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
