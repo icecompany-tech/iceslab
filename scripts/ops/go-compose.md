@@ -6,7 +6,26 @@ Use a fresh Linux host with root access, Bash, Docker Engine with Compose v2.20 
 
 Для установки нужны Linux, права root, Bash, Docker Engine с Compose v2.20 или новее, Git, curl, OpenSSL 3, Python 3, getent и flock. Сервер собирает оба образа локально. По умолчанию Caddy принимает запросы на портах 80 и 443, а nginx слушает 127.0.0.1:8080.
 
+Все четыре процесса `worker` требуют `ICESLAB_STAND_DATABASE_URL`. Если вы запускаете `worker memberships` вручную, замените прежнюю переменную `DATABASE_URL` на `ICESLAB_STAND_DATABASE_URL`. Отдельные команды `memberships set` и `memberships migrate` по-прежнему используют `DATABASE_URL`. При откате скрипт проверяет запуск четырёх процессов и повторную регистрацию восьми очередей.
+
 ## Команда из README
+
+Образ по умолчанию запускает `iceslab api`. Запросы обрабатывает Go. Перед запуском
+Compose выполняет `iceslab api migrate` по общей истории SQL. Уже применённые
+миграции сверяются с записями в `_prisma_migrations`. Одновременно запускать
+миграции из Fastify нельзя.
+
+Если раньше `iceslab api` работал как прокси для Fastify, перед обновлением
+сохраните предыдущий образ и конфигурацию. Новая команда требует настроек
+`ICESLAB_STAND_*` из `docker-compose.go.yml` и слушает только loopback.
+`API_TS_BACKEND` больше не выбирает маршрут. Для возврата к старому прокси
+понадобится его предыдущий образ. Команда `api-stand` по-прежнему запускает Go API.
+
+Фоновые процессы запускаются командой `iceslab worker` с одним из аргументов
+`memberships`, `scheduler`, `geo` или `notifications`. Установщик и обновление
+проверяют запуск всех четырёх контейнеров и свежую регистрацию восьми очередей
+River. Если проверка при обновлении не проходит, скрипт возвращает прежнюю версию.
+Фактическое выполнение заданий проверяется отдельно.
 
 Установщик `scripts/install-go.sh` предназначен для нового проекта. Он клонирует ветку blackhole в `/opt/iceslab-go/src`, создаёт `go.env`, сертификаты mTLS, первый локальный аккаунт и Caddy для HTTPS. Для повторяемой сборки передайте `ICESLAB_REF_SHA` с полным SHA проверенной вершины ветки. Несовпадение остановит запуск. Подготовка без запуска доступна через `GO_PREPARE_ONLY=1`. На сервере с настроенным обратным прокси используйте `GO_EXISTING_PROXY=1` и направьте прокси на `127.0.0.1:${GO_HTTP_PORT:-8080}`. Не запускайте установщик поверх существующих контейнеров. При прерванном запуске сначала проверьте состояние проекта и сохраните его данные.
 
@@ -77,7 +96,7 @@ dc up -d --no-build --pull never --wait --wait-timeout 180 api
     set +x
     IFS= read -rs -p 'Пароль владельца: ' password || exit 1
     printf '\n'
-    printf '%s\n' "$password" | dc exec -T api iceslab api-stand first-admin admin
+    printf '%s\n' "$password" | dc exec -T api iceslab api first-admin admin
 )
 ```
 

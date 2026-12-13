@@ -34,13 +34,16 @@ dc() { docker compose -p "$project" --env-file go.env -f src/docker-compose.go.y
 health() {
     [[ $(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health") == 200 ]]
 }
+source src/scripts/ops/go-workers.sh
 dc config --quiet
 health || die 'current API unhealthy'
 for service in api sub frontend postgres redis memberships scheduler geo notifications; do
     id=$(dc ps -q --status running "$service")
     [[ -n $id && $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") == "$base/src" ]] || die "unexpected service: $service"
+    case "$service" in
+        memberships|scheduler|geo|notifications) old_worker_ids[$service]=$id ;;
+    esac
 done
-
 git -C src fetch origin refs/heads/blackhole
 target=$(git -C src rev-parse FETCH_HEAD)
 [[ -z ${ICESLAB_REF_SHA:-} || $target == "$ICESLAB_REF_SHA" ]] || die 'unexpected target SHA'
@@ -76,8 +79,15 @@ rollback() {
         cp "$saved/go.env" go.env
         cp "$saved/installed" installed
     fi
+    # A failed backup can leave the original containers stopped but reusable.
+    # Require fresh queue registration even if Compose reuses their IDs.
+    dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
+    dc stop memberships scheduler geo notifications
+    old_worker_ids=()
+    mark_worker_launch || die 'cannot read rollback worker launch time'
     dc up -d --no-build --pull never --wait --wait-timeout 180
     health || die 'previous API failed health check'
+    workers_ready || die 'previous Go workers failed to register after rollback'
     exit "$rc"
 }
 resume_frontend() {
@@ -117,8 +127,11 @@ dc down --timeout 30
 mv -T src "$saved/src"
 mv -T "$saved/next" src
 mv -T "$saved/next.env" go.env
+dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
+mark_worker_launch || die 'cannot read worker launch time'
 dc up -d --no-build --pull never --wait --wait-timeout 180
 health || die 'new API failed health check'
+workers_ready || die 'new Go workers did not pass process and River freshness checks'
 printf '%s\n' "$target" >"$saved/next.sha"
 mv -T "$saved/next.sha" installed
 trap - EXIT INT TERM

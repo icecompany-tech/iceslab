@@ -118,10 +118,13 @@ registration=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["registra
 if [[ $registration == True ]]; then
     [[ ! -e first-admin ]] || die 'inspect pending first-admin before retry'
     openssl rand -hex 24 >first-admin
-    dc exec -T api iceslab api-stand first-admin admin <first-admin
+    dc exec -T api iceslab api first-admin admin <first-admin
     printf 'Admin login: admin. Password file: %s/first-admin\n' "$base"
 fi
+source src/scripts/ops/go-workers.sh
+mark_worker_launch || die 'cannot read worker launch time'
 dc up -d --no-build --wait --wait-timeout 180
+workers_ready || die 'Go workers failed to register their queues'
 curl --noproxy '*' -fsS --max-time 10 "http://127.0.0.1:$port/health" >/dev/null
 printf '%s\n' "$sha" >installed
 printf 'Go panel ready locally on 127.0.0.1:%s. Verify https://%s/health after TLS issuance.\n' "$port" "$domain"
