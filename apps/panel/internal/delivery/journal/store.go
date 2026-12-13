@@ -95,13 +95,23 @@ func (s store) save(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, events [
 	// Different edge processes can report two of the same users. All batches
 	// take device locks in the same user order, preserving a user's fetch order.
 	slices.SortStableFunc(devices, func(a, b event) int { return bytes.Compare(a.UserID[:], b.UserID[:]) })
+	touches := make([]subscribers.JournalTouch, 0, len(devices))
+	flush := func() error {
+		err := subscribers.TouchJournalDevices(ctx, tx, touches)
+		touches = touches[:0]
+		if err != nil {
+			return fmt.Errorf("apply observed touches: %w", err)
+		}
+		return nil
+	}
 	for _, e := range devices {
 		switch e.Kind {
 		case "touch":
-			if err := subscribers.TouchJournalDevice(ctx, tx, e.UserID, e.DeviceHash, e.Family, e.At); err != nil {
-				return fmt.Errorf("apply observed touch: %w", err)
-			}
+			touches = append(touches, subscribers.JournalTouch{UserID: e.UserID, Hash: e.DeviceHash, Family: e.Family, At: e.At})
 		case "enroll":
+			if err := flush(); err != nil {
+				return err
+			}
 			if s.enroll == nil {
 				return fmt.Errorf("deferred device enrollment unavailable")
 			}
@@ -110,5 +120,5 @@ func (s store) save(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, events [
 			}
 		}
 	}
-	return nil
+	return flush()
 }

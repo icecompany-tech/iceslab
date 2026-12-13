@@ -48,19 +48,19 @@ func TestJournalPostgresReplayRollbackAndDeviceRemoval(t *testing.T) {
 	exec("INSERT INTO hwid_user_devices (user_id,hwid,client_family,first_seen_at,last_seen_at) VALUES ($1,'known','original',$2,$2)", u, old)
 	hash := subscribers.HWIDDeviceHash(u, "known")
 	q := NewQueue(32)
-	q.Touch(u, hash, "new family")
+	q.Touch(u, hash, "first")
+	q.Touch(u, hash, "before enrollment")
 	q.Record(u, "raw", "127.0.0.1", nil)
 	q.Record(missing, "raw", "", nil)
 	q.Record(u, "plain", "", ptrOf(""))
 	q.Enroll(u, subscribers.HWIDDeviceHash(u, "token digest fixture"), "unknown", "family")
+	q.Touch(u, hash, "new family")
 	b := q.peek()
 	for i := range b.Events {
 		b.Events[i].At = seen
 	}
 	defer exec("DELETE FROM panel.subscription_journal_streams WHERE stream_id=$1", b.Stream)
-	receiver := store{pool: pool, enroll: func(context.Context, pgx.Tx, uuid.UUID, string, string, string) error {
-		return errors.New("synthetic enrollment rollback")
-	}}
+	receiver := store{pool: pool}
 	state := func() (int, string, time.Time) {
 		t.Helper()
 		var count int
@@ -73,6 +73,26 @@ func TestJournalPostgresReplayRollbackAndDeviceRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		return count, family, at
+	}
+	// A rejected second statement must roll back the first touch and fetches.
+	b.Events[1].Family = "invalid\x00text"
+	receiver.enroll = func(context.Context, pgx.Tx, uuid.UUID, string, string, string) error {
+		t.Error("enrollment ran after failed touch")
+		return nil
+	}
+	if receiver.accept(ctx, b) == nil {
+		t.Fatal("expected PostgreSQL to reject NUL in text")
+	}
+	if n, f, at := state(); n != 0 || f != "original" || !at.Equal(old) {
+		t.Fatal("failed touch committed partial batch")
+	}
+	b.Events[1].Family = "before enrollment"
+	receiver.enroll = func(ctx context.Context, tx pgx.Tx, id uuid.UUID, _, _, _ string) error {
+		var family string
+		if err := tx.QueryRow(ctx, "SELECT client_family FROM hwid_user_devices WHERE user_id=$1 AND hwid='known'", id).Scan(&family); err != nil || family != "before enrollment" {
+			t.Fatal("touch order across enrollment changed")
+		}
+		return errors.New("synthetic enrollment rollback")
 	}
 	if receiver.accept(ctx, b) == nil {
 		t.Fatal("expected failed batch")
@@ -114,7 +134,7 @@ func TestJournalPostgresReplayRollbackAndDeviceRemoval(t *testing.T) {
 		bool_or(format='plain' AND user_agent='' AND request_ip IS NULL) FROM subscription_request_history WHERE user_id=$1`, u).Scan(&nullAgent, &emptyAgent); err != nil || !nullAgent || !emptyAgent {
 		t.Fatal("NULL and explicitly empty headers differ")
 	}
-	q.confirm(5)
+	q.confirm(b.Events[len(b.Events)-1].Sequence)
 	q.Touch(u, hash, "stale")
 	next := q.peek()
 	next.Events[0].At = old
@@ -125,7 +145,7 @@ func TestJournalPostgresReplayRollbackAndDeviceRemoval(t *testing.T) {
 		t.Fatal("late touch overwrote newer observation")
 	}
 	exec("DELETE FROM hwid_user_devices WHERE user_id=$1", u)
-	q.confirm(6)
+	q.confirm(next.Events[0].Sequence)
 	q.Touch(u, hash, "removed")
 	if err := receiver.accept(ctx, q.peek()); err != nil {
 		t.Fatal(err)

@@ -128,6 +128,16 @@ sql:
         out: internal/subscribers/contract/sqlcgen
 
   - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/touches.sql
+    gen:
+      go:
+        <<: *reads
+        package: touchgen
+        omit_unused_structs: true
+        out: internal/subscribers/contract/touch/sqlcgen
+
+  - engine: postgresql
     schema:
       - db/public.sql
       - internal/platform/schema/migrations/delivery/00001_journal_streams.sql

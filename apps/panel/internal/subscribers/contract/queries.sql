@@ -43,15 +43,6 @@ WHERE deleted_at IS NULL AND sub_revoked_at IS NULL AND status='active';
 SELECT id FROM users WHERE id = ANY(sqlc.arg(user_ids)::uuid[]) AND deleted_at IS NULL
 ORDER BY id FOR KEY SHARE;
 
--- name: TouchJournalDevice :exec
-UPDATE hwid_user_devices
-SET last_seen_at = sqlc.arg(seen_at)::timestamptz,
-    client_family = COALESCE(NULLIF(sqlc.arg(client_family)::text, ''), client_family)
-WHERE user_id = sqlc.arg(user_id)::uuid
-  AND encode(sha256(convert_to(user_id::text, 'UTF8') || decode('00', 'hex') || convert_to(hwid, 'UTF8')), 'hex') = sqlc.arg(device_hash)::text
-  AND last_seen_at <= sqlc.arg(seen_at)::timestamptz
-  AND first_seen_at <= sqlc.arg(seen_at)::timestamptz;
-
 -- name: MembershipUser :one
 SELECT u.id,u.short_id,u.username,u.hysteria_password,u.naive_password,u.xray_uuid,u.amneziawg_public_key,
        ARRAY(SELECT m.group_id FROM group_members m WHERE m.user_id=u.id ORDER BY m.group_id)::uuid[] AS groups

@@ -18,6 +18,7 @@ import (
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/sqlcgen"
+	touchgen "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/touch/sqlcgen"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
@@ -59,14 +60,27 @@ func LockJournalSubjects(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) ([]uui
 	return rows, nil
 }
 
-// TouchJournalDevice updates only the existing registration the edge observed.
-// The SQL also fences an older event against a later touch or re-enrollment.
-func TouchJournalDevice(ctx context.Context, tx pgx.Tx, user uuid.UUID, hash, family string, at time.Time) error {
-	err := sqlcgen.New(tx).TouchJournalDevice(ctx, sqlcgen.TouchJournalDeviceParams{
-		UserID: user, DeviceHash: hash, ClientFamily: family, SeenAt: at,
-	})
-	if err != nil {
-		return fmt.Errorf("touch observed device: %w", err)
+type JournalTouch struct {
+	UserID       uuid.UUID
+	Hash, Family string
+	At           time.Time
+}
+
+// TouchJournalDevices pipelines ordered updates in the caller's transaction.
+// Each statement still fences older events against a later touch or re-enrollment.
+func TouchJournalDevices(ctx context.Context, tx pgx.Tx, touches []JournalTouch) error {
+	if len(touches) == 0 {
+		return nil
+	}
+	params := make([]touchgen.TouchJournalDeviceParams, len(touches))
+	for i, t := range touches {
+		params[i] = touchgen.TouchJournalDeviceParams{
+			UserID: t.UserID, DeviceHash: t.Hash, ClientFamily: t.Family, SeenAt: t.At,
+		}
+	}
+	// pgx Close drains all responses and reports any statement error.
+	if err := touchgen.New(tx).TouchJournalDevice(ctx, params).Close(); err != nil {
+		return fmt.Errorf("touch observed devices: %w", err)
 	}
 	return nil
 }

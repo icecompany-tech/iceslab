@@ -839,33 +839,6 @@ func (q *Queries) SquadsOfProfiles(ctx context.Context, profileIds []uuid.UUID) 
 	return items, nil
 }
 
-const touchJournalDevice = `-- name: TouchJournalDevice :exec
-UPDATE hwid_user_devices
-SET last_seen_at = $1::timestamptz,
-    client_family = COALESCE(NULLIF($2::text, ''), client_family)
-WHERE user_id = $3::uuid
-  AND encode(sha256(convert_to(user_id::text, 'UTF8') || decode('00', 'hex') || convert_to(hwid, 'UTF8')), 'hex') = $4::text
-  AND last_seen_at <= $1::timestamptz
-  AND first_seen_at <= $1::timestamptz
-`
-
-type TouchJournalDeviceParams struct {
-	SeenAt       time.Time
-	ClientFamily string
-	UserID       uuid.UUID
-	DeviceHash   string
-}
-
-func (q *Queries) TouchJournalDevice(ctx context.Context, arg TouchJournalDeviceParams) error {
-	_, err := q.db.Exec(ctx, touchJournalDevice,
-		arg.SeenAt,
-		arg.ClientFamily,
-		arg.UserID,
-		arg.DeviceHash,
-	)
-	return err
-}
-
 const tryAllocateAWGPeer = `-- name: TryAllocateAWGPeer :one
 WITH free AS (
     SELECT host(($1::text::inet) + candidate) AS ip
