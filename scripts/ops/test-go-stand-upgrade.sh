@@ -252,17 +252,19 @@ sql() {
 }
 
 run_migrate() {
-    local binary=$1 migration_dir=$2 label=$3 output
+    local binary=$1 migration_dir=$2 label=$3 output role=api-stand
+    if [[ $binary == "$NEW_BIN" ]]; then role=api; fi
     if ! output=$(env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
-        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$binary" api-stand migrate "$migration_dir" 2>&1); then
+        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$binary" "$role" migrate "$migration_dir" 2>&1); then
         printf '%s\n' "$output" >&2
-        die "$label api-stand migration failed"
+        die "$label $role migration failed"
     fi
     printf '%s migration: PASS\n' "$label"
 }
 
 start_api() {
-    local binary=$1 worktree=$2 label=$3 log_file=$4
+    local binary=$1 worktree=$2 label=$3 log_file=$4 role=api-stand
+    if [[ $binary == "$NEW_BIN" ]]; then role=api; fi
     stop_publisher
     (
         cd -- "$worktree/apps/panel"
@@ -278,7 +280,7 @@ start_api() {
             ICESLAB_STAND_API_SNAPSHOT_TLS_KEY="$TMP_ROOT/server.key" \
             ICESLAB_STAND_API_SNAPSHOT_CLIENT_CA="$TMP_ROOT/ca.crt" \
             ICESLAB_STAND_API_SNAPSHOT_EVERY_SEC=1 \
-            NODE_ENV=test "$binary" api-stand
+            NODE_ENV=test "$binary" "$role"
     ) >"$log_file" 2>&1 &
     API_PID=$!
     for _ in {1..40}; do

@@ -93,6 +93,7 @@ jobs:
               - 'scripts/install-go.sh'
               - 'scripts/iceslab.sh'
               - 'scripts/ops/deploy-go.sh'
+              - 'scripts/ops/go-workers.sh'
               - 'scripts/ops/test-go-compose.py'
               - 'scripts/loadstand/**'
               - 'scripts/nginx/**'
@@ -847,7 +848,7 @@ jobs:
           # Child builds deliberately run offline. Warm the agent dependencies first.
           (cd ../node && go build -o "$RUNNER_TEMP/synth-agent" ./cmd/synth-agent)
           createdb iceslab_features_base
-          go run ./cmd/iceslab api-stand migrate "$GITHUB_WORKSPACE/apps/panel-backend/prisma/migrations"
+          go run ./cmd/iceslab api migrate "$GITHUB_WORKSPACE/apps/panel-backend/prisma/migrations"
           for scenario in LoginHarness SquadNarrowing TrafficLimit SubscriptionFormats SubscriptionRefusals OperatorDisable; do
             createdb -T iceslab_features_base iceslab_features_test
             test_name="TestPanelFeatures${scenario}"
@@ -1628,10 +1629,12 @@ jobs:
           set -euo pipefail
           docker pull postgres:16-alpine
           docker pull redis:7-alpine
-          docker build -f apps/panel/Dockerfile --target stand -t "$GO_PANEL_IMAGE" .
+          docker build -f apps/panel/Dockerfile -t "$GO_PANEL_IMAGE" .
+          test "$(docker image inspect -f '{{json .Config.Cmd}}' "$GO_PANEL_IMAGE")" = '["api"]'
           docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
           bash -n scripts/install-go.sh
           bash -n scripts/ops/deploy-go.sh
+          bash -n scripts/ops/go-workers.sh
           bash -n scripts/iceslab.sh
           bash scripts/iceslab.sh deploy-go --help
           python3 -I scripts/ops/test-go-compose.py

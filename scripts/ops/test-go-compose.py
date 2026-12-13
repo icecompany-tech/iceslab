@@ -86,7 +86,7 @@ def exercise(compose, root):
     require(call("/")[0] == 200, "frontend missing")
     require(call("/api/auth/register", "POST", {})[0] == 403, "public registration is open")
     operator = {"username": "qa-admin", "password": secrets.token_hex(24)}
-    compose("exec", "-T", "api", "iceslab", "api-stand", "first-admin", operator["username"],
+    compose("exec", "-T", "api", "iceslab", "api", "first-admin", operator["username"],
             stdin=operator["password"] + "\n")
     status, data = call("/api/auth/status")
     require(status == 200 and json.loads(data)["registration"]["enabled"] is False, "registration still open")
@@ -234,6 +234,7 @@ services:
   api:
     networks: [default, ingress]
     environment:
+      API_TS_BACKEND: "invalid"
       ICESLAB_STAND_API_SNAPSHOT_EVERY_SEC: "1"
 """, encoding="ascii")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GO_", "COMPOSE_"))}
@@ -248,9 +249,11 @@ services:
         env.update(B2_WORK_DIR=str(root / ".work"), GO_SUB_PREFIX="/sub",
                    B2_REACH="3", B2_ONLINE_SHARE="1")
 
+    prefix = ["docker", "compose", "--env-file", os.devnull, "-p", project,
+              "-f", "docker-compose.go.yml", "-f", str(override), *extra]
+
     def compose(*args, stdin=None):
-        cmd = ["docker", "compose", "--env-file", os.devnull, "-p", project,
-               "-f", "docker-compose.go.yml", "-f", str(override), *extra, *args]
+        cmd = [*prefix, *args]
         result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, input=stdin,
                                 text=True, encoding="utf-8", errors="replace", timeout=180)
         if result.returncode:
@@ -259,7 +262,22 @@ services:
         return result.stdout.strip()
 
     try:
-        compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120")
+        # Exercise the installer's readiness checks, including stale timestamps
+        # and a container left over from the previous deployment.
+        subprocess.run(["bash", "-euc", """
+            project_cmd=("$@")
+            dc() { "${project_cmd[@]}" "$@"; }
+            source scripts/ops/go-workers.sh
+            dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
+            mark_worker_launch
+            dc up -d --no-build --pull never --wait --wait-timeout 120
+            workers_ready
+            river_marker=4102444800
+            if river_queues_ready; then exit 1; fi
+            old_worker_ids[geo]=$(dc ps -q geo)
+            if worker_processes_ready; then exit 1; fi
+        """, "worker-check", *prefix], cwd=ROOT, env=env, check=True,
+                       stdout=subprocess.DEVNULL, timeout=360)
         running = set(compose("ps", "--services", "--status", "running").splitlines())
         require(running == {"postgres", "redis", "api", "sub", "frontend", "memberships", "geo",
                             "scheduler", "notifications"}, "unexpected set of running Go services")

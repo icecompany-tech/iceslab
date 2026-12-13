@@ -5,11 +5,11 @@
 #   scripts/ops/test-go-stand-workers.sh REF
 #
 # The role names and environment variables intentionally mirror cmd/iceslab:
-#   api-stand
-#   api-stand worker scheduler
-#   api-stand worker geo
+#   api
+#   worker scheduler
+#   worker geo
 #   worker memberships
-#   user-update-stand worker notifications
+#   worker notifications
 #
 # No TypeScript backend is started. Docker images must already exist locally.
 
@@ -190,14 +190,14 @@ services:
   geo: &worker
     image: redis:7-alpine
     entrypoint: ["/iceslab"]
-    command: ["api-stand", "worker", "geo"]
+    command: ["worker", "geo"]
     volumes: ["$BIN:/iceslab:ro"]
     networks: [private]
     environment: &stand
       ICESLAB_STAND_DATABASE_URL: &database postgres://postgres:iceslab-go-stand-workers-local@postgres:5432/iceslab_go_stand_workers?sslmode=disable
   scheduler:
     <<: *worker
-    command: ["api-stand", "worker", "scheduler"]
+    command: ["worker", "scheduler"]
     environment:
       <<: *stand
       ICESLAB_STAND_REDIS_URL: redis://redis:6379/11
@@ -206,7 +206,7 @@ services:
     <<: *worker
     command: ["worker", "memberships"]
     environment:
-      DATABASE_URL: *database
+      ICESLAB_STAND_DATABASE_URL: *database
 networks:
   private:
     internal: true
@@ -244,11 +244,11 @@ sql() {
 run_stand_migrate() {
     local output
     if ! output=$(env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
-        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$BIN" api-stand migrate "$TREE/apps/panel-backend/prisma/migrations" 2>&1); then
+        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$BIN" api migrate "$TREE/apps/panel-backend/prisma/migrations" 2>&1); then
         printf '%s\n' "$output" >&2
-        die 'api-stand migration failed'
+        die 'api migration failed'
     fi
-    printf 'api-stand migrate: PASS\n'
+    printf 'api migrate: PASS\n'
 }
 
 run_membership_migrate() {
@@ -272,24 +272,24 @@ start_api() {
             ICESLAB_STAND_LISTEN="127.0.0.1:${API_PORT}" \
             ICESLAB_STAND_PUBLIC_URL="http://127.0.0.1:${API_PORT}" \
             ICESLAB_STAND_PANEL_PUBLIC_IP=127.0.0.1 \
-            NODE_ENV=test "$BIN" api-stand
+            NODE_ENV=test "$BIN" api
     ) >"$API_LOG" 2>&1 &
     API_PID=$!
     for _ in {1..40}; do
         health_code=$(curl --noproxy '*' --silent --show-error --max-time 2 \
             -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/health" 2>/dev/null || true)
         if [[ "$health_code" == 200 ]] && kill -0 "$API_PID" 2>/dev/null; then
-            printf 'api-stand health: HTTP 200\n'
+            printf 'api health: HTTP 200\n'
             return 0
         fi
         if ! kill -0 "$API_PID" 2>/dev/null; then
             tail -n 40 "$API_LOG" >&2 || true
-            die 'api-stand exited before health'
+            die 'api exited before health'
         fi
         sleep 1
     done
     tail -n 40 "$API_LOG" >&2 || true
-    die 'api-stand health timeout'
+    die 'api health timeout'
 }
 
 compose() {
@@ -323,7 +323,7 @@ PY
     local url="http://127.0.0.1:$(cat "$TMP_ROOT/sink.port")/notify"
     recipient="webhook:$(printf %s "$url" | sha256sum | cut -d ' ' -f1)"
     env -i PATH="$PATH" HOME="${HOME:-/tmp}" ICESLAB_STAND_DATABASE_URL="$PG_DSN" \
-        ICESLAB_STAND_WEBHOOK_URLS="$url" "$BIN" user-update-stand worker notifications \
+        ICESLAB_STAND_WEBHOOK_URLS="$url" "$BIN" worker notifications \
         >"$TMP_ROOT/notifications.log" 2>&1 &
     NOTIFICATIONS_PID=$!
 }
@@ -383,6 +383,6 @@ printf 'PASS: membership reconcile, one webhook, scheduled poll and two offline 
     || die 'synthetic control row changed after worker smoke'
 stop_all_roles
 
-printf 'PASS: api-stand, scheduler, geo, memberships and notifications smoke; control row stable\n'
+printf 'PASS: api, scheduler, geo, memberships and notifications smoke; control row stable\n'
 printf 'ref: %s\n' "$COMMIT"
 printf 'ports: postgres=%s redis=%s api=%s (loopback only)\n' "$PG_PORT" "$REDIS_PORT" "$API_PORT"
