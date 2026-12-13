@@ -76,7 +76,7 @@ def exercise(compose, root):
             status, body = call(f"/qa/{link}/raw")
             if reason and status == 403 and json.loads(body).get("reason") == reason:
                 return
-            if not reason and status == 200 and body:
+            if not reason and status == 200 and body.startswith(b"vless://"):
                 return
             time.sleep(1)
         raise SystemExit(f"subscription state timeout, last HTTP {status}")
@@ -145,6 +145,40 @@ def exercise(compose, root):
     verify(other_token, "DISABLED")
     wait_for(other_receipt.format("remove"), "no membership remove ACK")
     verify(token)
+    # The synthetic core reports cumulative counters, incrementing exactly 1 GiB per poll.
+    # The first cumulative sample establishes a baseline. Only a subsequent delta reaches the limit.
+    limited = create("/api/users", {"username": "compose-metered", "groupIds": [squad["id"]], "trafficLimitGb": 1})
+    limited_id = uuid.UUID(limited["id"])
+    metered_receipt = receipt.replace(str(uid), str(limited_id))
+    wait_for(metered_receipt.format("add"), "no metered membership add ACK")
+    verify(limited["subscriptionToken"])
+    totals = f"""SELECT s.cum_in+s.cum_out,coalesce(t.used_traffic_bytes,0),
+        coalesce(t.lifetime_traffic_bytes,0),
+        coalesce((SELECT sum(bytes_in+bytes_out) FROM node_user_usage_history
+                  WHERE node_id=s.node_id AND user_id=s.user_id),0),s.cum_in,s.cum_out
+        FROM node_user_traffic_snapshot s LEFT JOIN user_traffic t ON t.user_id=s.user_id
+        WHERE s.user_id='{limited_id}' AND s.node_id='{node_id}'"""
+    for n in (1, 2):
+        for _ in range(50):
+            values = sql(totals)
+            if values:
+                require(len(values.splitlines()) == 1, "expected exactly one metered adapter")
+                observed = list(map(int, values.split("|")))
+                if observed[0] >= n << 30:
+                    inbound = (1 << 30) // 10
+                    expected = [n << 30] + [(n - 1) << 30] * 3 + [n * inbound, n * ((1 << 30) - inbound)]
+                    require(observed == expected,
+                            f"incorrect cumulative poll {n}: {observed}")
+                    print(f"poll {n}: snapshot={observed[0]}, used=lifetime=history={observed[1]}", flush=True)
+                    break
+            time.sleep(1)
+        else:
+            raise SystemExit(f"missing cumulative poll {n}")
+    wait_for(f"SELECT status='limited' FROM users WHERE id='{limited_id}'", "no scheduler limit transition")
+    wait_for(metered_receipt.format("remove"), "no limited membership remove ACK")
+    verify(limited["subscriptionToken"], "LIMITED")
+    verify(token)
+    verify(other_token, "DISABLED")
     require(call(f"/v1/subscriptions/{token}")[0] == 200, "subscription page failed")
     require(call(f"/api/users/{uid}/revoke", "POST")[0] == 200, "operator revoke failed")
     verify(token, "REVOKED")
@@ -159,11 +193,13 @@ def exercise(compose, root):
     status, body = call(f"/qa/{token}/raw")
     require(status == 403 and json.loads(body).get("reason") == "REVOKED", "sub restart lost refusal")
     verify(other_token, "DISABLED")
+    verify(limited["subscriptionToken"], "LIMITED")
     for _ in range(10):
         lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
         events = [json.loads(line) for line in lines.splitlines()]
         actions = [e["e"] for e in events if e["u"] == str(other_id)]
-        if "add" in actions and actions[-1] == "remove":
+        limited_actions = [e["e"] for e in events if e["u"] == str(limited_id)]
+        if all("add" in seq and seq[-1] == "remove" for seq in (actions, limited_actions)):
             break
         time.sleep(1)
     else:
@@ -171,9 +207,9 @@ def exercise(compose, root):
     control = [e["e"] for e in events if e["u"] == str(uid)]
     require(control and control[-1] == "add", "link revoke removed the control user from the agent")
     logs = compose("logs", "--no-color", "frontend")
-    require(all(value not in logs for value in (token, other_token, bearer, operator["password"])),
+    require(all(value not in logs for value in (token, other_token, limited["subscriptionToken"], bearer, operator["password"])),
             "frontend logged sensitive fixture data")
-    print("PASS: Go Compose bootstrap, mTLS agent, add/disable/remove, journal, link revoke and sub restart")
+    print("PASS: Go Compose bootstrap, mTLS agent, disable, metering, limits, journal, link revoke and sub restart")
 
 
 def main(root):
@@ -188,7 +224,7 @@ services:
   synth:
     profiles: [fleet]
     image: ${GO_SYNTH_IMAGE:?required}
-    command: ["-nodes=/fixture/fleet.json", "-events=/tmp/events.ndjson"]
+    command: ["-nodes=/fixture/fleet.json", "-events=/tmp/events.ndjson", "-online=1", "-bytes-per-poll=1073741824"]
     volumes:
       - type: bind
         source: ${GO_TLS_DIR}/fleet.json
