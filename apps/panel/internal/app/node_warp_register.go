@@ -114,7 +114,7 @@ func registerWarpDevice(ctx context.Context, client *http.Client, publicKey, pri
 	if err != nil {
 		return warpCredentials{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode/100 != 2 {
 		return warpCredentials{}, fmt.Errorf("WARP registration failed: HTTP %d", res.StatusCode)
 	}

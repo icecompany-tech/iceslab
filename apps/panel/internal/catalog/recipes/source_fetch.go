@@ -55,7 +55,7 @@ func fetchRecipeSource(ctx context.Context, raw string) ([]RegistryRecipe, error
 	if err != nil { return nil, fmt.Errorf("build source request: %w", err) }
 	resp, err := client.Do(req)
 	if err != nil { return nil, fmt.Errorf("fetch recipe source: %w", err) }
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 { return nil, fmt.Errorf("recipe source returned HTTP %d", resp.StatusCode) }
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxRecipeSourceBytes+1))
 	if err != nil { return nil, fmt.Errorf("read recipe source: %w", err) }

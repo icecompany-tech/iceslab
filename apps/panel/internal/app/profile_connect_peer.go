@@ -42,7 +42,7 @@ func (p profileConnectPeer) Probe(ctx context.Context, t ProfileConnectTarget) (
 	if err != nil {
 		return result, ErrProfileConnectProbe
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if mode == "tls" {
 		name := t.Endpoint
 		if t.SNI != nil && *t.SNI != "" {

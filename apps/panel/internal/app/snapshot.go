@@ -127,7 +127,7 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()

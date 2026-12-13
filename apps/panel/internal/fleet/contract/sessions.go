@@ -44,7 +44,7 @@ func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (Liv
 	if err != nil {
 		return LiveSessions{}, fmt.Errorf("read live sessions: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return LiveSessions{}, SessionHTTPError{Status: resp.StatusCode}
 	}
@@ -111,7 +111,7 @@ func (t *UserTransport) RestartSession(ctx context.Context, nodeID uuid.UUID, in
 	if err != nil {
 		return RestartSessionResult{}, fmt.Errorf("restart sessions: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		return RestartSessionResult{}, SessionHTTPError{Status: resp.StatusCode}
 	}

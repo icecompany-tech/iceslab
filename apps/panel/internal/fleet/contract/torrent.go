@@ -37,7 +37,7 @@ func (t *UserTransport) PollTorrentObservations(ctx context.Context, nodeID uuid
 	if err != nil {
 		return TorrentObservation{}, time.Time{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK || res.ContentLength > 2<<20 || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
 		return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
 	}

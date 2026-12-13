@@ -64,7 +64,7 @@ func (t *UserTransport) PresentedCertificate(ctx context.Context, nodeID uuid.UU
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
 		return nil, ErrAgentUnconfirmed
 	}
@@ -86,7 +86,7 @@ func (t *UserTransport) RotateCertificate(ctx context.Context, nodeID uuid.UUID,
 	if err != nil {
 		return RotateCertificateResponse{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusNotFound {
 		return RotateCertificateResponse{}, ErrAgentUnsupported
 	}
@@ -113,7 +113,7 @@ func (t *UserTransport) ConfirmCertificate(ctx context.Context, nodeID uuid.UUID
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusNotFound {
 		return ErrAgentUnsupported
 	}

@@ -129,7 +129,7 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 		}
 		return nil
 	case "reconcile-orphan-users":
-		if _, err := r.writers.UserWriter.ReconcileOrphanUsers(ctx, slot); err != nil {
+		if _, err := r.writers.ReconcileOrphanUsers(ctx, slot); err != nil {
 			return fmt.Errorf("reconcile orphan users: %w", err)
 		}
 		return nil
@@ -301,7 +301,7 @@ func (i rotationIssuer) Issue(ctx context.Context, n certrotation.Node, sans []s
 	if err != nil {
 		return certrotation.Pair{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	pair, err := nodematerial.IssueRotationCertificate(ctx, tx, n.Name, n.Address, sans)
 	if err != nil {
 		return certrotation.Pair{}, err

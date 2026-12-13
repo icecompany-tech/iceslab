@@ -89,14 +89,15 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 			}
 		}()
 	}
+dispatch:
 	for index := range targets {
+		if workCtx.Err() != nil {
+			break
+		}
 		select {
 		case jobs <- index:
 		case <-workCtx.Done():
-			break
-		}
-		if workCtx.Err() != nil {
-			break
+			break dispatch
 		}
 	}
 	close(jobs)

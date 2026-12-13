@@ -89,7 +89,7 @@ func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, err
 	if err != nil {
 		return RuleSet{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if id == nil {
 		rid = uuid.New()
 		_, err = tx.Exec(ctx, `INSERT INTO geo_sets(id,name,kind,source_type,rule_name,rule_entries,url,refresh_hours,rule_revision,status,updated_at) VALUES($1,$2,$3,$4,$2,$5,$6,$7,1,'verified',now())`, rid, in.Name, kind, source, in.Entries, in.URL, in.RefreshHours)
@@ -129,7 +129,7 @@ func (s *Store) Refresh(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 	if err != nil {
 		return RuleSet{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err = tx.Exec(ctx, `UPDATE geo_sets SET status='checking',updated_at=now() WHERE id=$1 AND rule_name IS NOT NULL`, id); err != nil {
 		return RuleSet{}, err
 	}

@@ -33,7 +33,7 @@ func (t *UserTransport) CoreInstallation(ctx context.Context, nodeID, jobID uuid
 	if err != nil {
 		return CoreInstallation{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return CoreInstallation{}, fmt.Errorf("core installation status HTTP %d", res.StatusCode)
 	}
@@ -53,7 +53,7 @@ func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobI
 	if err != nil {
 		return CoreInstallation{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return CoreInstallation{}, fmt.Errorf("submit core installation HTTP %d", res.StatusCode)
 	}
