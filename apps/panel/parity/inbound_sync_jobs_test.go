@@ -335,6 +335,7 @@ func startRealInboundAgent(t *testing.T, ctx context.Context, exe string, ca, ce
 		t.Fatal("write synthetic node fixture")
 	}
 	cmd := exec.CommandContext(ctx, exe, "-host", "127.0.0.1", "-nodes", nodes, "-events", events)
+	cmd.Env = childTempEnv(os.Environ(), dir)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {
 		t.Fatal("start local synth-agent")
@@ -348,4 +349,42 @@ func startRealInboundAgent(t *testing.T, ctx context.Context, exe string, ca, ce
 	}
 	t.Fatal("synth-agent did not open its local listener")
 	return "", ""
+}
+
+func childTempEnv(parent []string, dir string) []string {
+	env := make([]string, 0, len(parent)+3)
+	for _, item := range parent {
+		key, _, ok := strings.Cut(item, "=")
+		if ok && (strings.EqualFold(key, "TEMP") || strings.EqualFold(key, "TMP") || strings.EqualFold(key, "TMPDIR")) {
+			continue
+		}
+		env = append(env, item)
+	}
+	return append(env, "TEMP="+dir, "TMP="+dir, "TMPDIR="+dir)
+}
+
+func TestChildTempEnvIsScoped(t *testing.T) {
+	dir := t.TempDir()
+	parent := []string{"PATH=fixture", "TEMP=parent-temp", "TMP=parent-tmp", "TMPDIR=parent-tmpdir"}
+	got := childTempEnv(parent, dir)
+	want := map[string]string{"PATH": "fixture", "TEMP": dir, "TMP": dir, "TMPDIR": dir}
+	seen := make(map[string]string, len(got))
+	for _, item := range got {
+		key, value, ok := strings.Cut(item, "=")
+		if !ok {
+			t.Fatalf("malformed environment item %q", item)
+		}
+		if _, exists := seen[strings.ToUpper(key)]; exists {
+			t.Fatalf("duplicate environment key %q", key)
+		}
+		seen[strings.ToUpper(key)] = value
+	}
+	for key, value := range want {
+		if seen[key] != value {
+			t.Fatalf("%s=%q, want %q", key, seen[key], value)
+		}
+	}
+	if parent[1] != "TEMP=parent-temp" || parent[2] != "TMP=parent-tmp" || parent[3] != "TMPDIR=parent-tmpdir" {
+		t.Fatal("parent environment was modified")
+	}
 }
