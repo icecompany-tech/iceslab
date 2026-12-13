@@ -21,6 +21,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract/sqlcgen"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
@@ -920,6 +921,7 @@ func (*inboundSyncWorker) Timeout(*river.Job[inboundSync]) time.Duration {
 }
 
 type inboundSnapshot struct {
+	geo      *routing.GeoManifest
 	revision int64
 	built    time.Time
 	request  *wire.ApplyInboundsRequest
@@ -953,6 +955,21 @@ func readInboundSnapshot(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID
 		snap.request, err = provision.InboundRequest(ctx, tx, node, snap.built)
 		if err != nil {
 			return fmt.Errorf("read native inbound configuration: %w", err)
+		}
+		if snap.request == nil {
+			return nil
+		}
+		data, err := json.Marshal(snap.request)
+		if err != nil {
+			return err
+		}
+		refs, err := renderedGeoRefs(data)
+		if err != nil {
+			return errGeoAssetSync
+		}
+		snap.geo, err = resolveGeoManifest(ctx, tx, node, refs)
+		if err != nil {
+			return errGeoAssetSync
 		}
 		return nil
 	})
@@ -994,6 +1011,9 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 			snap, err = readInboundSnapshot(ctx, conn, node, job.Args.RequestedRevision)
 		}
 	}
+	if errors.Is(err, errGeoAssetSync) {
+		return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Geo assets require confirmed preparation")
+	}
 	if err != nil {
 		return failInbound(ctx, conn, node, snap.revision, "render-unavailable", "Unable to prepare native inbound configuration")
 	}
@@ -1003,9 +1023,6 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 			state = "superseded"
 		}
 		return completeNode(ctx, conn, job, deliveryResult{State: state, Revision: snap.revision})
-	}
-	if inboundNeedsGeo(snap.request) {
-		return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Geo assets require confirmed preparation")
 	}
 	transport, err := fleet.NewInboundTransport(ctx, fleet.NewNodes(conn), node, snap.address)
 	if err != nil {
@@ -1019,8 +1036,28 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 	if owned {
 		return failInbound(ctx, conn, node, snap.revision, "entry-owned", "Native entry requires ownership-preserving reconciliation or explicit handback")
 	}
+	if snap.geo != nil {
+		sets := routing.NewGeoSets(nil).WithDB(conn)
+		if err := SyncGeoAssets(ctx, transport, node, snap.geo.Files, sets.Payload); err != nil {
+			return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Geo assets require confirmed preparation")
+		}
+		// No database snapshot is held during upload. Validate the target and
+		// the full selected files again before applying the prepared drawing.
+		latest, err := readInboundSnapshot(ctx, conn, node, job.Args.RequestedRevision)
+		if err != nil || latest.request == nil || latest.revision != snap.revision || latest.address != snap.address || latest.geo == nil || !slices.Equal(latest.geo.Files, snap.geo.Files) {
+			return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Geo delivery snapshot changed")
+		}
+		snap = latest
+		geo := &wire.NodeGeo{Version: snap.geo.Version, Files: make([]wire.NodeGeoFile, 0, len(snap.geo.Files))}
+		for _, f := range snap.geo.Files {
+			geo.Files = append(geo.Files, wire.NodeGeoFile{Name: f.Name, Sha256: f.Sha256, Size: int64(f.Size), Reader: f.Reader})
+		}
+		snap.request.Geo = geo
+	}
 	ack, err := transport.ApplyInbounds(ctx, node, *snap.request)
 	switch {
+	case errors.Is(err, fleet.ErrInboundGeo):
+		return failInbound(ctx, conn, node, snap.revision, "geo-preparation", "Agent did not confirm the required Geo assets")
 	case errors.Is(err, fleet.ErrInboundOwnership):
 		return failInbound(ctx, conn, node, snap.revision, "entry-owned", "Agent refused an inbound change while holding its entry drawing")
 	case errors.Is(err, fleet.ErrInboundAdapterFailed):

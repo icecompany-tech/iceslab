@@ -1,8 +1,6 @@
 package membership
 
 import (
-	"bytes"
-	"encoding/json"
 	"slices"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
@@ -29,17 +27,4 @@ func inboundRosterBatch(entries []subscribers.InboundRosterEntry, receipt *fleet
 		batch[i] = user
 	}
 	return batch
-}
-
-// Without the layout stage, never let an agent keep unverified files referenced
-// by this new drawing. Pure IP, domain and protocol rules need no upload.
-func inboundNeedsGeo(request *wire.ApplyInboundsRequest) bool {
-	if request.Geo != nil {
-		return false
-	}
-	data, err := json.Marshal(request)
-	return err != nil || bytes.Contains(data, []byte("\"geosite:")) ||
-		bytes.Contains(data, []byte("\"geoip:")) || bytes.Contains(data, []byte("\"ext:")) ||
-		bytes.Contains(data, []byte("\"ext-domain:")) || bytes.Contains(data, []byte("\"ext-ip:")) ||
-		bytes.Contains(data, []byte("iceslab-")) && bytes.Contains(data, []byte(".json\""))
 }
