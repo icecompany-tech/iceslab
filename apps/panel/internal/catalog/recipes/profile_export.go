@@ -225,7 +225,7 @@ func (s *Store) ProfileRecipe(ctx context.Context, reader profileRecipeReader, i
 	}
 	rows, err := reader.List(ctx, catalog.ProfileFilter{ProfileID: &parsed})
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("read profile recipe: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil, false, nil

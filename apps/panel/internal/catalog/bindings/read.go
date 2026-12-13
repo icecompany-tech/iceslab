@@ -98,7 +98,7 @@ func (s *Service) List(ctx context.Context, nodeID, profileID *uuid.UUID) ([]Bin
 func (s *Service) Get(ctx context.Context, id uuid.UUID) (Binding, error) {
 	row, err := s.store.BindingByID(ctx, id)
 	if errors.Is(err, ErrNoRow) {
-		return Binding{}, kernel.Refuse(CodeNotFound, fmt.Sprintf("Binding %s not found", id))
+		return Binding{}, fmt.Errorf("binding not found: %w", kernel.Refuse(CodeNotFound, fmt.Sprintf("Binding %s not found", id)))
 	}
 	if err != nil {
 		return Binding{}, fmt.Errorf("binding: %w", err)

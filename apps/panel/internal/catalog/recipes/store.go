@@ -32,11 +32,15 @@ func (s *Store) SaveMine(ctx context.Context, recipe RegistryRecipe, sourceURL *
 }
 
 func (s *Store) DeleteMine(ctx context.Context, id string) (bool, error) {
-	r, err := sqlcgen.New(s.db).DeleteMine(ctx, id); return r == 1, err
+	r, err := sqlcgen.New(s.db).DeleteMine(ctx, id)
+	if err != nil { return false, fmt.Errorf("delete operator recipe: %w", err) }
+	return r == 1, nil
 }
 
 func (s *Store) Hidden(ctx context.Context) ([]string, error) {
-	return sqlcgen.New(s.db).Hidden(ctx)
+	rows, err := sqlcgen.New(s.db).Hidden(ctx)
+	if err != nil { return nil, fmt.Errorf("read hidden recipes: %w", err) }
+	return rows, nil
 }
 
 func (s *Store) SetHidden(ctx context.Context, ids []string) ([]string, error) {
@@ -47,9 +51,10 @@ func (s *Store) SetHidden(ctx context.Context, ids []string) ([]string, error) {
 		rows, err := q.ListMine(ctx)
 		if err != nil { return fmt.Errorf("read operator recipe ids: %w", err) }
 		for _, row := range rows { known[row.ID] = struct{}{} }
-		if err:=q.ClearHidden(ctx); err!=nil{return err}
-		for _,id:=range ids { if _, ok := known[id]; !ok { continue }; if err:=q.InsertHidden(ctx,id); err!=nil{return err}; filtered=append(filtered,id) }
+		if err:=q.ClearHidden(ctx); err!=nil{return fmt.Errorf("clear hidden recipes: %w", err)}
+		for _,id:=range ids { if _, ok := known[id]; !ok { continue }; if err:=q.InsertHidden(ctx,id); err!=nil{return fmt.Errorf("save hidden recipe: %w", err)}; filtered=append(filtered,id) }
 		return nil
 	})
-	return filtered, err
+	if err != nil { return nil, fmt.Errorf("set hidden recipes transaction: %w", err) }
+	return filtered, nil
 }

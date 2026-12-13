@@ -33,9 +33,10 @@ func (s *Store) Sources(ctx context.Context) ([]Source, error) {
 }
 
 func (s *Store) saveSources(ctx context.Context, rows []Source) error {
-	b, err := json.Marshal(rows); if err != nil { return err }
+	b, err := json.Marshal(rows); if err != nil { return fmt.Errorf("encode recipe sources: %w", err) }
 	_, err = s.db.Exec(ctx, `INSERT INTO app_settings(key,value,is_public,updated_at) VALUES($1,$2::jsonb,false,now()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()`, recipeSourcesSetting, b)
-	return err
+	if err != nil { return fmt.Errorf("save recipe sources: %w", err) }
+	return nil
 }
 
 func (s *Store) AddSource(ctx context.Context, name, rawURL string, enabled bool) (Source, error) {

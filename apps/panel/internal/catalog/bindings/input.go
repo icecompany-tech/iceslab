@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"unicode/utf8"
@@ -194,7 +195,7 @@ func intValue(raw []byte) (int, error) {
 	}
 	var n json.Number
 	if err := json.Unmarshal(raw, &n); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("decode integer: %w", err)
 	}
 	text := n.String()
 	if text == "" {
