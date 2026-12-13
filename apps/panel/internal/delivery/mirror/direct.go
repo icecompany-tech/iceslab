@@ -116,7 +116,7 @@ func (p Prepared) RenderFile(now time.Time, generated func()) (string, error) {
 	if req.Format == "" && strings.Contains(strings.ToLower(req.Accept), "text/html") {
 		return "", fmt.Errorf("%w: html", ErrDirectUnsupported)
 	}
-	config := templateTypes[format] != ""
+	config := templateType(format) != ""
 	if extendedFormat(format) && (s.policy == nil || !s.policy.extendedFrames) {
 		return "", ErrConfigUnavailable
 	}

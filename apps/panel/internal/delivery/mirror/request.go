@@ -25,10 +25,12 @@ type ClientRequest struct {
 	ClientCountry                     string  // resolved by the trusted HTTP edge
 }
 
-const formats = "plain raw json clash mihomo stash clash-legacy singbox wgconf amneziavpn xrayjson xrayjson-array xkeen outline surge quantumultx loon"
-
-var formatNames = strings.Fields(formats)
-var clientSlugs = map[string]string{"mihomo": "mihomo", "stash": "stash", "clash": "clash", "singbox": "singbox", "json": "json", "base64": "plain", "raw": "raw"}
+func supportedFormats() []string {
+	return []string{
+		"plain", "raw", "json", "clash", "mihomo", "stash", "clash-legacy", "singbox",
+		"wgconf", "amneziavpn", "xrayjson", "xrayjson-array", "xkeen", "outline", "surge", "quantumultx", "loon",
+	}
+}
 
 func jsSpace(r rune) bool {
 	return (r >= 9 && r <= 13) || r == 0xfeff || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Zs, r)
@@ -37,13 +39,16 @@ func jsSpace(r rune) bool {
 func (r *ClientRequest) validate() error {
 	r.Protocols = slices.Clone(r.Protocols)
 	if r.Client != "" {
-		format, ok := clientSlugs[r.Client]
-		if !ok {
+		switch r.Client {
+		case "mihomo", "stash", "clash", "singbox", "json", "raw":
+			r.Format = r.Client
+		case "base64":
+			r.Format = "plain"
+		default:
 			return kernel.Refuse("UNKNOWN_CLIENT", "unknown subscription client")
 		}
-		r.Format = format
 	}
-	if r.Format != "" && !slices.Contains(formatNames, r.Format) {
+	if r.Format != "" && !slices.Contains(supportedFormats(), r.Format) {
 		return kernel.Refuse("UNKNOWN_FORMAT", "unknown subscription format")
 	}
 	if r.Template != nil {
@@ -90,7 +95,11 @@ func indexPolicy(settings *snapshot.DirectSettings) *requestIndex {
 	}
 	p := settings.Full.RequestPolicy
 	index := &requestIndex{extendedFrames: p.ExtendedFrames, templateNames: p.TemplateNames, defaultFormat: p.DefaultFormat, rules: indexRequestRules(p), frames: make(map[templateKey]frameLoader)}
-	for format, typ := range templateTypes {
+	for _, format := range supportedFormats() {
+		typ := templateType(format)
+		if typ == "" {
+			continue
+		}
 		for name, t := range p.Templates[typ] {
 			index.frames[templateKey{typ, name}] = sync.OnceValues(func() (*render.ConfigFrame, error) {
 				if t.Unavailable {
@@ -131,7 +140,7 @@ func (s Subscriber) selectFormat(r ClientRequest) (string, string, error) {
 				inputs[slot] = ruleInput(r.UserAgent, rule.fold)
 			}
 			if matchesRule(rule.program, inputs[slot]) {
-				if slices.Contains(formatNames, rule.format) {
+				if slices.Contains(supportedFormats(), rule.format) {
 					return rule.format, rule.template, nil
 				}
 				break
@@ -148,19 +157,29 @@ func (s Subscriber) selectFormat(r ClientRequest) (string, string, error) {
 }
 
 // A URL selects the dialect, while the active catalog is keyed by the stored type.
-var templateTypes = map[string]string{
-	"mihomo": "mihomo", "singbox": "singbox", "stash": "stash", "clash-legacy": "clash",
-	"xrayjson": "xray-json", "xrayjson-array": "xray-json-array",
+func templateType(format string) string {
+	switch format {
+	case "mihomo", "singbox", "stash":
+		return format
+	case "clash-legacy":
+		return "clash"
+	case "xrayjson":
+		return "xray-json"
+	case "xrayjson-array":
+		return "xray-json-array"
+	default:
+		return ""
+	}
 }
 
 func extendedFormat(format string) bool {
-	return format != "singbox" && format != "mihomo" && templateTypes[format] != ""
+	return format != "singbox" && format != "mihomo" && templateType(format) != ""
 }
 
 // selectFrame checks the requested name before account status. Loading its
 // contents is deferred until an active account needs the configuration.
 func (s Subscriber) selectFrame(format, fromRule string, explicit *string) (frameLoader, error) {
-	typ := templateTypes[format]
+	typ := templateType(format)
 	if typ == "" {
 		if explicit != nil {
 			return nil, kernel.Refuse("TEMPLATE_NOT_FOR_FORMAT", "the "+format+" format takes no template")

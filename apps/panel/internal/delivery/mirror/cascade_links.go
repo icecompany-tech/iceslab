@@ -126,7 +126,7 @@ func (s Subscriber) expandedRows(selected, hosts []*indexedHost, counts map[stri
 				e.routes = slices.Clone(variants)
 				network := h.Link.NetworkName()
 				e.key = e.name + "|" + h.Link.Host + "|" + strconv.Itoa(h.Link.Port) + "|" + network
-				e.suffix = transportLabels[network]
+				e.suffix = transportLabel(network)
 				if e.suffix == "" {
 					e.suffix = e.name
 					if counts[h.BindingID] > 1 && h.Remark != "" && h.Remark != "Default" {

@@ -21,7 +21,7 @@ func directNames(hosts []*indexedHost, bindingCounts map[string]int) []string {
 		switch level {
 		case 0:
 			if h.Extra != nil && h.Extra.Kind != "vmess" {
-				return protocolLabels[h.Extra.Kind]
+				return protocolLabel(h.Extra.Kind)
 			}
 			if h.Shadowsocks != nil {
 				return "Shadowsocks"
@@ -29,7 +29,7 @@ func directNames(hosts []*indexedHost, bindingCounts map[string]int) []string {
 			if h.Hysteria != nil {
 				return "Hysteria2"
 			}
-			return transportLabels[h.Link.NetworkName()]
+			return transportLabel(h.Link.NetworkName())
 		case 1:
 			if bindingCounts[h.BindingID] > 1 && h.Remark != "Default" {
 				return h.Remark
@@ -91,14 +91,48 @@ func directNames(hosts []*indexedHost, bindingCounts map[string]int) []string {
 	return names
 }
 
-var protocolLabels = map[string]string{
-	"socks": "SOCKS5", "http": "HTTP", "tuic": "TUIC", "anytls": "AnyTLS",
-	"naive": "NaiveProxy", "mieru": "Mieru", "mtproto": "MTProto", "shadowtls": "ShadowTLS", "amneziawg": "AmneziaWG", "awg-pending": "AmneziaWG",
+func protocolLabel(key string) string {
+	switch key {
+	case "socks":
+		return "SOCKS5"
+	case "http":
+		return "HTTP"
+	case "tuic":
+		return "TUIC"
+	case "anytls":
+		return "AnyTLS"
+	case "naive":
+		return "NaiveProxy"
+	case "mieru":
+		return "Mieru"
+	case "mtproto":
+		return "MTProto"
+	case "shadowtls":
+		return "ShadowTLS"
+	case "amneziawg", "awg-pending":
+		return "AmneziaWG"
+	default:
+		return ""
+	}
 }
 
-var transportLabels = map[string]string{
-	"raw": "TCP", "xhttp": "XHTTP", "ws": "WS", "grpc": "gRPC",
-	"httpupgrade": "HTTPUpgrade", "kcp": "KCP",
+func transportLabel(key string) string {
+	switch key {
+	case "raw":
+		return "TCP"
+	case "xhttp":
+		return "XHTTP"
+	case "ws":
+		return "WS"
+	case "grpc":
+		return "gRPC"
+	case "httpupgrade":
+		return "HTTPUpgrade"
+	case "kcp":
+		return "KCP"
+	default:
+		return ""
+	}
 }
 
 func shortHostID(key string) string {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
@@ -20,10 +21,12 @@ const (
 	MaxLinks        = 64
 )
 
-var protocols = map[string]struct{}{"xray": {}, "hysteria": {}, "amneziawg": {}, "naive": {}, "shadowsocks": {}, "mtproto": {}, "mieru": {}}
-var cells = map[string]struct{}{"vless": {}, "shadowsocks": {}, "hy2": {}, "tuic": {}, "xray": {}}
-var congestions = map[string]struct{}{"bbr": {}, "cubic": {}, "new_reno": {}}
-var underlays = map[string]struct{}{"direct": {}, "awg": {}}
+func protocols() []string {
+	return []string{"xray", "hysteria", "amneziawg", "naive", "shadowsocks", "mtproto", "mieru"}
+}
+func cells() []string       { return []string{"vless", "shadowsocks", "hy2", "tuic", "xray"} }
+func congestions() []string { return []string{"bbr", "cubic", "new_reno"} }
+func underlays() []string   { return []string{"direct", "awg"} }
 
 type Issue struct {
 	Code     string `json:"code"`
@@ -128,14 +131,14 @@ func boolean(es *[]Issue, m map[string]json.RawMessage, key string, fallback boo
 	})
 	return fallback
 }
-func str(es *[]Issue, raw json.RawMessage, path []any, allowed map[string]struct{}) *string {
+func str(es *[]Issue, raw json.RawMessage, path []any, allowed []string) *string {
 	var v string
 	if json.Unmarshal(raw, &v) != nil {
 		add(es, path, "invalid_type", "Invalid input: expected string")
 		return nil
 	}
 	if allowed != nil {
-		if _, ok := allowed[v]; !ok {
+		if !slices.Contains(allowed, v) {
 			add(es, path, "invalid_value", "Invalid option")
 			return nil
 		}
@@ -183,9 +186,9 @@ func params(es *[]Issue, raw json.RawMessage, path []any) *LinkParams {
 	for k, v := range m {
 		switch k {
 		case "congestion":
-			p.Congestion = str(es, v, append(path, k), congestions)
+			p.Congestion = str(es, v, append(path, k), congestions())
 		case "underlay":
-			p.Underlay = str(es, v, append(path, k), underlays)
+			p.Underlay = str(es, v, append(path, k), underlays())
 		default:
 			add(es, append(path, k), "unrecognized_keys", "Unrecognized key")
 		}
@@ -232,10 +235,10 @@ func hop(es *[]Issue, raw json.RawMessage, i int) Hop {
 		add(es, append(p, "position"), "invalid_type", "Invalid input: expected integer")
 	}
 	if v, ok := m["entryProtocol"]; ok {
-		h.EntryProtocol = str(es, v, append(p, "entryProtocol"), protocols)
+		h.EntryProtocol = str(es, v, append(p, "entryProtocol"), protocols())
 	}
 	if v, ok := m["linkProtocol"]; ok {
-		h.LinkProtocol = str(es, v, append(p, "linkProtocol"), cells)
+		h.LinkProtocol = str(es, v, append(p, "linkProtocol"), cells())
 	}
 	return h
 }
@@ -261,10 +264,10 @@ func position(es *[]Issue, raw json.RawMessage, i int) Position {
 		add(es, append(path, "position"), "invalid_type", "Invalid input: expected integer")
 	}
 	if v, ok := m["entryProtocol"]; ok {
-		p.EntryProtocol = str(es, v, append(path, "entryProtocol"), protocols)
+		p.EntryProtocol = str(es, v, append(path, "entryProtocol"), protocols())
 	}
 	if v, ok := m["linkProtocol"]; ok {
-		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells)
+		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells())
 	}
 	if v, ok := m["linkParams"]; ok {
 		p.LinkParams = params(es, v, append(path, "linkParams"))
@@ -295,7 +298,7 @@ func direction(es *[]Issue, raw json.RawMessage, i int) Direction {
 		d.OutboundID = uuidVal(es, v, append(path, "outboundId"))
 	}
 	if v, ok := m["linkProtocol"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells)
+		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells())
 	}
 	if v, ok := m["linkParams"]; ok {
 		d.LinkParams = params(es, v, append(path, "linkParams"))
@@ -324,7 +327,7 @@ func parse(body []byte, update bool) (Update, error) {
 	c.HideHopsFromSub = boolean(&es, m, "hideHopsFromSub", true)
 	c.AutoProfile = boolean(&es, m, "autoProfile", false)
 	if v, ok := m["mode"]; ok {
-		if x := str(&es, v, []any{"mode"}, map[string]struct{}{"chain": {}, "balancer": {}}); x != nil {
+		if x := str(&es, v, []any{"mode"}, []string{"chain", "balancer"}); x != nil {
 			c.Mode = *x
 		}
 	}

@@ -27,10 +27,6 @@ func (e *invalidCreateInput) Unwrap() error { return e.cause }
 
 const linkPortBase = 24000
 
-var cascadeMaterialProtocols = map[string]struct{}{
-	"vless": {}, "shadowsocks": {}, "hy2": {}, "tuic": {},
-}
-
 func validCascadePort(port int) bool { return port >= 1 && port <= 65535 }
 
 func validJSONConfig(raw []byte) bool {
@@ -47,7 +43,9 @@ func validateMaterials(materials TopologyMaterials) error {
 		if link.FromNodeID == uuid.Nil || link.ToNodeID == uuid.Nil || link.FromNodeID == link.ToNodeID || link.DirectionTag < 1 || link.DirectionTag > input.MaxDirectionTag || !validCascadePort(link.Port) || !validJSONConfig(link.Config) {
 			return ErrInvalidWrite
 		}
-		if _, ok := cascadeMaterialProtocols[link.Protocol]; !ok {
+		switch link.Protocol {
+		case "vless", "shadowsocks", "hy2", "tuic":
+		default:
 			return fmt.Errorf("unsupported cascade material protocol %q", link.Protocol)
 		}
 		key := fmt.Sprintf("%s/%s/%d", link.FromNodeID, link.ToNodeID, link.DirectionTag)

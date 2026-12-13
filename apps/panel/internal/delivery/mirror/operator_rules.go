@@ -7,7 +7,7 @@ func RuleTemplateType(format string) string {
 	if format == "clash" {
 		return "mihomo"
 	}
-	return templateTypes[format]
+	return templateType(format)
 }
 
 // RuleProblem validates operator edits with the matcher used for serving files.

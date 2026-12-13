@@ -37,9 +37,14 @@ func (p *AWGProfile) Clone() *AWGProfile {
 }
 
 var errAWGMaterial = errors.New("client tunnel properties unavailable")
-var awgBase = []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"}
-var awgDecoys = []string{"i1", "i2", "i3", "i4", "i5"}
-var awgTimers = []string{"contentPaddingAddition", "rekeyAfterTime", "rekeyTimeout", "rejectAfterTime", "keepaliveTimeout", "maxHandshakeAttempts"}
+
+func awgBase() []string {
+	return []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"}
+}
+func awgDecoys() []string { return []string{"i1", "i2", "i3", "i4", "i5"} }
+func awgTimers() []string {
+	return []string{"contentPaddingAddition", "rekeyAfterTime", "rekeyTimeout", "rejectAfterTime", "keepaliveTimeout", "maxHandshakeAttempts"}
+}
 
 func singleLine(s string, limit int) bool {
 	return len(s) <= limit && !strings.ContainsAny(s, "\x00\r\n")
@@ -52,8 +57,8 @@ func awgObject(raw json.RawMessage, geometry bool) (map[string]any, error) {
 	}
 	for k, v := range m {
 		switch {
-		case geometry && (k == "headerProtectionKey" || slices.Contains(awgTimers, k) || slices.Contains(awgBase[7:], k)), slices.Contains(awgDecoys, k):
-			if v == nil && slices.Contains(awgDecoys, k) {
+		case geometry && (k == "headerProtectionKey" || slices.Contains(awgTimers(), k) || slices.Contains(awgBase()[7:], k)), slices.Contains(awgDecoys(), k):
+			if v == nil && slices.Contains(awgDecoys(), k) {
 				continue
 			}
 			s, ok := v.(string)
@@ -64,7 +69,7 @@ func awgObject(raw json.RawMessage, geometry bool) (map[string]any, error) {
 			// Older profiles can store an explicit null. JSON retains it while
 			// legacy wg-quick and the AmneziaVPN container omit the directive.
 			continue
-		case slices.Contains(awgBase, k), geometry && k == "mtu":
+		case slices.Contains(awgBase(), k), geometry && k == "mtu":
 			n, ok := v.(float64)
 			if !ok || n < 0 || n > math.MaxUint32 || math.Trunc(n) != n {
 				return nil, errAWGMaterial
@@ -141,7 +146,7 @@ func (c AWGClient) JSONFields() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range awgDecoys {
+	for _, k := range awgDecoys() {
 		if obf[k] == nil {
 			obf[k] = ""
 		}
@@ -186,7 +191,7 @@ func (c AWGClient) lines() ([]awgField, string, error) {
 		}
 	}
 	var fields []awgField
-	for _, key := range awgBase {
+	for _, key := range awgBase() {
 		v, ok := awgValue(o[key])
 		if !c.Generation3 && (key == "s3" || key == "s4") && (!ok || v == "0") {
 			continue
@@ -196,13 +201,13 @@ func (c AWGClient) lines() ([]awgField, string, error) {
 		}
 		fields = append(fields, awgField{strings.ToUpper(key[:1]) + key[1:], v})
 	}
-	for _, key := range awgDecoys {
+	for _, key := range awgDecoys() {
 		if s, _ := o[key].(string); s != "" {
 			fields = append(fields, awgField{strings.ToUpper(key), s})
 		}
 	}
 	if c.Generation3 {
-		for _, key := range append([]string{"headerProtectionKey"}, awgTimers...) {
+		for _, key := range append([]string{"headerProtectionKey"}, awgTimers()...) {
 			s, ok := o[key].(string)
 			if !ok || s == "" {
 				return nil, "", errAWGMaterial
