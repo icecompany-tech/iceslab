@@ -1,7 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -93,6 +97,8 @@ func operatorRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, a
 	for pattern := range lookups.OpenAPI().Paths {
 		s.patterns[pattern] = true
 	}
+	s.mainSpec = api.OpenAPI()
+	s.lookupSpec = lookups.OpenAPI()
 	return s
 }
 
@@ -101,6 +107,92 @@ func operatorRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, a
 type Shadow struct {
 	main, lookups *http.ServeMux
 	patterns      map[string]bool
+	mainSpec      *huma.OpenAPI
+	lookupSpec    *huma.OpenAPI
+}
+
+// OpenAPIJSON returns the operator document produced by the same Huma APIs that
+// serve the stand. The lookup API is merged here because it has a separate
+// mux (the Go mux cannot disambiguate natural-key paths beside {id} paths).
+func (s *Shadow) OpenAPIJSON() ([]byte, error) {
+	if s == nil || s.mainSpec == nil || s.lookupSpec == nil {
+		return nil, fmt.Errorf("operator OpenAPI is not initialized")
+	}
+	mainBlob, err := s.mainSpec.MarshalJSON()
+	if err != nil {
+		return nil, fmt.Errorf("marshal operator OpenAPI: %w", err)
+	}
+	lookupBlob, err := s.lookupSpec.MarshalJSON()
+	if err != nil {
+		return nil, fmt.Errorf("marshal operator lookup OpenAPI: %w", err)
+	}
+	var mainDoc, lookupDoc map[string]any
+	if err := json.Unmarshal(mainBlob, &mainDoc); err != nil {
+		return nil, fmt.Errorf("decode operator OpenAPI: %w", err)
+	}
+	if err := json.Unmarshal(lookupBlob, &lookupDoc); err != nil {
+		return nil, fmt.Errorf("decode operator lookup OpenAPI: %w", err)
+	}
+	if err := mergeOpenAPIDoc(mainDoc, lookupDoc); err != nil {
+		return nil, err
+	}
+	if err := addManualOperations(mainDoc); err != nil {
+		return nil, err
+	}
+	merged, err := json.Marshal(mainDoc)
+	if err != nil {
+		return nil, fmt.Errorf("encode operator OpenAPI: %w", err)
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, merged, "", "  "); err != nil {
+		return nil, fmt.Errorf("indent operator OpenAPI: %w", err)
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
+func mergeOpenAPIDoc(base, extra map[string]any) error {
+	for _, section := range []string{"paths", "components"} {
+		if err := mergeOpenAPISection(base, extra, section); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeOpenAPISection(base, extra map[string]any, section string) error {
+	other, ok := extra[section].(map[string]any)
+	if !ok {
+		return nil
+	}
+	current, ok := base[section].(map[string]any)
+	if !ok {
+		base[section] = other
+		return nil
+	}
+	for key, value := range other {
+		if old, exists := current[key]; exists {
+			if section == "components" && key == "schemas" {
+				oldSchemas, oldOK := old.(map[string]any)
+				newSchemas, newOK := value.(map[string]any)
+				if oldOK && newOK {
+					for name, schema := range newSchemas {
+						if prior, found := oldSchemas[name]; found && !reflect.DeepEqual(prior, schema) {
+							return fmt.Errorf("operator OpenAPI conflict in components.schemas.%s", name)
+						}
+						oldSchemas[name] = schema
+					}
+					continue
+				}
+			}
+			if !reflect.DeepEqual(old, value) {
+				return fmt.Errorf("operator OpenAPI conflict in %s.%s", section, key)
+			}
+			continue
+		}
+		current[key] = value
+	}
+	return nil
 }
 
 // lookupPrefix starts every lookup path; the old router took the static segment first.

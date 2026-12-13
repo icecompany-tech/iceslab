@@ -71,6 +71,29 @@ func RunAPIStand(ctx context.Context, cfg settings.APIStand, notify settings.Not
 }
 
 func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, writers *operatorWriters, cfg settings.APIStand) (http.Handler, error) {
+	routes, err := newStandRoutes(p, pool, agent, writers, cfg)
+	if err != nil {
+		return nil, err
+	}
+	edge, policy, clientIP := edgeGatesWithReadiness(p, routes.health.onGateUnavailable)
+	if err := registerOperatorSessions(routes.api, p, pool, cfg, clientIP); err != nil {
+		return nil, err
+	}
+	registerNodeRedeem(routes.api, p, pool, cfg, clientIP)
+	registerHeartbeat(routes.api, p, pool, writers, cfg.HeartbeatPerMinute, clientIP)
+	gated := edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.RouteLimits(routes.api, routes.api.Handles)))
+	return withLiveness(p.Version, measureDashboard(routes.windows, routes.api, gated)), nil
+}
+
+type standRoutes struct {
+	api     *Shadow
+	health  readiness
+	windows *dashboard.Windows
+}
+
+// newStandRoutes is shared by the HTTP stand and the offline OpenAPI exporter.
+// Only the HTTP entry point mounts sessions, agent handlers and rate gates.
+func newStandRoutes(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, writers *operatorWriters, cfg settings.APIStand) (*standRoutes, error) {
 	endpoints := UserEndpointsOptions{Origin: cfg.PublicOrigin, PathPrefix: cfg.PathPrefix}
 	health := readiness{
 		database: func(ctx context.Context) bool { return pool.Ping(ctx) == nil },
@@ -219,12 +242,5 @@ func newAPIStandHandler(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport,
 		namedoutbounds.RegisterWrites(operations, namedoutbounds.NewWriter(pool, topology.RoutingReferences{}, writers.nodes))
 		devices.Register(operations, deviceSession, devices.NewStore(pool, p.Settings.Snapshot.HWIDMaxDevices))
 	}, endpoints)
-	edge, policy, clientIP := edgeGatesWithReadiness(p, health.onGateUnavailable)
-	if err := registerOperatorSessions(readsAndWrites, p, pool, cfg, clientIP); err != nil {
-		return nil, err
-	}
-	registerNodeRedeem(readsAndWrites, p, pool, cfg, clientIP)
-	registerHeartbeat(readsAndWrites, p, pool, writers, cfg.HeartbeatPerMinute, clientIP)
-	gated := edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.RouteLimits(readsAndWrites, readsAndWrites.Handles)))
-	return withLiveness(p.Version, measureDashboard(windows, readsAndWrites, gated)), nil
+	return &standRoutes{api: readsAndWrites, health: health, windows: windows}, nil
 }

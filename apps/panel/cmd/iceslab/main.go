@@ -67,6 +67,9 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(args) > 0 && args[0] == "api-stand" {
+		if len(args) > 1 && args[1] == "openapi" {
+			return exportOperatorOpenAPI(args[2:])
+		}
 		return runAPIStand(ctx, args[1:], slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	}
 	if len(args) > 0 && args[0] == "user-update-stand" {
@@ -85,7 +88,7 @@ func run(args []string) error {
 		}
 	}
 	if !renderSub && (len(args) != 1 || (args[0] != "api" && args[0] != "sub")) {
-		return fmt.Errorf("usage: iceslab api | iceslab api-stand | iceslab sub | iceslab sub render [auto|format] [--client slug] [--user-agent UA] [--accept MIME] [--template name] [--node id-or-label] [--bundle mode] [--routing preset] [--fragment 0|1] (token from stdin)")
+		return fmt.Errorf("usage: iceslab api | iceslab api-stand [openapi [path]] | iceslab sub | iceslab sub render [auto|format] [--client slug] [--user-agent UA] [--accept MIME] [--template name] [--node id-or-label] [--bundle mode] [--routing preset] [--fragment 0|1] (token from stdin)")
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if args[0] == "sub" {
