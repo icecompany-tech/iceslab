@@ -1,29 +1,34 @@
-# IceSLab · Go
+# IceSLab
 
-[English](README.md) · Русский · [AGPL-3.0](LICENSE) · `blackhole`
+[English](README.md) · Русский
 
-Панель управления нодами, доступом пользователей и подписками.
+IceSLab объединяет ваши VPN-серверы и прокси в одной панели. Добавьте сервер, выберите протоколы и отправьте каждому пользователю одну ссылку на подписку. Если вы измените настройки, пользователю достаточно обновить подписку в приложении.
 
-## Установка
+## Установка панели
 
-Чистый сервер Linux, root, Docker Compose v2, Git, curl, OpenSSL 3 и Python 3. Направьте DNS A на сервер, откройте 80/443 и замените домен.
+Для установки нужен чистый Linux-сервер с Docker Compose v2. [Полный список требований](scripts/ops/go-compose.md#requirements). В A-записи домена укажите IPv4-адрес сервера. Откройте TCP-порты 80 и 443.
+
+Замените `panel.example.com` на свой домен и запустите установку от имени `root`.
 
 ```bash
-PANEL_DOMAIN=panel.example.com bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole/scripts/install-go.sh)
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole
+PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
 ```
 
-Вход → [https://panel.example.com](https://panel.example.com) · `admin` · пароль в `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
-
-[Установщик](scripts/install-go.sh) · [Настройка и откат](scripts/ops/go-compose.md)
+Откройте свой домен в браузере и войдите в панель под именем `admin`. Временный пароль хранится на сервере в файле `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
 
 ## Как это работает
 
 ```text
-Оператор → Панель → Go API ──┬→ PostgreSQL + Redis
-                             └→ River → Воркеры → Агенты нод
+Администратор → Панель → Агенты на серверах
+VPN-приложение → Ссылка на подписку → Настройки подключения
 
-Клиент → /sub → Go sub ↔ Go API
-Клиент → Входная нода → [Выходная нода] → Интернет
+Напрямую → Входной сервер → Интернет
+Каскад   → Входной сервер → Выходной сервер → Интернет
 ```
 
-**Стек** · Go, River, PostgreSQL 16, Redis 7, React, TypeScript, Vite, nginx, Caddy, Docker Compose.
+Панель передаёт приложению настройки подключения. Сам трафик идёт через VPN-серверы, минуя панель.
+
+**Стек** · Go, React, TypeScript, PostgreSQL, Redis, River, nginx и Caddy.
+
+[Установщик](scripts/install-go.sh) · [Настройка и восстановление](scripts/ops/go-compose.md) · [AGPL-3.0](LICENSE)

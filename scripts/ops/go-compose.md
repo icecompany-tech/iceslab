@@ -1,5 +1,11 @@
 # Изолированная установка Go-панели
 
+## Requirements
+
+Use a fresh Linux host with root access, Bash, Docker Engine with Compose v2.20 or later, Git, curl, OpenSSL 3, Python 3, getent and flock. The installer builds both images locally. The default HTTPS setup uses Caddy on ports 80 and 443 and nginx on 127.0.0.1:8080.
+
+Для установки нужны Linux, права root, Bash, Docker Engine с Compose v2.20 или новее, Git, curl, OpenSSL 3, Python 3, getent и flock. Сервер собирает оба образа локально. По умолчанию Caddy принимает запросы на портах 80 и 443, а nginx слушает 127.0.0.1:8080.
+
 ## Команда из README
 
 Установщик `scripts/install-go.sh` предназначен для нового проекта. Он клонирует ветку blackhole в `/opt/iceslab-go/src`, создаёт `go.env`, сертификаты mTLS, первый локальный аккаунт и Caddy для HTTPS. Для повторяемой сборки передайте `ICESLAB_REF_SHA` с полным SHA проверенной вершины ветки. Несовпадение остановит запуск. Подготовка без запуска доступна через `GO_PREPARE_ONLY=1`. На сервере с настроенным обратным прокси используйте `GO_EXISTING_PROXY=1` и направьте прокси на `127.0.0.1:${GO_HTTP_PORT:-8080}`. Не запускайте установщик поверх существующих контейнеров. При прерванном запуске сначала проверьте состояние проекта и сохраните его данные.

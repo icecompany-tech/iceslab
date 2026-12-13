@@ -1,29 +1,34 @@
-# IceSLab · Go
+# IceSLab
 
-English · [Русский](README.ru.md) · [AGPL-3.0](LICENSE) · `blackhole`
+English · [Русский](README.ru.md)
 
-Self-hosted control panel for nodes, user access and subscriptions.
+Manage your VPN and proxy servers from one dashboard. Add a server, choose which protocols it offers, and share a single subscription link with each user. When you change their settings, they can refresh the same link in their app.
 
-## Install
+## Install the panel
 
-Start on a fresh Linux host as root with Docker Compose v2, Git, curl, OpenSSL 3 and Python 3. Point the DNS A record at the host, open ports 80/443 and replace the domain.
+Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.
+
+Replace `panel.example.com` with your domain and run the commands below as `root`.
 
 ```bash
-PANEL_DOMAIN=panel.example.com bash <(curl -fsSL https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole/scripts/install-go.sh)
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/blackhole
+PANEL_DOMAIN=panel.example.com bash <(curl -fsSL "$repo/scripts/install-go.sh")
 ```
 
-Sign in → [https://panel.example.com](https://panel.example.com) · `admin` · password in `/opt/iceslab-go/first-admin`. Change the password and delete the file after login.
-
-[Installer](scripts/install-go.sh) · [Configuration and rollback](scripts/ops/go-compose.md)
+Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
 ## How it works
 
 ```text
-Operator → Web UI → Go API ──┬→ PostgreSQL + Redis
-                             └→ River → Workers → Node agents
+Admin       → Panel → Node agents
+VPN app     → Subscription link → Connection settings
 
-Client → /sub → Go sub ↔ Go API
-Client → Entry node → [Exit node] → Internet
+Direct      → Entry server → Internet
+Cascade     → Entry server → Exit server → Internet
 ```
 
-**Stack** · Go, River, PostgreSQL 16, Redis 7, React, TypeScript, Vite, nginx, Caddy, Docker Compose.
+The panel tells the app how to connect. User traffic goes through the VPN servers without passing through the panel.
+
+**Built with** Go, React, TypeScript, PostgreSQL, Redis, River, nginx and Caddy.
+
+[Install script](scripts/install-go.sh) · [Setup and recovery](scripts/ops/go-compose.md) · [AGPL-3.0](LICENSE)
