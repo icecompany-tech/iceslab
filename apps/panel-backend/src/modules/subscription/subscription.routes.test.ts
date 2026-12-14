@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { JSDOM } from 'jsdom';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
 import { closeRedis } from '../../lib/infra/redis.js';
@@ -765,7 +766,7 @@ describe('a subscription that is not in force', () => {
     expect(res.statusCode).toBe(403);
     // Nothing that would lead the reader into the same refusal.
     expect(res.body).not.toContain('id="downloads"');
-    expect(res.body).not.toContain('data-platform=');
+    expect(JSDOM.fragment(res.body).querySelector('[data-platform]')).toBeNull();
     expect(res.body).not.toContain('format=plain');
     expect(res.body).not.toContain('data-copy-config="');
     // The three that remain, end to end through the real route.
