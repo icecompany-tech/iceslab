@@ -110,3 +110,33 @@ func TestRestartHTTPStatusMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartOpenAPIRequestBodyMatchesParser(t *testing.T) {
+	mux := http.NewServeMux()
+	api := humago.New(mux, huma.DefaultConfig("sessions-openapi", "test"))
+	api.UseMiddleware(httpjson.ParseBody)
+	Register(api, api, fakeSnapshot{}, fakeRestarter{restarted: true})
+	op := api.OpenAPI().Paths["/api/nodes/{nodeId}/sessions/restart"].Post
+	if op == nil || op.RequestBody == nil || !op.RequestBody.Required {
+		t.Fatal("restart operation has no required request body")
+	}
+	schema := op.RequestBody.Content["application/json"].Schema
+	if schema == nil || schema.AdditionalProperties != false {
+		t.Fatal("restart body is not a closed JSON object")
+	}
+	want := []string{"engine", "scope", "ticket", "email", "address"}
+	if len(schema.Required) != len(want) {
+		t.Fatalf("required fields=%v", schema.Required)
+	}
+	for i, name := range want {
+		if schema.Required[i] != name || schema.Properties[name] == nil {
+			t.Fatalf("required field %q missing from schema", name)
+		}
+	}
+	if got := schema.Properties["ticket"].Pattern; got != `^[a-f0-9]{48}$` {
+		t.Fatalf("ticket pattern=%q", got)
+	}
+	if got := schema.Properties["engine"].Enum; len(got) != 1 || got[0] != "xray" {
+		t.Fatalf("engine enum=%v", got)
+	}
+}

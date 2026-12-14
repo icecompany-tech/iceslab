@@ -54,6 +54,20 @@ func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readS
 		}
 		return &oneOutput{Body: c}, nil
 	})
+	// Huma must leave the already parsed request stream alone.
+	path := api.OpenAPI().Paths[op.Path]
+	documented := *path.Post
+	pair := func(id *huma.Schema, required ...string) *huma.Schema {
+		return &huma.Schema{Type: "object", AdditionalProperties: false, Required: required, Properties: map[string]*huma.Schema{"fromNodeId": id, "toNodeId": id}}
+	}
+	schema := &huma.Schema{OneOf: []*huma.Schema{
+		{Type: "null"},
+		{Type: "object", MaxProperties: new(0), AdditionalProperties: false},
+		pair(&huma.Schema{Type: "string", Format: "uuid", MinLength: new(1)}, "fromNodeId", "toNodeId"),
+	}}
+	documented.RequestBody = &huma.RequestBody{Description: "Omit the body or send null or an empty object to rotate all tunnels. Supply both node IDs to rotate one pair.", Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
+	path.Post = &documented
+
 }
 
 type listOutput struct {
@@ -86,7 +100,6 @@ func RegisterUpdate(api huma.API, updater interface {
 		ID string `path:"id"`
 	}
 	op := huma.Operation{OperationID: "updateCascade", Method: http.MethodPut, Path: "/api/cascades/{id}", Summary: "Update a cascade", Tags: []string{"cascades"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, in *item) (*oneOutput, error) {
 		id, refusal := httpjson.ParseUUID("id", in.ID)
 		if refusal != nil {
@@ -117,6 +130,8 @@ func RegisterUpdate(api huma.API, updater interface {
 		}
 		return &oneOutput{Body: cascade}, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Put = documentCascadeWrite(path.Put, false)
 }
 
 // Register adds the module's routes.
@@ -190,7 +205,6 @@ func RegisterDelete(api huma.API, s deleteService) {
 func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, string, *Cascade, error)) {
 	op := huma.Operation{OperationID: "createCascade", Method: http.MethodPost, Path: "/api/cascades",
 		DefaultStatus: http.StatusCreated, Summary: "Create a cascade", Tags: []string{"cascades"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*oneOutput, error) {
 		raw, _ := httpjson.ParsedJSON(ctx)
 		in, err := input.Parse(raw)
@@ -212,6 +226,8 @@ func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, st
 		audit(ctx, in.Name, &created, nil)
 		return &oneOutput{Body: created}, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Post = documentCascadeWrite(path.Post, true)
 }
 
 func createFailure(name string, err error) error {

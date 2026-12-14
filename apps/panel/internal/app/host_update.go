@@ -17,7 +17,6 @@ func registerUpdateHost(api huma.API, w *hostcreate.Writer) {
 		ID string `path:"id"`
 	}
 	op := huma.Operation{OperationID: "updateHost", Method: http.MethodPut, Path: "/api/hosts/{id}", Summary: "Update a host and its listening port", Tags: []string{"hosts"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, in *item) (*hostCreateReply, error) {
 		id, ref := httpjson.ParseUUID("id", in.ID)
 		if ref != nil {
@@ -57,4 +56,6 @@ func registerUpdateHost(api huma.API, w *hostcreate.Writer) {
 		}
 		return &hostCreateReply{Body: h}, nil
 	})
+	path := api.OpenAPI().Paths["/api/hosts/{id}"]
+	path.Put = documentNodeWrite(path.Put, hostUpdateRequestBody())
 }

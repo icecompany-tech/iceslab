@@ -182,6 +182,9 @@ func registerNodeBootstrap(api huma.API, pool *pgxpool.Pool, materials nodeMater
 			Body string `contentType:"text/plain"`
 		}{Body: payload}, nil
 	})
+	path := api.OpenAPI().Paths["/api/nodes/{id}/bootstrap/payload"]
+	schema := &huma.Schema{Type: "object", Required: []string{"token"}, Properties: map[string]*huma.Schema{"token": {Type: "string", MinLength: new(1), WriteOnly: true}}}
+	path.Post = documentNodeWrite(path.Post, &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}})
 }
 
 func createAnswer(status int, code, msg string) *httpjson.Answer {

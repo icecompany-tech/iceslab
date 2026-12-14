@@ -19,6 +19,9 @@ import (
 
 const pageSize = 50
 
+// River First accepts at most 10,000 rows including the requested page.
+const maxOffset = 10_000 - pageSize
+
 type queueSpec struct {
 	public string
 	rivers []string
@@ -186,7 +189,7 @@ func (s *Store) Jobs(ctx context.Context, name, state string, offset int) ([]Job
 		return nil, Summary{}, fmt.Errorf("queue not found")
 	}
 	states, ok := statesFor(state)
-	if !ok || offset < 0 || offset > 10000 {
+	if !ok || offset < 0 || offset > maxOffset {
 		return nil, Summary{}, fmt.Errorf("invalid queue query")
 	}
 	client, err := s.client()
@@ -221,6 +224,9 @@ func (s *Store) Change(ctx context.Context, name, action string, refs []string, 
 	spec, ok := findSpec(name)
 	if !ok {
 		return 0, len(refs), fmt.Errorf("queue not found")
+	}
+	if offset < 0 || offset > maxOffset || len(refs) == 0 || len(refs) > pageSize {
+		return 0, len(refs), fmt.Errorf("invalid queue selection")
 	}
 	if action != "retry" && action != "clear" {
 		return 0, len(refs), fmt.Errorf("invalid queue action")

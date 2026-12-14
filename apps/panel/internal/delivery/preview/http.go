@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
@@ -67,17 +68,20 @@ func Register(protected, public huma.API, service *Service) {
 		queryValue(input.values, "lang", fields)
 		return issue(ctx, fields)
 	})
-	huma.Register(protected, huma.Operation{
+	op := huma.Operation{
 		OperationID: "issueSubscriptionDraftPreviewURL", Method: http.MethodPost, Path: issuePath,
 		Summary: "Issue a preview URL for draft subscription page settings", Tags: []string{"settings"},
 		Middlewares: huma.Middlewares{noStore},
-	}, func(ctx context.Context, _ *struct{}) (*issueOutput, error) {
+	}
+	huma.Register(protected, op, func(ctx context.Context, _ *struct{}) (*issueOutput, error) {
 		body, ok := httpjson.ParsedBody(ctx)
 		if !ok {
 			return nil, errInternal()
 		}
 		return issue(ctx, body)
 	})
+	path := protected.OpenAPI().Paths[op.Path]
+	path.Post = documentPreviewWrite(path.Post, previewRequestBody())
 	huma.Register(public, huma.Operation{
 		OperationID: "renderSubscriptionPreview", Method: http.MethodGet, Path: renderPrefix + "{token}",
 		Summary: "Render an expiring ticket for a synthetic subscription page", Tags: []string{"settings"},
@@ -99,4 +103,35 @@ func Register(protected, public huma.API, service *Service) {
 		}
 		return &previewHTML{ContentType: "text/html; charset=utf-8", Body: []byte(html)}, nil
 	})
+}
+
+func documentPreviewWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func previewRequestBody() *huma.RequestBody {
+	pageApps := make([]any, 0, len(snapshot.PageAppIDs()))
+	for _, id := range snapshot.PageAppIDs() {
+		pageApps = append(pageApps, id)
+	}
+	localized := &huma.Schema{Type: "object", Properties: map[string]*huma.Schema{
+		"ru": {Type: "string", MaxLength: new(400)}, "en": {Type: "string", MaxLength: new(400)},
+	}}
+	deadTexts := &huma.Schema{Type: "object", Properties: map[string]*huma.Schema{
+		"expired": localized, "limited": localized, "disabled": localized,
+	}}
+	draft := &huma.Schema{Type: "object", AdditionalProperties: false, Properties: map[string]*huma.Schema{
+		keyTitle:  {Type: "string", MinLength: new(1), MaxLength: new(128), Nullable: true},
+		keyLocale: {Type: "string", Enum: []any{"ru", "en", nil}, Nullable: true},
+		keyApps:   {Type: "array", MaxItems: new(len(pageApps)), Items: &huma.Schema{Type: "string", Enum: pageApps}, Nullable: true},
+		keyDead:   {AnyOf: []*huma.Schema{deadTexts, {Type: "null"}}},
+	}}
+	schema := &huma.Schema{Type: "object", Properties: map[string]*huma.Schema{
+		"state": {Type: "string", Enum: []any{"active", "expiring", "expired", "limited", "disabled"}},
+		"lang":  {Type: "string", Enum: []any{"ru", "en"}},
+		"draft": draft,
+	}}
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
 }

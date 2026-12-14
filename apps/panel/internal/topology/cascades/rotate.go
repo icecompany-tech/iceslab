@@ -28,8 +28,8 @@ type TunnelRotateWriter struct {
 }
 
 type rotateRequest struct {
-	FromNodeID string `json:"fromNodeId"`
-	ToNodeID   string `json:"toNodeId"`
+	FromNodeID json.RawMessage `json:"fromNodeId"`
+	ToNodeID   json.RawMessage `json:"toNodeId"`
 }
 
 func parseRotatePair(raw []byte) (*[2]uuid.UUID, error) {
@@ -46,17 +46,21 @@ func parseRotatePair(raw []byte) (*[2]uuid.UUID, error) {
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, errors.New("invalid JSON body")
 	}
-	if (body.FromNodeID == "") != (body.ToNodeID == "") {
+	if (body.FromNodeID == nil) != (body.ToNodeID == nil) {
 		return nil, errors.New("fromNodeId and toNodeId go together")
 	}
-	if body.FromNodeID == "" {
+	if body.FromNodeID == nil {
 		return nil, nil
 	}
-	from, err := uuid.Parse(body.FromNodeID)
+	var fromText, toText string
+	if json.Unmarshal(body.FromNodeID, &fromText) != nil || json.Unmarshal(body.ToNodeID, &toText) != nil {
+		return nil, errors.New("invalid JSON body")
+	}
+	from, err := uuid.Parse(fromText)
 	if err != nil {
 		return nil, errors.New("fromNodeId must be a UUID")
 	}
-	to, err := uuid.Parse(body.ToNodeID)
+	to, err := uuid.Parse(toText)
 	if err != nil {
 		return nil, errors.New("toNodeId must be a UUID")
 	}

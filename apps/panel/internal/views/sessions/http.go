@@ -62,7 +62,8 @@ func Register(readAPI, writeAPI huma.API, read Snapshot, restart Restarter) {
 		}
 		return &listOutput{Body: v}, nil
 	})
-	huma.Register(writeAPI, huma.Operation{OperationID: "restartNodeSessions", Method: http.MethodPost, Path: "/api/nodes/{nodeId}/sessions/restart"}, func(ctx context.Context, in *restartHTTPInput) (*restartOutput, error) {
+	op := huma.Operation{OperationID: "restartNodeSessions", Method: http.MethodPost, Path: "/api/nodes/{nodeId}/sessions/restart"}
+	huma.Register(writeAPI, op, func(ctx context.Context, in *restartHTTPInput) (*restartOutput, error) {
 		id, err := uuid.Parse(in.NodeID)
 		if err != nil {
 			return nil, huma.Error400BadRequest("invalid node id")
@@ -99,6 +100,28 @@ func Register(readAPI, writeAPI huma.API, read Snapshot, restart Restarter) {
 		}
 		return &restartOutput{Body: out}, nil
 	})
+	path := writeAPI.OpenAPI().Paths[op.Path]
+	path.Post = documentSessionWrite(path.Post, restartRequestBody())
+}
+
+func documentSessionWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func restartRequestBody() *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{
+		Type: "object", AdditionalProperties: false,
+		Required: []string{"engine", "scope", "ticket", "email", "address"},
+		Properties: map[string]*huma.Schema{
+			"engine":  {Type: "string", Enum: []any{"xray"}},
+			"scope":   {Type: "string", Enum: []any{"all-xray-connections"}},
+			"ticket":  {Type: "string", MinLength: new(48), MaxLength: new(48), Pattern: `^[a-f0-9]{48}$`},
+			"email":   {Type: "string", MinLength: new(1), MaxLength: new(128)},
+			"address": {Type: "string", MinLength: new(1), AnyOf: []*huma.Schema{{Type: "string", Format: "ipv4"}, {Type: "string", Format: "ipv6"}}, Description: "An IPv4 or IPv6 address without a port."},
+		},
+	}}}}
 }
 
 func restartFailure(err error) error {

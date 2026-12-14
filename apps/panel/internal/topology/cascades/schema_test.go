@@ -1,0 +1,69 @@
+package cascades
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
+)
+
+type captureCascadeEdit struct {
+	readService
+	id    uuid.UUID
+	patch input.Update
+}
+
+func (c *captureCascadeEdit) UpdateFields(_ context.Context, id uuid.UUID, patch input.Update) error {
+	c.id, c.patch = id, patch
+	return nil
+}
+
+func (c *captureCascadeEdit) Get(context.Context, uuid.UUID) (Cascade, error) {
+	return Cascade{}, nil
+}
+
+func TestCascadeWriteContract(t *testing.T) {
+	mux := http.NewServeMux()
+	cfg := huma.DefaultConfig("cascade", "test")
+	cfg.CreateHooks = nil
+	api := humago.New(mux, cfg)
+	group := huma.NewGroup(api)
+	group.UseMiddleware(httpjson.ParseBody)
+	capture := &captureCascadeEdit{}
+	RegisterCreate(group, nil, nil)
+	RegisterUpdate(group, capture, capture)
+	paths := api.OpenAPI().Paths
+	create := paths["/api/cascades"].Post.RequestBody
+	update := paths["/api/cascades/{id}"].Put.RequestBody
+	if !create.Required || !update.Required {
+		t.Fatal("both operations need JSON")
+	}
+	post := create.Content["application/json"].Schema
+	put := update.Content["application/json"].Schema
+	if len(post.AnyOf) != 2 || len(post.Required) != 1 || post.Required[0] != "name" || len(put.Required) != 0 || len(put.AnyOf) != 0 {
+		t.Fatal("create needs a name and a topology, edits can be partial")
+	}
+	if post.Properties["confirmEntryChange"] != nil || put.Properties["confirmEntryChange"] == nil {
+		t.Fatal("confirmation belongs to updates")
+	}
+	for _, schema := range []*huma.Schema{post, put} {
+		if *schema.Properties["positions"].MaxItems != input.MaxPositions || *schema.Properties["hops"].MaxItems != input.MaxHops || len(schema.DependentRequired) != 2 {
+			t.Fatal("cascade limits or paired fields missing")
+		}
+	}
+	id := uuid.New()
+	req := httptest.NewRequest("PUT", "/api/cascades/"+id.String(), strings.NewReader(`{"enabled":false,"confirmEntryChange":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, req)
+	if res.Code != 200 || capture.id != id || !capture.patch.EnabledSet || capture.patch.Enabled || !capture.patch.ConfirmEntryChange || capture.patch.ModeSet {
+		t.Fatalf("partial change lost (HTTP %d)", res.Code)
+	}
+}

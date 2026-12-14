@@ -154,6 +154,9 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 		}
 		return &struct{ Body map[string]any }{Body: result}, nil
 	})
+	path := api.OpenAPI().Paths["/api/nodes/{id}/port-check"]
+	schema := &huma.Schema{Type: "object", Required: []string{"port", "transport"}, Properties: map[string]*huma.Schema{"port": {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)}, "transport": {Type: "string", Enum: []any{"tcp", "udp"}}, "exceptBindingId": {Type: "string", Format: "uuid"}}}
+	path.Post = documentNodeWrite(path.Post, &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}})
 }
 
 func otherTransportValue(holder map[string]any) any {

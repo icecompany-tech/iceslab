@@ -325,6 +325,125 @@ func RegisterWrites(api, uploads huma.API, w *Writer) {
 		}
 		return run(ctx, command{action: "replace", file: f}, i.ID)
 	})
+	paths := api.OpenAPI().Paths
+	paths[base].Post = documentGeoWrite(paths[base].Post, geoCreateBody())
+	paths[base+"/{id}"].Patch = documentGeoWrite(paths[base+"/{id}"].Patch, geoPatchBody())
+	paths[base+"/{id}/rollout"].Post = documentGeoWrite(paths[base+"/{id}/rollout"].Post, geoRolloutBody())
+	paths[base+"/upload"].Post = documentGeoWrite(paths[base+"/upload"].Post, geoUploadBody())
+	paths[base+"/{id}/file"].Put = documentGeoWrite(paths[base+"/{id}/file"].Put, geoReplaceFileBody())
+}
+
+// The JSON parser middleware consumes these request bodies before Huma's
+// handler runs. Copy the registered operation, as node writes do, so the
+// generated operator OpenAPI still describes the real wire contract.
+func documentGeoWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func geoJSONBody(schema *huma.Schema) *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
+}
+
+func geoString(max int) *huma.Schema {
+	return &huma.Schema{Type: "string", MinLength: new(1), MaxLength: &max}
+}
+
+func geoNameString() *huma.Schema {
+	return &huma.Schema{Type: "string", MinLength: new(1), MaxLength: new(32), Pattern: `^[a-z0-9-]{1,32}$`}
+}
+
+func geoSHAString() *huma.Schema {
+	return &huma.Schema{Type: "string", MaxLength: new(64), Pattern: `^[a-fA-F0-9]{64}$`}
+}
+
+func geoSourceSchema() *huma.Schema {
+	one := 1.0
+	sevenTwenty := 720.0
+	properties := map[string]*huma.Schema{
+		"type":         {Type: "string", Enum: []any{"url"}},
+		"url":          {Type: "string", MinLength: new(1), MaxLength: new(2048)},
+		"sha256Source": {Type: "string", Enum: []any{"sidecar", "manual"}},
+		"sha256":       geoSHAString(),
+		"refreshHours": {Type: "integer", Minimum: &one, Maximum: &sevenTwenty},
+	}
+	variant := func(source string, requireSHA bool) *huma.Schema {
+		required := []string{"type", "url", "sha256Source"}
+		if requireSHA {
+			required = append(required, "sha256")
+		}
+		variantProperties := make(map[string]*huma.Schema, len(properties))
+		for name, schema := range properties {
+			variantProperties[name] = schema
+		}
+		variantProperties["sha256Source"] = &huma.Schema{Type: "string", Enum: []any{source}}
+		return &huma.Schema{Type: "object", Required: required, AdditionalProperties: false, Properties: variantProperties}
+	}
+	return &huma.Schema{Type: "object", Required: []string{"type", "url", "sha256Source"}, Properties: properties, OneOf: []*huma.Schema{variant("sidecar", false), variant("manual", true)}}
+}
+
+func geoCreateBody() *huma.RequestBody {
+	return geoJSONBody(&huma.Schema{
+		Type: "object", Required: []string{"name", "kind", "source"}, AdditionalProperties: false,
+		Properties: map[string]*huma.Schema{
+			"name":   geoNameString(),
+			"kind":   {Type: "string", Enum: []any{"geosite", "geoip"}},
+			"source": geoSourceSchema(),
+		},
+	})
+}
+
+func geoPatchBody() *huma.RequestBody {
+	properties := map[string]*huma.Schema{
+		"name":         geoNameString(),
+		"url":          {Type: "string", MinLength: new(1), MaxLength: new(2048)},
+		"sha256Source": {Type: "string", Enum: []any{"sidecar", "manual"}},
+		"sha256":       geoSHAString(),
+		"refreshHours": {Type: "integer", Minimum: new(1.0), Maximum: new(720.0)},
+	}
+	variant := func(source string, requireSHA bool) *huma.Schema {
+		required := []string(nil)
+		if requireSHA {
+			required = []string{"sha256Source", "sha256"}
+		}
+		variantProperties := make(map[string]*huma.Schema, len(properties))
+		for name, schema := range properties {
+			variantProperties[name] = schema
+		}
+		variantProperties["sha256Source"] = &huma.Schema{Type: "string", Enum: []any{source}}
+		return &huma.Schema{Type: "object", Required: required, AdditionalProperties: false, Properties: variantProperties}
+	}
+	return geoJSONBody(&huma.Schema{
+		Type: "object", Properties: properties,
+		OneOf: []*huma.Schema{variant("sidecar", false), variant("manual", true)},
+	})
+}
+
+func geoRolloutBody() *huma.RequestBody {
+	return geoJSONBody(&huma.Schema{Type: "object", Required: []string{"version"}, AdditionalProperties: false, Properties: map[string]*huma.Schema{"version": geoString(64)}})
+}
+
+func geoUploadBody() *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"multipart/form-data": {Schema: &huma.Schema{
+		Type: "object", Required: []string{"file", "name", "kind"}, AdditionalProperties: false,
+		Properties: map[string]*huma.Schema{
+			"file":   {Type: "string", Format: "binary"},
+			"name":   geoNameString(),
+			"kind":   {Type: "string", Enum: []any{"geosite", "geoip"}},
+			"sha256": geoSHAString(),
+		},
+	}}}}
+}
+
+func geoReplaceFileBody() *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"multipart/form-data": {Schema: &huma.Schema{
+		Type: "object", Required: []string{"file"}, AdditionalProperties: false,
+		Properties: map[string]*huma.Schema{
+			"file":   {Type: "string", Format: "binary"},
+			"sha256": geoSHAString(),
+		},
+	}}}}
 }
 
 var sideHash = regexp.MustCompile(`(?i)^\s*([0-9a-f]{64})\b`)

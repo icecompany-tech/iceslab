@@ -127,4 +127,38 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 		}
 		return &createOutput{Body: map[string]any{"operation": operation}}, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Post = documentCoreInstallWrite(path.Post, binaryRequestBody())
+}
+
+func documentCoreInstallWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func binaryRequestBody() *huma.RequestBody {
+	common := map[string]*huma.Schema{
+		"engine":    {Type: "string", MinLength: new(1)},
+		"requestId": {Type: "string", Format: "uuid"},
+		"confirmed": {Type: "boolean", Const: true},
+	}
+	release := map[string]*huma.Schema{}
+	for k, v := range common {
+		release[k] = v
+	}
+	release["release"] = &huma.Schema{Type: "string", MinLength: new(1)}
+	recipe := map[string]*huma.Schema{}
+	for k, v := range common {
+		recipe[k] = v
+	}
+	recipe["recipe"] = &huma.Schema{}
+	branch := func(properties map[string]*huma.Schema, required []string) *huma.Schema {
+		return &huma.Schema{Type: "object", AdditionalProperties: false, Properties: properties, Required: required}
+	}
+	schema := &huma.Schema{OneOf: []*huma.Schema{
+		branch(release, []string{"engine", "release", "requestId", "confirmed"}),
+		branch(recipe, []string{"engine", "recipe", "requestId", "confirmed"}),
+	}}
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
 }

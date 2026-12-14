@@ -16,6 +16,9 @@ func TestParseRotatePair(t *testing.T) {
 	}{
 		{name: "empty body means all", raw: "", want: false},
 		{name: "null body means all", raw: "null", want: false},
+		{name: "null IDs cannot rotate all", raw: `{"fromNodeId":null,"toNodeId":null}`, err: "fromNodeId must be a UUID"},
+		{name: "empty IDs cannot rotate all", raw: `{"fromNodeId":"","toNodeId":""}`, err: "fromNodeId must be a UUID"},
+		{name: "single null cannot rotate all", raw: `{"toNodeId":null}`, err: "fromNodeId and toNodeId go together"},
 		{name: "pair", raw: `{"fromNodeId":"` + from.String() + `","toNodeId":"` + to.String() + `"}`, want: true},
 		{name: "half pair", raw: `{"fromNodeId":"` + from.String() + `"}`, err: "fromNodeId and toNodeId go together"},
 		{name: "unknown field", raw: `{"fromNodeId":"` + from.String() + `","toNodeId":"` + to.String() + `","extra":true}`, err: "invalid JSON body"},

@@ -53,7 +53,6 @@ type createOutput struct{ Body Binding }
 // assembled.
 func RegisterCreate(api huma.API, w createWriter) {
 	op := huma.Operation{OperationID: "createBinding", Method: http.MethodPost, Path: "/api/bindings", DefaultStatus: http.StatusCreated, Tags: []string{"bindings"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*createOutput, error) {
 		raw, ok := httpjson.ParsedJSON(ctx)
 		if !ok || len(raw) == 0 {
@@ -89,13 +88,14 @@ func RegisterCreate(api huma.API, w createWriter) {
 		}
 		return &createOutput{Body: row}, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Post = documentBindingWrite(path.Post, bindingCreateRequestBody())
 }
 
 // RegisterUpdate adds PUT /api/bindings/{id}. It is separate from Register so
 // the app can attach the transactional writer after Fleet dependencies exist.
 func RegisterUpdate(api huma.API, w updateWriter) {
 	op := huma.Operation{OperationID: "updateBinding", Method: http.MethodPut, Path: "/api/bindings/{id}", Tags: []string{"bindings"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, in *oneInput) (*oneOutput, error) {
 		id, refusal := httpjson.ParseUUID("id", in.ID)
 		if refusal != nil {
@@ -132,6 +132,45 @@ func RegisterUpdate(api huma.API, w updateWriter) {
 		}
 		return &oneOutput{Body: row}, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Put = documentBindingWrite(path.Put, bindingUpdateRequestBody())
+}
+
+func documentBindingWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func bindingCreateRequestBody() *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{
+		Type: "object", Required: []string{"profileId", "nodeId", "port"},
+		Properties: map[string]*huma.Schema{
+			"profileId":  {Type: "string", Format: "uuid"},
+			"nodeId":     {Type: "string", Format: "uuid"},
+			"port":       {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)},
+			"publicHost": {Type: "string", Pattern: bindingPublicHostPattern(), MaxLength: new(253)},
+			"publicPort": {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)},
+			"overrides":  {Type: "object", AdditionalProperties: true},
+			"enabled":    {Type: "boolean", Default: true},
+		},
+	}}}}
+}
+
+func bindingUpdateRequestBody() *huma.RequestBody {
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{
+		Type: "object", Properties: map[string]*huma.Schema{
+			"port":       {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)},
+			"publicHost": {Type: "string", Pattern: bindingPublicHostPattern(), MaxLength: new(253), Nullable: true},
+			"publicPort": {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0), Nullable: true},
+			"overrides":  {Type: "object", AdditionalProperties: true, Nullable: true},
+			"enabled":    {Type: "boolean"},
+		},
+	}}}}
+}
+
+func bindingPublicHostPattern() string {
+	return "^$|" + publicHostRE.String()
 }
 
 // Register adds the module's routes. The static next-free-port wins over {id}, as in

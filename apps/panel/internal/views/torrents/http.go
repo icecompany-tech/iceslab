@@ -68,7 +68,8 @@ func Register(read, write huma.API, s *Service) {
 		}
 		return &struct{ Body settingsResponse }{response(p)}, nil
 	})
-	huma.Register(write, huma.Operation{OperationID: "updateTorrentSettings", Method: "PUT", Path: "/api/torrents/settings", Tags: []string{"observations"}}, func(ctx context.Context, _ *struct{}) (*struct{ Body settingsResponse }, error) {
+	op := huma.Operation{OperationID: "updateTorrentSettings", Method: "PUT", Path: "/api/torrents/settings", Tags: []string{"observations"}}
+	huma.Register(write, op, func(ctx context.Context, _ *struct{}) (*struct{ Body settingsResponse }, error) {
 		raw, ok := httpjson.ParsedBody(ctx)
 		if !ok {
 			return nil, errors.New("missing content parser")
@@ -89,6 +90,8 @@ func Register(read, write huma.API, s *Service) {
 		}
 		return &struct{ Body settingsResponse }{response(p)}, nil
 	})
+	path := write.OpenAPI().Paths[op.Path]
+	path.Put = documentTorrentWrite(path.Put, torrentRequestBody())
 	huma.Register(read, huma.Operation{OperationID: "getTorrentAttempts", Method: "GET", Path: "/api/torrents/attempts", Tags: []string{"observations"}}, func(ctx context.Context, in *queryInput) (*struct{ Body attempts }, error) {
 		f, rf := parseFilter(in.q)
 		if rf != nil {
@@ -103,4 +106,25 @@ func Register(read, write huma.API, s *Service) {
 		}
 		return &struct{ Body attempts }{out}, nil
 	})
+}
+
+func documentTorrentWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func torrentRequestBody() *huma.RequestBody {
+	schema := &huma.Schema{Type: "object", AdditionalProperties: false,
+		Required: []string{"recording", "retentionDays", "threshold", "windowHours", "action"},
+		Properties: map[string]*huma.Schema{
+			"recording":          {Type: "boolean"},
+			"retentionDays":      {Type: "integer", Minimum: new(1.0), Maximum: new(365.0)},
+			"threshold":          {Type: "integer", Minimum: new(1.0), Maximum: new(100000.0)},
+			"windowHours":        {Type: "integer", Enum: []any{1, 24}},
+			"action":             {Type: "string", Enum: []any{"record", "notify", "disable"}},
+			"confirmAutoDisable": {Type: "boolean"},
+		},
+	}
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
 }

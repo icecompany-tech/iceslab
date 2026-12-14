@@ -52,7 +52,8 @@ func RegisterRead(api huma.API, store *appsettings.Settings, subscribers *contra
 }
 
 func RegisterEdit(api huma.API, save func(context.Context, []appsettings.Edit) error) {
-	huma.Register(api, huma.Operation{OperationID: "updatePanelSettings", Method: http.MethodPut, Path: "/api/settings", Summary: "Save operator settings"}, func(ctx context.Context, _ *struct{}) (*struct{ Body updateSettingsReply }, error) {
+	op := huma.Operation{OperationID: "updatePanelSettings", Method: http.MethodPut, Path: "/api/settings", Summary: "Save operator settings"}
+	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*struct{ Body updateSettingsReply }, error) {
 		body, ok := httpjson.ParsedBody(ctx)
 		if !ok {
 			return nil, fmt.Errorf("missing settings request parser")
@@ -70,6 +71,76 @@ func RegisterEdit(api huma.API, save func(context.Context, []appsettings.Edit) e
 		}
 		return &struct{ Body updateSettingsReply }{updateSettingsReply{true, keys}}, nil
 	})
+	path := api.OpenAPI().Paths["/api/settings"]
+	path.Put = documentPanelSettingsWrite(path.Put, panelSettingsRequestBody())
+}
+
+func documentPanelSettingsWrite(op *huma.Operation, body *huma.RequestBody) *huma.Operation {
+	documented := *op
+	documented.RequestBody = body
+	return &documented
+}
+
+func panelSettingsRequestBody() *huma.RequestBody {
+	text := func(min, max int) *huma.Schema {
+		return &huma.Schema{Type: "string", MinLength: &min, MaxLength: &max}
+	}
+	enum := func(values ...string) *huma.Schema {
+		options := make([]any, len(values))
+		for i, value := range values {
+			options[i] = value
+		}
+		return &huma.Schema{Type: "string", Enum: options}
+	}
+	nullableText := func(min, max int) *huma.Schema {
+		schema := text(min, max)
+		schema.Nullable = true
+		return schema
+	}
+	stringList := func(maxItems, maxLength int) *huma.Schema {
+		return &huma.Schema{Type: "array", MaxItems: &maxItems, Items: &huma.Schema{Type: "string", MinLength: new(1), MaxLength: &maxLength}}
+	}
+	appIDs := make([]any, 0, len(subpage.AppOptions()))
+	for _, option := range subpage.AppOptions() {
+		appIDs = append(appIDs, option.ID)
+	}
+	pageApps := &huma.Schema{Type: "array", MaxItems: new(len(appIDs)), Items: &huma.Schema{Type: "string", Enum: appIDs}, Nullable: true}
+	domainLists := &huma.Schema{Type: "object", Nullable: true, Properties: map[string]*huma.Schema{
+		"direct": stringList(500, 253),
+		"proxy":  stringList(500, 253),
+		"block":  stringList(500, 253),
+	}}
+	deadTextState := func() *huma.Schema {
+		return &huma.Schema{Type: "object", Properties: map[string]*huma.Schema{
+			"ru": text(0, 400),
+			"en": text(0, 400),
+		}}
+	}
+	deadTexts := &huma.Schema{Type: "object", Nullable: true, Properties: map[string]*huma.Schema{
+		"expired":  deadTextState(),
+		"limited":  deadTextState(),
+		"disabled": deadTextState(),
+	}}
+	fields := map[string]*huma.Schema{
+		"brandName":                       text(1, 64),
+		"subscriptionProfileTitle":        nullableText(1, 128),
+		"subscriptionUpdateIntervalHours": {Type: "integer", Minimum: new(1.0), Maximum: new(168.0)},
+		"subscriptionSupportUrl":          nullableText(1, 255),
+		"subscriptionAnnounceTemplate":    nullableText(0, 512),
+		"subscriptionRoutingPreset":       enum(appsettings.BuiltInPresets()...),
+		"subscriptionEntryPoolSize":       {Type: "integer", Minimum: new(0.0), Maximum: new(64.0)},
+		"subscriptionTlsFragment":         {Type: "boolean"},
+		"subscriptionCustomRoutingRules":  {Type: "array", MaxItems: new(50), Items: &huma.Schema{Type: "object"}, Nullable: true},
+		"subscriptionCustomDomainLists":   domainLists,
+		"defaultLocale":                   enum("ru", "en"),
+		"subscriptionPageLocale":          {Type: "string", Enum: []any{"ru", "en", nil}, Nullable: true},
+		"subscriptionPageApps":            pageApps,
+		"subscriptionDefaultFormat":       enum("plain", "json", "clash", "singbox", "xrayjson", "xrayjson-array", "xkeen", "surge", "quantumultx", "loon"),
+		"subscriptionLinkShape":           enum("per-node", "per-exit"),
+		"subscriptionDeadTexts":           deadTexts,
+		"subscriptionPublicHost":          nullableText(1, 253),
+	}
+	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object", Properties: fields}}}}
 }
 
 type probeReply struct {

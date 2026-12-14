@@ -21,12 +21,12 @@ const (
 	MaxLinks        = 64
 )
 
-func protocols() []string {
+func EntryProtocols() []string {
 	return []string{"xray", "hysteria", "amneziawg", "naive", "shadowsocks", "mtproto", "mieru"}
 }
-func cells() []string       { return []string{"vless", "shadowsocks", "hy2", "tuic", "xray"} }
-func congestions() []string { return []string{"bbr", "cubic", "new_reno"} }
-func underlays() []string   { return []string{"direct", "awg"} }
+func LinkProtocols() []string { return []string{"vless", "shadowsocks", "hy2", "tuic", "xray"} }
+func Congestions() []string   { return []string{"bbr", "cubic", "new_reno"} }
+func Underlays() []string     { return []string{"direct", "awg"} }
 
 type Issue struct {
 	Code     string `json:"code"`
@@ -186,9 +186,9 @@ func params(es *[]Issue, raw json.RawMessage, path []any) *LinkParams {
 	for k, v := range m {
 		switch k {
 		case "congestion":
-			p.Congestion = str(es, v, append(path, k), congestions())
+			p.Congestion = str(es, v, append(path, k), Congestions())
 		case "underlay":
-			p.Underlay = str(es, v, append(path, k), underlays())
+			p.Underlay = str(es, v, append(path, k), Underlays())
 		default:
 			add(es, append(path, k), "unrecognized_keys", "Unrecognized key")
 		}
@@ -235,10 +235,10 @@ func hop(es *[]Issue, raw json.RawMessage, i int) Hop {
 		add(es, append(p, "position"), "invalid_type", "Invalid input: expected integer")
 	}
 	if v, ok := m["entryProtocol"]; ok {
-		h.EntryProtocol = str(es, v, append(p, "entryProtocol"), protocols())
+		h.EntryProtocol = str(es, v, append(p, "entryProtocol"), EntryProtocols())
 	}
 	if v, ok := m["linkProtocol"]; ok {
-		h.LinkProtocol = str(es, v, append(p, "linkProtocol"), cells())
+		h.LinkProtocol = str(es, v, append(p, "linkProtocol"), LinkProtocols())
 	}
 	return h
 }
@@ -264,10 +264,10 @@ func position(es *[]Issue, raw json.RawMessage, i int) Position {
 		add(es, append(path, "position"), "invalid_type", "Invalid input: expected integer")
 	}
 	if v, ok := m["entryProtocol"]; ok {
-		p.EntryProtocol = str(es, v, append(path, "entryProtocol"), protocols())
+		p.EntryProtocol = str(es, v, append(path, "entryProtocol"), EntryProtocols())
 	}
 	if v, ok := m["linkProtocol"]; ok {
-		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells())
+		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), LinkProtocols())
 	}
 	if v, ok := m["linkParams"]; ok {
 		p.LinkParams = params(es, v, append(path, "linkParams"))
@@ -298,7 +298,7 @@ func direction(es *[]Issue, raw json.RawMessage, i int) Direction {
 		d.OutboundID = uuidVal(es, v, append(path, "outboundId"))
 	}
 	if v, ok := m["linkProtocol"]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), cells())
+		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), LinkProtocols())
 	}
 	if v, ok := m["linkParams"]; ok {
 		d.LinkParams = params(es, v, append(path, "linkParams"))

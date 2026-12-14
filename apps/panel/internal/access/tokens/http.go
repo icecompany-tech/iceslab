@@ -131,6 +131,10 @@ func Register(read, write huma.API, s *Store) {
 		}
 		return &oneResponse{out}, nil
 	})
+	collection := write.OpenAPI().Paths[create.Path]
+	collection.Post = documentTokenWrite(collection.Post, true)
+	item := write.OpenAPI().Paths[create.Path+"/{id}"]
+	item.Put = documentTokenWrite(item.Put, false)
 	remove := operatorOperation("revokeAPIToken", "DELETE", "/{id}", "Revoke an API token")
 	remove.DefaultStatus = http.StatusNoContent
 	huma.Register(write, remove, func(ctx context.Context, in *tokenID) (*struct{}, error) {

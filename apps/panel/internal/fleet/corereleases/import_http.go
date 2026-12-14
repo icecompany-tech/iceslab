@@ -52,6 +52,9 @@ func registerImports(admin huma.API, s *Store) {
 			}
 			return &objOutput{Body: out}, nil
 		})
+		if route.k != "scan" {
+			documentCoreReleaseWrite(admin, op)
+		}
 	}
 	huma.Register(admin, operation("POST", base+"/hysteria/scan", "scanHysteriaCores"), func(ctx context.Context, _ *emptyInput) (*objOutput, error) {
 		if e := s.ScanHysteria(ctx, true); e != nil {

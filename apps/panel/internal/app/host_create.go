@@ -82,7 +82,6 @@ type hostCreateReply struct{ Body hostcreate.Host }
 
 func registerCreateHost(api huma.API, w hostCreator) {
 	op := huma.Operation{OperationID: "createHost", Method: http.MethodPost, Path: "/api/hosts", DefaultStatus: 201, Summary: "Create a host for an existing or new binding", Tags: []string{"hosts"}}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: &huma.Schema{Type: "object"}}}}
 	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*hostCreateReply, error) {
 		raw, ok := httpjson.ParsedJSON(ctx)
 		if !ok {
@@ -118,6 +117,8 @@ func registerCreateHost(api huma.API, w hostCreator) {
 		}
 		return &hostCreateReply{Body: row}, nil
 	})
+	path := api.OpenAPI().Paths["/api/hosts"]
+	path.Post = documentNodeWrite(path.Post, hostCreateRequestBody())
 }
 
 func registerDeleteHost(api huma.API, w *hostcreate.Writer) {
