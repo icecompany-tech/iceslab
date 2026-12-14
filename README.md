@@ -35,7 +35,7 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
 
 Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
-For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root. [Read the release notes](.github/release-notes/v0.4.0-rc.1.md#english).
+For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` as root. [Read the release notes](.github/release-notes/v0.4.0-rc.1.md#what-changed).
 
 ## Which packages do I need?
 
