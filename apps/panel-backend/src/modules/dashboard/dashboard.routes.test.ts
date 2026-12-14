@@ -6,13 +6,14 @@ import { pollNodeStats } from '../stats/stats.cron.js';
 import { observedMinute, observeNodePoll, pruneNodeMinuteTraffic } from '../stats/minute-traffic.js';
 import type { getTrafficSeries, TrafficSeriesPeriod } from './traffic-series.service.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { prisma } from '../../prisma.js';
 import { redis } from '../../lib/infra/redis.js';
 import type { DashboardOverview } from './dashboard.service.js';
 import { dashboardRoutes } from './dashboard.routes.js';
 
 vi.mock('../../lib/infra/redis.js', () => ({
-  redis: { get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue('OK') },
+  redis: { keys: vi.fn().mockResolvedValue([]), get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue('OK') },
 }));
 vi.mock('../nodes/nodes.cron.js', () => ({
   readCachedNodeMetrics: vi.fn().mockResolvedValue(null),
@@ -57,6 +58,8 @@ async function overview(): Promise<DashboardOverview['traffic']> {
 }
 
 beforeAll(async () => {
+  // The real scheduler polls every eligible node, including fixtures left by earlier suites.
+  await cleanDatabase();
   const apiToken = await prisma.apiToken.create({
     data: {
       name: 'Synthetic overview route test', scopes: ['dashboard:read'],
