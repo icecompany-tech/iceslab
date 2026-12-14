@@ -33,7 +33,7 @@ describe('sign-in', () => {
   it('загрузка: while the status is out there is no form', async () => {
     stubServer(STATUS)
     page()
-    expect(screen.getByRole('status').textContent).toMatch(/Спрашиваем/)
+    expect(screen.getByRole('status').textContent).toMatch(/Проверяем сеанс/)
     expect(await screen.findByRole('heading', { name: 'Вход в Iceslab' })).toBeTruthy()
   })
 

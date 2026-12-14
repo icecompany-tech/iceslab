@@ -218,8 +218,8 @@ describe('buildSubscriptionPage', () => {
     const html = buildSubscriptionPage(base({ protocols: ['xray', 'shadowsocks', 'hysteria'] }));
     const from = html.slice(html.indexOf('data-platform="windows"'));
     const panel = from.slice(0, from.indexOf('</section>'));
-    expect(panel).toContain('INSTALL AND IT WORKS');
-    expect(panel).toContain('FOR FINE CONTROL, HARDER');
+    expect(panel).toContain('QUICK SETUP');
+    expect(panel).toContain('ADVANCED SETTINGS');
     // v2rayN is a routing console and must never be in the row above the fold:
     // it is the wrong answer to "what do I install".
     const row = panel.slice(0, panel.indexOf('all-apps'));

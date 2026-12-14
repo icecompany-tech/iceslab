@@ -40,7 +40,7 @@ const words = {
     settingsError: 'Не удалось загрузить настройки страницы', retry: 'Повторить', loading: 'Загрузка…',
     dirty: 'не сохранено', cancel: 'Отмена', save: 'Сохранить', saved: 'Сохранено',
     dead: { expired: 'Срок закончился', limited: 'Лимит исчерпан', disabled: 'Доступ отключён' },
-    state: { active: 'активна', expiring: 'истекает', expired: 'истекла', limited: 'лимит', disabled: 'отключена' },
+    state: { active: 'активна', expiring: 'истекает', expired: 'истекла', limited: 'лимит исчерпан', disabled: 'отключена' },
   },
   en: {
     title: 'Subscription page', intro: 'What a visitor sees when opening the link',

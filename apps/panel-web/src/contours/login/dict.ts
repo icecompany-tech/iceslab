@@ -17,7 +17,7 @@ const ru = {
   serverDownTitle: 'Сервер панели не ответил',
   serverDownBody: 'Пока нет ответа, неизвестно, что показать: вход или создание первого админа.',
   retry: 'Повторить',
-  checking: 'Спрашиваем сервер панели',
+  checking: 'Проверяем сеанс',
   noAdminTitle: 'Админа ещё нет',
   noAdminBody: 'Панель установлена, но войти пока некому. Создайте первого админа на сервере.',
   // The one place of the command: INFRA confirms it by a run.
@@ -53,7 +53,7 @@ const en: typeof ru = {
   serverDownTitle: 'The panel server did not answer',
   serverDownBody: 'Without an answer there is no telling what to show: the sign-in or the first admin.',
   retry: 'Retry',
-  checking: 'Asking the panel server',
+  checking: 'Checking your session',
   noAdminTitle: 'There is no admin yet',
   noAdminBody: 'The panel is installed. Create the first admin on the server to sign in.',
   noAdminCommand: 'bash /opt/iceslab/scripts/iceslab.sh first-admin',

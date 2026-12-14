@@ -81,7 +81,7 @@ describe('AuditPage', () => {
     renderApp(<AuditPage />)
     await screen.findByText('каскад a4-test')
     await userEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
-    fireEvent.change(screen.getByLabelText('Над чем'), { target: { value: 'cascade' } })
+    fireEvent.change(screen.getByLabelText('Объект'), { target: { value: 'cascade' } })
     fireEvent.change(screen.getByLabelText('Действие'), { target: { value: 'group:cascade' } })
     await waitFor(() => {
       const last = s.sent.at(-1)?.path ?? ''
@@ -94,7 +94,7 @@ describe('AuditPage', () => {
   it('sends the actor or target search and outcome, and resets an empty result to all time', async () => {
     const api = server({ 'GET /api/audit': { body: { events: [], nextCursor: null } } })
     renderApp(<AuditPage />)
-    fireEvent.change(await screen.findByLabelText('Над чем, кто'), { target: { value: 'demo' } })
+    fireEvent.change(await screen.findByLabelText('Объект или автор'), { target: { value: 'demo' } })
     fireEvent.change(screen.getByLabelText('Чем кончилось'), { target: { value: 'failed' } })
     await waitFor(() => expect(api.sent.at(-1)?.path).toMatch(/outcome=failed/))
     expect(api.sent.at(-1)?.path).toMatch(/search=demo/)

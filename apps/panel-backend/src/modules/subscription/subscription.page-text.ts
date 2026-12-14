@@ -185,16 +185,16 @@ export const L: Record<'ru' | 'en', Labels> = {
     wholeList: 'All compatible apps for {p} are shown above.',
     showAll: 'Show',
     hideAll: 'Hide',
-    groupPlain: 'INSTALL AND IT WORKS',
-    groupAdvanced: 'FOR FINE CONTROL, HARDER',
+    groupPlain: 'QUICK SETUP',
+    groupAdvanced: 'ADVANCED SETTINGS',
     stepsGeneric: [
       {
         title: 'Install the app',
-        text: 'Pick one above and install it from your system’s store or from its own site.',
+        text: 'Install one of the apps above from your app store or the developer’s website.',
       },
       {
         title: 'Add the subscription',
-        text: 'Press the app’s card above and the subscription goes straight into it. Install the app first, or the system has nobody to hand the link to.',
+        text: 'Select the app you installed above. When the app opens, confirm the import.',
       },
       {
         title: 'If nothing was added',
@@ -264,10 +264,10 @@ export const L: Record<'ru' | 'en', Labels> = {
     stepGet: 'Get',
     stepAdd: 'Add to',
     dlHint:
-      'The dot marks what suits the platform you picked. The rest is left on purpose: a config is taken for another device more often than for this one.',
+      'A dot marks formats for your selected platform. You can also download settings for another device.',
     noServersTitle: 'No servers yet. ',
     noServers:
-      'This subscription has not been issued a single server, so there is nothing to name an app for and nothing to hand out as a config. It all appears here the moment the operator grants access, on this same link: you will not need to fetch it again.',
+      'Once your provider adds a server, reopen this link to see the available apps and connection settings.',
     formatNames: {
       clash: 'Clash-compatible',
       singbox: 'sing-box',
@@ -318,8 +318,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     expiring: 'Expiring soon',
     protocols: 'Protocols',
     protocolsAll: 'all',
-    protocolsHint: 'Pick the ones to keep: the link, its code and the Add buttons then hand out only those.',
-    protocolsEmptyTitle: 'Nothing to hand out. ',
+    protocolsHint: 'The subscription link, QR code and app buttons will include only the protocols you select.',
+    protocolsEmptyTitle: 'No matching servers. ',
     protocolsEmpty: (list) =>
       `No servers in this subscription support ${list}. Choose another protocol above or select all protocols.`,
     subLink: 'Subscription link',
@@ -387,16 +387,16 @@ export const L: Record<'ru' | 'en', Labels> = {
     wholeList: 'Выше показаны все подходящие приложения для {p}.',
     showAll: 'Показать',
     hideAll: 'Скрыть',
-    groupPlain: 'ПОСТАВИЛ И РАБОТАЕТ',
-    groupAdvanced: 'ДЛЯ ТОНКОЙ НАСТРОЙКИ, СЛОЖНЕЕ',
+    groupPlain: 'БЫСТРАЯ НАСТРОЙКА',
+    groupAdvanced: 'РАСШИРЕННЫЕ НАСТРОЙКИ',
     stepsGeneric: [
       {
         title: 'Установка приложения',
-        text: 'Выберите приложение выше и поставьте его: в магазине своей системы или с сайта разработчика.',
+        text: 'Установите одно из приложений из списка выше. Скачайте его из магазина приложений или с сайта разработчика.',
       },
       {
         title: 'Добавление подписки',
-        text: 'Нажмите карточку приложения выше, и подписка уйдёт прямо в него. Приложение должно быть уже установлено, иначе системе некому передать ссылку.',
+        text: 'Выберите установленное приложение в списке выше. Когда оно откроется, подтвердите импорт подписки.',
       },
       {
         title: 'Если подписка не добавилась',
@@ -468,10 +468,10 @@ export const L: Record<'ru' | 'en', Labels> = {
     stepGet: 'Скачать',
     stepAdd: 'Добавить в',
     dlHint:
-      'Точкой отмечено то, что подходит выбранной платформе. Остальное оставлено нарочно: конфиг чаще забирают для другого устройства, чем для этого.',
+      'Точкой отмечены форматы для выбранной платформы. Здесь можно скачать настройки и для других устройств.',
     noServersTitle: 'Серверов пока нет. ',
     noServers:
-      'Этой подписке не выдано ни одного сервера, поэтому называть приложение и выдавать конфиг пока нечем. Всё появится здесь сразу, как оператор выдаст доступ, и ссылка останется той же: брать её заново не нужно.',
+      'Когда оператор добавит сервер, откройте эту ссылку ещё раз. Здесь появятся приложения и настройки подключения.',
     formatNames: {
       clash: 'Clash-совместимые',
       singbox: 'sing-box',
@@ -522,8 +522,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     expiring: 'Скоро закончится',
     protocols: 'Протоколы',
     protocolsAll: 'все',
-    protocolsHint: 'Отметьте нужные: ссылка, её код и кнопки «Добавить в» будут выдавать только их.',
-    protocolsEmptyTitle: 'Выдавать нечего. ',
+    protocolsHint: 'Ссылка на подписку, QR-код и кнопки добавления в приложение будут учитывать только выбранные протоколы.',
+    protocolsEmptyTitle: 'Нет подходящих серверов. ',
     protocolsEmpty: (list) =>
       `В этой подписке нет серверов с поддержкой ${list}. Выберите выше другой протокол или отметьте все протоколы.`,
     subLink: 'Ссылка подписки',
