@@ -74,7 +74,7 @@ def exercise_recovery(compose):
     print("PASS Docker startup recovery, idempotence and manual stop", flush=True)
 
 
-def exercise(compose, root):
+def exercise(compose, root, *, interactive=False):
     def sql(statement):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
                        "-U", "postgres", "-d", "iceslab", stdin=statement)
@@ -129,6 +129,36 @@ def exercise(compose, root):
         status, data = call(path, "POST", payload)
         require(status in (200, 201), f"fixture {path} HTTP {status}")
         return json.loads(data)
+
+    if interactive:
+        # The first authenticated list request was made just after login.
+        for _ in range(299):
+            require(call("/api/nodes")[0] == 200, "operator read budget exhausted early")
+        require(call("/api/nodes")[0] == 429, "missing operator read limit")
+        status, data = call("/api/users", "POST", {"username": "quota-resume", "trafficLimitGb": 1})
+        require(status == 201, "exhausted list budget blocked user creation")
+        account = json.loads(data)
+        uid = uuid.UUID(account["id"])
+        sql(f"""INSERT INTO user_traffic (user_id,used_traffic_bytes) VALUES ('{uid}',1073741824)
+                ON CONFLICT (user_id) DO UPDATE SET used_traffic_bytes=1073741824;
+                UPDATE users SET status='limited' WHERE id='{uid}'""")
+        # Force the initial confirmed read, leaving a full long poll before
+        # the fallback. The normal one-second fixture would mask a lost signal.
+        compose("restart", "sub")
+        compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90", "--no-deps", "sub")
+        link = account["subscriptionToken"]
+        verify(link, "LIMITED")
+        started = time.monotonic()
+        status, data = call(f"/api/users/{uid}", "PUT", {"trafficLimitGb": 2})
+        require(status == 200 and json.loads(data)["status"] == "active", "quota update failed")
+        while time.monotonic() - started < 5:
+            status, data = call(f"/qa/{link}/raw")
+            if status == 200:
+                print("PASS: 300 reads, 429, create 201 and quota refresh before fallback", flush=True)
+                return
+            require(status == 403 and json.loads(data)["reason"] == "LIMITED", "unexpected quota response")
+            time.sleep(0.25)
+        raise SystemExit("subscription waited for periodic refresh")
 
     node = create("/api/nodes", {"name": "qa-node", "countryCode": "DE",
                                  "address": "synth:20000", "intendedEngines": ["xray"]})
@@ -271,9 +301,15 @@ def exercise(compose, root):
                   AND metadata->'output'->>'state'='acknowledged'
                   AND args->>'userId'='{limited_id}' AND args->>'nodeId'='{node_id}'""",
              "no new agent ACK after quota increase")
-    lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
-    actions = [e["e"] for e in map(json.loads, lines.splitlines()) if e["u"] == str(limited_id)]
-    require(actions[-1:] == ["add"] and actions.count("add") >= 2, "agent did not readmit the user")
+    # The agent flushes its event file once per second, independently of the ACK.
+    for _ in range(10):
+        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
+        actions = [e["e"] for e in map(json.loads, lines.splitlines()) if e["u"] == str(limited_id)]
+        if actions[:len(limited_actions)] == limited_actions and actions[-1:] == ["add"]:
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("agent did not readmit the user")
     require(sql(f"SELECT used_traffic_bytes >= 1073741824 FROM user_traffic WHERE user_id='{limited_id}'") == "t",
             "quota increase reset the traffic counter")
     verify(token, "REVOKED")
@@ -284,7 +320,7 @@ def exercise(compose, root):
     print("PASS: Go Compose bootstrap, mTLS agent, disable, metering, limits, journal, link revoke and sub restart")
 
 
-def main(root, *, scenario=exercise, overlay=None):
+def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
     certificates(root)
     project = "iceslab-qa-" + secrets.token_hex(6)
     # The ingress network publishes only nginx. Workers cannot contact external services.
@@ -307,10 +343,10 @@ services:
     networks: [default, ingress]
     environment:
       API_TS_BACKEND: "invalid"
-      ICESLAB_STAND_API_SNAPSHOT_EVERY_SEC: "1"
+      ICESLAB_STAND_API_SNAPSHOT_EVERY_SEC: "${QA_SNAPSHOT_SECONDS}"
 """, encoding="ascii")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GO_", "COMPOSE_"))}
-    env.update(GO_TLS_DIR=str(root), GO_PG_PASSWORD=secrets.token_hex(24), GO_HTTP_PORT="0",
+    env.update(QA_SNAPSHOT_SECONDS=str(snapshot_seconds), GO_TLS_DIR=str(root), GO_PG_PASSWORD=secrets.token_hex(24), GO_HTTP_PORT="0",
                GO_JWT_SECRET=secrets.token_hex(32), GO_SUB_PREFIX="/qa", GO_PANEL_PUBLIC_IP="127.0.0.1",
                GO_PUBLIC_URL="https://panel.invalid", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
                GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"], GO_SYNTH_IMAGE=os.environ["GO_SYNTH_IMAGE"])
@@ -359,5 +395,7 @@ services:
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        main(Path(temp), scenario=lambda compose, root: exercise(compose, root, interactive=True), snapshot_seconds=60)
     with tempfile.TemporaryDirectory() as temp:
         main(Path(temp))
