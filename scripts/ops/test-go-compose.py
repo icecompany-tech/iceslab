@@ -20,6 +20,44 @@ def require(value, message):
         raise SystemExit(message)
 
 
+def agent_events(compose, *, pause=time.sleep):
+    # A bufio flush can end mid-record. Wait for the next flush without
+    # discarding a tail or accepting a replacement/truncated file.
+    previous = ""
+    for attempt in range(5):
+        if attempt:
+            pause(0.8)
+        data = compose("--profile", "fleet", "exec", "-T", "synth", "cat",
+                       "/tmp/events.ndjson", raw=True)
+        require(data.startswith(previous), "agent log changed during read")
+        if not data or data.endswith("\n"):
+            return [json.loads(line) for line in data.splitlines()]
+        previous = data
+    raise SystemExit("incomplete agent event after repeated reads")
+
+
+def check_agent_events():
+    def read(*snapshots):
+        values = iter(snapshots)
+        return agent_events(lambda *args, raw: next(values) if raw else None, pause=lambda _: None)
+
+    first = '{"e":"add"}\n'
+    tail = '{"e":"rem'
+    require(read(*([first + tail] * 4), first + tail + 'ove"}\n') == [{"e": "add"}, {"e": "remove"}],
+            "lost split event")
+    for snapshots, error in [
+        ([first + tail] * 5, SystemExit),
+        ([first + tail, first], SystemExit),
+        ([first + tail + "\n"], json.JSONDecodeError),
+        ([tail + "\n" + first], json.JSONDecodeError),
+    ]:
+        try:
+            read(*snapshots)
+        except error:
+            continue
+        raise SystemExit("accepted corrupt agent log")
+
+
 def certificates(root):
     def openssl(*args):
         subprocess.run(["openssl", *args], cwd=root, check=True, stderr=subprocess.PIPE)
@@ -325,8 +363,7 @@ def exercise(compose, root, *, interactive=False):
     verify(other_token, "DISABLED")
     verify(limited["subscriptionToken"], "LIMITED")
     for _ in range(10):
-        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
-        events = [json.loads(line) for line in lines.splitlines()]
+        events = agent_events(compose)
         actions = [e["e"] for e in events if e["u"] == str(other_id)]
         limited_actions = [e["e"] for e in events if e["u"] == str(limited_id)]
         if all("add" in seq and seq[-1] == "remove" for seq in (actions, limited_actions)):
@@ -365,8 +402,7 @@ def exercise(compose, root, *, interactive=False):
              "no new agent ACK after quota increase")
     # The agent flushes its event file once per second, independently of the ACK.
     for _ in range(10):
-        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
-        actions = [e["e"] for e in map(json.loads, lines.splitlines()) if e["u"] == str(limited_id)]
+        actions = [e["e"] for e in agent_events(compose) if e["u"] == str(limited_id)]
         if actions[:len(limited_actions)] == limited_actions and actions[-1:] == ["add"]:
             break
         time.sleep(1)
@@ -383,6 +419,7 @@ def exercise(compose, root, *, interactive=False):
 
 
 def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
+    check_agent_events()
     certificates(root)
     project = "iceslab-qa-" + secrets.token_hex(6)
     # The ingress network publishes only nginx. Workers cannot contact external services.
@@ -422,14 +459,14 @@ services:
     prefix = ["docker", "compose", "--env-file", os.devnull, "-p", project,
               "-f", "docker-compose.go.yml", "-f", str(override), *extra]
 
-    def compose(*args, stdin=None, timeout=180):
+    def compose(*args, stdin=None, timeout=180, raw=False):
         cmd = [*prefix, *args]
         result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, input=stdin,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout)
         if result.returncode:
             # Keep logs, DSNs and fixture tokens out of CI.
             raise SystemExit(f"compose {args[0]} failed with status {result.returncode}")
-        return result.stdout.strip()
+        return result.stdout if raw else result.stdout.strip()
 
     try:
         # Exercise the installer's readiness checks, including stale timestamps

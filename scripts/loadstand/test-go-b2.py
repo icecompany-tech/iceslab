@@ -17,6 +17,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 harness = runpy.run_path(str(HERE.parent / "ops/test-go-compose.py"))
 require = harness["require"]
+agent_events = harness["agent_events"]
 
 
 def check_limit_wave(compose, sql, port):
@@ -32,10 +33,6 @@ def check_limit_wave(compose, sql, port):
     full = {(uid, name) for uid, _ in users.values() for name in names}
     keep = {(users[1001][0], name) for name in names}
     targets = full - keep
-
-    def events():
-        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
-        return [json.loads(line) for line in lines.splitlines()]
 
     def roster(log):
         live = set()
@@ -78,7 +75,7 @@ def check_limit_wave(compose, sql, port):
         return True
 
     for _ in range(45):
-        baseline = events()
+        baseline = agent_events(compose)
         if roster(baseline) == full and verify_links(False):
             break
         time.sleep(1)
@@ -126,7 +123,7 @@ def check_limit_wave(compose, sql, port):
     # Require an actual stats poll after each node's last removal. The original
     # FNV-1a selection for b2u1001 at 1/3 puts it online only on b2-002.
     for _ in range(60):
-        log = events()
+        log = agent_events(compose)
         require(log[:len(baseline)] == baseline, "agent log discontinuity")
         removed = set()
         polls = {}
@@ -297,8 +294,7 @@ def exercise(compose, root, *, wave=False, volume=None):
     require(len(added) == sales, "missing sold users")
     expected = {(uid, f"b2-{index:03}") for uid in added for index in range(3)}
     for _ in range(10):
-        events = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
-        seen = {(event["u"], event["n"]) for event in map(json.loads, events.splitlines())
+        seen = {(event["u"], event["n"]) for event in agent_events(compose)
                 if event["e"] == "add" and event.get("u") in added}
         if seen == expected:
             break
