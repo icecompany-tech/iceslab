@@ -98,6 +98,9 @@ func nodeColumns() map[string]string {
 
 // ownerOf is who writes a column of a table.
 func ownerOf(table, column string) string {
+	if table == "panel.node_counter_snapshots" {
+		return "metering"
+	}
 	if table == "panel.subscription_journal_streams" {
 		return "delivery"
 	}

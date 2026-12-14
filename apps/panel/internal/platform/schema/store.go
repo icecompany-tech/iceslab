@@ -31,6 +31,9 @@ var platformMigrations embed.FS
 //go:embed migrations/memberships/00001_entry_roster_epochs.sql
 var entryRosterMigration string
 
+//go:embed migrations/metering/*.sql
+var meteringMigrations embed.FS
+
 //go:embed migrations/delivery/*.sql
 var deliveryMigrations embed.FS
 
@@ -51,7 +54,11 @@ func moduleMigrations() (map[string]fs.FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("subscriber migrations: %w", err)
 	}
-	return map[string]fs.FS{"platform": platform, "delivery": delivery, "subscribers": subscribers}, nil
+	metering, err := fs.Sub(meteringMigrations, "migrations/metering")
+	if err != nil {
+		return nil, fmt.Errorf("metering migrations: %w", err)
+	}
+	return map[string]fs.FS{"metering": metering, "platform": platform, "delivery": delivery, "subscribers": subscribers}, nil
 }
 
 // Up brings every module to its newest version, under an advisory lock so two

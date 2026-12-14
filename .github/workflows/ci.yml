@@ -1189,7 +1189,7 @@ jobs:
           fi
           exit "$status"
 
-      - name: Replay Hysteria and Shadowsocks traffic after agent restart and database rollback
+      - name: Replay sing-box, Hysteria and Shadowsocks traffic after agent restart and database rollback
         run: |
           set -euo pipefail
           export CGO_ENABLED=0
@@ -1199,24 +1199,26 @@ jobs:
           go build -C apps/panel -o "$fixture/iceslab" ./cmd/iceslab
           cp "$HYSTERIA_BIN" "$fixture/hysteria"
           cp "$XRAY_BIN" "$fixture/xray"
+          cp "$SINGBOX_BIN" "$fixture/sing-box"
           # Keep the entire fixture, including the core's UDP listener, on loopback.
           pg=$(docker run --rm --network none -d -e POSTGRES_USER=ice -e POSTGRES_PASSWORD=ice \
             -e POSTGRES_DB=iceslab_poll_loss_test -v "$fixture:/fixture:ro" \
-            -v "$GITHUB_WORKSPACE/apps/panel/db/migrations:/migrations:ro" postgres:16-alpine)
+            -v "$GITHUB_WORKSPACE/apps/panel/db/migrations:/migrations:ro" postgres:16)
           trap 'docker stop -t 3 "$pg" >/dev/null' EXIT
           for attempt in {1..60}; do
             if docker exec "$pg" pg_isready -h 127.0.0.1 -U ice -d iceslab_poll_loss_test; then break; fi
             sleep 1
           done
-          docker exec "$pg" sh -ec 'cp /fixture/* /tmp/; chmod 755 /tmp/node.test /tmp/panel.test /tmp/iceslab /tmp/hysteria /tmp/xray'
+          docker exec "$pg" sh -ec 'cp /fixture/* /tmp/; chmod 755 /tmp/node.test /tmp/panel.test /tmp/iceslab /tmp/hysteria /tmp/xray /tmp/sing-box'
+          docker exec -u postgres "$pg" /tmp/sing-box version | grep '^sing-box version '
           docker exec -u postgres "$pg" /tmp/xray version | grep '^Xray '
           docker exec -u postgres "$pg" /tmp/hysteria version | grep '^Version:'
           dsn=postgres://ice:ice@127.0.0.1:5432/iceslab_poll_loss_test
           docker exec -u postgres -e ICESLAB_STAND_DATABASE_URL="$dsn?sslmode=disable" "$pg" /tmp/iceslab api migrate /migrations
           docker exec -u postgres -e ICESLAB_POLL_LOSS_TEST_DATABASE_URL="$dsn" \
-            -e ICESLAB_STATS_NODE_TEST=/tmp/node.test -e HYSTERIA_BIN=/tmp/hysteria -e XRAY_BIN=/tmp/xray "$pg" \
-            /tmp/panel.test -test.run '^TestPollStats(Agent|Hysteria|Shadowsocks|Panel)Restart$' -test.v -test.timeout=4m | tee "$fixture/result"
-          for name in TestPollStatsAgentRestart TestPollStatsHysteriaRestart TestPollStatsShadowsocksRestart TestPollStatsPanelRestart; do
+            -e ICESLAB_STATS_NODE_TEST=/tmp/node.test -e HYSTERIA_BIN=/tmp/hysteria -e XRAY_BIN=/tmp/xray -e SINGBOX_BIN=/tmp/sing-box "$pg" \
+            /tmp/panel.test -test.run '^TestPollStats(Agent|Hysteria|Shadowsocks|Panel|Singbox)Restart$' -test.v -test.timeout=4m | tee "$fixture/result"
+          for name in TestPollStatsAgentRestart TestPollStatsHysteriaRestart TestPollStatsShadowsocksRestart TestPollStatsPanelRestart TestPollStatsSingboxRestart; do
             grep -F -- "--- PASS: $name (" "$fixture/result"
           done
 

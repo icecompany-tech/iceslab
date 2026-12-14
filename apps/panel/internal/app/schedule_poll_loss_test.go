@@ -78,7 +78,7 @@ func newPollFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, uu
 	t.Cleanup(func() {
 		clean, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		for _, table := range []string{"node_user_usage_history", "node_usage_history", "node_minute_traffic", "node_user_traffic_snapshot", "node_stats_poll_cursors"} {
+		for _, table := range []string{"node_user_usage_history", "node_usage_history", "node_minute_traffic", "node_user_traffic_snapshot", "panel.node_counter_snapshots", "node_stats_poll_cursors"} {
 			if _, err := db.Exec(clean, "DELETE FROM "+table+" WHERE node_id=$1", node); err != nil {
 				t.Error(err)
 			}

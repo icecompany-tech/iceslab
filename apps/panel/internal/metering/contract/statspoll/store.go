@@ -4,6 +4,7 @@ package statspoll
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll/sqlcgen"
@@ -86,8 +87,20 @@ type amounts struct {
 }
 
 func (w *Writer) Apply(ctx context.Context, tx pgx.Tx, c Claim, s Sample, previous *State) (*State, error) {
-	prev, next := nextState(c, s, previous)
-	ok, e := account(ctx, tx, c, func() error { return applySample(ctx, sqlcgen.New(tx), c, s, prev, next) })
+	var next *State
+	ok, e := account(ctx, tx, c, func() error {
+		q := sqlcgen.New(tx)
+		p, err := restoreCounters(ctx, q, c, previous)
+		if err != nil {
+			return err
+		}
+		var prev *State
+		prev, next = nextState(c, s, p)
+		if err = applySample(ctx, q, c, s, prev, next); err != nil {
+			return err
+		}
+		return saveCounters(ctx, q, c, next)
+	})
 	if !ok || e != nil {
 		return nil, e
 	}
@@ -232,6 +245,71 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 		if e = q.AddMinute(ctx, sqlcgen.AddMinuteParams{NodeID: c.NodeID, Minute: s.FinishedAt.UTC().Truncate(time.Minute), Bytes: m}); e != nil {
 			return errors.New("add minute traffic failed")
 		}
+	}
+	return nil
+}
+
+// Only cumulative counters survive a scheduler restart. Minute windows require
+// continuous observations and must start over after a gap.
+type counterSnapshot struct {
+	Cores map[string]map[string][2]int64 `json:"cores,omitempty"`
+	Total *[2]int64                      `json:"total,omitempty"`
+}
+
+func restoreCounters(ctx context.Context, q *sqlcgen.Queries, c Claim, p *State) (*State, error) {
+	if c.Previous == nil || (p != nil && p.id == *c.Previous) {
+		return p, nil
+	}
+	data, err := q.NodeCounters(ctx, sqlcgen.NodeCountersParams{NodeID: c.NodeID, ObservationID: *c.Previous})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("read node counter snapshot failed")
+	}
+	var snap counterSnapshot
+	if json.Unmarshal(data, &snap) != nil {
+		return nil, errors.New("invalid node counter snapshot")
+	}
+	state := &State{id: *c.Previous, cores: map[adapter]pair{}}
+	for protocol, engines := range snap.Cores {
+		for engine, v := range engines {
+			state.cores[adapter{protocol, engine}] = pair{v[0], v[1]}
+		}
+	}
+	if v := snap.Total; v != nil {
+		state.total = &pair{v[0], v[1]}
+	}
+	return state, nil
+}
+
+func saveCounters(ctx context.Context, q *sqlcgen.Queries, c Claim, next *State) error {
+	if len(next.cores) == 0 && next.total == nil {
+		return nil
+	}
+	snap := counterSnapshot{Cores: make(map[string]map[string][2]int64)}
+	for k, v := range next.cores {
+		if snap.Cores[k.protocol] == nil {
+			snap.Cores[k.protocol] = make(map[string][2]int64)
+		}
+		snap.Cores[k.protocol][k.engine] = [2]int64{v.in, v.out}
+	}
+	if v := next.total; v != nil {
+		snap.Total = &[2]int64{v.in, v.out}
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return errors.New("encode node counter snapshot failed")
+	}
+	if err = q.SaveNodeCounters(ctx, sqlcgen.SaveNodeCountersParams{NodeID: c.NodeID, ObservationID: next.id, Counters: data}); err != nil {
+		return errors.New("save node counter snapshot failed")
+	}
+	return nil
+}
+
+func (w *Writer) PruneCounters(ctx context.Context) error {
+	if err := sqlcgen.New(w.pool).PruneOrphanNodeCounters(ctx); err != nil {
+		return errors.New("prune node counters failed")
 	}
 	return nil
 }

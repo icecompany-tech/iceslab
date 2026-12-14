@@ -377,7 +377,9 @@ sql:
         out: internal/catalog/hostcreate/sqlcgen
 
   - engine: postgresql
-    schema: db/public.sql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/metering/00001_node_counter_snapshots.sql
     queries: internal/metering/contract/statspoll/queries.sql
     gen:
       go:

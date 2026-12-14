@@ -66,6 +66,10 @@ func TestStatsDeliveryProcess(t *testing.T) {
 		runStatsReplay(t, dir, nodeID)
 		return
 	}
+	if os.Getenv("SINGBOX_BIN") != "" {
+		serveStatsSingbox(t, dir, nodeID, userID)
+		return
+	}
 	if os.Getenv("XRAY_BIN") != "" {
 		serveStatsAdapter(t, dir, nodeID, startStatsShadowsocks(t, dir, userID))
 		return

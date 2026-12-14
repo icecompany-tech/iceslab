@@ -236,6 +236,22 @@ func (q *Queries) LockTrafficParents(ctx context.Context, ids []uuid.UUID) ([]uu
 	return items, nil
 }
 
+const nodeCounters = `-- name: NodeCounters :one
+SELECT counters FROM panel.node_counter_snapshots WHERE node_id = $1 AND observation_id = $2
+`
+
+type NodeCountersParams struct {
+	NodeID        uuid.UUID
+	ObservationID uuid.UUID
+}
+
+func (q *Queries) NodeCounters(ctx context.Context, arg NodeCountersParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, nodeCounters, arg.NodeID, arg.ObservationID)
+	var counters []byte
+	err := row.Scan(&counters)
+	return counters, err
+}
+
 const ownPoll = `-- name: OwnPoll :one
 SELECT node_id FROM node_stats_poll_cursors WHERE node_id = $1 AND lease_token = $2 FOR UPDATE
 `
@@ -250,6 +266,16 @@ func (q *Queries) OwnPoll(ctx context.Context, arg OwnPollParams) (uuid.UUID, er
 	var node_id uuid.UUID
 	err := row.Scan(&node_id)
 	return node_id, err
+}
+
+const pruneOrphanNodeCounters = `-- name: PruneOrphanNodeCounters :exec
+DELETE FROM panel.node_counter_snapshots s
+WHERE NOT EXISTS (SELECT FROM node_stats_poll_cursors c WHERE c.node_id=s.node_id)
+`
+
+func (q *Queries) PruneOrphanNodeCounters(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, pruneOrphanNodeCounters)
+	return err
 }
 
 const releasePoll = `-- name: ReleasePoll :exec
@@ -291,5 +317,22 @@ func (q *Queries) SaveBaseline(ctx context.Context, arg SaveBaselineParams) erro
 		arg.CumIn,
 		arg.CumOut,
 	)
+	return err
+}
+
+const saveNodeCounters = `-- name: SaveNodeCounters :exec
+INSERT INTO panel.node_counter_snapshots(node_id,observation_id,counters)
+VALUES ($1,$2,$3)
+ON CONFLICT(node_id) DO UPDATE SET observation_id=EXCLUDED.observation_id,counters=EXCLUDED.counters
+`
+
+type SaveNodeCountersParams struct {
+	NodeID        uuid.UUID
+	ObservationID uuid.UUID
+	Counters      []byte
+}
+
+func (q *Queries) SaveNodeCounters(ctx context.Context, arg SaveNodeCountersParams) error {
+	_, err := q.db.Exec(ctx, saveNodeCounters, arg.NodeID, arg.ObservationID, arg.Counters)
 	return err
 }

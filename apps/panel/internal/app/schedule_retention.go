@@ -7,6 +7,7 @@ import (
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	journal "github.com/icecompany-tech/iceslab/apps/panel/internal/journal/contract"
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	"time"
 )
@@ -16,6 +17,9 @@ func (r *standScheduleRuntime) runRetention(ctx context.Context, name string, sl
 	if name == "prune-node-minute-traffic" {
 		if _, err := metering.PruneMinuteTraffic(ctx, r.pool, slot); err != nil {
 			return fmt.Errorf("prune minute traffic: %w", err)
+		}
+		if err := statspoll.NewWriter(r.pool).PruneCounters(ctx); err != nil {
+			return fmt.Errorf("prune node counters: %w", err)
 		}
 		return nil
 	}

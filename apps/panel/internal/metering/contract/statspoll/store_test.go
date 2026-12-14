@@ -31,7 +31,7 @@ func TestCommittedPollAndReset(t *testing.T) {
 	}
 	exec("insert into nodes(id,name,address,heartbeat_secret,updated_at) values($1,$2,$3,$4,now())", n, n.String(), n.String()+".invalid", []byte("test"))
 	defer func() {
-		for _, tab := range []string{"node_user_usage_history", "node_user_traffic_snapshot", "node_usage_history", "node_minute_traffic"} {
+		for _, tab := range []string{"node_user_usage_history", "node_user_traffic_snapshot", "node_usage_history", "node_minute_traffic", "panel.node_counter_snapshots"} {
 			exec("delete from "+tab+" where node_id=$1", n)
 		}
 		exec("delete from users where id=$1", id)
@@ -227,13 +227,25 @@ func TestCommittedPollAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Cumulative = false
-	s.Cores = []Core{{Protocol: "mtproto", Engine: "mtproto", BytesIn: 1000, BytesOut: 500}}
+	s.Cores = []Core{{Protocol: "mtproto", Engine: "mtproto", BytesIn: 9007199254740993, BytesOut: 500}}
 	roster := User{UserID: id, Protocol: "mtproto", Engine: "mtproto", Cumulative: &no}
 	nextPoll(roster)
+	prev = nil
 	nextPoll(roster)
+	prev = nil
+	s.Cores[0].NoData = true
+	nextPoll(roster)
+	s.Cores[0].NoData = false
+	prev = nil
 	check(hourly, n, beforeMTG)
 	s.Cores[0].BytesIn += 7
 	s.Cores[0].BytesOut += 9
+	nextPoll(roster)
+	check(hourly, n, beforeMTG+16)
+	// A legacy writer can advance the public cursor without refreshing this snapshot.
+	exec("update panel.node_counter_snapshots set observation_id=$2 where node_id=$1", n, uuid.New())
+	prev = nil
+	s.Cores[0].BytesIn += 100
 	nextPoll(roster)
 	check(hourly, n, beforeMTG+16)
 	check(used, id, 135)

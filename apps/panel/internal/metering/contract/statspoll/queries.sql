@@ -70,3 +70,15 @@ ON CONFLICT(node_id,minute) DO UPDATE SET bytes=node_minute_traffic.bytes+EXCLUD
 
 -- name: LockTrafficParents :many
 SELECT id FROM users WHERE id=ANY(@ids::uuid[]) ORDER BY id FOR KEY SHARE;
+
+-- name: NodeCounters :one
+SELECT counters FROM panel.node_counter_snapshots WHERE node_id = @node_id AND observation_id = @observation_id;
+
+-- name: SaveNodeCounters :exec
+INSERT INTO panel.node_counter_snapshots(node_id,observation_id,counters)
+VALUES (@node_id,@observation_id,@counters)
+ON CONFLICT(node_id) DO UPDATE SET observation_id=EXCLUDED.observation_id,counters=EXCLUDED.counters;
+
+-- name: PruneOrphanNodeCounters :exec
+DELETE FROM panel.node_counter_snapshots s
+WHERE NOT EXISTS (SELECT FROM node_stats_poll_cursors c WHERE c.node_id=s.node_id);
