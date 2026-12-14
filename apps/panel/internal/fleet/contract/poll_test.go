@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -280,12 +281,12 @@ func TestPollSynthAgentDelta(t *testing.T) {
 	if err != nil || firstID == uuid.Nil || first.Cumulative || len(first.Users) != 1 {
 		t.Fatalf("first delta stats: id=%s cumulative=%t users=%d err=%v", firstID, first.Cumulative, len(first.Users), err)
 	}
-	if got := first.Users[0]; got.UserID != id || got.BytesIn != 100 || got.BytesOut != 900 {
+	if got := first.Users[0]; got.UserID != id || got.BytesIn != 100 || got.BytesOut != 900 || got.Cumulative == nil || *got.Cumulative {
 		t.Fatalf("first delta counters: %+v", got)
 	}
 
 	repeat, repeatID, err := tr.PollStatsAfter(t.Context(), db.id, nil)
-	if err != nil || repeatID != firstID || len(repeat.Users) != 1 || repeat.Users[0] != first.Users[0] {
+	if err != nil || repeatID != firstID || !reflect.DeepEqual(repeat, first) {
 		t.Fatalf("unconfirmed delta was not replayed: id=%s/%s stats=%+v/%+v err=%v", firstID, repeatID, first.Users, repeat.Users, err)
 	}
 

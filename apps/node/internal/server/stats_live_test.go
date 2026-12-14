@@ -20,6 +20,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +98,37 @@ func runStatsReplay(t *testing.T, dir, nodeID string) {
 	waitStatsStop(t, dir)
 }
 
+// Keep only fixed labels. Neither core logs nor rendered configuration can
+// cross the fixture boundary, even if a subprocess prints its arguments.
+type statsDiagnostics struct {
+	mu     sync.Mutex
+	labels map[string]bool
+}
+
+func (d *statsDiagnostics) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	line := strings.ToLower(string(p))
+	for _, label := range []string{"subprocess exited", "connected to server", "authentication failed", "auth rejected", "connection refused", "timeout", "invalid config", "permission denied", "tls", "certificate", "handshake", "address already in use", "socks5", "no such file", "home directory", "missing port", "failed to load", "failed to start", "invalid address", "panic", "udp", "quic", "resolver", "no such host", "network is unreachable", "failed to connect", "auth error", "sni"} {
+		if strings.Contains(line, label) {
+			d.labels[label] = true
+		}
+	}
+	return len(p), nil
+}
+
+func statsLog(t *testing.T, role string) *statsDiagnostics {
+	d := &statsDiagnostics{labels: map[string]bool{}}
+	t.Cleanup(func() {
+		if t.Failed() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			t.Logf("Hysteria %s diagnostics: %v", role, d.labels)
+		}
+	})
+	return d
+}
+
 func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
 	t.Helper()
 	serverCert, err := os.ReadFile(filepath.Join(dir, "server.crt"))
@@ -115,7 +148,7 @@ func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
 		AuthCallbackPort:   statsTCPPort(t),
 		TrafficStatsListen: net.JoinHostPort("127.0.0.1", strconv.Itoa(statsPort)),
 		TrafficStatsSecret: "fixture-stats-token",
-	}, slog.New(slog.DiscardHandler))
+	}, slog.New(slog.NewTextHandler(statsLog(t, "server"), nil)))
 	if err := hy.AddUser(core.User{UserID: userID, HysteriaPassword: password}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +174,9 @@ func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
 		t.Fatalf("start Hysteria: %v", err)
 	}
 	defer func() { _ = hy.Stop(context.Background()) }()
-	waitHysteriaUDP(t, listenPort)
+	// Wait for the actual service instead of briefly binding its UDP port.
+	// A probe that races the server bind can force the subprocess to exit.
+	waitStatsListener(t, statsPort)
 
 	s := newServerWith(t, hy)
 	s.cfg.Payload.NodeID = nodeID
@@ -153,18 +188,22 @@ func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
 	defer stopEcho()
 	socksPort := statsTCPPort(t)
 	clientPath := filepath.Join(dir, "hysteria-client.yaml")
-	clientYAML := fmt.Sprintf("server: 127.0.0.1:%d\nauth: %s\ntls:\n  insecure: true\nsocks5:\n  listen: 127.0.0.1:%d\n", listenPort, password, socksPort)
+	clientYAML := fmt.Sprintf("server: 127.0.0.1:%d\nauth: %s\ntls:\n  ca: %s\nsocks5:\n  listen: 127.0.0.1:%d\n", listenPort, password, filepath.Join(dir, "ca.crt"), socksPort)
 	if err := os.WriteFile(clientPath, []byte(clientYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	clientCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := exec.CommandContext(clientCtx, os.Getenv("HYSTERIA_BIN"), "client", "-c", clientPath)
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	log := statsLog(t, "client")
+	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Hysteria client: %v", err)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
 
 	if err := statsProxyRoundTrip(t, socksPort, echoAddr); err != nil {
 		t.Fatalf("Hysteria loopback traffic: %v", err)
@@ -207,20 +246,17 @@ func stopStatsHTTPS(t *testing.T, s *http.Server) {
 	_ = s.Shutdown(context.Background())
 }
 
-func waitHysteriaUDP(t *testing.T, port int) {
+func waitStatsListener(t *testing.T, port int) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		conn, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		conn, err := net.DialTimeout("tcp4", addr, 300*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
 			return
 		}
-		_ = conn.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("Hysteria UDP listener did not become ready")
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
+	t.Fatal("Hysteria server did not open the local traffic API")
 }
 
 func writeStatsReady(t *testing.T, dir, addr string) {
@@ -321,8 +357,11 @@ func socksConnect(conn net.Conn, target string) error {
 	if err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("bad target port")
 	}
-	request := []byte{5, 1, 0, 3, byte(len(host))}
-	request = append(request, host...)
+	ip := net.ParseIP(host).To4()
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("expected a loopback echo target")
+	}
+	request := append([]byte{5, 1, 0, 1}, ip...)
 	var portBytes [2]byte
 	binary.BigEndian.PutUint16(portBytes[:], uint16(port))
 	request = append(request, portBytes[:]...)

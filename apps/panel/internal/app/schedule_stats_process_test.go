@@ -26,7 +26,10 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 	t.Helper()
 	ready, stop := filepath.Join(dir, "ready"), filepath.Join(dir, "stop")
 	cmd := exec.CommandContext(ctx, os.Getenv("ICESLAB_STATS_NODE_TEST"), "-test.run=^TestStatsHysteriaProcess$", "-test.timeout=75s")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "ICESLAB_STATS_FIXTURE_DIR=" + dir, "ICESLAB_STATS_USER=" + user.String(), "ICESLAB_STATS_NODE=" + node.String()}
+	// The isolated container runs as postgres with a read-only working directory.
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "ICESLAB_STATS_FIXTURE_DIR=" + dir, "ICESLAB_STATS_USER=" + user.String(), "ICESLAB_STATS_NODE=" + node.String()}
 	if synthetic {
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_SYNTHETIC=1")
 	} else {
