@@ -581,6 +581,10 @@
 .filterMenu label { display: grid; gap: var(--spacing-1); color: var(--color-text-muted); font-size: var(--text-xs); }
 .columnMenu { gap: var(--spacing-1); }
 .columnMenu label { display: flex; gap: var(--spacing-2); align-items: center; font-size: var(--text-sm); }
+.columnOption { display: flex; align-items: center; gap: var(--spacing-1); }
+.columnGrip { display: inline-grid; place-items: center; width: var(--size-chip); height: var(--size-chip); padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: grab; }
+.columnGrip:hover, .columnGrip:focus-visible { background: var(--color-accent-soft); color: var(--color-accent-text); }
+.resetColumns { justify-self: start; padding: 0; border: 0; background: none; color: var(--color-accent); font-family: inherit; font-size: inherit; line-height: inherit; cursor: pointer; }
 .registry .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-host-card)), 1fr)); gap: var(--spacing-4); }
 .registry .card { min-width: 0; gap: var(--spacing-3); padding: var(--spacing-4); }
 .registry .cardHead { height: var(--size-host-card-heading); gap: var(--spacing-2); }
@@ -608,7 +612,7 @@
 .tableBar, .tableBox .pager { padding-inline: var(--spacing-4); }
 .tableBar { display: flex; justify-content: space-between; align-items: center; height: var(--size-field-md); border-bottom: var(--border-hairline) solid var(--color-border); font-size: var(--text-xs); }
 .tableBar button { width: var(--spacing-7); height: var(--spacing-7); }
-.tableScroll { overflow-x: auto; }
+.tableScroll { flex: 1 1 auto; min-height: 0; overflow-x: auto; }
 .registry .table { table-layout: fixed; min-width: var(--size-node-table); }
 .registry .table[data-extended] { min-width: calc(var(--size-node-table) + 5 * var(--size-node-col)); }
 .registry .table col { width: var(--size-node-col); }
@@ -621,7 +625,13 @@
 .registry .table td { height: var(--size-node-row); font-size: var(--text-xs); }
 .registry .table th { height: var(--size-bar); }
 .registry .table [data-col=address] { font-family: var(--font-mono); }
-.registry .table[data-dense] td { height: var(--size-row); }
+.registry .table[data-density='compact'] td { height: var(--size-row); }
+.registry .table[data-density='relaxed'] td { height: calc(var(--size-node-row) + var(--spacing-2)); }
+.registry .tableBox[data-compact] { min-height: auto; }
+.registry .tableBox[data-compact] .tableScroll { flex: 0 1 auto; }
+.registry .tableBox[data-compact] .pager { margin-top: 0; }
+.registry .columnHeader { cursor: grab; user-select: none; }
+.registry .columnHeader:active { cursor: grabbing; }
 .registry .table th:first-child, .registry .table td:first-child { padding-left: var(--spacing-4); }
 .registry .table .nameCell a { color: var(--color-text); font-weight: var(--font-weight-semibold); text-decoration: none; }
 .registry .table .nameCell a:hover { text-decoration: underline; }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { NodeCard } from '@/contours/nodes/components/NodeCard'
 import styles from '@/contours/nodes/components/nodes.module.css'
@@ -19,6 +19,8 @@ import { Icon } from '@/ui/Icon/Icon'
 import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
+import { autoNodePageSize, loadNodeColumnView, loadNodeDensity, NODE_COLUMN_KEY, NODE_DENSITY_KEY, type NodeColumnView, type NodeDensity } from '@/contours/nodes/lib/nodeColumns'
+import { writeStored } from '@/lib/storage'
 
 type ChipFilter = 'all' | NodeHealth
 type View = 'cards' | 'list' | 'cascades'
@@ -40,8 +42,13 @@ export default function NodesPage() {
 
   const [pageIndex,setPageIndex] = useState(0)
   const [perPage,setPerPage] = useState<number | null>(null)
+  const [autoRows,setAutoRows] = useState(10)
+  const previousAutoRows = useRef(10)
+  const [density,setDensity] = useState<NodeDensity>(loadNodeDensity)
+  const [columnView,setColumnView] = useState<NodeColumnView>(loadNodeColumnView)
   const [columns,setColumns] = useState(3)
   const grid = useRef<HTMLDivElement>(null)
+  const registry = useRef<HTMLDivElement>(null)
   const hosts = useHostsList()
   const bindings = useBindingsList()
   const hostCounts = useMemo(() => {
@@ -98,7 +105,44 @@ export default function NodesPage() {
     observer.observe(el)
     return () => observer.disconnect()
   }, [hasGrid])
-  const pageSize = perPage ?? (showCards ? columns*3 : 10)
+  const pageSize = perPage ?? (showCards ? columns*3 : autoRows)
+  useLayoutEffect(() => {
+    if (view !== 'list' || perPage !== null) return
+    const root = registry.current
+    if (!root) return
+    const update = () => {
+      const height = root.clientHeight || root.getBoundingClientRect().height
+      const toolbar = root.querySelector<HTMLElement>(`.${styles.toolbar}`)?.getBoundingClientRect().height ?? 0
+      const bar = root.querySelector<HTMLElement>(`.${styles.tableBar}`)?.getBoundingClientRect().height ?? 40
+      const pager = root.querySelector<HTMLElement>(`.${styles.pager}`)?.getBoundingClientRect().height ?? 40
+      const row = root.querySelector<HTMLElement>('tbody tr')?.getBoundingClientRect().height ?? (density === 'compact' ? 40 : density === 'relaxed' ? 54 : 46)
+      const gap = Number.parseFloat(getComputedStyle(root).rowGap || getComputedStyle(root).gap) || 16
+      setAutoRows(autoNodePageSize(height - toolbar - bar - pager - gap * 2, row))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [view, perPage, density, shown.length, columnView.hidden.length, region, cascadeFilter])
+  useEffect(() => {
+    if (view === 'list' && perPage === null && previousAutoRows.current !== autoRows) {
+      const previous = previousAutoRows.current
+      setPageIndex((current) => Math.floor((current * previous) / autoRows))
+    }
+    previousAutoRows.current = autoRows
+  }, [autoRows, perPage, view])
+  const saveColumnView = (next: NodeColumnView) => {
+    setColumnView(next)
+    writeStored(NODE_COLUMN_KEY, next)
+  }
+  const saveDensity = (next: NodeDensity) => {
+    setDensity(next)
+    writeStored(NODE_DENSITY_KEY, { density: next })
+  }
   const lastPage = Math.max(0,Math.ceil(shown.length/pageSize)-1)
   const currentPage = Math.min(pageIndex,lastPage)
   const offset = currentPage*pageSize
@@ -107,14 +151,15 @@ export default function NodesPage() {
   const visible = ordered.slice(offset,offset+pageSize)
   const footer = <footer className={styles.pager}>
     <span>{words.pageRange(offset+1,offset+visible.length,shown.length)}</span>
-    <select aria-label={words.perPage} value={pageSize} onChange={e=>{setPerPage(Number(e.target.value));setPageIndex(0)}}>
-      {[...new Set([showCards?columns*3:10,20,50])].map(size=><option key={size} value={size}>{size} · {words.perPage}</option>)}
+    <select aria-label={words.perPage} value={perPage === null ? 'auto' : String(pageSize)} onChange={e=>{setPerPage(e.target.value === 'auto' ? null : Number(e.target.value));setPageIndex(0)}}>
+      <option value="auto">{words.perPageAuto}</option>
+      {[10,20,50].map(size=><option key={size} value={size}>{size} · {words.perPage}</option>)}
     </select>
     <button type="button" aria-label={words.prevPage} disabled={currentPage===0} onClick={()=>setPageIndex(currentPage-1)}><Icon name="chevronLeft"/></button>
     <button type="button" aria-label={words.nextPage} disabled={currentPage===lastPage} onClick={()=>setPageIndex(currentPage+1)}><Icon name="chevronRight"/></button>
   </footer>
   return (
-    <div className={styles.registry}>
+    <div className={styles.registry} ref={registry}>
       {(!fleet.data || nodes.length > 0) && <div className={styles.toolbar}>
         <div className={styles.chips}>
           <Segmented<'nodes' | 'cascades'> label={words.sectionLabel} value="nodes" onChange={(v) => v === 'cascades' && void navigate('/cascades')} options={[{ value: 'nodes', label: words.sectionNodes }, { value: 'cascades', label: words.sectionCascades }]} />
@@ -160,7 +205,7 @@ export default function NodesPage() {
       )}
 
       {hasGrid && footer}
-      {shown.length > 0 && view === 'list' && <NodesTable rows={visible} readings={live} memberships={memberships} hostCounts={hostCounts} regionNames={regionNames} open={open} footer={footer}/>}
+      {shown.length > 0 && view === 'list' && <NodesTable rows={visible} context={{ readings: live, memberships, hostCounts, regionNames }} open={open} footer={footer} layout={{ columnView, onColumnView: saveColumnView, density, onDensityChange: saveDensity, compact: visible.length < pageSize }} />}
       {shown.length > 0 && grouped && (
         <div className={styles.groups}>
           {groups.byCascade.map(([name, members]) => (

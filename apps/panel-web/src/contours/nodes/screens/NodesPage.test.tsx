@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import NodesPage from '@/contours/nodes/screens/NodesPage'
@@ -81,5 +81,43 @@ describe('NodesPage', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Список' }))
     expect(screen.getByRole('columnheader', { name: 'Юзеры' }).title).toMatch(/последняя активность/)
     expect(await screen.findAllByRole('cell', { name: '0' })).toHaveLength(3)
+  })
+
+  it('long list uses auto rows, header drag, keyboard column order and the three density modes', async () => {
+    const nodes = Array.from({ length: 118 }, (_, index) => node({ id: `n${index}`, name: `node-${index}` }))
+    server({ 'GET /api/nodes': { body: { nodes, total: nodes.length } } })
+    renderApp(<NodesPage />, { route: '/nodes' })
+    await screen.findByText('node-0')
+    await userEvent.click(screen.getByRole('radio', { name: 'Список' }))
+    const pageSize = screen.getByRole('combobox', { name: 'На странице' }) as HTMLSelectElement
+    expect(pageSize.value).toBe('auto')
+    const search = screen.getByRole('textbox', { name: 'Имя или адрес' })
+    await userEvent.type(search, 'node-117')
+    await waitFor(() => expect(screen.getByText('node-117')).toBeTruthy())
+    await userEvent.clear(search)
+    await waitFor(() => expect(screen.getByText('node-0')).toBeTruthy())
+    expect(pageSize.value).toBe('auto')
+    const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim()).filter(Boolean)
+    const source = screen.getByRole('columnheader', { name: 'Адрес' })
+    const target = screen.getByRole('columnheader', { name: 'Состояние' })
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn(), effectAllowed: 'move' } })
+    fireEvent.drop(target)
+    fireEvent.dragEnd(source)
+    await waitFor(() => expect(headers().indexOf('Адрес')).toBeLessThan(headers().indexOf('Состояние')))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Колонки' }))
+    const grip = screen.getByRole('button', { name: 'Переместить колонку «Адрес»' })
+    grip.focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(screen.getByRole('columnheader', { name: 'Адрес' })).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+
+    const density = screen.getByRole('button', { name: 'Плотность строк' })
+    await userEvent.click(density)
+    expect(screen.getByRole('table').getAttribute('data-density')).toBe('compact')
+    await userEvent.click(density)
+    expect(screen.getByRole('table').getAttribute('data-density')).toBe('relaxed')
+    await userEvent.click(density)
+    expect(screen.getByRole('table').getAttribute('data-density')).toBe('normal')
   })
 })
