@@ -5,6 +5,7 @@ import { profileFacts } from '@/contours/profiles/lib/profileFacts'
 import { profileBindings } from '@/contours/profiles/lib/profileList'
 import { isPlainSubprotocol } from '@/contours/profiles/lib/plainSubprotocol'
 import { PROTOCOL_TILE_LABEL } from '@/contours/profiles/lib/protocolTiles'
+import { DEFAULT_PROFILE_COLUMN_VIEW, PROFILE_COLUMNS, loadProfileColumnView, saveProfileColumnView, type ProfileColumn, type ProfileColumnView, type ProfileDensity } from '@/contours/profiles/lib/columns'
 import { RegistryIcon } from '@/ui/Icon/RegistryIcon'
 import { DICT } from '@/contours/profiles/dict'
 import { useAllBindings, useAllHosts, useProfilesList } from '@/contours/profiles/hooks/useProfiles'
@@ -21,9 +22,8 @@ import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
 
 type View = 'cards' | 'list'
-const defaultColumns = ['name','protocol','engine','hosts','nodes','users'] as const
-const allColumns = [...defaultColumns,'enabled','created','updated','id'] as const
-type Column = typeof allColumns[number]
+const allColumns = PROFILE_COLUMNS
+type Column = ProfileColumn
 
 export default function ProfilesPage() {
   const words = useDict(DICT)
@@ -36,21 +36,46 @@ export default function ProfilesPage() {
   const [search, setSearch] = useState('')
   const [protocol, setProtocol] = useState('')
   const [noHostsOnly, setNoHostsOnly] = useState(false)
-  const [columns, setColumns] = useState<Column[]>([...defaultColumns])
+  const [layout, setLayout] = useState<ProfileColumnView>(loadProfileColumnView)
+  const columns = layout.order.filter((column) => !layout.hidden.includes(column))
   const [sort, setSort] = useState<{ key: Column; desc: boolean }>({ key: 'name', desc: false })
   const [page, setPage] = useState(0)
   const [limit, setLimit] = useState(0)
+  const [autoLimit, setAutoLimit] = useState(10)
   const [tracks, setTracks] = useState(3)
-  const [compact,setCompact] = useState(false)
+  const density = layout.density
   const [full, setFull] = useState(false)
   const [fullscreenFailed, setFullscreenFailed] = useState(false)
+  const registry = useRef<HTMLDivElement>(null)
   const table = useRef<HTMLElement>(null)
+  const tableTools = useRef<HTMLDivElement>(null)
+  const pagerRef = useRef<HTMLElement>(null)
+  const previousAutoLimit = useRef(10)
+  const pageRef = useRef(page)
+  useLayoutEffect(() => {
+    pageRef.current = page
+  }, [page])
   useEffect(() => {
     const update = () => setFull(document.fullscreenElement === table.current && table.current !== null)
     document.addEventListener('fullscreenchange',update)
     return () => document.removeEventListener('fullscreenchange',update)
   },[])
   const grid = useRef<HTMLDivElement>(null)
+
+  useEffect(() => saveProfileColumnView(layout), [layout])
+  const setColumns = (next: readonly Column[]) => setLayout((current) => {
+    return { ...current, hidden: allColumns.filter((column) => !next.includes(column)) }
+  })
+  const setDensity = (next: ProfileDensity) => setLayout((current) => ({ ...current, density: next }))
+  const cycleDensity = () => setDensity(density === 'normal' ? 'compact' : density === 'compact' ? 'relaxed' : 'normal')
+  const moveColumn = (source: Column, target: Column) => setLayout((current) => {
+    if (source === target) return current
+    const order = current.order.filter((column) => column !== source)
+    const targetIndex = order.indexOf(target)
+    order.splice(targetIndex < 0 ? order.length : targetIndex, 0, source)
+    return { ...current, order }
+  })
+  const resetColumns = () => setLayout(DEFAULT_PROFILE_COLUMN_VIEW)
 
 
   // Hosts of a profile through its bindings. Unknown until both lists came: not "no hosts".
@@ -115,22 +140,61 @@ export default function ProfilesPage() {
     observer.observe(root)
     return () => observer.disconnect()
   },[hasGrid])
-  const normalLimit = view === 'cards' ? tracks * 3 : 10
+  const normalLimit = view === 'cards' ? tracks * 3 : autoLimit
   const perPage = limit || normalLimit
   const lastPage = Math.max(0, Math.ceil(rows.length / perPage) - 1)
   const currentPage = Math.min(page,lastPage)
   const start = currentPage * perPage
   const visible = rows.slice(start,start + perPage)
+  useLayoutEffect(() => {
+    if (view !== 'list' || limit !== 0) return
+    const box = table.current
+    const parent = registry.current
+    if (!box || !parent) return
+    const measure = () => {
+      const row = box.querySelector('tbody tr')
+      const rowHeight = row?.getBoundingClientRect().height ?? 0
+      const headHeight = box.querySelector('thead')?.getBoundingClientRect().height ?? 0
+      const toolsHeight = tableTools.current?.getBoundingClientRect().height ?? 0
+      const pagerHeight = pagerRef.current?.getBoundingClientRect().height ?? 0
+      const parentHeight = parent.getBoundingClientRect().height
+      const boxRect = box.getBoundingClientRect()
+      // Use the registry's available height, not the table's content height: changing
+      // the row count must never resize the thing that is being measured.
+      const availableHeight = parentHeight > boxRect.height ? parentHeight : boxRect.height
+      const available = availableHeight - toolsHeight - pagerHeight - headHeight
+      if (rowHeight <= 0 || available <= 0) return
+      const next = Math.max(1, Math.floor(available / rowHeight))
+      if (previousAutoLimit.current !== next) {
+        const anchor = pageRef.current * previousAutoLimit.current
+        setPage(Math.floor(anchor / next))
+        previousAutoLimit.current = next
+      }
+      setAutoLimit(previous => previous === next ? previous : next)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', measure)
+    const observer = new ResizeObserver(measure)
+    observer.observe(parent)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [view, limit, density, full, rows.length, columns.length])
   const names = {...words.columns, id:'ID', created:words.createdColumn, updated:words.updatedColumn, enabled:words.statusColumn}
   const toggleFullscreen = () => {
     setFullscreenFailed(false)
     const action = full ? document.exitFullscreen() : table.current?.requestFullscreen()
     void action?.catch(() => setFullscreenFailed(true))
   }
-  const pager = <footer className={styles.registryPager}>
+  const pager = <footer ref={pagerRef} className={styles.registryPager}>
     <span>{start+1}-{start+visible.length} {words.of} {rows.length}</span>
-    <select aria-label={words.perPage} value={perPage} onChange={e=>{setLimit(Number(e.target.value));setPage(0)}}>
-      {[...new Set([normalLimit,20,50,perPage])].map(n=><option key={n} value={n}>{n} {words.perPage}</option>)}
+    <select aria-label={words.perPage} value={view === 'list' && limit === 0 ? 'auto' : String(perPage)} onChange={e=>{setLimit(e.target.value === 'auto' ? 0 : Number(e.target.value));setPage(0)}}>
+      {view === 'list' ? <>
+        <option value="auto">{words.auto}</option>
+        {[10,20,50].map(n=><option key={n} value={n}>{n} {words.perPage}</option>)}
+      </> : [...new Set([normalLimit,20,50,perPage])].map(n=><option key={n} value={n}>{n} {words.perPage}</option>)}
     </select>
     <Button aria-label={words.prevPage} disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}><Icon name="chevronLeft" /></Button>
     <Button aria-label={words.nextPage} disabled={currentPage===lastPage} onClick={()=>setPage(currentPage+1)}><Icon name="chevronRight" /></Button>
@@ -138,7 +202,7 @@ export default function ProfilesPage() {
 
   if (profiles.data && all.length === 0) return <EmptyRegistry icon="profiles" title={words.emptyTitle} body={words.emptyBody} action={words.emptyCreate} onCreate={() => void navigate('/profiles/new')} />
   return (
-    <div className={styles.page + ' ' + styles.registry}>
+    <div ref={registry} className={styles.page + ' ' + styles.registry}>
       <div className={styles.toolbar}>
         <div className={styles.chips}>
           <Chip label={words.all} count={profiles.data ? all.length : undefined} active={!noHostsOnly} onClick={() => {setPage(0);setNoHostsOnly(false)}} />
@@ -177,19 +241,52 @@ export default function ProfilesPage() {
           </button>)}
         </div>{pager}
       </> : <section ref={table} className={styles.tableBox}>
-        <div className={styles.tableTools}><span>{words.columnCount(columns.length,allColumns.length)} · {words.sortedBy} {names[sort.key]}</span>
-          <Button aria-label={words.density} aria-pressed={compact} onClick={()=>setCompact(!compact)}><Icon name="density"/></Button>
+        <div ref={tableTools} className={styles.tableTools}><span>{words.columnCount(columns.length,allColumns.length)} · {words.sortedBy} {names[sort.key]}</span>
+          <Button aria-label={words.density} aria-pressed={density !== 'normal'} onClick={cycleDensity}><Icon name="density"/></Button>
           <Button aria-label={full ? words.exitFull : words.full} aria-pressed={full} disabled={typeof document === 'undefined' || !document.fullscreenEnabled} onClick={toggleFullscreen}><Icon name="fullscreen"/></Button>
           <Popover align="end" trigger={props=><Button {...props} aria-label={words.chooseColumns}><Icon name="columns" /></Button>}>
-            <div className={styles.columnMenu}>{allColumns.map(key=><label key={key}>
-              <input type="checkbox" checked={columns.includes(key)} disabled={key==='name'} onChange={e=>setColumns(allColumns.filter(col=>col===key?e.target.checked:columns.includes(col)))}/>
-              {names[key]}
-            </label>)}</div>
+            <div className={styles.columnMenu}>
+              <div className={styles.columnActions}>
+                <button type="button" onClick={resetColumns}>{words.defaultView}</button>
+                <button type="button" onClick={() => setColumns(['name'])}>{words.hideAll}</button>
+                <button type="button" onClick={() => setColumns(allColumns)}>{words.showAll}</button>
+              </div>
+              {layout.order.map((key) => <div key={key} className={styles.columnOption}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const source = e.dataTransfer.getData('text/plain')
+                  if ((allColumns as readonly string[]).includes(source)) moveColumn(source as Column, key)
+                }}
+              >
+                <button type="button" className={styles.columnGrip} title={words.moveColumn(names[key])} aria-label={words.moveColumn(names[key])} aria-keyshortcuts="ArrowUp ArrowDown" draggable
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key) }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                    e.preventDefault()
+                    const index = layout.order.indexOf(key)
+                    const target = layout.order[index + (e.key === 'ArrowUp' ? -1 : 1)]
+                    if (target) moveColumn(key, target)
+                    const handle = e.currentTarget
+                    requestAnimationFrame(() => handle.focus({ preventScroll: true }))
+                  }}
+                ><Icon name="grip" size="md" /></button>
+                <label><input type="checkbox" checked={columns.includes(key)} disabled={key==='name'} onChange={e=>setColumns(e.target.checked ? [...columns, key] : columns.filter(col=>col!==key))}/>{names[key]}</label>
+              </div>)}
+            </div>
           </Popover>
         </div>
         {fullscreenFailed && <p role="status" className={styles.note}>{words.fullFailed}</p>}
-        <div className={styles.tableScroll}><table className={compact ? styles.table+' '+styles.dense : styles.table}>
-          <thead><tr>{columns.map(key=><th key={key} scope="col" data-col={key} aria-sort={sort.key===key?(sort.desc?'descending':'ascending'):undefined}>
+        <div className={styles.tableScroll}><table className={`${styles.table} ${density !== 'normal' ? styles[density] : ''}`}>
+          <thead><tr>{columns.map(key=><th key={key} scope="col" data-col={key} draggable
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              const source = e.dataTransfer.getData('text/plain')
+              if ((allColumns as readonly string[]).includes(source)) moveColumn(source as Column, key)
+            }}
+            onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key) }}
+            aria-sort={sort.key===key?(sort.desc?'descending':'ascending'):undefined}>
             <button type="button" onClick={()=>{setSort({key,desc:sort.key===key&&!sort.desc});setPage(0)}}>
               {names[key]}{sort.key===key && <Icon name={sort.desc?'sortDown':'sortUp'} size="sm"/>}
             </button>

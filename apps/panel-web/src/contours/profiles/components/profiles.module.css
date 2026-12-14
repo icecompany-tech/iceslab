@@ -174,7 +174,13 @@
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
-.columnMenu label { display: flex; align-items: center; gap: var(--spacing-2); }
+.columnMenu { max-height: var(--size-columns-height); overflow-y: auto; }
+.columnActions { display: flex; flex-wrap: wrap; gap: var(--spacing-1) var(--spacing-2); padding-bottom: var(--spacing-1); border-bottom: var(--border-hairline) solid var(--color-border); }
+.columnActions button { padding: 0; border: 0; background: none; color: var(--color-accent); font-family: inherit; font-size: inherit; cursor: pointer; }
+.columnOption { display: flex; align-items: center; gap: var(--spacing-1); }
+.columnOption label { display: flex; flex: 1; align-items: center; gap: var(--spacing-2); min-width: 0; }
+.columnGrip { display: grid; flex: none; width: var(--size-tag); height: var(--size-tag); place-items: center; padding: 0; border: 0; background: none; color: var(--color-text-muted); cursor: grab; }
+.columnGrip:active { cursor: grabbing; }
 .registry .card { gap: var(--spacing-3); padding: var(--spacing-4); }
 .cardHeading, .cardTotals { display: flex; align-items: center; gap: var(--spacing-1-5); width: 100%; }
 .cardHeading b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); line-height: var(--leading-brand); }
@@ -212,11 +218,13 @@
 }
 .tableTools button[aria-pressed=true] { color: var(--color-accent); }
 .registry .tableBox:fullscreen { border-radius: 0; background: var(--color-surface); }
-.registry .dense tbody tr { height: var(--size-field); }
-.registry .dense td { padding-block: 0; }
-.registry .tableBox { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.tableBox .registryPager { padding: var(--spacing-2) var(--spacing-4); border-top: var(--border-hairline) solid var(--color-border); }
-.tableScroll { min-width: 0; overflow: auto; }
+.registry .compact tbody tr { height: var(--size-field); }
+.registry .compact td { padding-block: 0; }
+.registry .relaxed tbody tr { height: calc(var(--size-user-row) + var(--spacing-2)); }
+.registry .tableBox { display: flex; flex-direction: column; flex: 0 1 auto; max-height: calc(var(--size-main-height) - var(--size-toolbar-row) - var(--spacing-5)); min-width: 0; min-height: 0; }
+.registry .tableBox:fullscreen { max-height: none; }
+.tableBox .registryPager { margin-top: 0; padding: var(--spacing-2) var(--spacing-4); border-top: var(--border-hairline) solid var(--color-border); }
+.tableScroll { min-width: 0; min-height: 0; overflow: auto; }
 .registry th, .registry td { padding: var(--spacing-1) var(--spacing-4); white-space: nowrap; }
 .registry tbody tr { height: var(--size-user-row); }
 .registry th[data-col=protocol] { width: var(--size-profile-protocol-column); }
@@ -225,6 +233,8 @@
 .registry th:not(:first-child), .registry td:not(:first-child) { padding-inline-start: 0; }
 .tableBox .registryPager { min-height: var(--size-field-lg); }
 .registry th button { display: inline-flex; align-items: center; gap: var(--spacing-1); height: var(--size-tag); padding: 0; border: 0; background: transparent; color: inherit; font-family: inherit; font-size: inherit; cursor: pointer; }
+.registry th[draggable=true] { cursor: grab; }
+.registry th[draggable=true]:active { cursor: grabbing; }
 .registry .link { color: var(--color-text); font-weight: var(--font-weight-semibold); }
 .registry .link small { display: block; color: var(--color-text-muted); font-weight: var(--font-weight-regular); }
 
