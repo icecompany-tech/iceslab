@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -60,7 +62,7 @@ func TestRunSubDeviceJournal(t *testing.T) {
 	server, sub := deviceTestCredentials(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := settings.SnapshotListener{Listen: address(), CertFile: server.CertFile, KeyFile: server.KeyFile, ClientCAFile: server.CAFile, Every: 200 * time.Millisecond, HWIDMaxDevices: 5}
-	shutdown, err := startSnapshot(ctx, cfg, pool, logger)
+	shutdown, err := startSnapshot(ctx, cfg, pool, logger, snapshot.NewPublisher(snapshotSource(pool), kernel.SystemClock{}))
 	if err != nil {
 		t.Fatal("start snapshot")
 	}
@@ -152,7 +154,7 @@ func TestSubOccupiedPort(t *testing.T) {
 	sub.SnapshotURL = "https://" + sub.Listen + "/snapshot"
 	cfg := settings.SnapshotListener{Listen: sub.Listen, CertFile: server.CertFile, KeyFile: server.KeyFile, ClientCAFile: server.CAFile, Every: time.Second}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if stop, err := startSnapshot(t.Context(), cfg, nil, logger); err == nil {
+	if stop, err := startSnapshot(t.Context(), cfg, nil, logger, nil); err == nil {
 		stop()
 		t.Fatal("snapshot accepted occupied port")
 	}

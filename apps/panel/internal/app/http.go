@@ -49,14 +49,15 @@ type alerter interface {
 
 // Parts are what the handler is made of; a test brings its own.
 type Parts struct {
-	Redis    *redis.Client
-	Settings settings.Settings
-	Version  string
-	Logger   *slog.Logger
-	Gates    gateStore
-	Alerts   alerter
-	Auth     verifier
-	Client   clientip.Resolver
+	refreshSubscriptions func()
+	Redis                *redis.Client
+	Settings             settings.Settings
+	Version              string
+	Logger               *slog.Logger
+	Gates                gateStore
+	Alerts               alerter
+	Auth                 verifier
+	Client               clientip.Resolver
 }
 
 func edgeGates(p Parts) (*gate.Edge, cors.Policy, gate.ClientOf) {

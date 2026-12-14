@@ -39,6 +39,53 @@ func newPublisher() (*snapshot.Publisher, *source) {
 	return snapshot.NewPublisher(src.records, kernel.FixedClock(time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC))), src
 }
 
+func TestCommittedEditWakesPublisherDuringBuild(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	first := true
+	p := snapshot.NewPublisher(func(ctx context.Context) (snapshot.Snapshot, error) {
+		data := sample()
+		if first {
+			first = false
+			close(started)
+			select {
+			case <-ctx.Done():
+				return snapshot.Snapshot{}, ctx.Err()
+			case <-release:
+			}
+		} else {
+			data.Users = data.Users[:1]
+		}
+		return data, nil
+	}, kernel.SystemClock{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(ctx, time.Hour, func(err error) { t.Error(err) })
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first read did not start")
+	}
+	for range 100 {
+		p.RequestRefresh()
+	}
+	close(release)
+	current, ok := p.Await(ctx, "")
+	if !ok {
+		t.Fatal("no initial snapshot")
+	}
+	if current.Users != 1 {
+		current, ok = p.Await(ctx, current.Fingerprint)
+	}
+	if !ok || current.Users != 1 {
+		t.Fatal("edit during the first read did not trigger another read")
+	}
+}
+
 func TestAReBuildOfTheSameDataChangesNothing(t *testing.T) {
 	p, src := newPublisher()
 	ctx := context.Background()

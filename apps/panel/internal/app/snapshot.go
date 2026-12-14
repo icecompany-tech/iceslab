@@ -73,7 +73,7 @@ func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
 
 // startSnapshot builds the subscription snapshot from the Subscribers context and
 // serves it to `sub` over mTLS on its own listener, apart from the edge nginx sees.
-func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgxpool.Pool, logger *slog.Logger) (func(), error) {
+func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgxpool.Pool, logger *slog.Logger, publisher *snapshot.Publisher) (func(), error) {
 	tlsConfig, err := mtls.Server(cfg.CertFile, cfg.KeyFile, cfg.ClientCAFile)
 	if err != nil {
 		return nil, fmt.Errorf("mTLS: %w", err)
@@ -83,7 +83,6 @@ func startSnapshot(ctx context.Context, cfg settings.SnapshotListener, pool *pgx
 		return nil, fmt.Errorf("snapshot listen: %w", err)
 	}
 	var workers sync.WaitGroup
-	publisher := snapshot.NewPublisher(snapshotSource(pool), kernel.SystemClock{})
 	runCtx, cancel := context.WithCancel(ctx)
 	workers.Go(func() {
 		publisher.Run(runCtx, cfg.Every, func(err error) { logger.Warn("snapshot: build failed", "err", err) })

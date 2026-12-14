@@ -30,6 +30,7 @@ type Built struct {
 type Publisher struct {
 	source   Source
 	building chan struct{}
+	refresh  chan struct{}
 	started  atomic.Uint64 // serial number assigned before each source read
 	clock    kernel.Clock
 
@@ -42,7 +43,16 @@ type Publisher struct {
 
 // NewPublisher builds from the sources.
 func NewPublisher(source Source, clock kernel.Clock) *Publisher {
-	return &Publisher{source: source, clock: clock, building: make(chan struct{}, 1), changed: make(chan struct{})}
+	return &Publisher{source: source, clock: clock, building: make(chan struct{}, 1), refresh: make(chan struct{}, 1), changed: make(chan struct{})}
+}
+
+// RequestRefresh wakes the publisher after a committed edit. A change during
+// a database read must still cause a subsequent read. Never block the writer.
+func (p *Publisher) RequestRefresh() {
+	select {
+	case p.refresh <- struct{}{}:
+	default:
+	}
 }
 
 // Rebuild reads the sources and replaces the build when the content changed. It says
@@ -171,9 +181,8 @@ func (p *Publisher) Await(ctx context.Context, have string) (*Built, bool) {
 	}
 }
 
-// Run rebuilds every interval until ctx ends. Until C2 the old backend writes the
-// data, so a change is found by looking (the seam «Сигнал изменений», 01-target.md:
-// a timer up to 60 s); with C2 the events of the contexts below trigger it.
+// Run batches bursts of local edits without delaying the first edit indefinitely.
+// The timer still picks up external writes and retries failed reads.
 func (p *Publisher) Run(ctx context.Context, every time.Duration, onError func(error)) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -185,6 +194,18 @@ func (p *Publisher) Run(ctx context.Context, every time.Duration, onError func(e
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-p.refresh:
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			case <-time.After(250 * time.Millisecond):
+			}
+			// Coalesce only before the read starts.
+			select {
+			case <-p.refresh:
+			default:
+			}
 		}
 	}
 }

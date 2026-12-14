@@ -14,6 +14,7 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
@@ -48,13 +49,20 @@ func runHTTPRole(ctx, startCtx context.Context, cfg settings.Settings, version s
 		return fmt.Errorf("redis: %w", err)
 	}
 
+	var publisher *snapshot.Publisher
+	var refresh func()
+	if cfg.Snapshot.On() {
+		publisher = snapshot.NewPublisher(snapshotSource(pool), kernel.SystemClock{})
+		refresh = publisher.RequestRefresh
+	}
 	handler, err := routes(Parts{
-		Redis:    client,
-		Settings: cfg,
-		Version:  version,
-		Logger:   logger,
-		Gates:    gate.NewStore(client),
-		Alerts:   telegram.New(cfg.TelegramToken, cfg.TelegramChat, logger),
+		refreshSubscriptions: refresh,
+		Redis:                client,
+		Settings:             cfg,
+		Version:              version,
+		Logger:               logger,
+		Gates:                gate.NewStore(client),
+		Alerts:               telegram.New(cfg.TelegramToken, cfg.TelegramChat, logger),
 		Auth: auth.NewVerifier(cfg.JWTSecret, auth.NewDBStore(pool, client), kernel.SystemClock{}, func(what string, err error) {
 			logger.Warn("auth", "what", what, "err", err)
 		}),
@@ -68,7 +76,7 @@ func runHTTPRole(ctx, startCtx context.Context, cfg settings.Settings, version s
 		if err := journal.CheckSchema(startCtx, pool); err != nil {
 			return fmt.Errorf("snapshot: %w", err)
 		}
-		stop, err := startSnapshot(ctx, cfg.Snapshot, pool, logger)
+		stop, err := startSnapshot(ctx, cfg.Snapshot, pool, logger, publisher)
 		if err != nil {
 			return fmt.Errorf("snapshot: %w", err)
 		}

@@ -65,6 +65,7 @@ func RunAPIStand(ctx context.Context, cfg settings.APIStand, notify settings.Not
 		if err != nil {
 			return nil, fmt.Errorf("initialize operator writes: %w", err)
 		}
+		writer.OnAccessCommitted = p.refreshSubscriptions
 		agent = fleet.NewUserTransport(fleet.NewNodes(pool))
 		return newAPIStandHandler(p, pool, agent, writer, cfg)
 	})

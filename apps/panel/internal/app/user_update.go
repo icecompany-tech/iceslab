@@ -86,6 +86,7 @@ func RunUserUpdateStand(ctx context.Context, cfg settings.Settings, notify setti
 		if err != nil {
 			return nil, err
 		}
+		writer.OnAccessCommitted = p.refreshSubscriptions
 		return NewUserUpdateHandler(p, writer), nil
 	})
 }

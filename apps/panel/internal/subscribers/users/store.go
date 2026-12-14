@@ -711,9 +711,11 @@ type UserUpdateEffects interface {
 }
 
 type UserWriter struct {
-	db      membershipDB
-	effects UserUpdateEffects
-	clock   kernel.Clock
+	// Optional local publisher wakeup, configured before serving requests.
+	OnAccessCommitted func()
+	db                membershipDB
+	effects           UserUpdateEffects
+	clock             kernel.Clock
 }
 
 func NewUserWriter(db membershipDB, effects UserUpdateEffects, clock kernel.Clock) *UserWriter {
@@ -744,6 +746,9 @@ func (w *UserWriter) UpdateUser(ctx context.Context, userID uuid.UUID, in Update
 		return err
 	})
 	if err == nil {
+		if w.OnAccessCommitted != nil && (in.TrafficLimitGb.Set || in.ExpireAt.Set || in.Status != nil) {
+			w.OnAccessCommitted()
+		}
 		return result, nil
 	}
 	for _, cause := range []error{
@@ -993,6 +998,9 @@ func (w *UserWriter) ResetTraffic(ctx context.Context, userID uuid.UUID) (User, 
 		return err
 	})
 	if err == nil {
+		if w.OnAccessCommitted != nil {
+			w.OnAccessCommitted()
+		}
 		return result, nil
 	}
 	for _, cause := range []error{ErrMembershipUserNotFound, ErrUserUpdateEffectsMissing, context.Canceled, context.DeadlineExceeded} {

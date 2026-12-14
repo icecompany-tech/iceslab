@@ -174,6 +174,41 @@ func TestUserWriterMixedUpdateAndRiverRollback(t *testing.T) {
 	}
 }
 
+func TestQuotaIncreaseRefreshesOnlyAfterCommit(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	user, _, _ := seedMembership(t, pool)
+	membershipExec(t, pool, "UPDATE users SET status='limited',traffic_limit_bytes=$2 WHERE id=$1", user, int64(1<<30))
+	membershipExec(t, pool, "INSERT INTO user_traffic (user_id,used_traffic_bytes) VALUES ($1,$2)", user, int64(1<<30))
+	fail, refreshes := true, 0
+	writer := users.NewUserWriter(pool, userUpdateEffects(func(_ context.Context, _ pgx.Tx, event users.UserUpdateEvent) error {
+		if !event.ReconcileMembership || event.StatusChange == nil || event.StatusChange.From != "limited" || event.StatusChange.To != "active" {
+			t.Fatal("missing node reconciliation on quota increase")
+		}
+		if fail {
+			return errors.New("synthetic queue failure")
+		}
+		return nil
+	}), kernel.SystemClock{})
+	writer.OnAccessCommitted = func() {
+		refreshes++
+		var ok bool
+		err := pool.QueryRow(ctx, "SELECT status='active' AND traffic_limit_bytes=$2 FROM users WHERE id=$1", user, int64(2<<30)).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatal("publisher woke before new quota was visible")
+		}
+	}
+	edit := users.UpdateUserInput{TrafficLimitGb: field(int64(2))}
+	if _, err := writer.UpdateUser(ctx, user, edit); err == nil || refreshes != 0 {
+		t.Fatal("rolled-back update reached the publisher")
+	}
+	fail = false
+	got, err := writer.UpdateUser(ctx, user, edit)
+	if err != nil || got.Status != "active" || refreshes != 1 {
+		t.Fatalf("quota increase: %v, status %q, refreshes %d", err, got.Status, refreshes)
+	}
+}
+
 func TestUserWriterStatusAndRejectPrecedence(t *testing.T) {
 	pool := testPool(t)
 	user, before, _ := seedMembership(t, pool)
