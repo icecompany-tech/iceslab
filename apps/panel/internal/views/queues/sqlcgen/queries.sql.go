@@ -10,6 +10,27 @@ import (
 	"time"
 )
 
+const lockFailedJobs = `-- name: LockFailedJobs :one
+SELECT count(*) FROM (
+    SELECT id FROM panel.river_job
+    WHERE id = ANY($1::bigint[]) AND queue = ANY($2::text[])
+      AND state IN ('discarded', 'cancelled')
+    ORDER BY id FOR UPDATE
+) AS jobs
+`
+
+type LockFailedJobsParams struct {
+	Ids    []int64
+	Queues []string
+}
+
+func (q *Queries) LockFailedJobs(ctx context.Context, arg LockFailedJobsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockFailedJobs, arg.Ids, arg.Queues)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const queuePausedAt = `-- name: QueuePausedAt :one
 SELECT paused_at
 FROM panel.river_queue

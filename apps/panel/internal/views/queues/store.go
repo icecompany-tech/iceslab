@@ -254,15 +254,31 @@ func (s *Store) Change(ctx context.Context, name, action string, refs []string, 
 	if len(selected) != len(refs) {
 		return 0, len(refs), fmt.Errorf("queue changed")
 	}
-	for _, id := range selected {
-		if action == "retry" {
-			_, err = client.JobRetry(ctx, id)
-		} else {
-			_, err = client.JobDelete(ctx, id)
+	// Lock in a stable order and recheck after listing. Another operator
+	// may already have retried a job, which must never be deleted as failed.
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		locked, lockErr := sqlcgen.New(tx).LockFailedJobs(ctx, sqlcgen.LockFailedJobsParams{Ids: selected, Queues: spec.rivers})
+		if lockErr != nil {
+			return fmt.Errorf("lock selected jobs: %w", lockErr)
 		}
-		if err != nil {
-			return 0, len(refs), err
+		if locked != int64(len(selected)) {
+			return fmt.Errorf("queue changed")
 		}
+		for _, id := range selected {
+			var changeErr error
+			if action == "retry" {
+				_, changeErr = client.JobRetryTx(ctx, tx, id)
+			} else {
+				_, changeErr = client.JobDeleteTx(ctx, tx, id)
+			}
+			if changeErr != nil {
+				return fmt.Errorf("change selected job: %w", changeErr)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, len(refs), fmt.Errorf("change queue selection: %w", err)
 	}
 	return len(selected), len(refs), nil
 }

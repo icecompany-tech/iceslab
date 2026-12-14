@@ -12,3 +12,11 @@ WHERE queue = ANY(@queues::text[]);
 SELECT paused_at
 FROM panel.river_queue
 WHERE name = @queue;
+
+-- name: LockFailedJobs :one
+SELECT count(*) FROM (
+    SELECT id FROM panel.river_job
+    WHERE id = ANY(@ids::bigint[]) AND queue = ANY(@queues::text[])
+      AND state IN ('discarded', 'cancelled')
+    ORDER BY id FOR UPDATE
+) AS jobs;
