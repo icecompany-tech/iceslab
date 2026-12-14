@@ -36,7 +36,7 @@ const IN_ANOTHER_FOLDER = new Set(['NavGroup', 'NavItem', 'SquadTag', 'TableRow'
 
 export const NOT_BUILT = new Set([
   'AlertCard', 'ApiGroup', 'ApiRow', 'AppTile', 'AwgKeys', 'BarRow', 'CascadeRow', 'CascadeStrip',
-  'ChartStats', 'ColumnFilter', 'ColumnResize', 'ColumnsPanel', 'CorePicker', 'DevicePicker', 'DeviceList', 'EmptyState', 'FieldAction', 'HostCard',
+  'ChartStats', 'ColumnFilter', 'ColumnResize', 'CorePicker', 'DevicePicker', 'DeviceList', 'EmptyState', 'FieldAction', 'HostCard',
   'IconButton', 'InstallStep', 'Kbd', 'LinkButton', 'NodeCard', 'NodeRow', 'PolicyList',
   'PresetCard', 'PresetSelect', 'ProfileCard', 'ProtocolTile', 'QR', 'RowMenu', 'RowResize',
   'RuleTable', 'ServerRow', 'Sheet', 'SquadCard', 'StatRow', 'StatTile', 'StepFlow',

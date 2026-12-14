@@ -1,7 +1,7 @@
 import styles from '@/contours/hosts/components/hosts.module.css'
 import { DICT } from '@/contours/hosts/dict'
 import { HOST_COLUMNS, type HostColumnId, type HostColumnView } from '@/contours/hosts/lib/columns'
-import { RegistryColumnsPanel } from '@/ui/RegistryColumnsPanel/RegistryColumnsPanel'
+import { RegistryColumnsPanel } from '@/ui/ColumnsPanel/ColumnsPanel'
 import { useDict } from '@/lib/i18n'
 
 export function HostColumnsPanel({ view, onChange }: { view: HostColumnView; onChange: (next: HostColumnView) => void }) {

@@ -15,7 +15,7 @@ import { Flag } from '@/ui/Flag/Flag'
 import { Icon } from '@/ui/Icon/Icon'
 import { Popover } from '@/ui/Popover/Popover'
 import { DEFAULT_NODE_COLUMN_VIEW, moveNodeColumn, NODE_COLUMNS, type NodeColumn, type NodeColumnView, type NodeDensity, visibleNodeColumns } from '@/contours/nodes/lib/nodeColumns'
-import { RegistryColumnsPanel } from '@/ui/RegistryColumnsPanel/RegistryColumnsPanel'
+import { RegistryColumnsPanel } from '@/ui/ColumnsPanel/ColumnsPanel'
 import { registryColumnDrag } from '@/lib/registry/columns'
 type Column = NodeColumn
 interface Props {

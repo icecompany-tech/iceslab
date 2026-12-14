@@ -21,7 +21,7 @@ import { Popover } from '@/ui/Popover/Popover'
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
 import { useRegistryAutoRows, useRegistryGridTracks } from '@/lib/registry/useRegistryLayout'
-import { RegistryColumnsPanel } from '@/ui/RegistryColumnsPanel/RegistryColumnsPanel'
+import { RegistryColumnsPanel } from '@/ui/ColumnsPanel/ColumnsPanel'
 import { registryColumnDrag } from '@/lib/registry/columns'
 
 type View = 'cards' | 'list'

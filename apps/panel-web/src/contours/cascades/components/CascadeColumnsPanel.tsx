@@ -1,7 +1,7 @@
 import styles from '@/contours/cascades/components/cascades.module.css'
 import { DICT } from '@/contours/cascades/dict'
 import { CASCADE_COLUMNS, DEFAULT_CASCADE_COLUMN_VIEW, type CascadeColumnId, type CascadeColumnView } from '@/contours/cascades/lib/columns'
-import { RegistryColumnsPanel } from '@/ui/RegistryColumnsPanel/RegistryColumnsPanel'
+import { RegistryColumnsPanel } from '@/ui/ColumnsPanel/ColumnsPanel'
 import { useDict } from '@/lib/i18n'
 
 interface Props {

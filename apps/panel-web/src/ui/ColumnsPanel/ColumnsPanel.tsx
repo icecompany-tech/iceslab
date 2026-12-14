@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { Icon } from '@/ui/Icon/Icon'
 import { Switch } from '@/ui/Switch/Switch'
-import { registryColumnDrag } from '@/lib/registry/columns'
-import { moveRegistryColumn } from '@/lib/registry/columns'
+import { registryColumnDrag, moveRegistryColumn } from '@/lib/registry/columns'
 
 export interface RegistryColumnView<Id extends string> { order: Id[]; hidden: Id[] }
 interface Classes { panel?: string; head?: string; links?: string; list?: string; row?: string; grip?: string; field?: string; count?: string; action?: string }
@@ -51,8 +50,8 @@ export function RegistryColumnsPanel<Id extends string, View extends RegistryCol
       const label = labels[id]
       const locked = id === requiredColumn
       const dragProps = registryColumnDrag(id, dragged, setDragged, move)
-      return <div key={id} className={classes.row} onDragOver={(event) => { if (dragged) event.preventDefault() }} onDrop={(event) => { event.preventDefault(); if (dragged) move(dragged, id); setDragged(null) }}>
-        <button type="button" className={classes.grip} aria-label={texts.move(label) ?? label} title={texts.move(label) ?? label} aria-keyshortcuts="ArrowUp ArrowDown" {...dragProps}
+      return <div key={id} className={classes.row} onDragOver={dragProps.onDragOver} onDrop={dragProps.onDrop}>
+        <button type="button" className={classes.grip} aria-label={texts.move(label) ?? label} title={texts.move(label) ?? label} aria-keyshortcuts="ArrowUp ArrowDown" draggable onDragStart={dragProps.onDragStart} onDragEnd={dragProps.onDragEnd}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
             event.preventDefault()
