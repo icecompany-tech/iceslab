@@ -118,6 +118,14 @@ func TestUserLifecycleWrites(t *testing.T) {
 	created := "2025-02-02T10:00:00.000Z"
 	expiry := "2040-03-02T12:00:00.000Z"
 	post := func(fields map[string]any) response { return call("POST", "/api/users", fields) }
+	refreshes := 0
+	writer.OnAccessCommitted = func() {
+		refreshes++
+		var visible bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE username=$1)", name).Scan(&visible); err != nil || !visible {
+			t.Error("subscription refresh before user commit")
+		}
+	}
 	accepted := post(map[string]any{"username": name, "sourceId": source, "subscriptionToken": token, "vlessUuid": vless,
 		"createdAt": created, "expireAt": expiry, "expireDays": 1, "trafficLimitGb": 3, "enabledProtocols": []string{}})
 	want(accepted, 201, "")
@@ -141,6 +149,10 @@ func TestUserLifecycleWrites(t *testing.T) {
 	want(post(map[string]any{"username": prefix + "-erased", "sourceId": erased}), 409, "SOURCE_ID_ERASED")
 	want(post(map[string]any{"username": prefix + "-absent", "groupIds": []uuid.UUID{uuid.New()}}), 409, "REFERENCED")
 	want(post(map[string]any{"username": prefix + "-dupe", "groupIds": []uuid.UUID{account.GroupIDs[0], account.GroupIDs[0]}}), 409, "UNIQUE_CONFLICT")
+	if refreshes != 1 {
+		t.Fatalf("got %d subscription refreshes for one committed creation", refreshes)
+	}
+	writer.OnAccessCommitted = nil
 	var private, public, xray string
 	if e := pool.QueryRow(ctx, "SELECT amneziawg_private_key,amneziawg_public_key,xray_uuid FROM users WHERE id=$1", account.ID).Scan(&private, &public, &xray); e != nil || xray != vless {
 		t.Fatal("imported VLESS identity")

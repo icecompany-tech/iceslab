@@ -83,10 +83,12 @@ def exercise(compose, root, *, interactive=False):
     require(port.startswith("127.0.0.1:"), "unexpected public bind")
     bearer = None
 
-    def call(path, method="GET", payload=None):
+    def call(path, method="GET", payload=None, *, browser=False):
         client = http.client.HTTPConnection("127.0.0.1", int(port.split(":")[1]), timeout=5)
         try:
             headers = {"Authorization": "Bearer " + bearer} if bearer and path.startswith("/api/") else {}
+            if browser:
+                headers["Accept"] = "text/html"
             if payload is not None:
                 headers["Content-Type"] = "application/json"
             client.request(method, path, body=json.dumps(payload) if payload is not None else None, headers=headers)
@@ -139,6 +141,13 @@ def exercise(compose, root, *, interactive=False):
         require(status == 201, "exhausted list budget blocked user creation")
         account = json.loads(data)
         uid = uuid.UUID(account["id"])
+        link = account["subscriptionToken"]
+        started = time.monotonic()
+        status, page = call(f"/qa/{link}", browser=True)
+        elapsed = time.monotonic() - started
+        require(status == 200 and b"sub-card" in page and elapsed < 2,
+                f"first browser request after creation: HTTP {status} in {elapsed:.3f}s")
+        print(f"PASS: first subscription page after create in {elapsed:.3f}s", flush=True)
         sql(f"""INSERT INTO user_traffic (user_id,used_traffic_bytes) VALUES ('{uid}',1073741824)
                 ON CONFLICT (user_id) DO UPDATE SET used_traffic_bytes=1073741824;
                 UPDATE users SET status='limited' WHERE id='{uid}'""")
@@ -146,7 +155,6 @@ def exercise(compose, root, *, interactive=False):
         # the fallback. The normal one-second fixture would mask a lost signal.
         compose("restart", "sub")
         compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90", "--no-deps", "sub")
-        link = account["subscriptionToken"]
         verify(link, "LIMITED")
         started = time.monotonic()
         status, data = call(f"/api/users/{uid}", "PUT", {"trafficLimitGb": 2})

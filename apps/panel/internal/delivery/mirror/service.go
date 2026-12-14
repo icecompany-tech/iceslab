@@ -26,6 +26,8 @@ type Mirror struct {
 	proof            sourceProof
 	requireReadProof bool // keep the proof requirement across expiry and publisher restarts
 	generation       uint64
+	installed        chan struct{}
+	pageWaiters      chan struct{}
 }
 
 // Keep all snapshot-derived records together so expiry releases every index.
@@ -60,7 +62,7 @@ func idSet(ids []string) map[string]struct{} {
 
 // New is an empty mirror: until the first snapshot it knows nobody.
 func New(clock kernel.Clock) *Mirror {
-	return &Mirror{clock: clock}
+	return &Mirror{clock: clock, installed: make(chan struct{}), pageWaiters: make(chan struct{}, 64)}
 }
 
 // Apply takes the outcome of reading a build. A build that cannot be read leaves the
@@ -101,6 +103,8 @@ func (m *Mirror) install(fingerprint string, s snapshot.Snapshot, readErr error,
 	}
 	next.fingerprint, next.checkedAt, next.receivedAt = fingerprint, checkedAt, now
 	m.heldData = next
+	close(m.installed)
+	m.installed = make(chan struct{})
 	m.acceptProof(fingerprint, checkedAt, kind)
 	m.generation++
 	m.alarm = ""

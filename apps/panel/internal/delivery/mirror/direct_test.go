@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
@@ -83,6 +84,48 @@ func TestPublishedGrantAndRevocationChangeTheClientBody(t *testing.T) {
 	if err != nil || raw == wantRaw || raw == "" {
 		t.Fatal("updated host did not replace the old link")
 	}
+}
+
+func TestPageWaitsForJustCreatedAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := mirror.New(kernel.FixedClock(at))
+		empty := directFixture()
+		empty.Users = nil
+		if err := m.Apply("empty", empty, nil); err != nil {
+			t.Fatal(err)
+		}
+		req := mirror.ClientRequest{Format: "raw"}
+		done := make(chan error, 1)
+		go func() {
+			page, err := m.PreparePage(t.Context(), testToken, req)
+			if err == nil && page.User.ID != directFixture().Users[0].ID {
+				err = errors.New("wrong subscription")
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		if err := m.Apply("unrelated", empty, nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := m.Apply("created", directFixture(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err := m.PreparePage(t.Context(), "unknown", req)
+		var refusal *kernel.Refusal
+		if !errors.As(err, &refusal) || refusal.Code != "NOT_FOUND" || time.Since(start) != time.Second {
+			t.Fatal("missing page did not preserve the bounded 404")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := m.PreparePage(ctx, "unknown", req); !errors.Is(err, context.Canceled) {
+			t.Fatal("page wait ignored cancellation")
+		}
+	})
 }
 
 func TestDirectRefusalsAndOldSnapshots(t *testing.T) {

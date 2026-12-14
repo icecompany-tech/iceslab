@@ -168,6 +168,9 @@ func (w *UserWriter) CreateUser(ctx context.Context, in CreateUserInput) (User, 
 	if err != nil {
 		return User{}, safeLifecycleError(err)
 	}
+	if w.OnAccessCommitted != nil {
+		w.OnAccessCommitted()
+	}
 	return result, nil
 }
 
