@@ -804,7 +804,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             uri: (e as { uri?: string }).uri ?? '',
             tmeUri: (e as { tmeUri?: string }).tmeUri ?? '',
           }))
-          .filter((n) => n.uri !== '');
+          .filter((n) => n.uri !== '' || n.tmeUri !== '');
         // SOCKS5 / HTTP for Telegram: one row per endpoint, not per node, and
         // no dedupe, because the login in each is this person's own.
         const telegramProxies = filtered.filter(isPlainXray).map((e) => ({

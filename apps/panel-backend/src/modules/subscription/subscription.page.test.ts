@@ -156,13 +156,44 @@ describe('buildSubscriptionPage', () => {
         ],
       }),
     );
-    // The https form on the button: it opens the app from anywhere and
-    // survives being sent to somebody.
-    expect(html).toContain('https://t.me/proxy?server=se-01.example.com&amp;port=443');
-    expect(html).toContain('data-copy-text=');
+    // Opening uses Telegram's native scheme; copying keeps the browser-safe
+    // t.me form for pasting or sending to another device.
+    expect(html).toContain('href="tg://proxy?server=se-01.example.com&amp;port=443');
+    expect(html).toContain('data-copy-text="https://t.me/proxy?server=se-01.example.com&amp;port=443');
     // Named by node, like the per-server AmneziaWG files, because that is what
     // it is: one server, not the subscription.
     expect(html).toContain('se-01');
+  });
+
+  it('falls back to the safe web proxy link and rejects unsafe MTProto schemes', () => {
+    const html = buildSubscriptionPage(
+      base({
+        protocols: ['mtproto'],
+        mtprotoNodes: [
+          { nodeName: 'web-only', uri: '', tmeUri: 'https://t.me/proxy?server=web.example.com&port=443&secret=ee00' },
+          { nodeName: 'unsafe', uri: 'javascript:alert(1)', tmeUri: 'javascript:alert(2)' },
+        ],
+      }),
+    );
+    expect(html).toContain('href="https://t.me/proxy?server=web.example.com&amp;port=443');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('unsafe');
+  });
+
+  it('renders HTTP proxy fields as separate copy controls without a Telegram link', () => {
+    const html = buildSubscriptionPage(
+      base({
+        protocols: ['socks'],
+        telegramProxies: [
+          { nodeName: 'proxy-01', kind: 'http', host: 'proxy.example', port: 3128, username: 'alice', password: 'secret' },
+        ],
+      }),
+    );
+    expect(html).toContain('aria-label="Copy: Server"');
+    for (const value of ['proxy.example', '3128', 'alice', 'secret']) {
+      expect(html).toContain(`data-copy-text="${value}"`);
+    }
+    expect(html).not.toContain('href="tg://');
   });
 
   it('puts the Telegram rows under the one "another device" title, not a second copy of it', () => {

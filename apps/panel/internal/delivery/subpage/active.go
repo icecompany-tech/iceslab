@@ -203,13 +203,8 @@ func Active(v View) (string, error) {
 <div class="page">
   %s
   <main class="wrap active-layout">
+  <div class="active-column active-column--left">
   %s
-
-
-  %s
-
-  %s
-
   <aside class="active-tools">
     %s
   <details class="active-link" id="sublink">
@@ -224,6 +219,11 @@ func Active(v View) (string, error) {
 
     %s
   </aside>
+  </div>
+  <div class="active-column active-column--right">
+  %s
+  %s
+  </div>
   </main>
 
 </div>
@@ -233,7 +233,7 @@ func Active(v View) (string, error) {
 <script>%s</script>
 <script>%s</script>
 </body>
-</html>`, v.Lang, escape(v.BrandTitle), pageCSS+noScriptDownloadsCSS, icons.sprite(), noticeHeader(v), usage, install, scan,
-		downloads, escape(t.SubLink), escape(v.SubURL), escape(t.Copy), activeProtocolChips(v, t), "",
-		support, transfer, qrScript, clientScript(v)), nil
+</html>`, v.Lang, escape(v.BrandTitle), pageCSS+noScriptDownloadsCSS, icons.sprite(), noticeHeader(v), usage,
+		downloads, escape(t.SubLink), escape(v.SubURL), escape(t.Copy), activeProtocolChips(v, t), "", support,
+		install, scan, transfer, qrScript, clientScript(v)), nil
 }

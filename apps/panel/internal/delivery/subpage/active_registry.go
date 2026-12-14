@@ -97,6 +97,24 @@ func allowedLink(raw string, schemes ...string) string {
 	return raw
 }
 
+func allowedMTProtoLink(raw, scheme string) string {
+	link := allowedLink(raw, scheme)
+	if link == "" {
+		return ""
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	if scheme == "tg" && (u.Hostname() != "proxy" || u.Path != "") {
+		return ""
+	}
+	if scheme == "https" && (strings.ToLower(u.Hostname()) != "t.me" || u.Path != "/proxy") {
+		return ""
+	}
+	return link
+}
+
 func withPageProtocols(raw string, protocols []string) string {
 	rest, fragment, hasFragment := strings.Cut(raw, "#")
 	path, query, _ := strings.Cut(rest, "?")

@@ -36,24 +36,32 @@ func downloadRowHead(format, node, fits string, warn bool, t pageLabels) string 
 }
 
 func downloadLinkRow(format, node, link, copyLabel, openLabel string, t pageLabels, icons *iconSheet) string {
-	if link == "" {
+	return downloadLinkRowWithLinks(format, node, link, link, copyLabel, openLabel, t, icons)
+}
+
+func downloadLinkRowWithLinks(format, node, copyLink, openLink, copyLabel, openLabel string, t pageLabels, icons *iconSheet) string {
+	if copyLink == "" || openLink == "" {
 		return ""
 	}
 	return downloadRowHead(format, node, downloadFits[format], true, t) +
 		`</div><div class="dl-row__actions"><button class="dl-btn dl-btn--ghost" type="button"` +
-		pageAttribute("data-copy-text", link) + ">" + icons.draw("copy", "ic") + "<span>" + escape(copyLabel) +
-		`</span></button><a class="dl-btn"` + pageAttribute("href", link) + ">" + icons.draw("ExternalLink", "ic") +
+		pageAttribute("data-copy-text", copyLink) + ">" + icons.draw("copy", "ic") + "<span>" + escape(copyLabel) +
+		`</span></button><a class="dl-btn"` + pageAttribute("href", openLink) + ">" + icons.draw("ExternalLink", "ic") +
 		"<span>" + escape(openLabel) + "</span></a></div></div>"
 }
 
 func telegramDownloads(v View, t pageLabels, icons *iconSheet) string {
 	var b strings.Builder
 	for _, n := range v.MTProtoNodes {
-		link := allowedLink(n.TmeURI, "https", "http")
-		if link == "" {
-			link = allowedLink(n.URI, "tg")
+		copyLink := allowedMTProtoLink(n.TmeURI, "https")
+		openLink := allowedMTProtoLink(n.URI, "tg")
+		if openLink == "" {
+			openLink = copyLink
 		}
-		b.WriteString(downloadLinkRow("mtproto", n.NodeName, link, t.DlCopy, t.TgOpen, t, icons))
+		if copyLink == "" {
+			copyLink = openLink
+		}
+		b.WriteString(downloadLinkRowWithLinks("mtproto", n.NodeName, copyLink, openLink, t.DlCopy, t.TgOpen, t, icons))
 	}
 	for _, n := range v.TelegramProxies {
 		key := "tg-http"
@@ -67,13 +75,12 @@ func telegramDownloads(v View, t pageLabels, icons *iconSheet) string {
 		b.WriteString(downloadRowHead(key, n.NodeName, "", true, t))
 		f := t.TgHTTPFields
 		field := func(label, value string) string {
-			return `<span class="dl-row__field">` + escape(label) + " <code>" + escape(value) + "</code></span> "
+			return `<button class="dl-row__field" type="button" aria-label="` + escape(t.Copy+": "+label) + `"` +
+				pageAttribute("data-copy-text", value) + "><span>" + escape(label) + "</span> <code>" + escape(value) + `</code></button> `
 		}
 		b.WriteString(`<div class="dl-row__note">` + field(f.Server, n.Host) + field(f.Port, strconv.Itoa(n.Port)) +
 			field(f.Login, n.Username) + field(f.Password, n.Password) +
-			`</div></div><div class="dl-row__actions"><button class="dl-btn dl-btn--ghost" type="button"` +
-			pageAttribute("data-copy-text", n.Password) + ">" + icons.draw("copy", "ic") + "<span>" +
-			escape(f.CopyPassword) + "</span></button></div></div>")
+			`</div></div></div>`)
 	}
 	return b.String()
 }

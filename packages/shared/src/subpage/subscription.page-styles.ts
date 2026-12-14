@@ -441,7 +441,10 @@ export const PAGE_CSS = String.raw`
   .dl-row__note{font-size:12px; line-height:16px; color:var(--mist);}
   .dl-row__note--warn{color:var(--warn);}
   /* The four HTTP-proxy fields Telegram Desktop asks for, selectable. */
-  .dl-row__field{display:inline-block; margin:4px 12px 0 0;}
+  .dl-row__field{display:inline-block; margin:4px 12px 0 0; padding:0; border:0;
+    background:transparent; color:var(--mist); font:inherit; text-align:left; cursor:pointer;}
+  .dl-row__field:hover code,.dl-row__field:focus-visible code{color:var(--snow);}
+  .dl-row__field:focus-visible{outline:2px solid var(--edge-accent); outline-offset:2px; border-radius:4px;}
   .dl-row__field code{font-family:var(--mono); color:var(--cyan); word-break:break-all;}
   /* Точка отмечает то, что подходит выбранной платформе. Строк это не
      убавляет: место под точку держится всегда, иначе имена дёргались бы влево
@@ -595,13 +598,19 @@ export const PAGE_CSS = String.raw`
   .active-sub .stopped-head {width:100%}
   .stopped-head nav {z-index:5;white-space:nowrap}
   .stopped-head .lng {height:auto;padding:4px 10px;background:none;border:0;text-decoration:none}
-  .active-layout.wrap {width:100%;max-width:none;padding:0 0 40px;display:grid;grid-template-columns:372px minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:20px;align-items:start}
+  /* Keep the two vertical stacks independent.  The tools column may grow when
+     Telegram has several handouts and the link is open; it must not create a
+     grid row that shifts the setup column or pushes the AmneziaWG keys down. */
+  .active-layout.wrap {width:100%;max-width:none;padding:0 0 40px;display:grid;grid-template-columns:372px minmax(0,1fr);grid-template-rows:auto;gap:20px;align-items:start}
   .active-layout > * {min-width:0}
+  .active-layout .active-column {display:flex;flex-direction:column;gap:20px;min-width:0}
+  .active-layout .active-column--left {grid-column:1;grid-row:1}
+  .active-layout .active-column--right {grid-column:2;grid-row:1}
   .active-layout .card,.active-tools {border:1px solid var(--hair);border-radius:14px;background:var(--card);box-shadow:none}
-  .active-layout .sub-card {grid-area:1/1;display:flex;flex-direction:column;gap:14px;padding:16px}
-  .active-layout .install {grid-area:1/2/span 3;gap:16px;padding:20px 24px 24px}
-  .active-layout .scan {grid-column:2;grid-row:4;padding:20px 24px}
-  .active-layout .active-tools {grid-area:2/1;overflow-wrap:anywhere;min-width:0}
+  .active-layout .sub-card {display:flex;flex-direction:column;gap:14px;padding:16px}
+  .active-layout .install {gap:16px;padding:20px 24px 24px}
+  .active-layout .scan {padding:20px 24px}
+  .active-layout .active-tools {overflow-wrap:anywhere;min-width:0}
   .active-badge {display:inline-flex;align-items:center;gap:6px;color:var(--snow)}
   .active-badge::before {content:'';width:7px;height:7px;border-radius:50%;background:var(--cyan)}
   .active-badge.sub-card__note--warn::before {background:var(--warn)}
@@ -666,6 +675,7 @@ export const PAGE_CSS = String.raw`
   }
   @media(max-width:960px){
     .active-layout.wrap {display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-bottom:24px}
+    .active-layout .active-column {display:contents}
     .active-layout .install,.active-layout .scan {padding:16px}
     .active-layout .sub-card {order:0}.active-layout .install {order:1}.active-layout .scan {order:2}.active-layout .active-tools {order:3}
     .active-layout .install__head {flex-direction:row;align-items:center;justify-content:space-between}

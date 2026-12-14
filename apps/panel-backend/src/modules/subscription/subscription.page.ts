@@ -632,6 +632,17 @@ const DL_FITS: Record<string, PlatformId[]> = {
   wgconf: ['router'],
 };
 
+function allowedMtprotoLink(raw: string, kind: 'tg' | 'https'): string {
+  try {
+    const u = new URL(raw);
+    if (kind === 'tg' && u.protocol === 'tg:' && u.hostname === 'proxy' && u.pathname === '') return raw;
+    if (kind === 'https' && u.protocol === 'https:' && u.hostname === 't.me' && u.pathname === '/proxy') return raw;
+  } catch {
+    // A malformed or unsafe URI is simply not rendered as an action.
+  }
+  return '';
+}
+
 function renderDownloads(
   data: SubscriptionPageData,
   hasAwg: boolean,
@@ -716,7 +727,10 @@ function renderDownloads(
    */
   const telegram = (data.mtprotoNodes ?? [])
     .map((n) => {
-      const link = n.tmeUri || n.uri;
+      const copy = allowedMtprotoLink(n.tmeUri, 'https');
+      const open = allowedMtprotoLink(n.uri, 'tg') || copy;
+      if (!copy && !open) return '';
+      const copyValue = copy || open;
       const name = `${t.formatNames['mtproto'] ?? 'Telegram'} · ${n.nodeName}`;
       return (
         `<div class="dl-row" data-dl-fits="">` +
@@ -727,8 +741,8 @@ function renderDownloads(
         `<div class="dl-row__note dl-row__note--warn">${esc(t.formats['mtproto'] ?? '')}</div>` +
         `</div>` +
         `<div class="dl-row__actions">` +
-        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(link)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(t.dlCopy)}</span></button>` +
-        `<a class="dl-btn" href="${esc(link)}">${icons.draw('ExternalLink', { cls: 'ic' })}<span>${esc(t.tgOpen)}</span></a>` +
+        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(copyValue)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(t.dlCopy)}</span></button>` +
+        `<a class="dl-btn" href="${esc(open)}">${icons.draw('ExternalLink', { cls: 'ic' })}<span>${esc(t.tgOpen)}</span></a>` +
         `</div></div>`
       );
     })
@@ -758,11 +772,12 @@ function renderDownloads(
           `</div></div>`
         );
       }
-      // HTTP: no link exists, so the fields themselves, selectable, and the
-      // password on a button because nobody types a UUID.
+      // HTTP: no link exists in Telegram. Keep each field separately
+      // copyable instead of inventing a deep link that would publish the
+      // credentials in a URL.
       const f = t.tgHttpFields;
       const field = (label: string, value: string) =>
-        `<span class="dl-row__field">${esc(label)} <code>${esc(value)}</code></span> `;
+        `<button class="dl-row__field" type="button" aria-label="${esc(`${t.copy}: ${label}`)}" data-copy-text="${esc(value)}"><span>${esc(label)}</span> <code>${esc(value)}</code></button> `;
       return (
         head +
         `<div class="dl-row__note">` +
@@ -770,10 +785,7 @@ function renderDownloads(
         field(f.port, String(p.port)) +
         field(f.login, p.username) +
         field(f.password, p.password) +
-        `</div></div>` +
-        `<div class="dl-row__actions">` +
-        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(p.password)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(f.copyPassword)}</span></button>` +
-        `</div></div>`
+        `</div></div></div>`
       );
     })
     .join('');
@@ -1347,6 +1359,7 @@ ${compact ? '' : SPRITE_SLOT}
 ${compact ? stoppedSubscription(data, compact, expiresStr, trafficStr) : `<div class="page">
   ${subscriptionHeader(data)}
   <main class="wrap active-layout">
+  <div class="active-column active-column--left">
   <section class="card sub-card">
     <div class="stopped-row"><strong class="stopped-name">${esc(u.username)}</strong>
       <span class="active-badge${st.note}">${esc(st.trafficTile ? t.lowTraffic : st.expiresTile ? t.expiring : statusLabel)}</span>
@@ -1371,7 +1384,29 @@ ${compact ? stoppedSubscription(data, compact, expiresStr, trafficStr) : `<div c
 
   </section>
 
+  <aside class="active-tools">
+    ${downloadsHtml}
+  <details class="active-link" id="sublink">
+    <summary>${esc(t.subLink)}</summary>
+    <div class="linkrow">
+      <input class="link" id="url" value="${esc(data.subUrl)}" readonly onclick="this.select()">
+      <button class="copy" id="copy-inline">${esc(t.copy)}</button>
+    </div>
+    ${
+      protocolChips
+        ? `<div${switchable ? ' data-proto-switch' : ''}><div class="lbl" style="margin-bottom:8px">${esc(t.protocols)}</div><div class="protos">${protocolChips}</div>${
+            switchable ? `<div class="protos__hint">${esc(t.protocolsHint)}</div>` : ''
+          }</div>`
+        : ''
+    }
+    ${deadLinkNote}
+  </details>
 
+    ${supportRow}
+  </aside>
+  </div>
+
+  <div class="active-column active-column--right">
   ${
     /* «Забрать конфигом» это последний блок ВНУТРИ «Установки», а не карточка
        под ней: за конфигом идут, когда установка по ссылке не сложилась, и
@@ -1412,27 +1447,7 @@ ${compact ? stoppedSubscription(data, compact, expiresStr, trafficStr) : `<div c
   }
 
   ${scanSection}
-
-  <aside class="active-tools">
-    ${downloadsHtml}
-  <details class="active-link" id="sublink">
-    <summary>${esc(t.subLink)}</summary>
-    <div class="linkrow">
-      <input class="link" id="url" value="${esc(data.subUrl)}" readonly onclick="this.select()">
-      <button class="copy" id="copy-inline">${esc(t.copy)}</button>
-    </div>
-    ${
-      protocolChips
-        ? `<div${switchable ? ' data-proto-switch' : ''}><div class="lbl" style="margin-bottom:8px">${esc(t.protocols)}</div><div class="protos">${protocolChips}</div>${
-            switchable ? `<div class="protos__hint">${esc(t.protocolsHint)}</div>` : ''
-          }</div>`
-        : ''
-    }
-    ${deadLinkNote}
-  </details>
-
-    ${supportRow}
-  </aside>
+  </div>
   </main>
 
 </div>`}

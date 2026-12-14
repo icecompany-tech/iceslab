@@ -43,6 +43,31 @@ func TestActiveEmptyStillProvidesSetupAndManualImport(t *testing.T) {
 	}
 }
 
+func TestActiveLayoutKeepsColumnsIndependent(t *testing.T) {
+	page, err := Active(activeTestView())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, css := range []string{
+		"grid-template-columns:372px minmax(0,1fr);grid-template-rows:auto;",
+		".active-layout .active-column {display:flex;flex-direction:column;gap:20px;min-width:0}",
+		".active-layout .active-column--left {grid-column:1;grid-row:1}",
+		".active-layout .active-column--right {grid-column:2;grid-row:1}",
+		".active-layout .active-column {display:contents}",
+		".active-layout .sub-card {order:0}.active-layout .install {order:1}.active-layout .scan {order:2}.active-layout .active-tools {order:3}",
+	} {
+		if !strings.Contains(page, css) {
+			t.Errorf("missing independent layout rule %q", css)
+		}
+	}
+	left := strings.Index(page, `class="active-column active-column--left"`)
+	right := strings.Index(page, `class="active-column active-column--right"`)
+	tools := strings.Index(page, `class="active-tools"`)
+	if left < 0 || right < 0 || tools < left || tools > right {
+		t.Error("the tools stack is not grouped independently from the setup stack")
+	}
+}
+
 func TestActiveTVSetup(t *testing.T) {
 	for _, tc := range []struct{ lang, label string }{
 		{"en", "SUBSCRIPTION URL"},
@@ -104,6 +129,63 @@ func TestActiveShowsOnlyCarriedFormatsAndPerNodeHandouts(t *testing.T) {
 		if strings.Contains(page, forbidden) {
 			t.Errorf("empty app allowlist offered %q", forbidden)
 		}
+	}
+}
+
+func TestMTProtoUsesNativeOpenAndWebCopy(t *testing.T) {
+	v := activeTestView()
+	v.Protocols = []string{"mtproto"}
+	v.MTProtoNodes = []MTProtoNode{{
+		NodeName: "Demo MT",
+		URI:      "tg://proxy?server=mt.example.com&port=443&secret=ee00",
+		TmeURI:   "https://t.me/proxy?server=mt.example.com&port=443&secret=ee00",
+	}}
+	page, err := Active(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePageFragments(t, page,
+		`href="tg://proxy?server=mt.example.com&amp;port=443`,
+		`data-copy-text="https://t.me/proxy?server=mt.example.com&amp;port=443`)
+}
+
+func TestMTProtoWebFallbackRejectsUnsafeScheme(t *testing.T) {
+	v := activeTestView()
+	v.Protocols = []string{"mtproto"}
+	v.MTProtoNodes = []MTProtoNode{
+		{NodeName: "Web only", TmeURI: "https://t.me/proxy?server=web.example.com&port=443&secret=ee00"},
+		{NodeName: "Unsafe", URI: "javascript:alert(1)", TmeURI: "javascript:alert(2)"},
+	}
+	page, err := Active(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirePageFragments(t, page, `href="https://t.me/proxy?server=web.example.com&amp;port=443`)
+	if strings.Contains(page, "javascript:") || strings.Contains(page, "Unsafe") {
+		t.Fatal("unsafe MTProto row was rendered")
+	}
+}
+
+func TestTelegramHTTPFieldsAreCopiedSeparatelyWithoutDeepLink(t *testing.T) {
+	t.Parallel()
+	v := activeTestView()
+	v.TelegramProxies = []TelegramProxy{{
+		NodeName: "node", Kind: "http", Host: "proxy.example", Port: 3128, Username: "alice", Password: "secret",
+	}}
+	page, err := Active(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"proxy.example", "3128", "alice", "secret"} {
+		if !strings.Contains(page, `data-copy-text="`+value+`"`) {
+			t.Fatalf("missing copy field %q", value)
+		}
+	}
+	if strings.Contains(page, `href="tg://`) {
+		t.Fatal("HTTP proxy must not render a Telegram deep link")
+	}
+	if count := strings.Count(page, `class="dl-row__field"`); count != 4 {
+		t.Fatalf("field count = %d, want 4", count)
 	}
 }
 
