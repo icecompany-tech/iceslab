@@ -83,10 +83,11 @@ func (r *standScheduleRuntime) pollStats(ctx context.Context, n fleet.PollNode, 
 	}
 	defer tr.CloseIdleConnections()
 	started := time.Now().UTC()
-	p, err := tr.PollStats(ctx, n.ID)
+	p, observation, err := tr.PollStatsAfter(ctx, n.ID, claim.Previous)
 	if err != nil {
 		return fmt.Errorf("fetch node statistics: %w", err)
 	}
+	claim.Observation = observation
 	finished := time.Now().UTC()
 	r.keepLingering(ctx, n.ID, p.Lingering, finished)
 	sample, err := pollSample(n, p, started, finished)
@@ -96,6 +97,14 @@ func (r *standScheduleRuntime) pollStats(ctx context.Context, n fleet.PollNode, 
 	r.mu.Lock()
 	previous := r.state[n.ID]
 	r.mu.Unlock()
+	if observation == uuid.Nil && previous == nil {
+		for _, c := range p.Cores {
+			if !c.Cumulative && (c.Engine == "hysteria" || c.Engine == "shadowsocks" || c.Engine == "amneziawg") {
+				r.logger.WarnContext(ctx, "legacy delta statistics without delivery confirmation; upgrade the node agent", "node", n.ID)
+				break
+			}
+		}
+	}
 	var next *statspoll.State
 	err = pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var applyErr error
@@ -112,6 +121,11 @@ func (r *standScheduleRuntime) pollStats(ctx context.Context, n fleet.PollNode, 
 		r.mu.Lock()
 		r.state[n.ID] = next
 		r.mu.Unlock()
+		if observation != uuid.Nil {
+			if err := tr.ConfirmStats(ctx, n.ID, observation); err != nil {
+				r.logger.WarnContext(ctx, "statistics confirmation deferred to next poll", "node", n.ID)
+			}
+		}
 	}
 	return nil
 }

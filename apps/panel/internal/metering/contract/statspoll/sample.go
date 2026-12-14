@@ -153,5 +153,5 @@ func nextState(c Claim, s Sample, p *State) (*State, *State) {
 	if p == nil || c.Previous == nil || *c.Previous != p.id {
 		p = &State{cores: map[adapter]pair{}}
 	}
-	return p, &State{id: c.Token, total: p.total, cores: maps.Clone(p.cores), minute: map[key]pair{}, start: s.StartedAt, end: s.FinishedAt, uptime: s.Uptime}
+	return p, &State{id: c.receipt(), total: p.total, cores: maps.Clone(p.cores), minute: map[key]pair{}, start: s.StartedAt, end: s.FinishedAt, uptime: s.Uptime}
 }

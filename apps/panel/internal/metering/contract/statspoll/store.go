@@ -23,7 +23,16 @@ func NewWriter(pool *pgxpool.Pool) *Writer { return &Writer{pool} }
 type Claim struct {
 	NodeID, Token uuid.UUID
 	Previous      *uuid.UUID
-	ScheduledAt   *time.Time
+	// Observation is stable across delivery attempts. Token only owns this lease.
+	Observation uuid.UUID
+	ScheduledAt *time.Time
+}
+
+func (c Claim) receipt() uuid.UUID {
+	if c.Observation != uuid.Nil {
+		return c.Observation
+	}
+	return c.Token // pre-ack agents
 }
 
 // Claim takes a bounded lease before a possibly destructive RPC. A nil result skips the RPC.
@@ -63,7 +72,8 @@ func account(ctx context.Context, tx pgx.Tx, c Claim, write func() error) (bool,
 	if e = write(); e != nil {
 		return false, e
 	}
-	n, e := q.FinishPoll(ctx, sqlcgen.FinishPollParams{NodeID: c.NodeID, Token: &c.Token, Scheduled: c.ScheduledAt})
+	receipt := c.receipt()
+	n, e := q.FinishPoll(ctx, sqlcgen.FinishPollParams{Observation: &receipt, NodeID: c.NodeID, Token: &c.Token, Scheduled: c.ScheduledAt})
 	if e != nil || n != 1 {
 		return false, errors.New("store node poll receipt failed")
 	}

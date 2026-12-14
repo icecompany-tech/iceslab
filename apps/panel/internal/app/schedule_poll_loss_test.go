@@ -25,6 +25,15 @@ import (
 // A lost response must not advance the receipt or discard the cumulative
 // baseline. The first successful sample after the gap includes both intervals.
 func TestPollStatsLostResponse(t *testing.T) {
+	testStatsDelivery(t, false)
+}
+
+func TestPollStatsDeltaDelivery(t *testing.T) {
+	testStatsDelivery(t, true)
+}
+
+func testStatsDelivery(t *testing.T, delta bool) {
+	t.Helper()
 	dsn := os.Getenv("ICESLAB_POLL_LOSS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires fresh migrated iceslab_poll_loss_test")
@@ -79,8 +88,42 @@ func TestPollStatsLostResponse(t *testing.T) {
 	}()
 	interruptible, interrupt := context.WithCancel(ctx)
 	defer interrupt()
-	var calls atomic.Int32
+	var calls, confirmations atomic.Int32
+	firstDelta, secondDelta := uuid.New(), uuid.New()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if delta && r.URL.Path == "/stats" && r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
+			ack := r.Header.Get("X-Iceslab-Stats-Ack")
+			if r.Method == "POST" {
+				var receipt uuid.UUID
+				err := db.QueryRow(ctx, "SELECT observation_id FROM node_stats_poll_cursors WHERE node_id=$1", node).Scan(&receipt)
+				if err != nil || ack != fmt.Sprintf("%x", receipt[:]) {
+					t.Error("confirmed an uncommitted observation")
+				}
+				if confirmations.Add(1) == 1 {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			i := calls.Add(1)
+			expected := "initial"
+			if i >= 4 {
+				expected = fmt.Sprintf("%x", firstDelta[:])
+			}
+			if r.Method != "GET" || ack != expected {
+				t.Errorf("unexpected delta request at call %d", i)
+			}
+			if i == 1 {
+				panic(http.ErrAbortHandler)
+			}
+			receipt := firstDelta
+			if i == 5 {
+				receipt = secondDelta
+			}
+			w.Header().Set("X-Iceslab-Stats-Id", fmt.Sprintf("%x", receipt[:]))
+			_, _ = fmt.Fprintf(w, `{"users":[{"userId":"%s","bytesIn":100,"bytesOut":20,"protocol":"hysteria","engine":"hysteria","cumulative":false}],"uptime":30,"totalBytesIn":100,"totalBytesOut":20,"cores":[{"protocol":"hysteria","engine":"hysteria","bytesIn":100,"bytesOut":20,"cumulative":false}]}`, id)
+			return
+		}
 		if r.Method != "GET" || r.URL.Path != "/stats" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 			t.Error("unexpected poll request")
 			w.WriteHeader(400)
@@ -122,6 +165,55 @@ func TestPollStatsLostResponse(t *testing.T) {
 	}
 	r := standScheduleRuntime{pool: db, nodes: fleet.NewNodes(db), meter: statspoll.NewWriter(db), logger: slog.Default(), state: make(map[uuid.UUID]*statspoll.State)}
 	slot := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if delta {
+		check := func(expected *uuid.UUID, wantUsed int64, wantCalls, wantAcks int32) {
+			t.Helper()
+			var ok bool
+			err := db.QueryRow(ctx, `SELECT observation_id IS NOT DISTINCT FROM $2::uuid
+              AND lease_token IS NULL AND lease_until IS NULL
+              AND coalesce((SELECT used_traffic_bytes FROM user_traffic WHERE user_id=$3),0)=$4
+              AND coalesce((SELECT sum(bytes_in+bytes_out) FROM node_user_usage_history WHERE node_id=$1),0)=$4
+              AND coalesce((SELECT sum(upload_bytes+download_bytes) FROM node_usage_history WHERE node_id=$1),0)=$4
+              FROM node_stats_poll_cursors WHERE node_id=$1`, node, expected, id, wantUsed).Scan(&ok)
+			if err != nil || !ok || confirmations.Load() != wantAcks || calls.Load() != wantCalls {
+				t.Fatalf("delta receipt or charge mismatch for %d bytes; calls=%d confirmations=%d err=%v", wantUsed, calls.Load(), confirmations.Load(), err)
+			}
+		}
+		if err := r.pollStats(ctx, n, slot); !errors.Is(err, fleet.ErrAgentUnconfirmed) {
+			t.Fatalf("lost delta: %v", err)
+		}
+		check(nil, 0, 1, 0)
+		if _, err := db.Exec(ctx, "ALTER TABLE node_stats_poll_cursors ADD CONSTRAINT reject_delta CHECK (observation_id IS NULL)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.pollStats(ctx, n, slot); err == nil {
+			t.Fatal("failed commit accepted")
+		}
+		check(nil, 0, 2, 0)
+		if _, err := db.Exec(ctx, "ALTER TABLE node_stats_poll_cursors DROP CONSTRAINT reject_delta"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.pollStats(ctx, n, slot); err != nil {
+			t.Fatal(err)
+		}
+		check(&firstDelta, 120, 3, 1)
+		// A failed POST must not undo billing. A new scheduler still reads
+		// the durable receipt, and refuses that same observation as fresh.
+		r.state = make(map[uuid.UUID]*statspoll.State)
+		next := slot.Add(30 * time.Second)
+		if err := r.pollStats(ctx, n, next); !errors.Is(err, fleet.ErrAgentUnconfirmed) {
+			t.Fatalf("duplicate delta: %v", err)
+		}
+		check(&firstDelta, 120, 4, 1)
+		if err := r.pollStats(ctx, n, next); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.pollStats(ctx, n, next); err != nil {
+			t.Fatal(err)
+		}
+		check(&secondDelta, 240, 5, 2)
+		return
+	}
 	verify := func(wantSlot time.Time, wantCalls int32, wantBaseline, wantUsed int64) uuid.UUID {
 		t.Helper()
 		var receipt uuid.UUID

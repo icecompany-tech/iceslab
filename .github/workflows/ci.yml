@@ -920,6 +920,10 @@ jobs:
           set -euo pipefail
           # Child builds deliberately run offline. Warm the agent dependencies first.
           (cd ../node && go build -o "$RUNNER_TEMP/synth-agent" ./cmd/synth-agent)
+          SYNTH_AGENT="$RUNNER_TEMP/synth-agent" go test ./internal/fleet/contract -count=1 -v -run '^TestPollSynthAgent(Delta)?$' | tee "$RUNNER_TEMP/stats-delivery.log"
+          for name in TestPollSynthAgent TestPollSynthAgentDelta; do
+            grep -F -- "--- PASS: $name (" "$RUNNER_TEMP/stats-delivery.log"
+          done
           createdb iceslab_features_base
           go run ./cmd/iceslab api migrate "$GITHUB_WORKSPACE/apps/panel/db/migrations"
           for scenario in LoginHarness SquadNarrowing TrafficLimit SubscriptionFormats SubscriptionRefusals OperatorDisable; do
@@ -961,6 +965,7 @@ jobs:
           run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionDeleteAutoRefresh
           run_isolated_test iceslab_sub_runtime_test PANEL_SUB_RUNTIME_TEST_DATABASE_URL ./internal/app TestRunSubDeviceJournal '?sslmode=disable'
           run_isolated_test iceslab_poll_loss_test ICESLAB_POLL_LOSS_TEST_DATABASE_URL ./internal/app TestPollStatsLostResponse
+          run_isolated_test iceslab_poll_loss_test ICESLAB_POLL_LOSS_TEST_DATABASE_URL ./internal/app TestPollStatsDeltaDelivery
           dropdb iceslab_features_base
 
       - name: Rehearse Go stand upgrade and application rollback

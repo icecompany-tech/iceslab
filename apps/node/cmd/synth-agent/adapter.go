@@ -23,7 +23,10 @@ type standInCore struct {
 	onlineShare float64
 	// bytesPerPoll is what an online user adds on each /stats, 90% down.
 	bytesPerPoll int64
-	events       *eventLog
+	// deltaStats makes the synthetic adapter report one delta per read instead
+	// of a cumulative counter. It is opt-in for transport delivery tests.
+	deltaStats bool
+	events     *eventLog
 
 	mu       sync.Mutex
 	users    map[string]bool
@@ -39,11 +42,16 @@ var (
 )
 
 func newStandInCore(node, version string, onlineShare float64, bytesPerPoll int64, events *eventLog) *standInCore {
+	return newStandInCoreWithMode(node, version, onlineShare, bytesPerPoll, false, events)
+}
+
+func newStandInCoreWithMode(node, version string, onlineShare float64, bytesPerPoll int64, deltaStats bool, events *eventLog) *standInCore {
 	return &standInCore{
 		node:         node,
 		version:      version,
 		onlineShare:  onlineShare,
 		bytesPerPoll: bytesPerPoll,
+		deltaStats:   deltaStats,
 		events:       events,
 		users:        make(map[string]bool),
 		counters:     make(map[string]*core.UserStats),
@@ -94,9 +102,13 @@ func (c *standInCore) RemoveUser(userID string) error {
 func (c *standInCore) GetStats() (*core.Stats, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	stats := &core.Stats{Cumulative: true, Users: make([]core.UserStats, 0, len(c.counters))}
+	stats := &core.Stats{Cumulative: !c.deltaStats, Users: make([]core.UserStats, 0, len(c.counters))}
 	for id := range c.users {
 		if !c.isOnline(id) {
+			continue
+		}
+		if c.deltaStats {
+			stats.Users = append(stats.Users, core.UserStats{UserID: id, BytesIn: c.bytesPerPoll / 10, BytesOut: c.bytesPerPoll - c.bytesPerPoll/10})
 			continue
 		}
 		counter, ok := c.counters[id]

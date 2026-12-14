@@ -173,7 +173,15 @@ func TestPollHealthCommit(t *testing.T) {
 		t.Fatal("scheduled disabled")
 	}
 }
-func TestPollSynthAgent(t *testing.T) {
+
+type synthPollFixture struct {
+	p  transportTestPKI
+	tr *UserTransport
+	db *userTransportDB
+}
+
+func startSynthPollAgent(t *testing.T, delta bool) synthPollFixture {
+	t.Helper()
 	bin := os.Getenv("SYNTH_AGENT")
 	if bin == "" {
 		t.Skip("requires the synth-agent test binary")
@@ -200,7 +208,12 @@ func TestPollSynthAgent(t *testing.T) {
 	if e = os.WriteFile(path, fleet, 0600); e != nil {
 		t.Fatal(e)
 	}
-	cmd := exec.Command(bin, "-nodes", path, "-host", "127.0.0.1", "-bytes-per-poll", "1000", "-online", "1")
+	args := []string{"-nodes", path, "-host", "127.0.0.1", "-bytes-per-poll", "1000", "-online", "1"}
+	if delta {
+		args = append(args, "-delta-stats")
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 	if e = cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
@@ -221,14 +234,21 @@ func TestPollSynthAgent(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return synthPollFixture{p: p, tr: tr, db: db}
+}
+
+func TestPollSynthAgent(t *testing.T) {
+	fixture := startSynthPollAgent(t, false)
+	p, tr, db := fixture.p, fixture.tr, fixture.db
+	ctx := t.Context()
 	id := uuid.NewString()
 	metrics, err := tr.PollMetrics(ctx, db.id)
 	if err != nil || !metrics.valid() {
 		t.Fatalf("synth host metrics: %v", err)
 	}
 	// The legacy bulk endpoint on this agent uses every adapter for an unscoped user.
-	if e = tr.AddInboundRoster(ctx, db.id, []wire.AddUserRequest{{UserID: id, Username: "poll-fixture"}}, nil); e != nil {
-		t.Fatal("synth roster", e)
+	if err = tr.AddInboundRoster(ctx, db.id, []wire.AddUserRequest{{UserID: id, Username: "poll-fixture"}}, nil); err != nil {
+		t.Fatal("synth roster", err)
 	}
 	for i := int64(1); i <= 2; i++ {
 		s, err := tr.PollStats(ctx, db.id)
@@ -243,8 +263,49 @@ func TestPollSynthAgent(t *testing.T) {
 	wrong := transportCert(t, &p.ca, x509.ExtKeyUsageClientAuth)
 	db.target.PanelClientCertPem = &wrong.certPEM
 	db.target.PanelClientKeyPem = &wrong.keyPEM
-	if _, e = tr.PollStats(ctx, db.id); e == nil {
+	if _, err = tr.PollStats(ctx, db.id); err == nil {
 		t.Fatal("synth accepted wrong client pin")
+	}
+}
+
+func TestPollSynthAgentDelta(t *testing.T) {
+	fixture := startSynthPollAgent(t, true)
+	tr, db := fixture.tr, fixture.db
+	id := uuid.NewString()
+	if err := tr.AddInboundRoster(t.Context(), db.id, []wire.AddUserRequest{{UserID: id, Username: "poll-delta-fixture"}}, nil); err != nil {
+		t.Fatal("synth roster", err)
+	}
+
+	first, firstID, err := tr.PollStatsAfter(t.Context(), db.id, nil)
+	if err != nil || firstID == uuid.Nil || first.Cumulative || len(first.Users) != 1 {
+		t.Fatalf("first delta stats: id=%s cumulative=%t users=%d err=%v", firstID, first.Cumulative, len(first.Users), err)
+	}
+	if got := first.Users[0]; got.UserID != id || got.BytesIn != 100 || got.BytesOut != 900 {
+		t.Fatalf("first delta counters: %+v", got)
+	}
+
+	repeat, repeatID, err := tr.PollStatsAfter(t.Context(), db.id, nil)
+	if err != nil || repeatID != firstID || len(repeat.Users) != 1 || repeat.Users[0] != first.Users[0] {
+		t.Fatalf("unconfirmed delta was not replayed: id=%s/%s stats=%+v/%+v err=%v", firstID, repeatID, first.Users, repeat.Users, err)
+	}
+
+	second, secondID, err := tr.PollStatsAfter(t.Context(), db.id, &firstID)
+	if err != nil || secondID == uuid.Nil || secondID == firstID || len(second.Users) != 1 {
+		t.Fatalf("second delta stats: id=%s cumulative=%t users=%d err=%v", secondID, second.Cumulative, len(second.Users), err)
+	}
+	if got := second.Users[0]; got.UserID != id || got.BytesIn != 100 || got.BytesOut != 900 || second.Cumulative {
+		t.Fatalf("second delta counters: %+v cumulative=%t", got, second.Cumulative)
+	}
+	if err := tr.ConfirmStats(t.Context(), db.id, secondID); err != nil {
+		t.Fatalf("confirm second delta: %v", err)
+	}
+
+	third, thirdID, err := tr.PollStatsAfter(t.Context(), db.id, &secondID)
+	if err != nil || thirdID == uuid.Nil || thirdID == secondID || len(third.Users) != 1 {
+		t.Fatalf("third delta stats: id=%s users=%d err=%v", thirdID, len(third.Users), err)
+	}
+	if got := third.Users[0]; got.UserID != id || got.BytesIn != 100 || got.BytesOut != 900 || third.Cumulative {
+		t.Fatalf("third delta counters: %+v cumulative=%t", got, third.Cumulative)
 	}
 }
 
@@ -318,5 +379,73 @@ func TestPollResponseBudget(t *testing.T) {
 	}
 	if withinPollBudget([]byte(strings.Repeat("[", 129)+strings.Repeat("]", 129)), 10000) {
 		t.Fatal("excessive nesting")
+	}
+}
+
+func TestPollStatsObservationHeader(t *testing.T) {
+	previous := uuid.New()
+	ack := hex.EncodeToString(previous[:])
+	good := strings.Repeat("b", 32)
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"legacy", nil, ""},
+		{"valid", []string{good}, good},
+		{"empty", []string{""}, "reject"},
+		{"zero", []string{strings.Repeat("0", 32)}, "reject"},
+		{"upper", []string{strings.ToUpper(good)}, "reject"},
+		{"short", []string{"abcd"}, "reject"},
+		{"invalid", []string{strings.Repeat("z", 32)}, "reject"},
+		{"echo", []string{ack}, "reject"},
+		{"duplicate", []string{good, good}, "reject"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTransportTestPKI(t)
+			address := p.serve(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/stats" || r.Header.Get("X-Iceslab-Stats-Ack") != ack {
+					t.Error("missing committed receipt")
+				}
+				for _, value := range tc.values {
+					w.Header().Add("X-Iceslab-Stats-Id", value)
+				}
+				_, _ = io.WriteString(w, `{"users":[],"uptime":1,"totalBytesIn":0,"totalBytesOut":0}`)
+			})
+			tr, db := p.transport(t, address)
+			defer tr.CloseIdleConnections()
+			_, id, err := tr.PollStatsAfter(t.Context(), db.id, &previous)
+			if tc.want == "reject" {
+				if !errors.Is(err, ErrAgentUnconfirmed) || id != uuid.Nil {
+					t.Fatalf("invalid observation accepted: %v", err)
+				}
+				return
+			}
+			if err != nil || (tc.want == "" && id != uuid.Nil) || (tc.want != "" && hex.EncodeToString(id[:]) != tc.want) {
+				t.Fatalf("unexpected observation: %v", err)
+			}
+		})
+	}
+}
+
+func TestPollStatsMixedVersions(t *testing.T) {
+	for _, version := range []string{"", "journal-v1", "unsupported"} {
+		p := newTransportTestPKI(t)
+		address := p.serve(t, func(w http.ResponseWriter, r *http.Request) {
+			if version != "" {
+				w.Header().Set("X-Iceslab-Stats-Delivery", version)
+			}
+			_, _ = io.WriteString(w, `{"users":[],"uptime":1,"totalBytesIn":120,"totalBytesOut":0,"cores":[{"protocol":"hysteria","engine":"hysteria","bytesIn":120,"bytesOut":0,"cumulative":false}]}`)
+		})
+		tr, db := p.transport(t, address)
+		stats, id, err := tr.PollStatsAfter(t.Context(), db.id, nil)
+		tr.CloseIdleConnections()
+		if version == "" {
+			if err != nil || id != uuid.Nil || stats.TotalBytesIn != 120 {
+				t.Fatal("legacy sample lost or incorrectly marked replayable", err)
+			}
+		} else if !errors.Is(err, ErrAgentUnconfirmed) || id != uuid.Nil {
+			t.Fatal("missing journal receipt accepted")
+		}
 	}
 }

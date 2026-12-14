@@ -373,6 +373,10 @@ func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, 
 
 // requestAgent uses the registered node address and client-only identity.
 func (t *UserTransport) requestAgent(ctx context.Context, nodeID uuid.UUID, method, path string, command any) (*http.Response, error) {
+	return t.requestWithStatsAck(ctx, nodeID, method, path, command, "")
+}
+
+func (t *UserTransport) requestWithStatsAck(ctx context.Context, nodeID uuid.UUID, method, path string, command any, ack string) (*http.Response, error) {
 	if nodeID == uuid.Nil {
 		return nil, errInvalidUserCommand
 	}
@@ -406,6 +410,9 @@ func (t *UserTransport) requestAgent(ctx context.Context, nodeID uuid.UUID, meth
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if ack != "" {
+		req.Header.Set("X-Iceslab-Stats-Ack", ack)
 	}
 	// A stats reader can drain delta counters. Never let net/http replay its GET
 	// after a reused idle connection fails before returning response headers.
@@ -808,17 +815,72 @@ func (t *UserTransport) PollStats(ctx context.Context, nodeID uuid.UUID) (PollSt
 	}
 	return s.stats()
 }
+
+// ConfirmStats releases the agent journal after the receipt is durable.
+// A failed confirmation is harmless: the next GET carries the same receipt.
+func (t *UserTransport) ConfirmStats(ctx context.Context, id, observation uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := t.requestWithStatsAck(ctx, id, http.MethodPost, "/stats", nil, hex.EncodeToString(observation[:]))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+// PollStatsAfter acknowledges only a committed observation. A legacy node or a
+// read with no destructive counters supplies no ID; the lease remains the receipt.
+func (t *UserTransport) PollStatsAfter(ctx context.Context, id uuid.UUID, previous *uuid.UUID) (PollStats, uuid.UUID, error) {
+	ack := "initial"
+	if previous != nil {
+		ack = hex.EncodeToString(previous[:])
+	}
+	var wire pollStatsWire
+	var observation uuid.UUID
+	_, err := t.pollReadWithAck(ctx, id, "/stats", 64<<20, &wire, ack, &observation)
+	if err != nil {
+		return PollStats{}, uuid.Nil, err
+	}
+	stats, err := wire.stats()
+	if err != nil {
+		return PollStats{}, uuid.Nil, err
+	}
+	return stats, observation, nil
+}
+
 func (t *UserTransport) pollRead(ctx context.Context, id uuid.UUID, path string, limit int64, dst any) (time.Time, error) {
+	return t.pollReadWithAck(ctx, id, path, limit, dst, "", nil)
+}
+
+func (t *UserTransport) pollReadWithAck(ctx context.Context, id uuid.UUID, path string, limit int64, dst any, ack string, observation *uuid.UUID) (time.Time, error) {
 	var end time.Time
 	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
 	defer cancel()
-	res, e := t.requestAgent(ctx, id, http.MethodGet, path, nil)
+	res, e := t.requestWithStatsAck(ctx, id, http.MethodGet, path, nil, ack)
 	if e != nil {
 		return end, e
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return end, &AgentError{Status: res.StatusCode, Message: fmt.Sprintf("HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))}
+	}
+	if versions := res.Header.Values("X-Iceslab-Stats-Delivery"); observation != nil && len(versions) > 0 {
+		if len(versions) != 1 || versions[0] != "journal-v1" || res.Header.Get("X-Iceslab-Stats-Id") == "" {
+			return end, ErrAgentUnconfirmed
+		}
+	}
+	if values := res.Header.Values("X-Iceslab-Stats-Id"); observation != nil && len(values) > 0 {
+		value := values[0]
+		if len(values) != 1 || len(value) != 32 || value == ack {
+			return end, ErrAgentUnconfirmed
+		}
+		if _, err := hex.Decode(observation[:], []byte(value)); err != nil || *observation == uuid.Nil || value != hex.EncodeToString(observation[:]) {
+			return end, ErrAgentUnconfirmed
+		}
 	}
 	if res.ContentLength > limit {
 		return end, ErrAgentUnconfirmed

@@ -14,7 +14,7 @@ WHERE node_id = @node_id AND lease_token = @token;
 SELECT node_id FROM node_stats_poll_cursors WHERE node_id = @node_id AND lease_token = @token FOR UPDATE;
 
 -- name: FinishPoll :execrows
-UPDATE node_stats_poll_cursors SET observation_id = @token,scheduled_at=COALESCE(sqlc.narg(scheduled)::timestamptz,scheduled_at),lease_token=NULL,lease_until=NULL
+UPDATE node_stats_poll_cursors SET observation_id = @observation,scheduled_at=COALESCE(sqlc.narg(scheduled)::timestamptz,scheduled_at),lease_token=NULL,lease_until=NULL
 WHERE node_id = @node_id AND lease_token = @token;
 -- name: AddTraffic :exec
 INSERT INTO user_traffic(user_id,used_traffic_bytes,lifetime_traffic_bytes,online_at,first_connected_at,last_connected_node_id)

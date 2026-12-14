@@ -131,6 +131,7 @@ type Config struct {
 }
 
 type Server struct {
+	stats     statsDelivery
 	cfg       Config
 	logger    *slog.Logger
 	startedAt time.Time
@@ -2086,10 +2087,18 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.confirmStats(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET only")
 		return
 	}
+	s.serveStats(w, r)
+}
+
+func (s *Server) collectStats() dto.GetStatsResponse {
 	// N8 - poll adapters concurrently. Each GetStats forks a CLI/binary (xray
 	// statsquery, awg show dump); serial polling stacked the per-adapter
 	// timeouts into one long request. Per-index slots avoid a shared-write race.
@@ -2199,7 +2208,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	uptime := int64(time.Since(s.startedAt).Seconds())
-	writeJSON(w, http.StatusOK, dto.GetStatsResponse{
+	return dto.GetStatsResponse{
 		Users:         allUsers,
 		Uptime:        uptime,
 		TotalBytesIn:  totalIn,
@@ -2207,7 +2216,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		Cumulative:    cumulative,
 		Cores:         cores,
 		Lingering:     lingering,
-	})
+	}
 }
 
 // ───── Helpers ─────

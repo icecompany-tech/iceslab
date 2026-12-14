@@ -175,17 +175,23 @@ func (q *Queries) ClaimPoll(ctx context.Context, arg ClaimPollParams) (*uuid.UUI
 
 const finishPoll = `-- name: FinishPoll :execrows
 UPDATE node_stats_poll_cursors SET observation_id = $1,scheduled_at=COALESCE($2::timestamptz,scheduled_at),lease_token=NULL,lease_until=NULL
-WHERE node_id = $3 AND lease_token = $1
+WHERE node_id = $3 AND lease_token = $4
 `
 
 type FinishPollParams struct {
-	Token     *uuid.UUID
-	Scheduled *time.Time
-	NodeID    uuid.UUID
+	Observation *uuid.UUID
+	Scheduled   *time.Time
+	NodeID      uuid.UUID
+	Token       *uuid.UUID
 }
 
 func (q *Queries) FinishPoll(ctx context.Context, arg FinishPollParams) (int64, error) {
-	result, err := q.db.Exec(ctx, finishPoll, arg.Token, arg.Scheduled, arg.NodeID)
+	result, err := q.db.Exec(ctx, finishPoll,
+		arg.Observation,
+		arg.Scheduled,
+		arg.NodeID,
+		arg.Token,
+	)
 	if err != nil {
 		return 0, err
 	}

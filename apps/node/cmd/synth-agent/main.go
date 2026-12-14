@@ -46,6 +46,7 @@ func main() {
 	onlineShare := flag.Float64("online", 0.18, "share of users online, over the fleet")
 	reach := flag.Int("reach", 1, "how many nodes hold each user; a user online is on one of them")
 	bytesPerPoll := flag.Int64("bytes-per-poll", 1<<20, "bytes an online user adds on each /stats")
+	deltaStats := flag.Bool("delta-stats", false, "report one non-cumulative delta on each /stats")
 	version := flag.String("core-version", "26.3.27", "core version the nodes report")
 	flag.Parse()
 
@@ -54,13 +55,13 @@ func main() {
 		logger.Error("-reach must be at least 1")
 		os.Exit(2)
 	}
-	if err := run(*nodesPath, *host, *eventsPath, *onlineShare/float64(*reach), *bytesPerPoll, *version, logger); err != nil {
+	if err := run(*nodesPath, *host, *eventsPath, *onlineShare/float64(*reach), *bytesPerPoll, *deltaStats, *version, logger); err != nil {
 		logger.Error("synth-agent stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll int64, version string, logger *slog.Logger) error {
+func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll int64, deltaStats bool, version string, logger *slog.Logger) error {
 	nodes, err := readFleet(nodesPath)
 	if err != nil {
 		return err
@@ -85,7 +86,7 @@ func run(nodesPath, host, eventsPath string, onlineShare float64, bytesPerPoll i
 			Port:              strconv.Itoa(node.Port),
 			Payload:           pld,
 			Logger:            logger.With("node", node.Name),
-			Adapters:          []core.CoreAdapter{newStandInCore(node.Name, version, onlineShare, bytesPerPoll, events)},
+			Adapters:          []core.CoreAdapter{newStandInCoreWithMode(node.Name, version, onlineShare, bytesPerPoll, deltaStats, events)},
 			AWGAbsent:         synthAWGAbsent,
 			InboundsStorePath: storePath,
 			Geo:               geo.NewStore(geoStorePath(storePath)),
