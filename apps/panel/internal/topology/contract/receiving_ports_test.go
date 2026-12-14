@@ -84,8 +84,26 @@ func TestReceivingPortCascades(t *testing.T) {
 			t.Errorf("%s %d/%s: got %v, want %v", node, port, proto, got, want)
 		}
 	}
+	checkExposure := func(node uuid.UUID, port int32, proto string, owners ...owner) {
+		t.Helper()
+		got, err := reader.ExposurePortCascades(ctx, node, port, proto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]string, len(owners))
+		for i, o := range owners {
+			want[i] = o.name
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("exposure %s %d/%s: got %v, want %v", node, port, proto, got, want)
+		}
+	}
 
 	fresh, awg, chain := makeOwner("z-fresh"), makeOwner("m-awg"), makeOwner("a-chain")
+	disabled := makeOwner("disabled")
+	exec("UPDATE cascades SET enabled=false WHERE id=$1", disabled.id)
+	link(disabled, receiver, 9, 24122, `{"protocol":"vless"}`)
+	checkExposure(receiver, 24122, "tcp")
 	link(fresh, receiver, 1, 24123, `{"protocol":"shadowsocks"}`)
 	link(fresh, receiver, 2, 24123, `{"protocol":"shadowsocks"}`)
 	tunnel(fresh, receiver, 24123)
@@ -94,6 +112,8 @@ func TestReceivingPortCascades(t *testing.T) {
 	tunnel(awg, receiver, 24123)
 	hop(chain, entry, 2, `{"protocol":"tuic","port":24123}`)
 	hop(chain, receiver, 8, `null`)
+	checkExposure(receiver, 24123, "udp", fresh, awg, chain)
+	checkExposure(receiver, 24123, "tcp", fresh)
 	check(receiver, 24123, "udp", fresh, awg, chain)
 	check(receiver, 24123, "tcp", fresh)
 	check(entry, 24123, "udp")
@@ -102,6 +122,7 @@ func TestReceivingPortCascades(t *testing.T) {
 	exit := makeOwner("exit")
 	hop(exit, entry, 0, `null`)
 	hop(exit, receiver, 1, `{"protocol":"hy2","port":24000}`)
+	checkExposure(receiver, 24000, "udp", exit)
 	check(receiver, 24000, "udp", exit)
 	check(receiver, 24000, "tcp")
 	check(entry, 24000, "udp")

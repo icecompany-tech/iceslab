@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import HostsPage from '@/contours/hosts/screens/HostsPage'
@@ -74,5 +74,55 @@ describe('HostsPage', () => {
     await screen.findByText('Second')
     await userEvent.click(screen.getAllByRole('button', { name: 'На первое место' })[1] as HTMLElement)
     await waitFor(() => expect(s.writes()[0]?.body).toEqual({ hostIds: ['h2', 'h1', 'h3'] }))
+  })
+
+  it('reorders host columns and keeps headers and cells in the same order', async () => {
+    const storage = new Map<string, string>([['iceslab:user-columns:v3', JSON.stringify({ order: ['users', 'status'], hidden: [], pins: {}, widths: {} })]])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
+    const s = server()
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim()).filter(Boolean)
+    const cells = () => within(screen.getAllByRole('row')[1]!).getAllByRole('cell').map((cell) => cell.textContent?.trim())
+    expect(headers()).toEqual(['Хост', 'Адрес', 'Профиль', 'Протокол', 'Нода', 'Сквады', 'Юзеры', 'Состояние'])
+    expect(cells()[2]).toBe('vless-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Колонки' }))
+    const handles = () => screen.getAllByRole('button', { name: /Переместить колонку/ })
+    const source = handles()[2]!
+    const drop = handles().at(-1)!
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn(), effectAllowed: 'move' } })
+    fireEvent.drop(drop)
+    fireEvent.dragEnd(source)
+    await waitFor(() => expect(headers()).toEqual(['Хост', 'Адрес', 'Протокол', 'Нода', 'Сквады', 'Юзеры', 'Профиль', 'Состояние']))
+    expect(cells()[6]).toBe('vless-1')
+    expect(s.writes()).toEqual([])
+  })
+
+  it('saves and resets only the host column layout; moving a row still calls host reorder', async () => {
+    const s = server({ 'PUT /api/hosts/reorder': { body: { hosts: [] } } })
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    await userEvent.click(screen.getByRole('button', { name: 'Колонки' }))
+    const handles = () => screen.getAllByRole('button', { name: /Переместить колонку/ })
+    const source = handles()[1]!
+    const drop = handles().at(-1)!
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn(), effectAllowed: 'move' } })
+    fireEvent.drop(drop)
+    fireEvent.dragEnd(source)
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: 'Колонки' }))
+    expect(handles()[6]?.getAttribute('aria-label')).toBe(source.getAttribute('aria-label'))
+    await userEvent.click(screen.getByRole('button', { name: 'Сброс порядка' }))
+    expect(handles()[1]?.getAttribute('aria-label')).toBe(source.getAttribute('aria-label'))
+    expect(s.writes()).toEqual([])
+    const rows = screen.getAllByRole('row').slice(1)
+    fireEvent.dragStart(rows[1]!, { dataTransfer: { setData: vi.fn(), effectAllowed: 'move' } })
+    fireEvent.drop(rows[0]!)
+    fireEvent.dragEnd(rows[1]!)
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/hosts/reorder', body: { hostIds: ['h2', 'h1', 'h3'] } }]))
   })
 })

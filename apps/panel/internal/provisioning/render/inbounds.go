@@ -208,15 +208,20 @@ func (r *Renderer) inbounds(ctx context.Context, node uuid.UUID, facts fleet.Ren
 		}
 	}
 
-	// The cascade and WARP ride on the first xray inbound; of WARP only the node's
-	// own subset goes.
+	// The cascade rides on the first xray inbound, while the node's WARP account
+	// is copied to every native xray inbound. The xray agent renders one route per
+	// inbound and de-duplicates identical credentials into one WireGuard outbound;
+	// foreign engines must not receive an xray-only WARP block.
 	carried := false
 	for _, b := range list {
 		if b.dto.Protocol != "xray" {
 			continue
 		}
-		if cascade != nil {
+		if cascade != nil && !carried {
 			b.config["cascade"], carried = cascade, true
+		}
+		if !nativeXrayInbound(b.dto) {
+			continue
 		}
 		if facts.WarpEnabled {
 			acct := object(facts.WarpAccount)
@@ -232,7 +237,6 @@ func (r *Renderer) inbounds(ctx context.Context, node uuid.UUID, facts fleet.Ren
 				b.config["warp"] = warp
 			}
 		}
-		break
 	}
 
 	out := make([]contract.InboundDto, 0, len(list))
@@ -245,6 +249,10 @@ func (r *Renderer) inbounds(ctx context.Context, node uuid.UUID, facts fleet.Ren
 		out = append(out, b.dto)
 	}
 	return out, carried, nil
+}
+
+func nativeXrayInbound(in contract.InboundDto) bool {
+	return in.Protocol == "xray" && (in.Engine == "" || in.Engine == "xray")
 }
 
 // drawingOf is cascadeXrayDrawingOf over what the push carries.

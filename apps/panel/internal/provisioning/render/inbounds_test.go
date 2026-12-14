@@ -108,3 +108,35 @@ func TestOverridesWinAndADisabledNodeGetsNothing(t *testing.T) {
 		t.Fatal("a disabled node was sent a request")
 	}
 }
+
+func TestWarpIsCarriedToEveryNativeXrayInboundOnly(t *testing.T) {
+	native := "xray"
+	foreign := "singbox"
+	f := fake{bindings: []catalog.PushedBinding{
+		{ID: uuid.New(), Protocol: "xray", Engine: &native, Port: 443, Config: []byte(`{"security":"none"}`)},
+		{ID: uuid.New(), Protocol: "xray", Engine: &foreign, Port: 8443, Config: []byte(`{"security":"none"}`)},
+		{ID: uuid.New(), Protocol: "xray", Engine: &native, Port: 9443, Config: []byte(`{"security":"none"}`)},
+	}, facts: fleet.RenderFacts{
+		Address:     "node.example.com",
+		WarpEnabled: true,
+		WarpAccount: []byte(`{"secretKey":"secret","address":["172.16.0.2/32"],"publicKey":"pub","endpoint":"ep","reserved":[1,2,3]}`),
+	}}
+	req, err := New(f, f).Request(context.Background(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Inbounds) != 3 {
+		t.Fatalf("inbounds = %d, want 3", len(req.Inbounds))
+	}
+	for i, in := range req.Inbounds {
+		var cfg map[string]any
+		if err := json.Unmarshal(in.Config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		_, hasWarp := cfg["warp"]
+		want := i != 1
+		if hasWarp != want {
+			t.Errorf("inbound %d engine %q warp=%v, want %v", i, in.Engine, hasWarp, want)
+		}
+	}
+}

@@ -28,6 +28,7 @@ type profileConnectProbeFake struct {
 	mu         sync.Mutex
 	seen       []string
 	errAt      string
+	failure    error
 	secret     string
 	started    chan struct{}
 	complete   chan struct{}
@@ -65,6 +66,9 @@ func (f *profileConnectProbeFake) Probe(ctx context.Context, target ProfileConne
 	f.seen = append(f.seen, target.HostRemark)
 	f.mu.Unlock()
 	if target.HostRemark == f.errAt {
+		if f.failure != nil {
+			return ProfileConnectResult{}, f.failure
+		}
 		return ProfileConnectResult{}, errors.New(f.secret)
 	}
 	latency := 17
@@ -106,6 +110,14 @@ func TestProfileConnectServiceReturnsSafeFailureForOneProbe(t *testing.T) {
 	}
 	if got[1].HostRemark != "bad" || errors.Is(err, errors.New("dial credential secret")) {
 		t.Fatalf("unsafe failure=%#v err=%v", got, err)
+	}
+}
+
+func TestProfileConnectServiceDistinguishesAllowlistRefusal(t *testing.T) {
+	probe := &profileConnectProbeFake{errAt: "blocked", failure: ErrProfileConnectEndpointNotApproved}
+	got, err := newProfileConnectService(profileConnectProjectionFake{projection: ProfileConnectProjection{Targets: connectTargets("blocked")}}, probe).TestConnect(context.Background(), uuid.New())
+	if err != nil || len(got) != 1 || got[0].OK || got[0].Error == nil || *got[0].Error != "endpoint not approved" {
+		t.Fatalf("results=%#v err=%v", got, err)
 	}
 }
 

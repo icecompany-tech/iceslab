@@ -25,6 +25,9 @@ GROUP BY policy_id;
 -- name: LockPolicy :one
 SELECT name FROM node_policies WHERE id= @id FOR UPDATE;
 
+-- name: LockPolicyForAttach :one
+SELECT name FROM node_policies WHERE id= @id FOR SHARE;
+
 -- name: LockPolicyDirections :many
 SELECT id FROM cascade_directions WHERE id=ANY(@ids::uuid[]) ORDER BY id FOR SHARE;
 
@@ -40,6 +43,22 @@ CROSS JOIN LATERAL (SELECT count(*) AS ct FROM cascade_links l WHERE l.cascade_i
 WHERE n.policy_id= @id::uuid AND n.deleted_at IS NULL AND r.enabled
 AND ((r.action_kind='warp' AND NOT n.warp_enabled) OR (r.action_kind='cascade' AND d.id IS NOT NULL AND legs.ct<>1))
 ORDER BY n.id,r.position,r.id LIMIT 1;
+
+-- name: PolicyFitForNode :many
+SELECT r.action_kind, (legs.ct)::bigint AS leg_count
+FROM node_policy_rules r
+LEFT JOIN cascade_directions d ON d.id=r.action_direction_id
+CROSS JOIN LATERAL (SELECT count(*) AS ct
+                    FROM cascade_links l
+                    WHERE l.cascade_id=d.cascade_id
+                      AND l.from_node_id=sqlc.arg(node_id)::uuid
+                      AND l.direction_tag=d.tag) legs
+JOIN nodes n ON n.id=sqlc.arg(node_id)::uuid AND n.deleted_at IS NULL
+WHERE r.policy_id=sqlc.arg(policy_id)::uuid AND r.enabled
+  AND ((r.action_kind='warp' AND NOT n.warp_enabled)
+       OR (r.action_kind='cascade' AND d.id IS NOT NULL AND legs.ct<>1))
+ORDER BY r.position,r.id
+LIMIT 1;
 
 -- name: InsertPolicy :one
 INSERT INTO node_policies(id,name,description,created_at,updated_at)

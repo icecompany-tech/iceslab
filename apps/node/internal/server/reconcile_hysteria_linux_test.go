@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -31,17 +30,35 @@ func TestReconcileUserWithServingNativeHysteria(t *testing.T) {
 	if err := os.Symlink(bin, link); err != nil {
 		t.Fatal(err)
 	}
+	// Keep all three ports reserved while the config and certificate are
+	// prepared.  Releasing an ephemeral port immediately after allocation and
+	// only starting the native process several operations later lets another
+	// package win the port on a busy CI runner; Hysteria then exits before its
+	// statistics endpoint can become ready.
 	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := udp.LocalAddr().(*net.UDPAddr).Port
-	if err := udp.Close(); err != nil {
+	statsLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		_ = udp.Close()
 		t.Fatal(err)
 	}
-	statsAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(revisionTCPPort(t)))
+	authLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		_ = udp.Close()
+		_ = statsLn.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = udp.Close()
+		_ = statsLn.Close()
+		_ = authLn.Close()
+	}()
+	statsAddr := statsLn.Addr().String()
 	hy := hysteria.New(hysteria.Config{
-		BinaryPath: link, ConfigPath: filepath.Join(dir, "config.yaml"), AuthCallbackPort: revisionTCPPort(t),
+		BinaryPath: link, ConfigPath: filepath.Join(dir, "config.yaml"), AuthCallbackPort: authLn.Addr().(*net.TCPAddr).Port,
 		TrafficStatsListen: statsAddr, TrafficStatsSecret: "synthetic-stats",
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := newRevisionServer(t, filepath.Join(dir, "inbounds.json"), hy)
@@ -52,6 +69,17 @@ func TestReconcileUserWithServingNativeHysteria(t *testing.T) {
 	}
 	push := dto.ApplyInboundsRequest{Inbounds: []dto.InboundDto{{ID: "hy1", Protocol: "hysteria", Port: port, Config: cfg}}}
 	s.applyPush(t.Context(), push)
+	// The reservations cover the slow setup above; release them immediately
+	// before the adapter binds the callback and native listeners.
+	if err := udp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := statsLn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := authLn.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := hy.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -322,6 +322,14 @@
 .searchBox, .views, .back { display: inline-flex; align-items: center; border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); }
 .searchBox { gap: var(--spacing-2); padding-inline: var(--spacing-2-5); width: var(--size-host-search); max-width: 100%; height: var(--size-row); font-size: var(--text-xs); color: var(--color-text-muted); background: var(--color-bg); }
 .filterMenu { display: grid; gap: var(--spacing-3); padding: var(--spacing-3); }
+.columnsPanel { display: grid; gap: var(--spacing-3); min-width: var(--size-host-profile); padding: var(--spacing-3); }
+.columnsHead { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); }
+.columnsList { display: grid; gap: var(--spacing-1); margin: 0; padding: 0; list-style: none; }
+.columnsRow { display: flex; align-items: center; gap: var(--spacing-2); min-height: var(--size-code-cell); padding: var(--spacing-1); border-radius: var(--radius-sm); }
+.columnsRow:hover { background: var(--color-hover); }
+.grip { display: inline-grid; place-items: center; width: var(--size-view-button); height: var(--size-view-button); padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: grab; }
+.grip:focus-visible, .grip:hover { background: var(--color-accent-soft); color: var(--color-accent-text); }
+.textButton { padding: 0; border: 0; background: transparent; color: var(--color-accent); font-family: inherit; font-size: inherit; line-height: inherit; cursor: pointer; }
 .views { padding: var(--spacing-half); height: var(--size-row); gap: var(--spacing-half); }
 .views button, .pager button { display: inline-grid; place-items: center; background: transparent; color: var(--color-text-muted); border: 0; border-radius: var(--radius-sm); cursor: pointer; }
 .views button { width: var(--size-view-button); height: 100%; }
@@ -402,8 +410,9 @@
 .table td:last-child { grid-area: 1 / 1; justify-self: end; pointer-events: none; }
 .table td:last-child:focus-within, .row:hover td:last-child { pointer-events: auto; background: var(--color-surface); }
 .table td:first-child { grid-area: 1 / 1; }
+.table th[data-column], .table td[data-column] { grid-area: auto; }
 .table .row:hover td { background: none; }
 .row:hover { background: var(--color-row-hover); }
 .rowName { font-size: var(--text-base); line-height: var(--leading-base); }
-.table tbody td:nth-child(2) { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
-.table tbody td:nth-child(3), .table tbody td:nth-child(4) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.table tbody td[data-column='address'] { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-secondary); }
+.table tbody td[data-column='profile'], .table tbody td[data-column='protocol'] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

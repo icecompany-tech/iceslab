@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 type editQueueProbe struct {
@@ -100,5 +101,53 @@ func TestNodeEditPersistence(t *testing.T) {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("deleted WARP target: %v", err)
 		}
+	}
+}
+
+func TestNodePolicyAttachRefusesWithoutSideEffects(t *testing.T) {
+	dsn := os.Getenv("PANEL_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires migrated PANEL_TEST_DATABASE_URL")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	node, policy, rule := uuid.New(), uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at)
+VALUES($1,$2,$3,'fixture',now())`, node, "fit-"+node.String(), "fit-"+node.String()+".invalid"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO node_policies(id,name,updated_at) VALUES($1,$2,now())`, policy, "fit-"+policy.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO node_policy_rules(id,policy_id,position,enabled,action_kind,updated_at)
+VALUES($1,$2,0,true,'warp',now())`, rule, policy); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM nodes WHERE id=$1", node)
+		_, _ = pool.Exec(ctx, "DELETE FROM node_policy_rules WHERE id=$1", rule)
+		_, _ = pool.Exec(ctx, "DELETE FROM node_policies WHERE id=$1", policy)
+	})
+	q := &editQueueProbe{}
+	w := nodeUpdateWriter{pool: pool, queue: q}
+	patch, err := parseNodeUpdate([]byte(`{"policyId":"` + policy.String() + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.Update(ctx, node, patch)
+	var refusal *kernel.Refusal
+	if !errors.As(err, &refusal) || refusal.Code != "POLICY_DOES_NOT_FIT_NODE" {
+		t.Fatalf("attach refusal = %v", err)
+	}
+	var unchanged bool
+	if err := pool.QueryRow(ctx, `SELECT policy_id IS NULL AND desired_revision=0 FROM nodes WHERE id=$1`, node).Scan(&unchanged); err != nil {
+		t.Fatal(err)
+	}
+	if !unchanged || q.calls != 0 {
+		t.Fatalf("refused attach had side effects: unchanged=%v queue=%d", unchanged, q.calls)
 	}
 }

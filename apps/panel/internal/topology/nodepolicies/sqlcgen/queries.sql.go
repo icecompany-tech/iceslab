@@ -175,6 +175,17 @@ func (q *Queries) LockPolicyDirections(ctx context.Context, ids []uuid.UUID) ([]
 	return items, nil
 }
 
+const lockPolicyForAttach = `-- name: LockPolicyForAttach :one
+SELECT name FROM node_policies WHERE id= $1 FOR SHARE
+`
+
+func (q *Queries) LockPolicyForAttach(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockPolicyForAttach, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const nodeCounts = `-- name: NodeCounts :many
 SELECT policy_id, count(*) AS nodes
 FROM nodes
@@ -284,6 +295,53 @@ func (q *Queries) PolicyFitFailures(ctx context.Context, id uuid.UUID) ([]Policy
 	for rows.Next() {
 		var i PolicyFitFailuresRow
 		if err := rows.Scan(&i.NodeName, &i.ActionKind, &i.LegCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policyFitForNode = `-- name: PolicyFitForNode :many
+SELECT r.action_kind, (legs.ct)::bigint AS leg_count
+FROM node_policy_rules r
+LEFT JOIN cascade_directions d ON d.id=r.action_direction_id
+CROSS JOIN LATERAL (SELECT count(*) AS ct
+                    FROM cascade_links l
+                    WHERE l.cascade_id=d.cascade_id
+                      AND l.from_node_id=$1::uuid
+                      AND l.direction_tag=d.tag) legs
+JOIN nodes n ON n.id=$1::uuid AND n.deleted_at IS NULL
+WHERE r.policy_id=$2::uuid AND r.enabled
+  AND ((r.action_kind='warp' AND NOT n.warp_enabled)
+       OR (r.action_kind='cascade' AND d.id IS NOT NULL AND legs.ct<>1))
+ORDER BY r.position,r.id
+LIMIT 1
+`
+
+type PolicyFitForNodeParams struct {
+	NodeID   uuid.UUID
+	PolicyID uuid.UUID
+}
+
+type PolicyFitForNodeRow struct {
+	ActionKind string
+	LegCount   int64
+}
+
+func (q *Queries) PolicyFitForNode(ctx context.Context, arg PolicyFitForNodeParams) ([]PolicyFitForNodeRow, error) {
+	rows, err := q.db.Query(ctx, policyFitForNode, arg.NodeID, arg.PolicyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PolicyFitForNodeRow
+	for rows.Next() {
+		var i PolicyFitForNodeRow
+		if err := rows.Scan(&i.ActionKind, &i.LegCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

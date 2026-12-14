@@ -1,4 +1,4 @@
-import { CORE_VERSIONS, coreInstallCommand, coreRemoveCommand, type ConnLogTraceResponse, type NodeCoreVersions } from '@iceslab/shared'
+import { CORE_VERSIONS, coreInstallCommand, coreRemoveCommand, type NodeCoreVersions } from '@iceslab/shared'
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CorePicker } from '@/contours/nodes/components/CorePicker'
@@ -6,8 +6,8 @@ import { Link } from 'react-router-dom'
 import styles from '@/contours/nodes/components/nodes.module.css'
 import { DICT } from '@/contours/nodes/dict'
 import { fetchNodeInstallFile, useClearConnLog, useConnLog, useExposure, useNodeBindings, useNodeConnectTest, useNodeHosts, useNodePolicies, useProfilesList, useReissueBootstrap, useRotateCert, useRotateHysteriaTls, useWarp } from '@/contours/nodes/hooks/useNodes'
-import { showUdpWarning } from '@/contours/nodes/lib/connectScope'
-import { connLogView } from '@/contours/nodes/lib/connLogView'
+import { connectFailureKind, showUdpWarning } from '@/contours/nodes/lib/connectScope'
+import { connLogViewOf } from '@/contours/nodes/lib/connLogView'
 import { coreEngine, coreRemoveFacts, coreRowsInManifestOrder, firstRowOfEngine } from '@/contours/nodes/lib/coreRemove'
 import { exposureView } from '@/contours/nodes/lib/exposureView'
 import { canRotateHysteriaTls, isNativeHysteria } from '@/contours/nodes/lib/hysteriaTls'
@@ -180,6 +180,7 @@ export function EgressStep({ node, open, onToggle, memberName, cascadesKnown }: 
   const toast = useToast()
   const warp = useWarp(node.id)
   const egress = egressOf(memberName !== null, cascadesKnown, node.warpEnabled)
+  const nativeXray = node.protocol === 'xray' || node.engines?.includes('xray') === true || node.intendedEngines?.includes('xray') === true || (node.cores?.cores.some((core) => core.name === 'xray' && coreEngine(core) === 'xray' && core.provisioned !== false) ?? false)
   const value = { direct: words.egressDirect, warp: words.egressWarp, cascade: words.egressCascade, unknown: words.egressUnknown }[egress]
   return (
     <Step optional title={words.egress} open={open} onToggle={onToggle} value={value}>
@@ -194,6 +195,7 @@ export function EgressStep({ node, open, onToggle, memberName, cascadesKnown }: 
             onChange={(on) => warp.mutate(on, { onSuccess: () => toast.show(on ? words.warpOn : words.warpOff), onError: (err) => toast.show(failureText(err, locale), 'failed') })}
           />
           <p className={styles.note}>{words.warpHint}</p>
+          {nativeXray && <p className={styles.note}>{words.warpNativeXrayHint}</p>}
         </>
       )}
     </Step>
@@ -324,7 +326,12 @@ function ConnectRow({ node }: { node: Node }) {
         <ul className={styles.plainList}>
           {test.data.map((row, i) => (
             <li key={`${row.hostId ?? row.bindingId}-${row.kind}-${i}`} className={row.ok ? '' : styles.danger}>
-              {row.ok ? words.connectOk(`${row.hostRemark} ${row.endpoint}:${row.port}`, row.latencyMs === undefined ? '-' : `${row.latencyMs} ms`) : words.connectBad(`${row.hostRemark} ${row.endpoint}:${row.port}`, row.error ?? '-')}
+              {row.ok ? words.connectOk(`${row.hostRemark} ${row.endpoint}:${row.port}`, row.latencyMs === undefined ? '-' : `${row.latencyMs} ms`) : words.connectBad(`${row.hostRemark} ${row.endpoint}:${row.port}`, (() => {
+                const kind = connectFailureKind(row.error)
+                if (kind === 'endpoint-not-approved') return words.connectEndpointNotApproved
+                if (kind === 'probe-failed') return words.connectProbeFailed
+                return row.error ?? '-'
+              })())}
               {showUdpWarning(row) && ` ${words.connectUdp}`}
             </li>
           ))}
@@ -341,7 +348,7 @@ function ConnLogRow({ node }: { node: Node }) {
   const log = useConnLog(node.id)
   const clear = useClearConnLog(node.id)
   const [asking, setAsking] = useState(false)
-  const view = log.data ? connLogView(log.data as ConnLogTraceResponse) : null
+  const view = log.data ? connLogViewOf(log.data) : null
   const head = (() => {
     switch (view?.headline.kind) {
       case undefined:

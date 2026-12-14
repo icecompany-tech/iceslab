@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { connLogClearOf, connLogRefusal, connLogTraceOf } from '@/lib/old/connLog';
-import { connLogClearFailures, connLogView } from '@/contours/nodes/lib/connLogView';
+import { connLogClearFailures, connLogView, connLogViewOf } from '@/contours/nodes/lib/connLogView';
 
 const check = (source: string, state: string, since: string | null = null, error?: string) => ({
   source,
@@ -46,6 +46,14 @@ describe('журнал соединений: четыре состояния', (
 });
 
 describe('разбор ответа: вход первым', () => {
+  it('malformed success is shown as unknown and cannot be cleared', () => {
+    expect(connLogViewOf({ present: false, checks: null })).toEqual({
+      headline: { kind: 'unknown' },
+      lines: [],
+      canClear: false,
+    })
+  })
+
   it('мусор и неизвестные состояния: null, а не «чисто»', () => {
     for (const d of [null, 'x', {}, { present: 'yes', since: null, sources: [], checks: [] }, trace(false, [check('journal', 'gone')]), trace(false, [check('disk', 'clean')])]) {
       expect(connLogTraceOf(d)).toBeNull();

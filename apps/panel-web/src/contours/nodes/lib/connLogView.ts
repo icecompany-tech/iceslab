@@ -1,4 +1,5 @@
 import type { ConnLogClearResponse as ConnLogClear, ConnLogSource, ConnLogTraceResponse as ConnLogTrace } from '@iceslab/shared';
+import { connLogTraceOf } from '@/lib/old/connLog';
 
 /**
  * What the node page says about the connection log (owner's decision 26.10).
@@ -29,6 +30,12 @@ export function connLogView(trace: ConnLogTrace): { headline: ConnLogHeadline; l
     lines: trace.checks.map((c) => ({ source: c.source, state: c.state, since: c.since, error: c.error ?? null })),
     canClear: trace.present === true,
   };
+}
+
+/** Parse the wire response before rendering; malformed success is unknown. */
+export function connLogViewOf(raw: unknown): { headline: ConnLogHeadline; lines: ConnLogLine[]; canClear: boolean } {
+  const trace = connLogTraceOf(raw)
+  return trace ? connLogView(trace) : { headline: { kind: 'unknown' }, lines: [], canClear: false }
 }
 
 /** The steps of a wipe that did not go through, with the node's words. */

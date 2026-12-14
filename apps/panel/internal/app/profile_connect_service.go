@@ -27,9 +27,13 @@ type ProfileConnectProbe interface {
 	Probe(context.Context, ProfileConnectTarget) (ProfileConnectResult, error)
 }
 
-// ErrProfileConnectProbe is the only non-context error exposed when a probe
-// fails. Transport details and endpoint internals stay out of logs/HTTP.
+// ErrProfileConnectProbe is the safe class for a selected endpoint whose
+// network/TLS probe failed. Transport details stay out of logs/HTTP.
 var ErrProfileConnectProbe = errors.New("profile connect probe failed")
+
+// ErrProfileConnectEndpointNotApproved means the target was not present in the
+// stand-owned peer allowlist. It is deliberately distinct from a failed probe.
+var ErrProfileConnectEndpointNotApproved = errors.New("profile connect endpoint not approved")
 
 type profileConnectService struct {
 	projection ProfileConnectProjectionReader
@@ -83,7 +87,11 @@ func (s *profileConnectService) TestConnect(ctx context.Context, profileID uuid.
 					if ctx.Err() != nil {
 						return
 					}
-					results[index] = profileConnectScopeNote(profileConnectFailure(targets[index]))
+					failure := "probe failed"
+					if errors.Is(probeErr, ErrProfileConnectEndpointNotApproved) {
+						failure = "endpoint not approved"
+					}
+					results[index] = profileConnectScopeNote(profileConnectFailure(targets[index], failure))
 					continue
 				}
 				results[index] = profileConnectScopeNote(profileConnectResultWithTarget(result, targets[index]))
@@ -162,7 +170,7 @@ func profileConnectTargetID(target ProfileConnectTarget) string {
 	return ""
 }
 
-func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
+func profileConnectFailure(target ProfileConnectTarget, reason string) ProfileConnectResult {
 	probe := "tcp"
 	if isTLSProfile(target.Protocol) {
 		probe = "tls"
@@ -172,7 +180,6 @@ func profileConnectFailure(target ProfileConnectTarget) ProfileConnectResult {
 		value := target.HostID.String()
 		hostID = &value
 	}
-	reason := "probe failed"
 	kind := target.Kind
 	if kind == "" {
 		kind = "endpoint"

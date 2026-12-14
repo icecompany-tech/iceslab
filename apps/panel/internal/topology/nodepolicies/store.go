@@ -116,6 +116,35 @@ type Writer struct {
 
 func NewWriter(db writeDB, effects Effects) *Writer { return &Writer{db: db, effects: effects} }
 
+// LockPolicyForAttach serializes a node-policy edit with an attachment. Callers
+// take this lock before the node row lock, matching Writer's lock order.
+func LockPolicyForAttach(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if _, err := sqlcgen.New(tx).LockPolicyForAttach(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		return kernel.Refuse("NOT_FOUND", "node policy not found")
+	} else if err != nil {
+		return fmt.Errorf("lock node policy for attach: %w", err)
+	}
+	return nil
+}
+
+type FitFailure struct {
+	ActionKind string
+	LegCount   int64
+}
+
+// PolicyFitForNode checks the candidate node while both policy and node locks
+// are held. It deliberately returns only the first deterministic refusal.
+func PolicyFitForNode(ctx context.Context, tx pgx.Tx, policyID, nodeID uuid.UUID) (*FitFailure, error) {
+	rows, err := sqlcgen.New(tx).PolicyFitForNode(ctx, sqlcgen.PolicyFitForNodeParams{PolicyID: policyID, NodeID: nodeID})
+	if err != nil {
+		return nil, fmt.Errorf("check policy fit: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &FitFailure{ActionKind: rows[0].ActionKind, LegCount: rows[0].LegCount}, nil
+}
+
 type edit struct {
 	name        *string
 	describe    bool

@@ -301,6 +301,16 @@ func (r *Reader) ReceivingPortCascades(ctx context.Context, id uuid.UUID, port i
 	return rows, nil
 }
 
+// ExposurePortCascades returns enabled cascades that actually own this listener
+// on its receiving node, including legacy hop-only links and tunnels.
+func (r *Reader) ExposurePortCascades(ctx context.Context, id uuid.UUID, port int32, transport string) ([]string, error) {
+	rows, err := r.store.queries.ExposurePortCascades(ctx, sqlcgen.ExposurePortCascadesParams{NodeID: id, Port: port, Transport: transport})
+	if err != nil {
+		return nil, fmt.Errorf("read enabled cascade exposure ports: %w", err)
+	}
+	return rows, nil
+}
+
 // CascadesUsingNode includes disabled cascades and historical hop layouts.
 func (r *Reader) CascadesUsingNode(ctx context.Context, node uuid.UUID) ([]string, error) {
 	names, err := r.store.queries.CascadesUsingNode(ctx, node)

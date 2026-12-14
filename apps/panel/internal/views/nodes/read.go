@@ -124,6 +124,7 @@ type topologyReader interface {
 	CascadeNeeds(ctx context.Context, nodes []uuid.UUID) (map[uuid.UUID][]topology.EngineNeed, error)
 	HiddenNodes(ctx context.Context) (map[uuid.UUID]topology.HidingCascade, error)
 	CascadeRulesOf(ctx context.Context, node uuid.UUID) ([]topology.CascadeRule, error)
+	ExposurePortCascades(ctx context.Context, node uuid.UUID, port int32, transport string) ([]string, error)
 }
 
 type pushed interface {
@@ -496,7 +497,16 @@ func (v *View) Exposure(ctx context.Context, id uuid.UUID) (Exposure, error) {
 	extras := []string{}
 	for _, p := range ufw.Ports {
 		if spec := strconv.Itoa(p.Port) + "/" + p.Proto; !expected[spec] {
-			extras = append(extras, spec)
+			// Cascade ownership only suppresses a false extra. Expected remains
+			// the ordinary public profile set because missing cascade listeners
+			// are outside this advisory's boundary.
+			owners, err := v.p.Topology.ExposurePortCascades(ctx, id, int32(p.Port), p.Proto)
+			if err != nil {
+				return Exposure{}, fmt.Errorf("cascade ports: %w", err)
+			}
+			if len(owners) == 0 {
+				extras = append(extras, spec)
+			}
 		}
 	}
 	list := make([]string, 0, len(expected))

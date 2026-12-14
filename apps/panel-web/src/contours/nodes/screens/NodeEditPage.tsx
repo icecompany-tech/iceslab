@@ -20,9 +20,11 @@ import { nodeDeleteFacts } from '@/contours/nodes/lib/nodeDelete'
 import { nodeHealth } from '@/lib/domain/overview'
 import { useDict, useLocale } from '@/lib/i18n'
 import { guardedLeave } from '@/lib/leaveGuard'
+import { isApiError } from '@/lib/net/errors'
 import { failureText } from '@/lib/net/messages'
 import { cascadeMemberships } from '@/lib/old/cascadeMembership'
 import type { Node } from '@/lib/old/nodes'
+import { policyFitRefusal } from '@/lib/old/nodePolicies'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { Command } from '@/ui/Command/Command'
@@ -101,7 +103,14 @@ function NodeForm({ node }: { node: Node }) {
         if (lines) {
           setVersionsRefused(lines)
           steps.reveal('cores')
-        } else setRefusal(failureText(err, locale))
+        } else {
+          const policy = policyFitRefusal(err)
+          const policyMismatch = policy ?? (isApiError(err) && err.status === 409 && err.code === 'POLICY_DOES_NOT_FIT_NODE' ? { message: null } : null)
+          if (policyMismatch) {
+            steps.reveal('policy')
+            setRefusal(policyMismatch.message ?? words.policyFitRefused)
+          } else setRefusal(failureText(err, locale))
+        }
       },
     })
   }

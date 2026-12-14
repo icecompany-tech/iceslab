@@ -28,7 +28,7 @@ func (p profileConnectPeer) Probe(ctx context.Context, t ProfileConnectTarget) (
 	key := net.JoinHostPort(t.Endpoint, strconv.Itoa(int(t.Port)))
 	addr, err := netip.ParseAddrPort(p.peers[key])
 	if err != nil || t.Port <= 0 || int32(addr.Port()) != t.Port || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
-		return result, ErrProfileConnectProbe
+		return result, ErrProfileConnectEndpointNotApproved
 	}
 	mode := t.Probe
 	if mode == "" {
@@ -38,7 +38,7 @@ func (p profileConnectPeer) Probe(ctx context.Context, t ProfileConnectTarget) (
 		}
 	}
 	if mode != "tcp" && mode != "tls" {
-		return result, ErrProfileConnectProbe
+		return result, ErrProfileConnectEndpointNotApproved
 	}
 	started := time.Now()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr.String())

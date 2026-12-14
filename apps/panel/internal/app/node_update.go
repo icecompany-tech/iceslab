@@ -27,6 +27,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/nodepolicies"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/nodes"
 )
 
@@ -270,6 +271,13 @@ func nodeSecretPatchAllowed(ctx context.Context) bool {
 
 func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdatePatch) error {
 	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Policy writers lock policy then assigned nodes. Take the same first
+		// lock here, before the node row, so an attach cannot deadlock a rule edit.
+		if p.HasPolicy && p.PolicyID != nil {
+			if err := nodepolicies.LockPolicyForAttach(ctx, tx, *p.PolicyID); err != nil {
+				return err
+			}
+		}
 		current, err := fleet.LockNodeEdit(ctx, tx, id)
 		if err != nil {
 			return fmt.Errorf("lock node for update: %w", err)
@@ -301,12 +309,19 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 			LinkChanged: p.Address != nil || p.HasDomain || configChanged,
 		}
 		if p.HasPolicy && p.PolicyID != nil {
-			exists, err := topology.NewReader(tx).HasNodePolicy(ctx, *p.PolicyID)
+			bad, err := nodepolicies.PolicyFitForNode(ctx, tx, *p.PolicyID, id)
 			if err != nil {
-				return fmt.Errorf("check node policy: %w", err)
+				return err
 			}
-			if !exists {
-				return kernel.Refuse("NOT_FOUND", "node policy not found")
+			if bad != nil {
+				reason := "it has a rule routing into WARP, and WARP egress is not enabled on this node"
+				if bad.ActionKind == "cascade" {
+					reason = "it has a rule going out through a cascade direction this node does not dial"
+					if bad.LegCount > 1 {
+						reason = fmt.Sprintf("it has a rule going out through a cascade direction this node reaches by %d links; a policy rule names one outbound, so pooled directions are not supported yet", bad.LegCount)
+					}
+				}
+				return kernel.Refuse("POLICY_DOES_NOT_FIT_NODE", fmt.Sprintf("Node %q cannot run this policy: %s", current.Name, reason))
 			}
 		}
 		if p.ConsumptionMultiplier != nil {
@@ -422,6 +437,14 @@ func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Node
 		if e = w.Update(ctx, id, p); errors.Is(e, pgx.ErrNoRows) {
 			return nil, httpjson.MissingID("Node", in.ID)
 		} else if e != nil {
+			var refusal *kernel.Refusal
+			if errors.As(e, &refusal) {
+				status := http.StatusConflict
+				if refusal.Code == "NOT_FOUND" {
+					status = http.StatusNotFound
+				}
+				return nil, httpjson.Refused(status, refusal)
+			}
 			return nil, e
 		}
 		row, ok, e := fleetNodes.Live(ctx, id)

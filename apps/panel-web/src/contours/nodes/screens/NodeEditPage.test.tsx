@@ -79,6 +79,39 @@ describe('NodeEditPage', () => {
     expect(screen.queryByText(/other\.test/)).toBeNull()
   })
 
+  it('labels endpoint refusals and probe failures separately', async () => {
+    const row = { bindingId: 'b1', hostId: null, kind: 'endpoint', hostRemark: 'Direct', port: 443, probe: 'tcp', protocol: 'xray', nodeName: 'de-01', endpoint: 'public.test', ok: false }
+    server(node(), {
+      'GET /api/bindings': { body: { bindings: [{ id: 'b1', nodeId: 'n1', profileId: 'p1' }] } },
+      'POST /api/profiles/p1/test-connect': { body: { results: [
+        { ...row, error: 'endpoint not approved' },
+        { ...row, bindingId: 'b2', error: 'probe failed: timeout' },
+      ] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Обслуживание' }))
+    const section = await screen.findByText('Подключение снаружи')
+    const check = within(section.parentElement!).getByRole('button', { name: 'Проверить' })
+    await waitFor(() => expect(check.hasAttribute('disabled')).toBe(false))
+    await userEvent.click(check)
+    await screen.findByText(/конечная точка не разрешена/)
+    await screen.findByText(/проверка из панели не удалась/)
+  })
+
+  it('shows an empty external check without implying success', async () => {
+    server(node(), {
+      'GET /api/bindings': { body: { bindings: [{ id: 'b1', nodeId: 'n1', profileId: 'p1' }] } },
+      'POST /api/profiles/p1/test-connect': { body: { results: [] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Обслуживание' }))
+    const section = await screen.findByText('Подключение снаружи')
+    const check = within(section.parentElement!).getByRole('button', { name: 'Проверить' })
+    await waitFor(() => expect(check.hasAttribute('disabled')).toBe(false))
+    await userEvent.click(check)
+    await screen.findByText('Сервер не вернул строк по этой ноде.')
+  })
+
   it('загрузка', () => {
     server(node())
     page()
@@ -123,6 +156,27 @@ describe('NodeEditPage', () => {
     await waitFor(() => expect(save.disabled).toBe(false))
     await userEvent.click(save)
     await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/nodes/n1', body: { name: 'de-02' } }]))
+  })
+
+  it('explains a policy mismatch refusal and reopens the policy step', async () => {
+    const s = server(node(), {
+      'GET /api/node-policies': { body: { policies: [{ id: 'p1', name: 'Only Xray', description: null, rules: [], createdAt: '', updatedAt: '' }] } },
+      'PUT /api/nodes/n1': { status: 409, body: { error: 'POLICY_DOES_NOT_FIT_NODE', message: 'Only Xray does not fit de-01' } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Политика ноды/ }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Политика ноды' }), 'p1')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Only Xray does not fit de-01')
+    expect(s.writes()[0]?.body).toEqual({ policyId: 'p1' })
+  })
+
+  it('keeps certificate renewal as a direct action', async () => {
+    const s = server(node(), { 'POST /api/nodes/n1/cert/rotate': { body: { fingerprint: 'f', notAfter: '2028-01-01T00:00:00Z' } } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Обслуживание' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Обновить' }))
+    await waitFor(() => expect(s.writes()).toContainEqual({ method: 'POST', path: '/api/nodes/n1/cert/rotate', body: undefined }))
   })
 
   it('core versions: a pin sends only that component, a refusal stands in the cores step in the server words', async () => {

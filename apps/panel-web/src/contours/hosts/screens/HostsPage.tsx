@@ -1,16 +1,19 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { HostToolbarIcon } from '@/contours/hosts/components/HostToolbarIcon'
+import { HostColumnsPanel } from '@/contours/hosts/components/HostColumnsPanel'
 import { FreshnessCell } from '@/contours/hosts/components/FreshnessCell'
 import styles from '@/contours/hosts/components/hosts.module.css'
 import { DICT } from '@/contours/hosts/dict'
 import { useBindingsList, useFleet, useHostsList, useOldSquads, useProfilesList, useReorderHosts } from '@/contours/hosts/hooks/useHosts'
 import { hiddenByOperator } from '@/contours/hosts/lib/hostVisibility'
+import { loadHostColumnOrder, type HostColumnId } from '@/contours/hosts/lib/columns'
 import { nodeHealth } from '@/lib/domain/overview'
 import { fmtNumber } from '@/lib/format'
 import { useNow } from '@/lib/clock'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
+import { writeStored } from '@/lib/storage'
 import type { Host } from '@/lib/old/hosts'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
@@ -47,6 +50,7 @@ export default function HostsPage() {
   const [country, setCountry] = useState('')
   const [showStale, setShowStale] = useState(false)
   const [dragged, setDragged] = useState<string | null>(null)
+  const [columnOrder, setColumnOrder] = useState<HostColumnId[]>(loadHostColumnOrder)
 
   const [pageIndex, setPageIndex] = useState(0)
   const [columns, setColumns] = useState(3)
@@ -97,6 +101,10 @@ export default function HostsPage() {
   const start = page * pageSize
   const visible = shown.slice(start, start + pageSize)
   const canReorder = all.length <= REORDER_LIMIT && chip === 'all' && needle === '' && country === ''
+  const saveColumnOrder = (next: HostColumnId[]) => {
+    setColumnOrder(next)
+    writeStored('iceslab:host-columns:v1', { order: next })
+  }
 
   const move = (id: string, to: 'top' | 'bottom' | string) => {
     const others = all.map((h) => h.id).filter((x) => x !== id)
@@ -152,6 +160,9 @@ export default function HostsPage() {
               <Select look="filter" aria-label={words.country} value={country} onChange={e => {setCountry(e.target.value); setPageIndex(0)}} options={[{value: '', label: words.anyCountry}, ...countries.map(c => ({value: c, label: c}))]} />
               <Switch label={words.showStale} checked={showStale} onChange={setShowStale} />
             </div>
+          </Popover>
+          <Popover align="end" look="sheet" fitViewport trigger={props => <Button {...props} icon={<Icon name="columns" />}>{words.columns}</Button>}>
+            <HostColumnsPanel order={columnOrder} onChange={saveColumnOrder} />
           </Popover>
           <div role="radiogroup" aria-label={words.viewLabel} className={styles.views}>
             {(['cards', 'list'] as const).map(v => <button key={v} type="button" role="radio" aria-label={words.views[v]} title={words.views[v]} aria-checked={view === v} onClick={() => {setView(v); setPageOverride(null); setPageIndex(0)}}>
@@ -211,15 +222,8 @@ export default function HostsPage() {
           <div className={styles.tableScroll}><table className={styles.table} data-stale={showStale || undefined}>
             <thead>
               <tr>
-                <th scope="col">{words.col.host}</th>
-                <th scope="col">{words.col.address}</th>
-                <th scope="col">{words.col.profile}</th>
-                <th scope="col">{words.col.protocol}</th>
-                <th scope="col">{words.col.node}</th>
-                <th scope="col">{words.col.squads}</th>
-                <th scope="col">{words.col.users}</th>
-                <th scope="col">{words.col.state}</th>
-                {showStale && <th scope="col">{words.col.stale}</th>}
+                {columnOrder.map((id) => <th key={id} scope="col" data-column={id}>{words.col[id]}</th>)}
+                {showStale && <th scope="col" data-column="stale">{words.col.stale}</th>}
                 <th scope="col" aria-label={words.moveTop} />
               </tr>
             </thead>
@@ -228,26 +232,20 @@ export default function HostsPage() {
                 const binding = bindingById.get(host.bindingId)
                 const profile = binding ? profileById.get(binding.profileId) : undefined
                 const node = nodeOf(host)
+                const cells: Record<HostColumnId, ReactNode> = {
+                  host: <span className={styles.cardHead}><Flag code={node?.countryCode ?? null} /><Link to={`/hosts/${host.id}`} className={styles.rowName} onClick={e => e.stopPropagation()}>{host.remark}</Link></span>,
+                  address: <span className={styles.muted}>{hostEndpoint(host, node, binding, profile) || '-'}</span>,
+                  profile: <>{profile?.name ?? '-'}</>,
+                  protocol: <span className={styles.muted}>{hostProtocol(profile)}</span>,
+                  node: <>{node?.name ?? '-'}</>,
+                  squads: <>{squads.data ? (squadsOf(host) ?? '?') : '?'}</>,
+                  users: <>{host.reach ? fmtNumber(host.reach.users, locale) : '?'}</>,
+                  state: <span className={stateOf(host) === 'down' ? styles.danger : styles.muted}>{stateWord(host)}{stateOf(host) === 'down' ? statusAge(node, locale, now()) : ''}</span>,
+                }
                 return (
                   <tr key={host.id} className={styles.row} onClick={() => void navigate(`/hosts/${host.id}`)} {...dragProps(host)}>
-                    <td>
-                      <span className={styles.cardHead}>
-                        <Flag code={node?.countryCode ?? null} />
-                        <Link to={`/hosts/${host.id}`} className={styles.rowName} onClick={e => e.stopPropagation()}>{host.remark}</Link>
-                      </span>
-                    </td>
-                    <td className={styles.muted}>{hostEndpoint(host, node, binding, profile) || '-'}</td>
-                    <td>{profile?.name ?? '-'}</td>
-                    <td className={styles.muted}>{hostProtocol(profile)}</td>
-                    <td>{node?.name ?? '-'}</td>
-                    <td>{squads.data ? (squadsOf(host) ?? '?') : '?'}</td>
-                    <td>{host.reach ? fmtNumber(host.reach.users, locale) : '?'}</td>
-                    <td className={stateOf(host) === 'down' ? styles.danger : styles.muted}>{stateWord(host)}{stateOf(host) === 'down' ? statusAge(node, locale, now()) : ''}</td>
-                    {showStale && (
-                      <td>
-                        <FreshnessCell id={host.id} name={host.remark} />
-                      </td>
-                    )}
+                    {columnOrder.map((id) => <td key={id} data-column={id}>{cells[id]}</td>)}
+                    {showStale && <td data-column="stale"><FreshnessCell id={host.id} name={host.remark} /></td>}
                     <td onClick={(e) => e.stopPropagation()}>
                       {canReorder && (
                         <span className={styles.chips}>

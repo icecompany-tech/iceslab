@@ -674,6 +674,62 @@ func (q *Queries) EntryPolicyHolders(ctx context.Context, id uuid.UUID) ([]Entry
 	return items, nil
 }
 
+const exposurePortCascades = `-- name: ExposurePortCascades :many
+WITH ordered_hops AS (
+ SELECT h.node_id,h.cascade_id,h.link_config,
+        lag(h.link_config) OVER (PARTITION BY h.cascade_id ORDER BY h.position) AS previous,
+        row_number() OVER (PARTITION BY h.cascade_id ORDER BY h.position) AS ord
+ FROM cascade_hops h
+ WHERE $2::int >= 24000 AND EXISTS (SELECT 1 FROM cascade_hops candidate
+   WHERE candidate.cascade_id=h.cascade_id AND candidate.node_id= $3::uuid)
+), cells AS (
+ SELECT l.cascade_id, l.config->>'protocol' AS cell, 1 AS source_order FROM cascade_links l
+ WHERE l.to_node_id= $3 AND l.port= $2
+ UNION ALL
+ SELECT t.cascade_id,'hy2'::text AS cell, 2 AS source_order FROM cascade_tunnels t
+ WHERE t.to_node_id= $3 AND t.port= $2
+ UNION ALL
+ SELECT h.cascade_id,h.previous->>'protocol' AS cell, 3 AS source_order FROM ordered_hops h
+ WHERE h.node_id= $3 AND h.previous->'port'=to_jsonb($2::int)
+ UNION ALL
+ SELECT h.cascade_id,h.link_config->>'protocol' AS cell, 3 AS source_order FROM ordered_hops h
+ WHERE h.node_id= $3 AND h.ord>1 AND h.link_config->'port'=to_jsonb($2::int)
+)
+SELECT c.name FROM cells x JOIN cascades c ON c.id=x.cascade_id AND c.enabled
+WHERE CASE WHEN x.cell='shadowsocks' THEN $1::text IN ('tcp','udp')
+           WHEN x.cell IN ('hy2','tuic') THEN $1::text='udp'
+           ELSE $1::text='tcp' END
+GROUP BY c.name ORDER BY min(x.source_order), c.name
+`
+
+type ExposurePortCascadesParams struct {
+	Transport string
+	Port      int32
+	NodeID    uuid.UUID
+}
+
+// Same role/transport resolution as ReceivingPortCascades, but only enabled
+// cascades are expected listeners for the node exposure advisory.
+func (q *Queries) ExposurePortCascades(ctx context.Context, arg ExposurePortCascadesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, exposurePortCascades, arg.Transport, arg.Port, arg.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gateCascade = `-- name: GateCascade :many
 SELECT c.enabled, c.auto_profile,
        (SELECT p.entry_protocol FROM cascade_positions p WHERE p.cascade_id = c.id AND p.position = 0) AS entry_protocol,

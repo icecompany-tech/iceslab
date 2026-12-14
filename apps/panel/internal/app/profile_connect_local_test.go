@@ -59,7 +59,7 @@ func TestProfileConnectPinnedPeerOnly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := profileConnectPeer{peers: peers}
-			if got, err := p.Probe(ctx, target); err != ErrProfileConnectProbe || got.OK {
+			if got, err := p.Probe(ctx, target); err != ErrProfileConnectEndpointNotApproved || got.OK {
 				t.Fatal("unexpectedly accepted peer")
 			}
 		})
