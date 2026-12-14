@@ -36,6 +36,26 @@ This short test verifies the workload. Capacity measurements require dedicated
 resources, separate generators, sustained background traffic and longer runs.
 The instructions below describe the original production stack.
 
+### Expiry and quota wave
+
+Run `python3 -I scripts/loadstand/test-go-b2.py --limit-wave` with the same
+image variables. This starts a separate disposable project. One synth-agent
+process models three nodes. All three must receive the full roster of 1,001
+users and apply the new profile revision before the wave begins.
+
+One transaction changes the expiry time for 500 users and sets another 500
+at or above quota. The scheduler owns the status changes. The runner times
+convergence from that transaction through 1,000 completed reconciliation jobs
+and 3,000 acknowledged removals. It checks the exact user and node pairs in
+the agent log, rejects repeated removals or restored access, and waits for
+a subsequent stats poll on each node. The unaffected user remains on all three
+nodes and is counted online on one. Five original links cover both ends of
+each cohort and the control through the file and JSON routes.
+
+The timings include the wait for scheduled work and local polling overhead.
+This case measures a single wave on a small fleet. The longer background,
+burst and overnight runs still require dedicated resources.
+
 ## Original load stand
 
 Measures a released panel at 30 000 and 200 000 users without changing it: every

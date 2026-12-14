@@ -1,6 +1,8 @@
 """Exercise the B-2 workload on a disposable local Go panel. No capacity verdict."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
+import http.client
 import json
 import os
 from pathlib import Path
@@ -17,7 +19,139 @@ harness = runpy.run_path(str(HERE.parent / "ops/test-go-compose.py"))
 require = harness["require"]
 
 
-def exercise(compose, root):
+def check_limit_wave(compose, sql, port):
+    # Synthetic IDs and old links never leave this disposable project.
+    rows = sql("SELECT id,substr(username,4)::int,subscription_token FROM users "
+               "WHERE username ~ '^b2u[0-9]+$' AND status='active' ORDER BY 2")
+    users = {}
+    for row in rows.splitlines():
+        uid, number, token = row.split("|")
+        users[int(number)] = (str(uuid.UUID(uid)), token)
+    require(set(users) == set(range(1, 1002)), "unexpected limit cohort")
+    names = {f"b2-{i:03}" for i in range(3)}
+    full = {(uid, name) for uid, _ in users.values() for name in names}
+    keep = {(users[1001][0], name) for name in names}
+    targets = full - keep
+
+    def events():
+        lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
+        return [json.loads(line) for line in lines.splitlines()]
+
+    def roster(log):
+        live = set()
+        for event in log:
+            key = event["u"], event["n"]
+            if event["e"] == "add":
+                live.add(key)
+            elif event["e"] == "remove":
+                live.discard(key)
+        return live
+
+    def verify_links(after):
+        # Sample both ends of each cohort plus the unaffected control.
+        conn = http.client.HTTPConnection("127.0.0.1", int(port.split(":")[1]), timeout=5)
+        try:
+            for i in (1, 500, 501, 1000, 1001):
+                token = users[i][1]
+                state = "active" if not after or i == 1001 else "expired" if i <= 500 else "limited"
+                expected = 200 if state == "active" else 403
+                for page in (False, True):
+                    path = f"/v1/subscriptions/{token}" if page else f"/sub/{token}/raw"
+                    conn.request("GET", path)
+                    response = conn.getresponse()
+                    data = response.read()
+                    if response.status != expected:
+                        return False
+                    if page:
+                        page_data = json.loads(data)
+                        if page_data["user"]["status"] != state or not page_data.get("subUrl"):
+                            return False
+                        if state != "active" and (page_data["protocols"] or page_data["carriedFormats"]):
+                            return False
+                    elif expected == 200:
+                        if not data.startswith(b"vless://"):
+                            return False
+                    elif json.loads(data).get("reason") != state.upper():
+                        return False
+        finally:
+            conn.close()
+        return True
+
+    for _ in range(45):
+        baseline = events()
+        if roster(baseline) == full and verify_links(False):
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("missing initial access on agent or subscription")
+    watermark = int(sql("SELECT coalesce(max(id),0) FROM panel.river_job"))
+    # Change only inputs. The scheduler must perform both transitions itself.
+    started = time.monotonic()
+    sql("""BEGIN;
+        DO $guard$ BEGIN
+          IF current_database() <> 'iceslab_b2' OR (SELECT count(*) FROM users) <> 1001
+             OR (SELECT count(*) FROM nodes) <> 3 THEN
+            RAISE EXCEPTION 'unexpected wave fixture';
+          END IF;
+        END $guard$;
+        UPDATE users SET expire_at=now()-interval '1 minute', traffic_limit_bytes=NULL
+          WHERE substr(username,4)::int BETWEEN 1 AND 500;
+        UPDATE users SET expire_at=NULL, traffic_limit_bytes=1048576, traffic_limit_strategy='no_reset'
+          WHERE substr(username,4)::int BETWEEN 501 AND 1000;
+        UPDATE user_traffic SET used_traffic_bytes=greatest(used_traffic_bytes,1048576),
+          lifetime_traffic_bytes=greatest(lifetime_traffic_bytes,1048576)
+          WHERE user_id IN (SELECT id FROM users WHERE substr(username,4)::int BETWEEN 501 AND 1000);
+        COMMIT;""")
+    ready = f"""WITH jobs AS (
+        SELECT j.kind,j.state,j.metadata->'output' AS result,u.id AS uid,n.id AS nid
+        FROM panel.river_job j JOIN users u ON j.args->>'userId'=u.id::text
+        LEFT JOIN nodes n ON j.args->>'nodeId'=n.id::text
+        WHERE j.id>{watermark} AND j.kind IN ('membership_reconcile','membership_node')
+          AND u.username<>'b2u1001'
+    )
+    SELECT count(*)=4000 AND bool_and(state='completed')
+      AND count(DISTINCT uid) FILTER (WHERE kind='membership_reconcile')=1000
+      AND count(DISTINCT (uid,nid)) FILTER (WHERE kind='membership_node' AND nid IS NOT NULL
+          AND result->>'state'='acknowledged' AND result->>'action'='remove')=3000
+    FROM jobs"""
+    states = """SELECT count(*)=1001 AND bool_and(status=CASE
+        WHEN substr(username,4)::int<=500 THEN 'expired'
+        WHEN substr(username,4)::int<=1000 THEN 'limited' ELSE 'active' END)
+        FROM users"""
+    for query, label in ((states, "scheduler transitions"), (ready, "River acknowledgements")):
+        while sql(query) != "t":
+            require(time.monotonic() - started < 240, f"timeout waiting for {label}")
+            time.sleep(1)
+        print(f"B-2 {label} after {time.monotonic()-started:.2f}s", flush=True)
+    # Require an actual stats poll after each node's last removal. The original
+    # FNV-1a selection for b2u1001 at 1/3 puts it online only on b2-002.
+    for _ in range(60):
+        log = events()
+        require(log[:len(baseline)] == baseline, "agent log discontinuity")
+        removed = set()
+        polls = {}
+        for e in log[len(baseline):]:
+            key = e["u"], e["n"]
+            if e["e"] == "remove":
+                require(key in targets and key not in removed, "unexpected or duplicate agent removal")
+                removed.add(key)
+                polls.pop(e["n"], None)
+            elif e["e"] == "add":
+                require(key not in removed, "agent restored removed access")
+            elif e["e"] == "stats":
+                polls[e["n"]] = e["c"]
+        if removed == targets and roster(log) == keep and polls == {"b2-000": 0, "b2-001": 0, "b2-002": 1}:
+            require(verify_links(True), "unexpected final subscription response")
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("incorrect final roster, removals or original subscription links")
+    require(sql(states) == sql(ready) == "t", "wave changed after convergence")
+    print("PASS: 500 expired, 500 limited, 3000 acknowledged agent removals, "
+          "control retained on all three nodes, five original links verified, post-removal stats 0/0/1")
+
+
+def exercise(compose, root, *, wave=False):
     def sql(statement, *options):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
                        "-U", "postgres", "-d", "iceslab_b2", *options, stdin=statement)
@@ -49,18 +183,22 @@ def exercise(compose, root):
     load = work / "load"
     load.mkdir()
     shutil.copyfile(work / "state.json", load / "state.json")
-    sql((HERE / "seed.sql").read_text(encoding="utf-8"), "-v", "users=120", "-v", "active=90",
+    population, active = (1001, 1001) if wave else (120, 90)
+    sql((HERE / "seed.sql").read_text(encoding="utf-8"), "-v", f"users={population}", "-v", f"active={active}",
         "-v", "history_rows=240", "-v", "history_days=2", "-v", "usage_days=2")
-    require(sql("SELECT (SELECT count(*) FROM subscription_request_history)=240 AND "
-                "(SELECT count(*) FROM node_user_usage_history)=108") == "t", "incomplete seed history")
-    devices = sql((HERE / "tokens.sql").read_text(encoding="utf-8"))
-    require(len(devices.splitlines()) == 192, "wrong active device count")
-    (load / "tokens.csv").write_bytes((devices + "\n").encode("ascii"))
+    if not wave:
+        require(sql("SELECT (SELECT count(*) FROM subscription_request_history)=240 AND "
+                    "(SELECT count(*) FROM node_user_usage_history)=108") == "t", "incomplete seed history")
+        devices = sql((HERE / "tokens.sql").read_text(encoding="utf-8"))
+        require(len(devices.splitlines()) == 192, "wrong active device count")
+        (load / "tokens.csv").write_bytes((devices + "\n").encode("ascii"))
     compose("up", "-d", "--no-build", "--pull", "never", "synth")
     revision = int(sql("SELECT max(desired_revision) FROM nodes"))
     client("push.mjs")
     wait("SELECT count(*)=3 AND bool_and(status='online' AND desired_revision=applied_revision "
          f"AND applied_revision>{revision}) FROM nodes", "fleet did not converge")
+    if wave:
+        return check_limit_wave(compose, sql, port)
     # synth-agent uses FNV-1a(node name + user UUID) with online share divided
     # by reach. The deterministic seed places 32, 25 and 29 active counters.
     wait("""SELECT array_agg(total ORDER BY name)=ARRAY[32,25,29]::bigint[] FROM (
@@ -122,5 +260,9 @@ def exercise(compose, root):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--limit-wave", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        harness["main"](Path(temp), scenario=exercise, overlay=HERE / "docker-compose.go-b2.yml")
+        harness["main"](Path(temp), scenario=lambda compose, root: exercise(compose, root, wave=args.limit_wave),
+                        overlay=HERE / "docker-compose.go-b2.yml")
