@@ -18,7 +18,7 @@ import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { hostPortPayload, profileNotOnNode, type Host, type HostPortMove } from '@/lib/old/hosts'
 import { nodeCoreBlocks, nodeCoreFit } from '@/lib/old/nodeCoreFit'
-import { portRefusalOf, type PortOwner } from '@/lib/old/portCheck'
+import { portRefusalOf, type PortOwner } from '@/lib/net/portCheck'
 import { profileTransport } from '@/lib/old/profileTransport'
 import { sniMismatch } from '@/lib/old/profiles'
 import { Banner } from '@/ui/Banner/Banner'
@@ -102,7 +102,10 @@ function HostForm({ host }: { host: Host | null }) {
   const allBindings = bindings.data?.bindings ?? []
   const allHosts = hosts.data?.hosts ?? []
   const portMoved = !isNew && binding !== undefined && port !== '' && port !== binding.port
-  const check = usePortCheck(effectiveNodeId, port, transport, binding?.id, effectiveProfileId !== null && (isNew || portMoved))
+  const target = isNew || portMoved && portMove === 'host'
+    ? allBindings.find(b => b.profileId === effectiveProfileId && b.nodeId === effectiveNodeId && b.port === port)
+    : undefined
+  const check = usePortCheck(effectiveNodeId, port, transport, target?.id ?? binding?.id, profile !== undefined && (isNew || portMoved))
   const fields = useHostFields(effectiveProfileId)
   const formats = useHostFormats(effectiveProfileId, draft.securityLayer)
   const map = fields.data?.fields
@@ -127,9 +130,14 @@ function HostForm({ host }: { host: Host | null }) {
         return words.portPlanMove(plan.from, plan.others.join(', '))
     }
   })()
-  const owners = portOwners ?? check.data?.conflicts ?? []
+  const checked = check.isEnabled && check.isSuccess && !check.isFetching ? check.data : undefined
+  const owners = portOwners ?? checked?.conflicts ?? []
   const ownerWord = (o: PortOwner) => (o.kind === 'profile' ? words.portBusyProfile(o.name, o.port) : o.kind === 'cascade' ? words.portBusyCascade(o.name, o.port) : words.portBusyCore(o.port))
-  const portBusy = owners.length > 0
+  const portBusy = portOwners !== null || owners.length > 0
+  const portError = portInvalid ? words.portInvalid : owners.length ? words.portBusy(owners.map(ownerWord).join(', ')) : portBusy ? words.portTakenUnknown : undefined
+  const portHint = check.isEnabled && check.isError ? words.portCheckFailed
+    : checked?.certainty === 'partial' ? words.portCheckPartial
+    : checked?.ok && !target ? words.portCheckFree : undefined
 
   const problems = draftProblems(draft)
   const body = hostUpdateBody(initial, draft)
@@ -234,9 +242,6 @@ function HostForm({ host }: { host: Host | null }) {
   const lastOf = host ? lastHostCheck([host.id], squads.data?.squads) : []
   const deleteLock = lastOf === null ? words.deleteSquadsUnknown : lastOf.length > 0 ? words.deleteLocked(lastOf.join(', ')) : null
   const lastOnNode = host && binding ? allHosts.filter((h) => h.id !== host.id && allBindings.find((b) => b.id === h.bindingId)?.nodeId === binding.nodeId).length === 0 : false
-  const target = isNew || portMoved && portMove === 'host'
-    ? allBindings.find(b => b.profileId === effectiveProfileId && b.nodeId === effectiveNodeId && b.port === port)
-    : undefined
   const inheritedAddress = clientAddress(null, node, target ?? binding, profile)
   const address = !problems.address && draft.address.trim() || null
   const addressShown = address || inheritedAddress
@@ -288,7 +293,7 @@ function HostForm({ host }: { host: Host | null }) {
                   </div>
                 </>
               ) : (
-                <Field label={words.stepProfile} requiredValue={isNew ? effectiveProfileId : undefined}>{(a11y) => <Select {...a11y} value={profileId ?? ''} onChange={(e) => setProfileId(e.target.value || null)} options={[{ value: '', label: words.profilePick }, ...(profiles.data?.profiles ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.protocol})` }))]} />}</Field>
+                <Field label={words.stepProfile} requiredValue={isNew ? effectiveProfileId : undefined}>{(a11y) => <Select {...a11y} value={profileId ?? ''} onChange={(e) => { setPortOwners(null); setProfileId(e.target.value || null) }} options={[{ value: '', label: words.profilePick }, ...(profiles.data?.profiles ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.protocol})` }))]} />}</Field>
               )
             ) : (
               <p className={styles.note}>
@@ -298,7 +303,7 @@ function HostForm({ host }: { host: Host | null }) {
           </Step>
           <Step optional={!isNew} title={words.stepNode} open={steps.isOpen('node')} onToggle={() => steps.toggle('node')} value={isNew && (!effectiveNodeId || port === '') ? <RequiredHint /> : `${node?.name ?? '-'}${port === '' ? '' : `:${port}`}`}>
             <div className={styles.twoFields}>
-              <Field label={words.port} requiredValue={isNew ? String(port) : undefined} error={portInvalid ? words.portInvalid : portBusy ? words.portBusy(owners.map(ownerWord).join(', ')) : undefined} hint={!portBusy && check.data?.ok ? words.portCheckFree : undefined}>
+              <Field label={words.port} requiredValue={isNew ? String(port) : undefined} error={portError} hint={portError ? undefined : portHint}>
                 {(a11y) => (
                   <Input
                     {...a11y}
@@ -315,8 +320,8 @@ function HostForm({ host }: { host: Host | null }) {
             {planText && <p className={styles.note}>{planText}</p>}
             {portMoved && (
               <>
-                <RadioRow name="portMove" title={words.portMoveHost} checked={portMove === 'host'} onSelect={() => setPortMove('host')} />
-                <RadioRow name="portMove" title={words.portMoveBinding} checked={portMove === 'binding'} onSelect={() => setPortMove('binding')} />
+                <RadioRow name="portMove" title={words.portMoveHost} checked={portMove === 'host'} onSelect={() => { setPortOwners(null); setPortMove('host') }} />
+                <RadioRow name="portMove" title={words.portMoveBinding} checked={portMove === 'binding'} onSelect={() => { setPortOwners(null); setPortMove('binding') }} />
                 <p className={styles.amber}>{words.portFreshLead}</p>
               </>
             )}
@@ -331,7 +336,7 @@ function HostForm({ host }: { host: Host | null }) {
                 <div className={styles.list} role="radiogroup" aria-label={words.stepNode} aria-required="true"
                   aria-describedby={!effectiveNodeId ? nodeHintId : undefined} data-missing={!effectiveNodeId || undefined}>
                   {nodeRows.map((r) => (
-                    <RadioRow key={r.node.id} name="node" title={r.node.name} description={[r.reason, r.down ? words.downNode : null].filter(Boolean).join(' · ') || r.node.address} checked={nodeId === r.node.id} closedReason={r.blocked || r.taken ? (r.reason ?? undefined) : undefined} onSelect={() => setNodeId(r.node.id)} />
+                    <RadioRow key={r.node.id} name="node" title={r.node.name} description={[r.reason, r.down ? words.downNode : null].filter(Boolean).join(' · ') || r.node.address} checked={nodeId === r.node.id} closedReason={r.blocked || r.taken ? (r.reason ?? undefined) : undefined} onSelect={() => { setPortOwners(null); setNodeId(r.node.id) }} />
                   ))}
                 </div>
               </>

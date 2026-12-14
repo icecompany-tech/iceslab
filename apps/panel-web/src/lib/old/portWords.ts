@@ -1,4 +1,4 @@
-import type { PortOwner, PortTakenCode } from '@/lib/old/portCheck';
+import type { PortOwner, PortTakenCode } from '@/lib/net/portCheck';
 
 /**
  * Слова про порт: кто его держит и почему сохранить не вышло.

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import HostFormPage from '@/contours/hosts/screens/HostFormPage'
 import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 import type { operations } from '@/lib/net/operator'
-import { renderApp, stubServer } from '@/test/app'
+import { renderApp, stubServer, type SentRequest } from '@/test/app'
 
 const host = { id: 'h1', bindingId: 'b1', remark: 'Direct', enabled: true, addressOverride: null, portOverride: null, sniOverride: null, hostHeaderOverride: null, pathOverride: null, fingerprintOverride: null, alpn: [], allowInsecure: false, securityLayer: 'default', disableForFormats: [], serverDescription: null, isHidden: false, hiddenByCascade: null, reach: { squads: 1, users: 10 } }
 const squad = (id: string, name: string, hostIds: string[], profileIds: string[]) => ({ id, name, description: null, hostIds, profileIds, exitAcl: [], policyIds: [], memberCount: 3, hwidDeviceLimit: null })
@@ -112,6 +112,77 @@ describe('HostFormPage', () => {
     await screen.findByText('Без «/», «?», «#» и «@»: только имя или адрес')
     expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
     expect(s.writes()).toEqual([])
+  })
+
+  it.each([
+    ['full', null, 'Порт свободен'],
+    ['partial', 'reserved-ports-unknown', 'Конфликтов не найдено. Нода не сообщила служебные порты.'],
+    ['partial', null, 'Не удалось проверить порт. Повторим проверку при сохранении.'],
+  ])('reports port certainty %s and note %s', async (certainty, note, hint) => {
+    const s = server({ 'POST /api/nodes/n1/port-check': { body: { ok: true, certainty, conflicts: [], otherTransport: null, note } } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    fireEvent.change(screen.getByLabelText('Порт на ноде'), { target: { value: '8443' } })
+    await screen.findByText(hint)
+    if (certainty !== 'full') expect(screen.queryByText('Порт свободен')).toBeNull()
+    expect(s.writes().find(w => w.path.endsWith('/port-check'))?.body).toEqual({ port: 8443, transport: 'tcp', exceptBindingId: 'b1' })
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('shows a service conflict even with incomplete inventory and blocks the conflicting save', async () => {
+    server({ 'POST /api/nodes/n1/port-check': { body: {
+      ok: false, certainty: 'partial', conflicts: [{ kind: 'core-service', port: 8443, transport: 'tcp', ownerKey: 'fixture' }],
+      otherTransport: null, note: 'reserved-ports-unknown',
+    } } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    fireEvent.change(screen.getByLabelText('Порт на ноде'), { target: { value: '8443' } })
+    await screen.findByText(/8443: занят службой ядра/)
+    expect(screen.queryByText('Порт свободен')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('honours a late write refusal without owner details and clears it on a new port', async () => {
+    server({ 'PUT /api/hosts/h1': { status: 409, body: { error: 'PORT_TAKEN_PROFILE' } } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    const field = screen.getByLabelText('Порт на ноде')
+    fireEvent.change(field, { target: { value: '8443' } })
+    await screen.findByText('Порт свободен')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('Порт занят. Выберите другой порт.')
+    expect(screen.queryByText('Порт свободен')).toBeNull()
+    fireEvent.change(field, { target: { value: '9443' } })
+    await screen.findByText('Порт свободен')
+    expect(screen.queryByText('Порт занят. Выберите другой порт.')).toBeNull()
+  })
+
+  it('excludes the destination for a single host but keeps it occupied for a whole inbound move', async () => {
+    const s = server({
+      'GET /api/bindings': { body: { bindings: [
+        { id: 'b1', profileId: 'p1', nodeId: 'n1', port: 443 },
+        { id: 'b2', profileId: 'p1', nodeId: 'n1', port: 8443 },
+      ] } },
+      'GET /api/hosts': { body: { hosts: [host, { ...host, id: 'h2', bindingId: 'b2', remark: 'Second' }] } },
+      'POST /api/nodes/n1/port-check': ({ body }: SentRequest) => {
+        const join = (body as { exceptBindingId?: string }).exceptBindingId === 'b2'
+        return { body: { ok: join, certainty: 'full', otherTransport: null, note: null,
+          conflicts: join ? [] : [{ kind: 'profile', port: 8443, transport: 'tcp', name: 'vless-1' }] } }
+      },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    fireEvent.change(screen.getByLabelText('Порт на ноде'), { target: { value: '8443' } })
+    await waitFor(() => expect(s.writes().at(-1)?.body).toEqual({ port: 8443, transport: 'tcp', exceptBindingId: 'b2' }))
+    await screen.findByText(/Second/)
+    const save = screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    expect(screen.queryByText('Порт свободен')).toBeNull()
+    await userEvent.click(screen.getByText('Весь инбаунд'))
+    await screen.findByText(/занят профилем vless-1/)
+    expect(s.writes().at(-1)?.body).toEqual({ port: 8443, transport: 'tcp', exceptBindingId: 'b1' })
+    expect(save.disabled).toBe(true)
+    expect(screen.queryByText(/Second/)).toBeNull()
   })
 
   it('keeps an invalid client port visible and blocks a write', async () => {

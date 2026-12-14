@@ -56,7 +56,7 @@ export function hostPortPlan(input: {
     );
     // The whole inbound onto a sibling's port is the server's to refuse; the
     // screen does not promise a join there.
-    if (others.length > 0 && move === 'binding') return { kind: 'moveAll', port, from: own.port, others };
+    if (move === 'binding') return others.length > 0 ? { kind: 'moveAll', port, from: own.port, others } : null;
     if (sibling) return { kind: 'join', port, hosts: namesOn(sibling.id) };
     if (others.length > 0) return { kind: 'split', port, from: own.port, others };
     return null;
