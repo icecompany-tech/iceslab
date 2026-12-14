@@ -110,6 +110,7 @@ jobs:
             node:
               - *common
               - 'apps/panel/internal/app/schedule*'
+              - 'apps/panel/internal/fleet/nodecreate/builtins.json'
               - 'apps/panel/internal/fleet/contract/**'
               - 'apps/panel/internal/metering/contract/statspoll/**'
               - 'apps/node/**'
@@ -964,8 +965,21 @@ jobs:
           NODE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
           PROFILE_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
           HOST_CREATE_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
-          STATSPOLL_TEST_DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
-        run: go test -p 1 -count=1 ./...
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: ice
+          PGPASSWORD: ice
+          STATSPOLL_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_statspoll_test
+        run: |
+          set -euo pipefail
+          # Prisma installs public tables. Metering also needs private Go migrations.
+          # Isolate these from the platform test that drops and recreates panel.
+          createdb -T iceslab_panel_test iceslab_statspoll_test
+          trap 'dropdb iceslab_statspoll_test' EXIT
+          ICESLAB_STAND_DATABASE_URL="$STATSPOLL_TEST_DATABASE_URL" go run ./cmd/iceslab api migrate db/migrations
+          psql -XAtq -v ON_ERROR_STOP=1 -d iceslab_statspoll_test -c \
+            "SELECT to_regclass('panel.node_counter_snapshots') IS NOT NULL" | grep -Fx t
+          go test -p 1 -count=1 ./...
 
       - name: Run six operator feature suites and compare Fastify with OpenAPI
         working-directory: apps/panel
@@ -1227,7 +1241,21 @@ jobs:
           fi
           exit "$status"
 
-      - name: Replay sing-box, Hysteria and Shadowsocks traffic after agent restart and database rollback
+      - name: Fetch the catalog-pinned mtg for the isolated Prometheus test
+        run: |
+          set -euo pipefail
+          catalog=apps/panel/internal/fleet/nodecreate/builtins.json
+          release=$(jq -ce '.mtg | .pinned as $v | .releases[] | select(.version == $v)' "$catalog")
+          tag=$(jq -er '.tag' <<< "$release")
+          file=$(jq -er '.assets.amd64.file' <<< "$release")
+          sha=$(jq -er '.assets.amd64.sha256' <<< "$release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$file" == "mtg-${tag#v}-linux-amd64.tar.gz" && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 90 -o mtg.tar.gz "https://github.com/9seconds/mtg/releases/download/$tag/$file"
+          echo "$sha  mtg.tar.gz" | sha256sum -c -
+          tar -xOzf mtg.tar.gz "${file%.tar.gz}/mtg" > mtg
+
+      - name: Check mtg metrics and replay sing-box, Hysteria and Shadowsocks traffic
         run: |
           set -euo pipefail
           export CGO_ENABLED=0
@@ -1238,6 +1266,7 @@ jobs:
           cp "$HYSTERIA_BIN" "$fixture/hysteria"
           cp "$XRAY_BIN" "$fixture/xray"
           cp "$SINGBOX_BIN" "$fixture/sing-box"
+          cp "$RUNNER_TEMP/mtg" "$fixture/mtg"
           # Keep the entire fixture, including the core's UDP listener, on loopback.
           pg=$(docker run --rm --network none -d -e POSTGRES_USER=ice -e POSTGRES_PASSWORD=ice \
             -e POSTGRES_DB=iceslab_poll_loss_test -v "$fixture:/fixture:ro" \
@@ -1247,7 +1276,10 @@ jobs:
             if docker exec "$pg" pg_isready -h 127.0.0.1 -U ice -d iceslab_poll_loss_test; then break; fi
             sleep 1
           done
-          docker exec "$pg" sh -ec 'cp /fixture/* /tmp/; chmod 755 /tmp/node.test /tmp/panel.test /tmp/iceslab /tmp/hysteria /tmp/xray /tmp/sing-box'
+          docker exec "$pg" sh -ec 'cp /fixture/* /tmp/; chmod 755 /tmp/node.test /tmp/panel.test /tmp/iceslab /tmp/hysteria /tmp/xray /tmp/sing-box /tmp/mtg'
+          docker exec -u postgres -e ICESLAB_TEST_MTG_BIN=/tmp/mtg "$pg" /tmp/node.test \
+            -test.run '^TestStatsMTGPrometheus$' -test.v -test.timeout=60s | tee "$fixture/mtg-result"
+          grep -F -- '--- PASS: TestStatsMTGPrometheus (' "$fixture/mtg-result"
           docker exec -u postgres "$pg" /tmp/sing-box version | grep '^sing-box version '
           docker exec -u postgres "$pg" /tmp/xray version | grep '^Xray '
           docker exec -u postgres "$pg" /tmp/hysteria version | grep '^Version:'

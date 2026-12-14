@@ -119,12 +119,16 @@ func startStatsSingbox(t *testing.T, dir, userID string) (core.CoreAdapter, func
 
 // The managed inbound can listen on all interfaces. Require an isolated
 // network namespace, including when running this test outside CI.
-func serveStatsSingbox(t *testing.T, dir, nodeID, userID string) {
+func requireIsolatedStatsNetwork(t *testing.T) {
 	t.Helper()
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
 		t.Fatal("requires a loopback-only network namespace")
 	}
+}
+func serveStatsSingbox(t *testing.T, dir, nodeID, userID string) {
+	t.Helper()
+	requireIsolatedStatsNetwork(t)
 	adapter, echo := startStatsSingbox(t, dir, userID)
 	s := newServerWith(t, adapter)
 	s.cfg.Payload.NodeID = nodeID
