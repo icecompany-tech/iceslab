@@ -1,14 +1,24 @@
-# Iceslab
+<div align="center">
+  <img src=".github/assets/iceslab-icon.svg" width="88" alt="Iceslab">
+  <h1>Iceslab</h1>
+  <p>Панель для управления VPN и прокси на своих серверах.</p>
+  <p>
+    <a href="#установка-панели"><img src="https://img.shields.io/badge/%D0%9D%D0%B0%D1%87%D0%B0%D1%82%D1%8C_%E2%86%92-7DD3FC?style=for-the-badge" alt="Начать"></a>
+  </p>
+  <p>
+    <a href="https://github.com/icecompany-tech/iceslab/releases/latest"><img src="https://img.shields.io/github/v/release/icecompany-tech/iceslab?label=stable" alt="Стабильная версия"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1"><img src="https://img.shields.io/badge/Go_preview-v0.4.0--rc.1-7DD3FC" alt="Версия на Go 0.4.0-rc.1"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/stargazers"><img src="https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social" alt="Звёзды на GitHub"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/icecompany-tech/iceslab?color=007ec6" alt="Лицензия AGPL-3.0"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/releases"><img src="https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&amp;color=007ec6" alt="Загрузки файлов релизов"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/issues"><img src="https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317" alt="Открытые задачи"></a>
+  </p>
+  <p><a href="./README.md">English</a> · Русский</p>
+</div>
 
-[![Лицензия](https://img.shields.io/github/license/icecompany-tech/iceslab?color=97ca00)](./LICENSE)
-[![Загрузки файлов релизов](https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&color=007ec6)](https://github.com/icecompany-tech/iceslab/releases)
-[![Версия](https://img.shields.io/github/v/release/icecompany-tech/iceslab?include_prereleases&label=release)](https://github.com/icecompany-tech/iceslab/releases)
-[![Звёзды](https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social)](https://github.com/icecompany-tech/iceslab/stargazers)
-[![Открытые задачи](https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317)](https://github.com/icecompany-tech/iceslab/issues)
+Выберите протоколы для каждого сервера и отправьте пользователю одну ссылку на подписку. После изменения настроек ему достаточно обновить подписку в приложении.
 
-[English](README.md) · Русский
-
-Iceslab объединяет ваши VPN-серверы и прокси в одной панели. Добавьте сервер, выберите протоколы и отправьте каждому пользователю одну ссылку на подписку. Если вы измените настройки, пользователю достаточно обновить подписку в приложении.
+Агент на Go получает настройки от панели по mTLS, применяет их и сообщает результат. На одном сервере могут работать несколько ядер, в том числе Xray, Hysteria 2 и sing-box. Для каждого пользователя можно задать срок доступа, лимит трафика и число устройств.
 
 ## Установка панели
 

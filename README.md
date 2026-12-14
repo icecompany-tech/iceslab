@@ -1,14 +1,24 @@
-# Iceslab
+<div align="center">
+  <img src=".github/assets/iceslab-icon.svg" width="88" alt="Iceslab">
+  <h1>Iceslab</h1>
+  <p>A self-hosted panel for managing VPN and proxy servers.</p>
+  <p>
+    <a href="#install-the-panel"><img src="https://img.shields.io/badge/Get_started_%E2%86%92-7DD3FC?style=for-the-badge" alt="Get started"></a>
+  </p>
+  <p>
+    <a href="https://github.com/icecompany-tech/iceslab/releases/latest"><img src="https://img.shields.io/github/v/release/icecompany-tech/iceslab?label=stable" alt="Stable release"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1"><img src="https://img.shields.io/badge/Go_preview-v0.4.0--rc.1-7DD3FC" alt="Go preview 0.4.0-rc.1"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/stargazers"><img src="https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social" alt="GitHub stars"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/github/license/icecompany-tech/iceslab?color=007ec6" alt="AGPL-3.0 license"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/releases"><img src="https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&amp;color=007ec6" alt="Release asset downloads"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/issues"><img src="https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317" alt="Open issues"></a>
+  </p>
+  <p>English · <a href="./README.ru.md">Русский</a></p>
+</div>
 
-[![License](https://img.shields.io/github/license/icecompany-tech/iceslab?color=97ca00)](./LICENSE)
-[![Release asset downloads](https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&color=007ec6)](https://github.com/icecompany-tech/iceslab/releases)
-[![Release](https://img.shields.io/github/v/release/icecompany-tech/iceslab?include_prereleases&label=release)](https://github.com/icecompany-tech/iceslab/releases)
-[![Stars](https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social)](https://github.com/icecompany-tech/iceslab/stargazers)
-[![Open issues](https://img.shields.io/github/issues/icecompany-tech/iceslab?color=dfb317)](https://github.com/icecompany-tech/iceslab/issues)
+Choose which protocols each server offers and give each user one subscription link. When you change their settings, they can refresh the same link in their app.
 
-English · [Русский](README.ru.md)
-
-Manage your VPN and proxy servers from one dashboard. Add a server, choose which protocols it offers, and share a single subscription link with each user. When you change their settings, they can refresh the same link in their app.
+A Go agent on each server receives configuration updates over mTLS, applies them and reports back to the panel. You can run multiple cores on the same server, including Xray, Hysteria 2 and sing-box. Set an expiry date, traffic quota and device limit for each user.
 
 ## Install the panel
 
