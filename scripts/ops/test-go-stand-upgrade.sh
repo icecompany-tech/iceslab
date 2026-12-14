@@ -138,7 +138,7 @@ pick_port() {
     for _ in {1..200}; do
         candidate=$((20000 + RANDOM % 20000))
         used=false
-        for used_port in "${PG_PORT:-}" "${REDIS_PORT:-}" "${API_PORT:-}" "${SNAPSHOT_PORT:-}"; do
+        for used_port in "${PG_PORT:-}" "${REDIS_PORT:-}" "${API_PORT:-}" "${SNAPSHOT_PORT:-}" "${SUB_PORT:-}"; do
             [[ -n "$used_port" && "$candidate" == "$used_port" ]] && used=true
         done
         [[ "$used" == true ]] && continue
@@ -155,6 +155,7 @@ REDIS_PORT=$(pick_port)
 API_PORT=$(pick_port)
 SNAPSHOT_PORT=$(pick_port)
 SUB_PORT=$(pick_port)
+RESTORE_PORT=$(pick_port)
 
 # Ephemeral CA trusted only by these two child processes.
 (
@@ -220,6 +221,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
     ports:
       - "127.0.0.1:${REDIS_PORT}:6379"
+      - "127.0.0.1:${RESTORE_PORT}:6380"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -250,12 +252,13 @@ done
     || die 'private Redis container did not become healthy'
 [[ "$(docker exec "$REDIS_CONTAINER" redis-cli ping)" == PONG ]] || die 'private Redis health probe failed'
 
-readonly PG_DSN="postgres://postgres:iceslab-go-stand-local@127.0.0.1:${PG_PORT}/iceslab_go_stand_test?sslmode=disable"
-readonly REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/11"
+PG_DB=iceslab_go_stand_test
+PG_DSN="postgres://postgres:iceslab-go-stand-local@127.0.0.1:${PG_PORT}/iceslab_go_stand_test?sslmode=disable"
+REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/11"
 readonly JWT_SECRET='iceslab-go-stand-local-jwt-secret-2026'
 
 sql() {
-    docker exec "$PG_CONTAINER" psql -X -U postgres -d iceslab_go_stand_test -v ON_ERROR_STOP=1 -Atqc "$1"
+    docker exec "$PG_CONTAINER" psql -X -U postgres -d "$PG_DB" -v ON_ERROR_STOP=1 -Atqc "$1"
 }
 
 run_migrate() {
@@ -379,6 +382,39 @@ probe_sub drained
 stop_publisher
 probe_sub offline-revoked
 
+# The only writer is stopped. Save the revoked state before the rollback
+# probe rotates the link. No live database or external backup is accepted.
+node_id='aa56fce1-dc4f-4727-94a4-b7e69f27cc2d'
+receipt='aaf48e40-b042-4a67-8268-1efe42aa18ed'
+sql "BEGIN;
+    INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at)
+        VALUES ('$node_id','restore-probe','127.0.0.1:1',decode(repeat('00',32),'hex'),now());
+    INSERT INTO user_traffic(user_id,used_traffic_bytes,lifetime_traffic_bytes)
+        VALUES ('$user_id',116,232) ON CONFLICT (user_id) DO UPDATE
+        SET used_traffic_bytes=116,lifetime_traffic_bytes=232;
+    INSERT INTO node_stats_poll_cursors(node_id,observation_id,scheduled_at)
+        VALUES ('$node_id','$receipt',now());
+    INSERT INTO panel.node_counter_snapshots(node_id,observation_id,counters)
+        VALUES ('$node_id','$receipt','{\"total\":[123,456]}');
+    INSERT INTO node_user_traffic_snapshot(node_id,user_id,protocol,engine,cum_in,cum_out,updated_at)
+        VALUES ('$node_id','$user_id','shadowsocks','singbox',123,456,now());
+    COMMIT;"
+accounting="SELECT count(*)=1 AND bool_and(t.used_traffic_bytes=116 AND t.lifetime_traffic_bytes=232
+    AND s.protocol='shadowsocks' AND s.engine='singbox' AND s.cum_in=123 AND s.cum_out=456
+    AND c.observation_id='$receipt' AND c.lease_token IS NULL AND c.lease_until IS NULL
+    AND b.counters='{\"total\":[123,456]}'::jsonb)
+    FROM user_traffic t JOIN node_user_traffic_snapshot s USING(user_id)
+    JOIN node_stats_poll_cursors c USING(node_id)
+    JOIN panel.node_counter_snapshots b USING(node_id,observation_id)
+    WHERE t.user_id='$user_id' AND s.node_id='$node_id'"
+[[ $(sql "$accounting") == t ]] || die 'missing pre-backup accounting'
+history="SELECT count(*),max(id) FROM subscription_request_history WHERE user_id='$user_id'"
+before_history=$(sql "$history")
+docker exec "$PG_CONTAINER" pg_dump -U postgres -d "$PG_DB" -Fc --no-owner --no-acl >"$TMP_ROOT/postgres.dump"
+docker exec "$REDIS_CONTAINER" redis-cli -n 11 SET qa:restore "$OLD_COMMIT" >/dev/null
+docker exec "$REDIS_CONTAINER" sh -ec 'redis-cli --rdb /tmp/qa.rdb >/dev/null; redis-check-rdb /tmp/qa.rdb >/dev/null; cat /tmp/qa.rdb' >"$TMP_ROOT/redis.rdb"
+docker exec "$REDIS_CONTAINER" redis-cli -n 11 SET qa:restore changed >/dev/null
+
 run_migrate "$OLD_BIN" "$OLD_MIGRATIONS" 'old rollback'
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during old rollback'
@@ -392,6 +428,50 @@ probe_sub drained
 [[ $(sql "$offline_events") == '3|3' ]] || die 'rollback changed offline request history'
 [[ "$(sql "$stream_state")" == '5|2' ]] || die 'application rollback lost journal gaps'
 stop_api
+
+# Exercise a deliberately incompatible schema on a throwaway clone. Retain
+# both the original and the incompatible copy through all restore checks.
+restore_database() {
+    PG_DB=$1
+    docker exec "$PG_CONTAINER" createdb -U postgres -T template0 "$PG_DB"
+    docker exec -i "$PG_CONTAINER" pg_restore -U postgres -d "$PG_DB" --single-transaction \
+        --exit-on-error --no-owner --no-acl <"$TMP_ROOT/postgres.dump"
+}
+restore_database qa_incompatible
+[[ $(sql "$history") == "$before_history" && $(sql "$accounting") == t &&
+   $(sql "$stream_state") == '4|2' ]] || die 'wrong migration starting point'
+sql "ALTER TABLE users RENAME COLUMN subscription_token TO incompatible_token"
+if sql 'SELECT subscription_token FROM users LIMIT 0' >/dev/null 2>&1; then
+    die 'incompatible migration did not break the old query'
+fi
+[[ $(sql "SELECT count(*) FROM users WHERE id='$user_id' AND incompatible_token IS NOT NULL") == 1 ]] \
+    || die 'incompatible copy missing probe'
+restore_database qa_restored
+PG_DSN="postgres://postgres:iceslab-go-stand-local@127.0.0.1:${PG_PORT}/$PG_DB?sslmode=disable"
+docker exec -i -u redis "$REDIS_CONTAINER" sh -ec 'mkdir /tmp/restored; cat >/tmp/restored/dump.rdb' <"$TMP_ROOT/redis.rdb"
+docker exec -d -u redis "$REDIS_CONTAINER" redis-server --dir /tmp/restored --port 6380 --appendonly no --save "" --protected-mode no
+for _ in {1..40}; do
+    if [[ $(docker exec "$REDIS_CONTAINER" redis-cli -p 6380 -n 11 GET qa:restore 2>/dev/null) == "$OLD_COMMIT" ]]; then break; fi
+    sleep 0.25
+done
+[[ $(docker exec "$REDIS_CONTAINER" redis-cli -p 6380 -n 11 GET qa:restore) == "$OLD_COMMIT" &&
+   $(docker exec "$REDIS_CONTAINER" redis-cli -n 11 GET qa:restore) == changed ]] || die 'Redis restore isolation'
+REDIS_URL="redis://127.0.0.1:${RESTORE_PORT}/11"
+run_migrate "$OLD_BIN" "$OLD_MIGRATIONS" 'restored rollback'
+[[ $(sql "$history") == "$before_history" && $(sql "$stream_state") == '4|2' &&
+   $(sql "$accounting") == t && $(sql "$offline_events") == '3|3' &&
+   $(sql "SELECT sub_revoked_at IS NOT NULL AND subscription_token='$token' FROM users WHERE id='$user_id'") == t &&
+   $(sql "SELECT count(*) FROM hwid_user_devices WHERE user_id='$user_id' AND hwid='phone'") == 1 ]] \
+    || die 'restored snapshot differs from the drained backup'
+start_api "$OLD_BIN" "$OLD_TREE" 'restored rollback' "$OLD_LOG"
+check_pair "$OLD_BIN" rollback 3
+probe_sub drained
+stop_api
+[[ $(sql "$stream_state") == '5|2' && $(sql "$accounting") == t &&
+   $(sql "$offline_events") == '3|3' &&
+   $(sql "SELECT count(*) FROM subscription_request_history WHERE user_id='$user_id' AND format='plain'") == 3 ]] \
+    || die 'restored rollback changed accounting or duplicated journal entries'
+printf 'PASS: incompatible schema isolated, PostgreSQL and Redis restored, traffic and revocation preserved\n'
 
 printf 'PASS: old install, new update, old application rollback; control row and health 200 stable\n'
 printf 'refs: old=%s new=%s\n' "$OLD_COMMIT" "$NEW_COMMIT"
