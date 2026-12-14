@@ -11,6 +11,18 @@ function coordinates(line: string) {
 }
 
 describe('traffic chart interpolation', () => {
+  it('bridges only internal gaps, including isolated zeros, independently for each series', () => {
+    const g = chartGeometry(makePoints([null, 0, null, null, 4, null, 2, null], [4, 2, null, 0]), 836)
+    const current = g.paths('bytes')
+    expect(current.gaps).toBe('M152.0 226.0 L452.0 18.0M452.0 18.0 L652.0 122.0')
+    expect(current.line).not.toContain('L')
+    expect(current.area.match(/Z/g)).toHaveLength(3)
+    expect(g.paths('previousBytes').gaps).toBe('M152.0 122.0 L352.0 226.0')
+    const sparse = chartGeometry(makePoints([null, 0, null]), 836)
+    expect(sparse.paths('bytes').gaps).toBe('')
+    expect(sparse.paths('previousBytes').gaps).toBe('')
+  })
+
   it('uses the end secants, harmonic means and horizontal extrema in screen coordinates', () => {
     const g = chartGeometry(makePoints([0, 1, 4, 2, 2]), 1088)
     const [, first, second, third, fourth] = coordinates(g.paths('bytes').line)

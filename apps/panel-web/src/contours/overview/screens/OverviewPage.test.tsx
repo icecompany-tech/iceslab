@@ -175,7 +175,12 @@ describe('OverviewPage', () => {
     expect(within(title.parentElement!).getByText(partial ? '23,0 ГБ' : '24,0 ГБ')).toBeTruthy()
     expect(block.getByText('Эти 24 часа')).toBeTruthy()
     expect(block.getByText('Вчера')).toBeTruthy()
+    const chart = block.getByRole('group', { name: 'Трафик за 24 часа' })
     if (partial) {
+      const user = userEvent.setup()
+      await user.click(chart)
+      await user.keyboard('{ArrowRight}{ArrowRight}')
+      expect(block.getByRole('tooltip').textContent).toContain('нет данных')
       expect(block.getByText(/Сумма записанных данных/)).toBeTruthy()
       expect(block.queryByText('+100%')).toBeNull()
     } else {

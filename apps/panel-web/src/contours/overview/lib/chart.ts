@@ -27,6 +27,7 @@ export function chartGeometry(points: readonly ChartPoint[], width: number) {
   // Each continuous run has its own end tangents and closes its own area.
   function paths(key: 'bytes' | 'previousBytes') {
     let run = '', line = '', area = '', start = 0
+    let lastEnd = '', gaps = ''
     for (const [i, point] of points.entries()) {
       const value = point[key]
       if (value == null) continue
@@ -34,6 +35,8 @@ export function chartGeometry(points: readonly ChartPoint[], width: number) {
       const next = points[i + 1]?.[key]
       if (prev == null) {
         start = i
+        // Only bridge two measured endpoints. The fill always stops at a gap.
+        if (lastEnd) gaps += 'M' + lastEnd + ' L' + coord(i, value)
         run = 'M' + coord(i, value)
       } else {
         const prior = points[i - 2]?.[key]
@@ -45,11 +48,12 @@ export function chartGeometry(points: readonly ChartPoint[], width: number) {
           + ' ' + coord(i, value)
       }
       if (next == null) {
+        lastEnd = coord(i, value)
         line += run
         area += run + ' L' + x(i) + ' ' + bottom + ' L' + x(start) + ' ' + bottom + ' Z'
       }
     }
-    return { line, area }
+    return { line, area, gaps }
   }
   return { left, right, top, bottom, dx, unit, ceiling, x, y, paths }
 }

@@ -29,7 +29,7 @@ export function OverviewChart({ points, period }: { points: ChartPoint[]; period
 
   const { left, right, top, bottom, dx, unit, ceiling, x, y, paths } = chartGeometry(points, width)
   const current = paths('bytes')
-  const previous = paths('previousBytes').line
+  const previous = paths('previousBytes')
   const last = points.at(-1)
   const ends = { bytes: points.findLast(p => p.bytes != null), previousBytes: points.findLast(p => p.previousBytes != null) }
   const stamp = new Intl.DateTimeFormat(locale, daily
@@ -104,7 +104,9 @@ export function OverviewChart({ points, period }: { points: ChartPoint[]; period
         {major(i) && <text className={week ? styles.weekDate : undefined} x={x(i)} y={bottom + 22} textAnchor="middle">{shortDate(p.date)}</text>}
       </g>)}
       <path d={current.area} fill="url(#overview-fill)" />
-      {previous && <path d={previous} className={styles.priorLine} />}
+      {previous.gaps && <path d={previous.gaps} className={styles.priorLine} data-gap="previous" />}
+      {previous.line && <path d={previous.line} className={styles.priorLine} />}
+      {current.gaps && <path d={current.gaps} className={styles.currentLine} data-gap="current" />}
       <path d={current.line} className={styles.currentLine} />
       {points.map((p, i) => p.bytes != null && (week
         ? <circle key={p.date} cx={x(i)} cy={y(p.bytes)} r="3.5" fill="var(--color-bg)" stroke="var(--color-accent)" strokeWidth="1.5" />
@@ -120,9 +122,10 @@ export function OverviewChart({ points, period }: { points: ChartPoint[]; period
         if (order && p.previousBytes != null && Math.abs(y(p.previousBytes) - labelY) < 12) {
           labelY = y(p.previousBytes) + 17
         }
-        return <g key={order}>
+        if (labelY > bottom - 5) labelY = y(p.bytes) - 15
+        return <g key={order} className={styles.extreme}>
           {!week && <circle cx={x(i)} cy={y(p.bytes)} r="3.5" fill="var(--color-bg)" stroke={order ? 'var(--color-text-muted)' : 'var(--color-accent)'} strokeWidth="1.5" />}
-          <text className={order ? undefined : styles.peak} x={labelX} y={Math.max(12, Math.min(bottom + 4, labelY))}
+          <text className={order ? undefined : styles.peak} x={labelX} y={Math.max(12, labelY)}
             textAnchor={anchor}>
             {order ? words.min : words.max} {fmtNumber(p.bytes / unit, locale, 1)}{daily ? ', ' : words.atTime}{shortDate(p.date)}
           </text>
@@ -166,7 +169,7 @@ export function OverviewChart({ points, period }: { points: ChartPoint[]; period
       const leftEdge = Math.max(0, Math.floor(beside))
       const anchor = y(point.bytes ?? point.previousBytes ?? 0)
       let topEdge = daily ? Math.min(height - el.offsetHeight, anchor + 45) : Math.max(0, anchor - el.offsetHeight - 5)
-      const peak = period === '24h' && plot.current?.querySelector<SVGTextElement>('text.' + styles.peak)?.getBBox()
+      const peak = period === '24h' && plot.current?.querySelector<SVGTextElement>('text.' + styles.peak)?.getBBox?.()
       if (peak && leftEdge < peak.x + peak.width && leftEdge + el.offsetWidth > peak.x
         && topEdge < peak.y + peak.height && topEdge + el.offsetHeight > peak.y) {
         topEdge = Math.min(height - el.offsetHeight, anchor + 18)
@@ -176,7 +179,7 @@ export function OverviewChart({ points, period }: { points: ChartPoint[]; period
     }}>
       <strong>{fullDate}{(!daily || isWeekend(point.date)) && <small> · {daily ? words.weekendDay : minute ? words.perMinute : words.perHour}</small>}</strong>
       <span className={styles.currentTip}>{daily ? words.thisDay : minute ? words.minute : words.thisHour}<b>{point.bytes == null ? words.noData : fmtBytes(point.bytes, locale)}</b></span>
-      {point.previousBytes != null && <span className={styles.previousTip}>{previousLabel}<b>{fmtBytes(point.previousBytes, locale)}</b></span>}
+      {previous.line && <span className={styles.previousTip}>{previousLabel}<b>{point.previousBytes == null ? words.noData : fmtBytes(point.previousBytes, locale)}</b></span>}
       {diff !== null && point.previousBytes != null && <span className={styles.tipDifference} data-positive={diff > 0 || undefined}>{words.difference}<b>{sign}{volume(Math.abs(diff))}{point.previousBytes > 0 && ' · ' + sign + fmtPercent(Math.abs(diff) * 100 / point.previousBytes, locale, 1)}</b></span>}
     </div>}
   </div>
