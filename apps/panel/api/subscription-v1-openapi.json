@@ -1,0 +1,976 @@
+{
+  "components": {
+    "schemas": {
+      "AWGNode": {
+        "additionalProperties": false,
+        "properties": {
+          "awg3": {
+            "type": "boolean"
+          },
+          "conf": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "vpnKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeName",
+          "id"
+        ],
+        "type": "object"
+      },
+      "DeadTexts": {
+        "additionalProperties": false,
+        "properties": {
+          "disabled": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "expired": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "limited": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object"
+      },
+      "LocalizedText": {
+        "additionalProperties": false,
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "ru": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MTProtoNode": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeName": {
+            "type": "string"
+          },
+          "tmeUri": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeName",
+          "uri",
+          "tmeUri"
+        ],
+        "type": "object"
+      },
+      "MissingPageData": {
+        "additionalProperties": false,
+        "properties": {
+          "brandTitle": {
+            "type": "string"
+          },
+          "error": {
+            "enum": [
+              "NOT_FOUND"
+            ],
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "supportUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "brandTitle",
+          "lang"
+        ],
+        "type": "object"
+      },
+      "OutlineNode": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeName",
+          "key"
+        ],
+        "type": "object"
+      },
+      "ProtocolSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "selected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "selected"
+        ],
+        "type": "object"
+      },
+      "TelegramProxy": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "nodeName": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tgUri": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeName",
+          "kind",
+          "host",
+          "port",
+          "username",
+          "password"
+        ],
+        "type": "object"
+      },
+      "User": {
+        "additionalProperties": false,
+        "properties": {
+          "expireAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "trafficLimitBytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "trafficUsedBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "status",
+          "expireAt",
+          "trafficLimitBytes",
+          "trafficUsedBytes"
+        ],
+        "type": "object"
+      },
+      "View": {
+        "additionalProperties": false,
+        "properties": {
+          "appIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "awgNodes": {
+            "items": {
+              "$ref": "#/components/schemas/AWGNode"
+            },
+            "type": "array"
+          },
+          "brandTitle": {
+            "type": "string"
+          },
+          "carriedFormats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deadTexts": {
+            "$ref": "#/components/schemas/DeadTexts"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "mtprotoNodes": {
+            "items": {
+              "$ref": "#/components/schemas/MTProtoNode"
+            },
+            "type": "array"
+          },
+          "outlineNodes": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineNode"
+            },
+            "type": "array"
+          },
+          "protocolSwitch": {
+            "$ref": "#/components/schemas/ProtocolSwitch"
+          },
+          "protocols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subUrl": {
+            "type": "string"
+          },
+          "supportUrl": {
+            "type": "string"
+          },
+          "telegramProxies": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramProxy"
+            },
+            "type": "array"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "brandTitle",
+          "lang",
+          "user",
+          "protocols",
+          "carriedFormats"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "IceSLab subscription page",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/subscriptions/{token}": {
+      "get": {
+        "operationId": "getSubscriptionPage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "appIds": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "awgNodes": {
+                      "items": {
+                        "$ref": "#/components/schemas/AWGNode"
+                      },
+                      "type": "array"
+                    },
+                    "brandTitle": {
+                      "type": "string"
+                    },
+                    "carriedFormats": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "deadTexts": {
+                      "$ref": "#/components/schemas/DeadTexts"
+                    },
+                    "lang": {
+                      "type": "string"
+                    },
+                    "mtprotoNodes": {
+                      "items": {
+                        "$ref": "#/components/schemas/MTProtoNode"
+                      },
+                      "type": "array"
+                    },
+                    "outlineNodes": {
+                      "items": {
+                        "$ref": "#/components/schemas/OutlineNode"
+                      },
+                      "type": "array"
+                    },
+                    "protocolSwitch": {
+                      "$ref": "#/components/schemas/ProtocolSwitch"
+                    },
+                    "protocols": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "subUrl": {
+                      "type": "string"
+                    },
+                    "supportUrl": {
+                      "type": "string"
+                    },
+                    "telegramProxies": {
+                      "items": {
+                        "$ref": "#/components/schemas/TelegramProxy"
+                      },
+                      "type": "array"
+                    },
+                    "user": {
+                      "$ref": "#/components/schemas/User"
+                    }
+                  },
+                  "required": [
+                    "brandTitle",
+                    "lang",
+                    "user",
+                    "protocols",
+                    "carriedFormats",
+                    "subUrl",
+                    "protocolSwitch"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Active subscription",
+            "headers": {
+              "Announce": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Profile-Title": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Profile-Update-Interval": {
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Subscription-Userinfo": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Support-URL": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hwid-Active": {
+                "required": true,
+                "schema": {
+                  "pattern": "^[0-9]+/([0-9]+|unlimited)$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid token or query",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/View"
+                    },
+                    {
+                      "properties": {
+                        "active": {
+                          "type": "integer"
+                        },
+                        "error": {
+                          "enum": [
+                            "HWID_LIMIT"
+                          ],
+                          "type": "string"
+                        },
+                        "limit": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "message",
+                        "active",
+                        "limit"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Stopped subscription or device limit reached",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hwid-Active": {
+                "required": true,
+                "schema": {
+                  "pattern": "^[0-9]+/([0-9]+|unlimited)$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MissingPageData"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "enum": [
+                            "TEMPLATE_NOT_FOUND"
+                          ],
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "error",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unknown subscription or template",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "SUBSCRIPTION_UNAVAILABLE"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Subscription data unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headSubscriptionPage",
+        "responses": {
+          "200": {
+            "description": "Active subscription",
+            "headers": {
+              "Announce": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Profile-Title": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Profile-Update-Interval": {
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Subscription-Userinfo": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Support-URL": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hwid-Active": {
+                "required": true,
+                "schema": {
+                  "pattern": "^[0-9]+/([0-9]+|unlimited)$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid token or query",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stopped subscription or device limit reached",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hwid-Active": {
+                "required": true,
+                "schema": {
+                  "pattern": "^[0-9]+/([0-9]+|unlimited)$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown subscription or template",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Subscription data unavailable",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "no-referrer"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "lang",
+          "schema": {
+            "enum": [
+              "ru",
+              "en"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "description": "Comma-separated protocol names",
+          "in": "query",
+          "name": "protocols",
+          "schema": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "topN",
+          "schema": {
+            "maximum": 32,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "format",
+          "schema": {
+            "enum": [
+              "plain",
+              "raw",
+              "json",
+              "clash",
+              "mihomo",
+              "stash",
+              "clash-legacy",
+              "singbox",
+              "wgconf",
+              "amneziavpn",
+              "xrayjson",
+              "xrayjson-array",
+              "xkeen",
+              "outline",
+              "surge",
+              "quantumultx",
+              "loon"
+            ],
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "template",
+          "schema": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "in": "header",
+          "name": "Accept-Language",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Values longer than 255 UTF-16 code units are ignored.",
+          "in": "header",
+          "name": "X-Hwid",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  }
+}

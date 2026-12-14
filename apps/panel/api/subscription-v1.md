@@ -17,6 +17,18 @@
 
 Адрес в `subUrl` строится из `subscriptionPublicHost` в настройках оператора либо из `SUBSCRIPTION_PUBLIC_URL` с резервным `PUBLIC_URL`. На локальном проверочном слушателе без этих настроек используется его собственный адрес. `SUBSCRIPTION_PATH_PREFIX` задаёт путь файловой выдачи, по умолчанию `/sub`.
 
+## Контракт OpenAPI
+
+[Спецификация GET и HEAD](subscription-v1-openapi.json) относится к отдельной службе `sub`. Обработчик возвращает `TEMPLATE_NOT_FOUND` с сообщением при запросе отсутствующего шаблона для поддерживаемого формата. Код ответа 404 совпадает с кодом неизвестной подписки. Различить эти ответы можно по полю `error`.
+
+После изменения публичной модели обновите спецификацию из `apps/panel` и проверьте разницу в Git. Тесты используют локальные синтетические данные.
+
+```sh
+UPDATE_GOLDEN=1 go test ./internal/app -run '^TestPublicPageOpenAPIIsCommitted$' -count=1
+git diff -- api/subscription-v1-openapi.json
+go test ./internal/app -run '^Test(PublicPageOpenAPIIsCommitted|PublicPageRejectsIncompleteResponses|BrowserAndPageAPIUseSameAccountAndNoFetchHistory)$' -count=1
+```
+
 ## Выбор сервиса в nginx панели
 
 В `docker-compose.prod.yml` и `docker-compose.ghcr.yml` пустое значение `SUBSCRIPTION_GO_HOST` сохраняет выдачу Fastify. Для проверки работающей роли Go задайте в тестовом окружении DNS-имя её HTTPS-входа, например `SUBSCRIPTION_GO_HOST=sub-origin.example.com:8443`, и пересоздайте контейнер `frontend`. Образ frontend должен включать поддержку этой настройки. Оба пути, `SUBSCRIPTION_PATH_PREFIX` и `/v1/subscriptions/`, теперь ведут на Go. Для возврата прежней маршрутизации очистите значение и пересоздайте тот же контейнер. Обычные маршруты панели продолжают работать с `backend`. Публичный JSON страниц подписки доступен в режиме Go. После возврата при стандартном префиксе `/sub` путь `/v1/subscriptions/` снова обрабатывает SPA.

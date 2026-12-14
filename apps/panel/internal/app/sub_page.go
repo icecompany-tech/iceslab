@@ -109,6 +109,13 @@ func setSubscriptionMetadata(header http.Header, meta *snapshot.PublicSettings, 
 	}, publicsub.Usage{TrafficLimitBytes: user.TrafficLimitBytes, TrafficUsedBytes: usedTraffic(user), ExpireAt: user.ExpireAt}, now)
 }
 
+type missingPageData struct {
+	Error      string `json:"error"`
+	BrandTitle string `json:"brandTitle"`
+	Lang       string `json:"lang"`
+	SupportURL string `json:"supportUrl,omitempty"`
+}
+
 func (h subscriptionHTTP) missingPage(w http.ResponseWriter, r *http.Request, q publicsub.Query, api bool) {
 	meta, page, err := h.held.PageSettings()
 	if err != nil || meta == nil || page == nil {
@@ -117,12 +124,7 @@ func (h subscriptionHTTP) missingPage(w http.ResponseWriter, r *http.Request, q 
 	}
 	v := pageBase(q, meta, page)
 	if api {
-		data := struct {
-			Error      string `json:"error"`
-			BrandTitle string `json:"brandTitle"`
-			Lang       string `json:"lang"`
-			SupportURL string `json:"supportUrl,omitempty"`
-		}{"NOT_FOUND", v.BrandTitle, v.Lang, v.SupportURL}
+		data := missingPageData{"NOT_FOUND", v.BrandTitle, v.Lang, v.SupportURL}
 		writePageJSON(w, r, http.StatusNotFound, data)
 		return
 	}

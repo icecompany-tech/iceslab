@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,7 @@ func TestBrowserAndPageAPIUseSameAccountAndNoFetchHistory(t *testing.T) {
 	save()
 	log := new(publicRequestLog)
 	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: log, clock: clock, prefix: "/join", origin: "https://fallback.fixture.test"}
+	doc := publicPageContract()
 	mux := http.NewServeMux()
 	mux.Handle("/join/", h)
 	mux.HandleFunc(publicPagePath, h.servePageAPI)
@@ -52,11 +55,52 @@ func TestBrowserAndPageAPIUseSameAccountAndNoFetchHistory(t *testing.T) {
 		r.Header.Set("X-Forwarded-Host", r.Host)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
+		if strings.HasPrefix(path, publicPagePath) {
+			op := doc.Paths[pageEndpoint].Get
+			if method == http.MethodHead {
+				op = doc.Paths[pageEndpoint].Head
+			}
+			resp := op.Responses[strconv.Itoa(w.Code)]
+			if resp == nil {
+				t.Fatalf("undocumented page status %d", w.Code)
+			}
+			for name, header := range resp.Headers {
+				if header.Required && w.Header().Get(name) == "" {
+					t.Fatalf("%s %d missing %s", method, w.Code, name)
+				}
+			}
+			if method == http.MethodGet {
+				checkPageResponse(t, doc, w.Code, w.Body.Bytes())
+			}
+			if w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatal("public response missing privacy headers")
+			}
+		}
 		if strings.Contains(w.Body.String(), r.Host) || strings.Contains(w.Body.String(), u.Credentials.XrayUUID) {
 			t.Fatal("request host or internal credential present")
 		}
 		return w
 	}
+	for _, bad := range []string{"short", token + "?topN=33", token + "?lang=unsupported", token + "?protocols=unsupported"} {
+		if w := get("GET", publicPagePath+bad, "application/json"); w.Code != 400 {
+			t.Fatal("invalid request status", w.Code)
+		}
+	}
+	if w := get("GET", publicPagePath+token+"?format=mihomo&template=absent", "application/json"); w.Code != 404 || !strings.Contains(w.Body.String(), "TEMPLATE_NOT_FOUND") {
+		t.Fatal("unknown template status", w.Code)
+	}
+	denied := h
+	denied.check = func(context.Context, devicePayload) (contract.HWIDCheck, error) {
+		return contract.HWIDCheck{Status: "denied", Active: 2, Limit: &limit}, nil
+	}
+	req := httptest.NewRequest(http.MethodGet, publicPagePath+token, nil)
+	req.Header.Set("X-Hwid", "synthetic-device")
+	refused := httptest.NewRecorder()
+	denied.servePageAPI(refused, req)
+	if refused.Code != 403 {
+		t.Fatal("expected device limit refusal", refused.Code)
+	}
+	checkPageResponse(t, doc, refused.Code, refused.Body.Bytes())
 	for _, status := range []string{"active", "expired", "disabled", "limited", "revoked"} {
 		u.Status = status
 		if status == "revoked" {
@@ -139,7 +183,7 @@ func TestBrowserAndPageAPIUseSameAccountAndNoFetchHistory(t *testing.T) {
 	u.ExpireAt = nil
 	config.Page = nil
 	save()
-	if w := get("GET", publicPagePath+token, "application/json"); w.Code != 503 {
+	if w := get("GET", publicPagePath+token, "application/json"); w.Code != 503 || w.Header().Get("Retry-After") != "5" {
 		t.Fatal("old snapshot must signal unavailable page data", w.Code)
 	}
 	if len(log.formats) != 0 || log.touches != 0 || log.enrollments != 0 {
