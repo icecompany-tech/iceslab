@@ -89,8 +89,8 @@ func updateSchema() *huma.Schema {
 	preset.Enum = append(preset.Enum, nil)
 	return &huma.Schema{Type: "object", Properties: map[string]*huma.Schema{
 		"status": enum(updateStatuses()), "trafficLimitStrategy": enum(updateStrategies()),
-		"trafficLimitGb":  {Type: "integer", Nullable: true, Minimum: new(1.0), Maximum: new(float64(1<<53 - 1))},
-		"hwidDeviceLimit": {Type: "integer", Nullable: true, Minimum: new(0.0), Maximum: new(float64(1<<53 - 1))},
+		"trafficLimitGb":  {Type: "integer", Nullable: true, Minimum: new(1.0), Maximum: new(float64(math.MaxInt64 / bytesPerGiB))},
+		"hwidDeviceLimit": {Type: "integer", Nullable: true, Minimum: new(0.0), Maximum: new(float64(math.MaxInt32))},
 		"expireAt":        {Type: "string", Format: "date-time", Pattern: updateDateTime.String(), Nullable: true},
 		"description":     {Type: "string", MaxLength: new(1000), Nullable: true},
 		"tag":             {Type: "string", MaxLength: new(64), Nullable: true},

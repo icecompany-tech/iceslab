@@ -3,7 +3,7 @@ import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import type { FormField } from '@/contours/users/lib/refusal'
 import { expireFromParts, termLeft } from '@/contours/users/lib/term'
-import { limitError, type LimitUnit, type UserDraft } from '@/contours/users/lib/userBody'
+import { deviceLimitValid, limitError, STRATEGIES, type LimitUnit, type UserDraft } from '@/contours/users/lib/userBody'
 import { useNow } from '@/lib/clock'
 import type { Squad } from '@/lib/domain/squads'
 import { useDict, useLocale } from '@/lib/i18n'
@@ -15,7 +15,6 @@ import { Switch } from '@/ui/Switch/Switch'
 import type { SquadSelectTexts } from '@/ui/SquadSelect/SquadSelect'
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
-const STRATEGIES = ['no_reset', 'day', 'week', 'month', 'rolling'] as const
 
 export interface FieldsProps {
   draft: UserDraft
@@ -127,7 +126,7 @@ export function TermField({ draft, onChange, errors, leftLabel }: FieldsProps & 
 
 export function AdvancedFields({ draft, onChange, errors }: Pick<FieldsProps, 'draft' | 'onChange' | 'errors'>) {
   const words = useDict(DICT)
-  const badDevices = draft.deviceLimit.trim() !== '' && !/^\d+$/.test(draft.deviceLimit.trim())
+  const badDevices = !deviceLimitValid(draft.deviceLimit)
   return (
     <div className={styles.advanced}>
       <div className={styles.advancedRow}>

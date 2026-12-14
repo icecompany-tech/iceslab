@@ -320,7 +320,7 @@ describe('UsersPage', () => {
     await userEvent.click(await screen.findByText('kate_m'))
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Лимит трафика'), { target: { value: '1,5' } })
-    await within(dialog).findByText('Введите целое число ГБ больше нуля')
+    await within(dialog).findByText('Введите целое число от 1 до 8 589 934 591 ГБ')
     expect((within(dialog).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 

@@ -4,6 +4,10 @@
 import type { User } from '@/contours/users/lib/users'
 
 const GiB = 1024 ** 3
+// PostgreSQL stores traffic in signed bigint bytes and device counts in integer.
+const maxTrafficGb = 2 ** 33 - 1
+const maxDevices = 2 ** 31 - 1
+export const STRATEGIES = ['no_reset', 'day', 'week', 'month', 'rolling'] as const
 
 export type LimitUnit = 'GB' | 'TB'
 
@@ -48,7 +52,7 @@ export function limitToGb(text: string, unit: LimitUnit): number | null {
   const n = Number(text.trim().replace(',', '.'))
   if (text.trim() === '' || !Number.isFinite(n) || n <= 0) return null
   const gb = unit === 'TB' ? n * 1024 : n
-  return Number.isInteger(gb) ? gb : null
+  return Number.isInteger(gb) && gb <= maxTrafficGb ? gb : null
 }
 
 export function limitError(draft: Pick<UserDraft, 'unlimited' | 'limitText' | 'limitUnit'>, touched: boolean, bad: string): string | undefined {
@@ -56,7 +60,7 @@ export function limitError(draft: Pick<UserDraft, 'unlimited' | 'limitText' | 'l
   return limitToGb(draft.limitText, draft.limitUnit) === null ? bad : undefined
 }
 
-export const deviceLimitValid = (text: string) => text.trim() === '' || /^\d+$/.test(text.trim())
+export const deviceLimitValid = (text: string) => text.trim() === '' || (/^\d+$/.test(text.trim()) && Number(text) <= maxDevices)
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x))
 const textOrNull = (s: string) => (s.trim() === '' ? null : s.trim())

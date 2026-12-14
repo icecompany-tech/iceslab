@@ -32,7 +32,7 @@ func RegisterLifecycle(api huma.API, writer LifecycleWriter) {
 	schema.Properties["subscriptionToken"] = &huma.Schema{Type: "string", MinLength: new(8), MaxLength: new(64), Pattern: "^[A-Za-z0-9_-]+$"}
 	schema.Properties["expireDays"] = &huma.Schema{Type: "integer", Minimum: new(1.0), Nullable: true}
 	schema.Properties["vlessUuid"] = &huma.Schema{Type: "string", Format: "uuid"}
-	schema.Properties["createdAt"] = &huma.Schema{Type: "string", Format: "date-time"}
+	schema.Properties["createdAt"] = &huma.Schema{Type: "string", Format: "date-time", Pattern: updateDateTime.String()}
 	schema.Properties["sourceId"] = &huma.Schema{Type: "string", MaxLength: new(128)}
 	schema.Required = []string{"username"}
 	body := func(s *huma.Schema) *huma.RequestBody {
