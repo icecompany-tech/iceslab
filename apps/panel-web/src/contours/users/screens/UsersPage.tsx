@@ -26,6 +26,7 @@ import { Icon } from '@/ui/Icon/Icon'
 import { Popover } from '@/ui/Popover/Popover'
 import { EmptyRegistry, QueryFailed, QueryLoading } from '@/ui/QueryState/QueryState'
 import { useToast } from '@/ui/Toast/useToast'
+import { DELETED_USER_RETENTION_DAYS } from '@iceslab/shared'
 
 const DENSITY_ORDER: readonly Density[] = ['normal', 'compact', 'relaxed']
 
@@ -37,7 +38,7 @@ const STATUS_CHIPS: readonly { value: StatusFilter; dot?: 'danger' | 'amber' | '
   { value: 'disabled', dot: 'unknown' },
 ]
 
-type BulkAction = 'enable' | 'disable'
+type BulkAction = 'enable' | 'disable' | 'remove'
 interface BulkSelection { action: BulkAction; names: ReadonlyMap<string,string>; outside: number }
 
 function EnableRow({ user, onDone }: { user: User; onDone: () => void }) {
@@ -109,23 +110,25 @@ export default function UsersPage() {
   const outside = selected.size - (users.data?.users.filter(u => selected.has(u.id)).length ?? 0)
   const askBulk = (action: BulkAction) => setBulkAsk({action, names: new Map(selected), outside})
   const runBulk = ({ action, names }: BulkSelection) => {
+    if (bulk.isPending) return
     const userIds = [...names.keys()]
-    bulk.mutate(
-      { userIds, action },
-      {
-        onSuccess: (report) => {
-          setBulkAsk(null)
-          setBulkResult({ action, report, names })
-          // The selection stays on those it did not reach: they can be retried.
-          setSelected(new Map(report.failed.map(f => [f.userId, names.get(f.userId) ?? f.userId])))
-          if (report.failed.length === 0) toast.show(words.bulkDone(words.bulkVerb[action], report.succeeded, report.requested))
-        },
-        onError: (err) => {
-          setBulkAsk(null)
-          toast.show(failureText(err, locale), 'failed')
-        },
+    const options: {
+      onSuccess: (report: BulkReport) => void
+      onError: (err: unknown) => void
+    } = {
+      onSuccess: (report) => {
+        setBulkAsk(null)
+        setBulkResult({ action, report, names })
+        // The selection stays on those it did not reach: they can be retried.
+        setSelected(new Map(report.failed.map(f => [f.userId, names.get(f.userId) ?? f.userId])))
+        if (report.failed.length === 0) toast.show(words.bulkDone(words.bulkVerb[action], report.succeeded, report.requested))
       },
-    )
+      onError: (err) => {
+        setBulkAsk(null)
+        toast.show(failureText(err, locale), 'failed')
+      },
+    }
+    bulk.mutate({ userIds, action: action === 'remove' ? 'delete' : action }, options)
   }
 
   const byStatus = overview.data?.users.byStatus
@@ -172,6 +175,9 @@ export default function UsersPage() {
             </Button>
             <Button icon={<Icon name="power" size="md" />} onClick={() => askBulk('enable')}>
               {words.bulkEnable}
+            </Button>
+            <Button variant="danger" icon={<Icon name="trash" size="md" />} onClick={() => askBulk('remove')}>
+              {words.bulkRemove}
             </Button>
             <Button onClick={() => { setSelected(new Map()); setBulkResult(null) }}>{words.unselect}</Button>
           </span>
@@ -309,14 +315,14 @@ export default function UsersPage() {
       {enabling && <EnableRow key={enabling.id} user={enabling} onDone={() => setEnabling(null)} />}
       {bulkAsk && (
         <Confirm
-          title={bulkAsk.action === 'disable' ? words.bulkDisableTitle(bulkAsk.names.size) : words.bulkEnableTitle(bulkAsk.names.size)}
-          labels={{ confirm: bulkAsk.action === 'disable' ? words.bulkDisable : words.bulkEnable, cancel: words.cancel }}
-          tone="warn"
+          title={bulkAsk.action === 'remove' ? words.bulkRemoveTitle(bulkAsk.names.size) : bulkAsk.action === 'disable' ? words.bulkDisableTitle(bulkAsk.names.size) : words.bulkEnableTitle(bulkAsk.names.size)}
+          labels={{ confirm: bulkAsk.action === 'remove' ? words.bulkRemove : bulkAsk.action === 'disable' ? words.bulkDisable : words.bulkEnable, cancel: words.cancel }}
+          tone={bulkAsk.action === 'remove' ? 'danger' : 'warn'}
           state={{ busy: bulk.isPending }}
           onConfirm={() => runBulk(bulkAsk)}
           onClose={() => setBulkAsk(null)}
         >
-          {bulkAsk.action === 'disable' ? words.bulkDisableBody : words.bulkEnableBody}
+          {bulkAsk.action === 'remove' ? words.bulkRemoveBody(DELETED_USER_RETENTION_DAYS) : bulkAsk.action === 'disable' ? words.bulkDisableBody : words.bulkEnableBody}
           <div className={styles.recipients}>
             <b>{words.outsidePage(bulkAsk.outside)}</b>
             <ul tabIndex={bulkAsk.names.size > 5 ? 0 : undefined}>{[...bulkAsk.names].map(([id,name])=><li key={id}>{name}</li>)}</ul>

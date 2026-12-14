@@ -96,7 +96,7 @@ export function useDeleteUser() {
 export function useBulkAccess() {
   const refresh = useRefresh()
   return useMutation({
-    mutationFn: ({ userIds, action }: { userIds: string[]; action: 'enable' | 'disable' }) => request('/api/users/bulk', parseBulkReport, { method: 'POST', body: { userIds, action } }),
+    mutationFn: ({ userIds, action }: { userIds: string[]; action: 'enable' | 'disable' | 'delete' }) => request('/api/users/bulk', parseBulkReport, { method: 'POST', body: { userIds, action } }),
     onSuccess: refresh,
   })
 }

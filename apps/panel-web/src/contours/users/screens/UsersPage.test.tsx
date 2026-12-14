@@ -304,6 +304,82 @@ describe('UsersPage', () => {
     expect(screen.getByText('Выбрано: 1')).toBeTruthy()
   })
 
+  it('bulk delete lists exactly the selected users and cancellation sends nothing', async () => {
+    const s = server({
+      'GET /api/users': { body: { users: [user(), user({ id: 'u2', username: 'mira_s' })], total: 2 } },
+    })
+    page()
+    await screen.findByText('mira_s')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Выбрать kate_m' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Выбрать mira_s' }))
+    expect(screen.getByText('Выбрано: 2')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toMatch(/kate_m/)
+    expect(dialog.textContent).toMatch(/mira_s/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    expect(s.writes()).toEqual([])
+    expect(screen.getByText('Выбрано: 2')).toBeTruthy()
+  })
+
+  it('bulk delete sends the штатный bulk POST only for the selected user', async () => {
+    const s = server({
+      'GET /api/users': { body: { users: [user(), user({ id: 'u2', username: 'mira_s' })], total: 2 } },
+      'POST /api/users/bulk': { body: { requested: 1, succeeded: 1, ok: ['u1'], failed: [] } },
+    })
+    page()
+    await screen.findByText('mira_s')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Выбрать kate_m' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'POST', path: '/api/users/bulk', body: { userIds: ['u1'], action: 'delete' } }]))
+  })
+
+  it('bulk delete keeps a failed user selected and allows a retry', async () => {
+    let retry = false
+    const s = server({
+      'GET /api/users': { body: { users: [user(), user({ id: 'u2', username: 'mira_s' })], total: 2 } },
+      'POST /api/users/bulk': () => retry
+        ? { body: { requested: 1, succeeded: 1, ok: ['u2'], failed: [] } }
+        : { body: { requested: 2, succeeded: 1, ok: ['u1'], failed: [{ userId: 'u2', error: 'temporary failure' }] } },
+    })
+    page()
+    await screen.findByText('mira_s')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Выбрать всех на странице' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    let dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(s.writes().filter((r) => r.method === 'POST')).toHaveLength(1))
+    expect(s.writes()[0]?.body).toEqual({ userIds: ['u1', 'u2'], action: 'delete' })
+    expect(screen.getByText('Выбрано: 1')).toBeTruthy()
+    expect((screen.getByRole('checkbox', { name: 'Выбрать mira_s' }) as HTMLInputElement).checked).toBe(true)
+
+    retry = true
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(s.writes().filter((r) => r.method === 'POST')).toHaveLength(2))
+    expect(s.writes().at(-1)?.body).toEqual({ userIds: ['u2'], action: 'delete' })
+    expect(screen.queryByText('Выбрано: 1')).toBeNull()
+  })
+
+  it('bulk delete clears the selection only after every bulk result succeeds', async () => {
+    const s = server({
+      'GET /api/users': { body: { users: [user(), user({ id: 'u2', username: 'mira_s' })], total: 2 } },
+      'POST /api/users/bulk': { body: { requested: 2, succeeded: 2, ok: ['u1', 'u2'], failed: [] } },
+    })
+    page()
+    await screen.findByText('mira_s')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Выбрать всех на странице' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(s.writes().filter((r) => r.method === 'POST')).toHaveLength(1))
+    expect(s.writes().at(-1)?.body).toEqual({ userIds: ['u1', 'u2'], action: 'delete' })
+    expect(screen.queryByText('Выбрано: 2')).toBeNull()
+  })
+
   it('the user window opens by the row, an untouched save is closed', async () => {
     const s = server()
     page()
