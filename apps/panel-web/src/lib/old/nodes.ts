@@ -1,4 +1,5 @@
-import type { CoreComponent, CoreRecipeSelections, EngineName, NodeCoreInfo, NodeCores, NodeCoreVersions } from '@iceslab/shared';
+import type { operations } from '@/lib/net/operator';
+import type { EngineName, NodeCoreInfo, NodeCores, NodeCoreVersions } from '@iceslab/shared';
 import type { AwgProtocol } from '@/lib/old/awg';
 import type { NodeGeoFact, NodeGeoIntended } from '@/lib/old/geoSets';
 import { api } from '@/lib/old/api';
@@ -346,58 +347,8 @@ export interface NodesListResponse {
   fields?: string[];
 }
 
-export interface CreateNodeInput {
-  name: string;
-  address: string;
-  /** WEB-only kits have no incoming-protocol label. */
-  protocol?: NodeProtocol;
-  coreRecipes?: CoreRecipeSelections;
-  countryCode?: string | null;
-  consumptionMultiplier?: number;
-  regionId?: string | null;
-  maxUsers?: number | null;
-  domain?: string | null;
-  hardening?: NodeHardening | null;
-  singboxEngine?: boolean;
-  /** The engines to install, a set; only to a server that knows the field.
-   *  While the server still checks `protocol` against the first engine, the
-   *  list goes ordered for it (engineListForLabel). 400 INVALID_ENGINES. */
-  intendedEngines?: EngineName[];
-  /** Версии ядер на установку, только выбранные; нет ключа = все пины.
-   *  Отказ 400 CORE_VERSION_NOT_LISTED, см. `coreVersionRefusal`. */
-  coreVersions?: NodeCoreVersions;
-}
-
-export interface UpdateNodeInput {
-  name?: string;
-  address?: string;
-  protocol?: NodeProtocol;
-  countryCode?: string | null;
-  consumptionMultiplier?: number;
-  regionId?: string | null;
-  maxUsers?: number | null;
-  domain?: string | null;
-  hardening?: NodeHardening | null;
-  singboxEngine?: boolean;
-  /** Absent = untouched, a list replaces the list; never null (400). */
-  intendedEngines?: EngineName[];
-  /**
-   * Which node policy this node runs. `null` detaches it, which rewrites the
-   * node's config WITHOUT the rules rather than leaving the last policy
-   * running, so sending null is a real action and not a no-op.
-   *
-   * A save the node cannot carry out comes back 409 POLICY_DOES_NOT_FIT_NODE
-   * naming the node and the reason (a WARP rule with no WARP here, a cascade
-   * direction this node does not dial). The screen shows that sentence.
-   */
-  policyId?: string | null;
-  /**
-   * Три значения на компонент: версия пишется, null возвращает на пин,
-   * пропущенный компонент не трогается; null на всё = все пины. Отказ 400
-   * CORE_VERSION_NOT_LISTED с `problems`, см. `coreVersionRefusal`.
-   */
-  coreVersions?: Partial<Record<CoreComponent, string | null>> | null;
-}
+export type CreateNodeInput = operations['createNode']['requestBody']['content']['application/json'];
+export type UpdateNodeInput = operations['updateNode']['requestBody']['content']['application/json'];
 
 /**
  * Did the last save actually reach this machine?

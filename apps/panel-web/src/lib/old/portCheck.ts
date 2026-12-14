@@ -1,3 +1,4 @@
+import type { operations } from '@/lib/net/operator';
 import type { Transport } from '@iceslab/shared';
 import { api } from '@/lib/old/api';
 
@@ -76,7 +77,7 @@ export function portRefusalOf(err: unknown): { code: PortTakenCode; conflicts: P
 
 export async function checkNodePort(
   nodeId: string,
-  input: { port: number; transport: Transport; exceptBindingId?: string },
+  input: operations['checkNodePort']['requestBody']['content']['application/json'],
 ): Promise<PortCheckResult> {
   const { data } = await api.post<PortCheckResult>(`/api/nodes/${nodeId}/port-check`, input);
   return data;

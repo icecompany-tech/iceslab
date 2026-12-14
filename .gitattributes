@@ -20,6 +20,7 @@ Makefile    text eol=lf
 *.js        text
 *.jsx       text
 *.go        text eol=lf
+apps/panel-web/src/lib/net/operator.d.ts text eol=lf
 *.json      text
 *.md        text
 *.css       text

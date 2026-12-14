@@ -8,6 +8,39 @@ import {
 const spec = JSON.parse(readFileSync(new URL('../../panel/api/operator-openapi.json', import.meta.url), 'utf8'))
 
 for (const [path, method] of [['/api/nodes', 'post'], ['/api/nodes/{id}', 'put']]) {
+  test(method + ' restricts recipes to known engines and preserves per-engine reset semantics', () => {
+    const recipes = spec.paths[path][method].requestBody.content['application/json'].schema.properties.coreRecipes
+    assert.equal(recipes.type, 'object')
+    assert.equal(recipes.additionalProperties, false)
+    const keys = {
+      naive: ['caddy', 'xcaddy', 'forwardproxy'],
+      amneziawg: ['moduleTag', 'moduleCommit', 'toolsTag', 'toolsCommit'],
+      'tproxy-server': ['commit'],
+    }
+    assert.deepEqual(Object.keys(recipes.properties).sort(), Object.keys(keys).sort())
+    for (const [engine, required] of Object.entries(keys)) {
+      const recipe = recipes.properties[engine]
+      assert.equal(recipe.type.includes('null'), method === 'put')
+      assert.equal(recipe.additionalProperties, false)
+      assert.deepEqual(recipe.properties.engine.enum, [engine])
+      assert.deepEqual([...recipe.required].sort(), ['engine', ...required].sort())
+    }
+    const awg = recipes.properties.amneziawg
+    assert.equal(awg.properties.moduleTag.maxLength, method === 'post' ? 64 : undefined)
+    assert.equal(awg.properties.moduleCommit.pattern, '^[a-f0-9]{40}$')
+    if (method === 'post') {
+      const [modern, legacy] = awg.oneOf
+      for (const tag of ['moduleTag', 'toolsTag']) {
+        const pattern = new RegExp(modern.properties[tag].pattern)
+        assert.match('v3.1.7', pattern)
+        assert.doesNotMatch(legacy.properties[tag].enum[0], pattern)
+      }
+      assert.deepEqual(Object.keys(legacy.properties).sort(), [...keys.amneziawg].sort())
+    } else {
+      assert.equal(awg.oneOf, undefined)
+    }
+  })
+
   test(method + ' node form and Go agree on weight, billing and reset values', () => {
     const editing = method === 'put'
     const body = spec.paths[path][method].requestBody

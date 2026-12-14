@@ -45,7 +45,7 @@ func nodeWriteBody(create bool) *huma.RequestBody {
 			"sshAllowlist": {Type: "array", MaxItems: new(16), Items: &huma.Schema{Type: "string", Description: "IP address or CIDR range."}},
 		}},
 		"dns":          nodeDNSWriteSchema(),
-		"coreRecipes":  {Type: "object"},
+		"coreRecipes":  nodeRecipesWriteSchema(create),
 		"coreVersions": versions,
 	}
 	schema := &huma.Schema{Type: "object", Properties: fields}
@@ -87,4 +87,39 @@ func dnsEditorBody() *huma.RequestBody {
 	server.Properties["expectIps"].Items.Description = "IP address or CIDR range."
 	schema := &huma.Schema{Type: "object", Required: []string{"dns"}, AdditionalProperties: false, Properties: map[string]*huma.Schema{"dns": dns}}
 	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
+}
+
+func nodeRecipesWriteSchema(create bool) *huma.Schema {
+	var limit *int
+	if create {
+		limit = new(64)
+	}
+	version := &huma.Schema{Type: "string", Pattern: nodeinput.RecipeVersionPattern, MaxLength: limit}
+	tag := &huma.Schema{Type: "string", Pattern: nodeinput.RecipeTagPattern, MaxLength: limit}
+	commit := &huma.Schema{Type: "string", Pattern: nodeinput.RecipeCommitPattern}
+	recipe := func(engine, required string, fields map[string]*huma.Schema) *huma.Schema {
+		fields["engine"] = &huma.Schema{Type: "string", Enum: []any{engine}}
+		return &huma.Schema{Type: "object", Nullable: !create, AdditionalProperties: false, Required: strings.Fields("engine " + required), Properties: fields}
+	}
+	awg := recipe("amneziawg", "moduleTag moduleCommit toolsTag toolsCommit", map[string]*huma.Schema{
+		"moduleTag": tag, "toolsTag": tag, "moduleCommit": commit, "toolsCommit": commit,
+	})
+	if create {
+		modern := &huma.Schema{Type: "string", Pattern: `^v3\.1\.`}
+		legacy := map[string]*huma.Schema{}
+		for field, pin := range nodeinput.LegacyRecipePins() {
+			legacy[field] = &huma.Schema{Type: "string", Enum: []any{pin}}
+		}
+		awg.OneOf = []*huma.Schema{
+			{Type: "object", Properties: map[string]*huma.Schema{"moduleTag": modern, "toolsTag": modern}},
+			{Type: "object", Properties: legacy},
+		}
+	}
+	return &huma.Schema{Type: "object", AdditionalProperties: false, Properties: map[string]*huma.Schema{
+		"naive": recipe("naive", "caddy xcaddy forwardproxy", map[string]*huma.Schema{
+			"caddy": version, "xcaddy": version, "forwardproxy": {Type: "string", Pattern: nodeinput.RecipeProxyPattern},
+		}),
+		"amneziawg":     awg,
+		"tproxy-server": recipe("tproxy-server", "commit", map[string]*huma.Schema{"commit": commit}),
+	}}
 }

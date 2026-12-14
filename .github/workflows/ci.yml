@@ -91,6 +91,7 @@ jobs:
               - *common
               - 'apps/panel-web/**'
               - 'apps/panel/api/operator-openapi.json'
+              - 'packages/operator-types/**'
               - 'apps/panel/db/migrations/**'
               - 'docker-compose.go.yml'
               - 'scripts/install-go.sh'
@@ -720,6 +721,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm exec tsc -b
+
+      - name: Verify generated operator API types
+        run: pnpm --filter @iceslab/operator-types --fail-if-no-match run check
 
       # The proofs first: a lint rule that stopped firing looks like clean code, and
       # the budget script decides the fate of its step.

@@ -25,3 +25,14 @@ Huma provides the main and lookup route schemas. The session, heartbeat and boot
 - The inventory comparison cannot establish equality of every request body, response, permission or side effect. Some operations return dynamic JSON.
 - Middleware enforces operator sessions, API token scopes, selected operations and rate limits. A missing security annotation in a generated operation does not grant anonymous access.
 - Token-bearing bootstrap and preview URLs must stay out of logs and examples. Use synthetic data for contract testing.
+
+## Web request types
+
+After updating the operator document, run these commands from the workspace root with the workspace dependencies installed.
+
+```sh
+pnpm --filter @iceslab/operator-types --fail-if-no-match run generate
+pnpm --filter @iceslab/operator-types --fail-if-no-match run check
+```
+
+Commit the resulting `apps/panel-web/src/lib/net/operator.d.ts` alongside the document. CI checks that the file can be reproduced. Node creation, updates, DNS and port checks use the generated request types. Response adapters and HTTP authentication still live in the web client. Type generation does not validate runtime responses.

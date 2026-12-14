@@ -1,3 +1,4 @@
+import type { operations } from '@/lib/net/operator'
 import { api } from '@/lib/old/api'
 import { listAllNodes, type Node, type NodeSyncStatus } from '@/lib/old/nodes'
 
@@ -31,23 +32,15 @@ export const eraseRuleSet = async (id: string) => { await api.delete(ruleSetUrl(
 export const refreshRuleSet = async (id: string) => (await api.post<RuleSet>(ruleSetUrl(id) + '/refresh')).data
 
 export const DNS_STRATEGIES = ['', 'UseIP', 'UseIPv4', 'UseIPv6'] as const
-export type DnsStrategy = Exclude<(typeof DNS_STRATEGIES)[number], ''>
-export interface DnsResolver {
-  address: string
-  domains?: string[]
-  expectIps?: string[]
-  skipFallback?: boolean
-}
-export interface NodeDns {
-  servers: DnsResolver[]
-  queryStrategy?: DnsStrategy
-  disableCache?: boolean
-}
+type DnsBody = operations['updateNodeDNS']['requestBody']['content']['application/json']
+export type NodeDns = NonNullable<DnsBody['dns']>
+export type DnsResolver = NodeDns['servers'][number]
+export type DnsStrategy = NonNullable<NodeDns['queryStrategy']>
 export type DnsNode = Node & { dns?: NodeDns | null; configSync?: NodeSyncStatus }
 const nodePath = (id: string) => '/api/nodes/' + encodeURIComponent(id)
 export const listDnsNodes = async () => (await listAllNodes()).nodes as DnsNode[]
 export const readDnsNode = async (id: string) => (await api.get<DnsNode>(nodePath(id))).data
-export const saveDnsNode = async (id: string, dns: NodeDns | null) => (await api.put<DnsNode>(nodePath(id) + '/dns', { dns })).data
+export const saveDnsNode = async (id: string, dns: NodeDns | null) => (await api.put<DnsNode>(nodePath(id) + '/dns', { dns } satisfies DnsBody)).data
 export const readDnsSync = async (id: string) => (await api.get<NodeSyncStatus>(nodePath(id) + '/sync-status')).data
 
 export type TorrentPeriod = '24h' | '7d' | '30d'

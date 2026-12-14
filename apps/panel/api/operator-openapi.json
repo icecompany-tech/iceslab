@@ -12777,6 +12777,142 @@
                     "type": "number"
                   },
                   "coreRecipes": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amneziawg": {
+                        "additionalProperties": false,
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "moduleTag": {
+                                "pattern": "^v3\\.1\\.",
+                                "type": "string"
+                              },
+                              "toolsTag": {
+                                "pattern": "^v3\\.1\\.",
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "moduleCommit": {
+                                "enum": [
+                                  "2a6e1a02ac024f54a23e18f894a279b7f870b8fb"
+                                ],
+                                "type": "string"
+                              },
+                              "moduleTag": {
+                                "enum": [
+                                  "v1.0.20260611"
+                                ],
+                                "type": "string"
+                              },
+                              "toolsCommit": {
+                                "enum": [
+                                  "61e741780e8465a67a7d7fb6cffe14a8a15d624a"
+                                ],
+                                "type": "string"
+                              },
+                              "toolsTag": {
+                                "enum": [
+                                  "v1.0.20260618-2"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ],
+                        "properties": {
+                          "engine": {
+                            "enum": [
+                              "amneziawg"
+                            ],
+                            "type": "string"
+                          },
+                          "moduleCommit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "moduleTag": {
+                            "maxLength": 64,
+                            "pattern": "^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$",
+                            "type": "string"
+                          },
+                          "toolsCommit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "toolsTag": {
+                            "maxLength": 64,
+                            "pattern": "^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "moduleTag",
+                          "moduleCommit",
+                          "toolsTag",
+                          "toolsCommit"
+                        ],
+                        "type": "object"
+                      },
+                      "naive": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "caddy": {
+                            "maxLength": 64,
+                            "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+                            "type": "string"
+                          },
+                          "engine": {
+                            "enum": [
+                              "naive"
+                            ],
+                            "type": "string"
+                          },
+                          "forwardproxy": {
+                            "pattern": "^v0\\.0\\.0-[0-9]{14}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "xcaddy": {
+                            "maxLength": 64,
+                            "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "caddy",
+                          "xcaddy",
+                          "forwardproxy"
+                        ],
+                        "type": "object"
+                      },
+                      "tproxy-server": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "engine": {
+                            "enum": [
+                              "tproxy-server"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "commit"
+                        ],
+                        "type": "object"
+                      }
+                    },
                     "type": "object"
                   },
                   "coreVersions": {
@@ -13195,6 +13331,103 @@
                     "type": "number"
                   },
                   "coreRecipes": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amneziawg": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "engine": {
+                            "enum": [
+                              "amneziawg"
+                            ],
+                            "type": "string"
+                          },
+                          "moduleCommit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "moduleTag": {
+                            "pattern": "^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$",
+                            "type": "string"
+                          },
+                          "toolsCommit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "toolsTag": {
+                            "pattern": "^v(?:3\\.1|1\\.0)\\.[0-9]+(?:-[0-9]+)?$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "moduleTag",
+                          "moduleCommit",
+                          "toolsTag",
+                          "toolsCommit"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "naive": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "caddy": {
+                            "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+                            "type": "string"
+                          },
+                          "engine": {
+                            "enum": [
+                              "naive"
+                            ],
+                            "type": "string"
+                          },
+                          "forwardproxy": {
+                            "pattern": "^v0\\.0\\.0-[0-9]{14}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "xcaddy": {
+                            "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "caddy",
+                          "xcaddy",
+                          "forwardproxy"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "tproxy-server": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commit": {
+                            "pattern": "^[a-f0-9]{40}$",
+                            "type": "string"
+                          },
+                          "engine": {
+                            "enum": [
+                              "tproxy-server"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "engine",
+                          "commit"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
                     "type": "object"
                   },
                   "coreVersions": {
