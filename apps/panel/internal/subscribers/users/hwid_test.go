@@ -309,3 +309,38 @@ func TestHWIDReplayChecksAccessAndRollsBackWithJournal(t *testing.T) {
 		t.Fatalf("journal changed devices after stale, denied or rolled back replays: count=%d err=%v", total, err)
 	}
 }
+
+// The cleanup job must leave a device at the exact boundary in place.
+// Restrict the global prune query to a temporary table in this transaction.
+func TestHWIDRetentionBoundary(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE hwid_user_devices AS TABLE public.hwid_user_devices WITH NO DATA"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL search_path TO pg_temp"); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 14, 3, 30, 0, 0, time.UTC)
+	cutoff := at.Add(-90 * 24 * time.Hour)
+	for i, name := range []string{"stale", "boundary", "recent"} {
+		if _, err := tx.Exec(ctx, "INSERT INTO hwid_user_devices (hwid,last_seen_at) VALUES ($1,$2)", name, cutoff.Add(time.Duration(i-1)*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []int64{1, 0} {
+		n, err := contract.PruneHWIDDevices(ctx, tx, at)
+		if err != nil || n != want {
+			t.Fatalf("prune %d: removed %d, want %d, error %v", i, n, want, err)
+		}
+	}
+	var devices []string
+	if err := tx.QueryRow(ctx, "SELECT array_agg(hwid ORDER BY hwid) FROM hwid_user_devices").Scan(&devices); err != nil || !slices.Equal(devices, []string{"boundary", "recent"}) {
+		t.Fatalf("unexpected remaining devices %v, error %v", devices, err)
+	}
+}

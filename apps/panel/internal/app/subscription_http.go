@@ -108,12 +108,7 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 			req.ClientCountry = h.countries.Lookup(addr, "")
 		}
 	}
-	var p mirror.Prepared
-	if pageRequest {
-		p, err = h.held.PreparePage(r.Context(), token, req)
-	} else {
-		p, err = h.held.Prepare(token, req)
-	}
+	p, err := h.held.PrepareSubscription(r.Context(), token, req)
 	if err != nil {
 		var refusal *kernel.Refusal
 		if pageRequest && errors.As(err, &refusal) && refusal.Code == "NOT_FOUND" {

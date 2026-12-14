@@ -887,6 +887,21 @@ jobs:
           go test ./internal/routing/rulesets -count=1 -v -run '^TestRuleSetRevisionAndRefresh$' | tee "$RUNNER_TEMP/ruleset.log"
           grep -F -- '--- PASS: TestRuleSetRevisionAndRefresh (' "$RUNNER_TEMP/ruleset.log"
           dropdb iceslab_ruleset_test
+          # Each test needs a fresh migrated database. Missing DSNs cause skips.
+          run_isolated_test() (
+            local db=$1 key=$2 package=$3 name=$4
+            createdb -T iceslab_features_base "$db"
+            trap 'dropdb "$db"' EXIT
+            env "$key=postgres://ice:ice@127.0.0.1:5432/$db${5:-}" \
+              go test "$package" -count=1 -timeout 3m -v -run "^${name}$" | tee "$RUNNER_TEMP/$name.log"
+            grep -F -- "--- PASS: $name (" "$RUNNER_TEMP/$name.log"
+          )
+          run_isolated_test iceslab_lifecycle_test USER_LIFECYCLE_TEST_DATABASE_URL ./internal/app TestUserLifecycleWrites
+          run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficResets
+          run_isolated_test iceslab_schedule_slots_test ICESLAB_SCHEDULE_SLOTS_TEST_DATABASE_URL ./internal/app TestStandSchedulerLegacySlots
+          run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionKeepsOldAndDropsDeletedHost
+          run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionDeleteAutoRefresh
+          run_isolated_test iceslab_sub_runtime_test PANEL_SUB_RUNTIME_TEST_DATABASE_URL ./internal/app TestRunSubDeviceJournal '?sslmode=disable'
           dropdb iceslab_features_base
 
       - name: Rehearse Go stand upgrade and application rollback

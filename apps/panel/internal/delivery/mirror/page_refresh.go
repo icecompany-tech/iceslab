@@ -9,9 +9,9 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
-// PreparePage covers the race between receiving a new link and installing its
+// PrepareSubscription covers the race between receiving a new link and installing its
 // snapshot. A miss can only wait for local updates, never trigger a database read.
-func (m *Mirror) PreparePage(ctx context.Context, token string, req ClientRequest) (Prepared, error) {
+func (m *Mirror) PrepareSubscription(ctx context.Context, token string, req ClientRequest) (Prepared, error) {
 	var deadline <-chan time.Time
 	for {
 		// Subscribe before lookup so an install between lookup and wait is visible.
@@ -25,8 +25,8 @@ func (m *Mirror) PreparePage(ctx context.Context, token string, req ClientReques
 		}
 		if deadline == nil {
 			select {
-			case m.pageWaiters <- struct{}{}:
-				defer func() { <-m.pageWaiters }()
+			case m.subscriptionWaiters <- struct{}{}:
+				defer func() { <-m.subscriptionWaiters }()
 			default:
 				return p, err
 			}
@@ -36,7 +36,7 @@ func (m *Mirror) PreparePage(ctx context.Context, token string, req ClientReques
 		}
 		select {
 		case <-ctx.Done():
-			return Prepared{}, fmt.Errorf("wait for subscription page: %w", ctx.Err())
+			return Prepared{}, fmt.Errorf("wait for subscription: %w", ctx.Err())
 		case <-deadline:
 			return p, err
 		case <-next:

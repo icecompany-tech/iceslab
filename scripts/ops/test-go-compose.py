@@ -94,6 +94,9 @@ def exercise(compose, root, *, interactive=False):
             client.request(method, path, body=json.dumps(payload) if payload is not None else None, headers=headers)
             response = client.getresponse()
             data = response.read()
+            if path.endswith("/raw") and response.status == 200:
+                require(response.getheader("Content-Type", "").startswith("text/plain")
+                        and response.getheader("Subscription-Userinfo"), "missing raw file metadata")
             if path == "/api/nodes" and bearer:
                 expected = "300" if method == "GET" else "100"
                 require(response.getheader("X-RateLimit-Limit") == expected, "incorrect operator budget")
@@ -133,6 +136,14 @@ def exercise(compose, root, *, interactive=False):
         return json.loads(data)
 
     if interactive:
+        # A separate user keeps the HTML probe from warming the raw request.
+        fresh = create("/api/users", {"username": "first-raw"})
+        started = time.monotonic()
+        status, raw = call(f"/qa/{fresh['subscriptionToken']}/raw")
+        elapsed = time.monotonic() - started
+        # This installation has no hosts yet. A valid raw file must be empty.
+        require(status == 200 and raw == b"" and elapsed < 2, f"first raw request: HTTP {status} in {elapsed:.3f}s")
+        print(f"PASS: first raw subscription after create in {elapsed:.3f}s", flush=True)
         # The first authenticated list request was made just after login.
         for _ in range(299):
             require(call("/api/nodes")[0] == 200, "operator read budget exhausted early")
@@ -205,6 +216,13 @@ def exercise(compose, root, *, interactive=False):
     uid = uuid.UUID(account["id"])
     token = account["subscriptionToken"]
     require(token, "user has no subscription token")
+    # Do not wait for the node ACK or retry before the first real config fetch.
+    started = time.monotonic()
+    status, body = call(f"/qa/{token}/raw")
+    elapsed = time.monotonic() - started
+    require(status == 200 and body.startswith(b"vless://") and elapsed < 2,
+            f"first VLESS config after create: HTTP {status} in {elapsed:.3f}s")
+    print(f"PASS: first VLESS config after create in {elapsed:.3f}s", flush=True)
     receipt = f"""SELECT EXISTS(SELECT FROM panel.river_job WHERE kind='membership_node'
         AND args->>'userId'='{uid}' AND args->>'nodeId'='{node_id}' AND state='completed'
         AND metadata->'output'->>'state'='acknowledged' AND metadata->'output'->>'action'='{{}}')"""

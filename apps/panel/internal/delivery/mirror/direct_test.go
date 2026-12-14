@@ -86,7 +86,7 @@ func TestPublishedGrantAndRevocationChangeTheClientBody(t *testing.T) {
 	}
 }
 
-func TestPageWaitsForJustCreatedAccount(t *testing.T) {
+func TestSubscriptionWaitsForJustCreatedAccount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := mirror.New(kernel.FixedClock(at))
 		empty := directFixture()
@@ -97,7 +97,7 @@ func TestPageWaitsForJustCreatedAccount(t *testing.T) {
 		req := mirror.ClientRequest{Format: "raw"}
 		done := make(chan error, 1)
 		go func() {
-			page, err := m.PreparePage(t.Context(), testToken, req)
+			page, err := m.PrepareSubscription(t.Context(), testToken, req)
 			if err == nil && page.User.ID != directFixture().Users[0].ID {
 				err = errors.New("wrong subscription")
 			}
@@ -115,15 +115,54 @@ func TestPageWaitsForJustCreatedAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		_, err := m.PreparePage(t.Context(), "unknown", req)
+		_, err := m.PrepareSubscription(t.Context(), "unknown", req)
 		var refusal *kernel.Refusal
 		if !errors.As(err, &refusal) || refusal.Code != "NOT_FOUND" || time.Since(start) != time.Second {
-			t.Fatal("missing page did not preserve the bounded 404")
+			t.Fatal("missing subscription did not preserve the bounded 404")
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := m.PreparePage(ctx, "unknown", req); !errors.Is(err, context.Canceled) {
-			t.Fatal("page wait ignored cancellation")
+		if _, err := m.PrepareSubscription(ctx, "unknown", req); !errors.Is(err, context.Canceled) {
+			t.Fatal("subscription wait ignored cancellation")
+		}
+	})
+}
+
+func TestSubscriptionWaitLimitDoesNotBlockKnownLinks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := mirror.New(kernel.FixedClock(at))
+		if err := m.Apply("current", directFixture(), nil); err != nil {
+			t.Fatal(err)
+		}
+		req := mirror.ClientRequest{Format: "raw"}
+		start := time.Now()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 64)
+		for range cap(done) {
+			go func() {
+				_, err := m.PrepareSubscription(ctx, "missing", req)
+				done <- err
+			}()
+		}
+		synctest.Wait()
+		_, err := m.PrepareSubscription(t.Context(), "overflow", req)
+		var refusal *kernel.Refusal
+		if !errors.As(err, &refusal) || refusal.Code != "NOT_FOUND" {
+			t.Fatal("overflow must refuse an unknown link")
+		}
+		if _, err := m.PrepareSubscription(t.Context(), testToken, req); err != nil || !time.Now().Equal(start) {
+			t.Fatal("saturated waiters delayed a lookup or blocked a known link")
+		}
+		cancel()
+		for range cap(done) {
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatal("missing cancellation")
+			}
+		}
+		_, err = m.PrepareSubscription(t.Context(), "missing", req)
+		if !errors.As(err, &refusal) || refusal.Code != "NOT_FOUND" || time.Since(start) != time.Second {
+			t.Fatal("wait capacity was not restored")
 		}
 	})
 }
