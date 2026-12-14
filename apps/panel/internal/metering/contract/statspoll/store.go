@@ -251,9 +251,20 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 
 // Only cumulative counters survive a scheduler restart. Minute windows require
 // continuous observations and must start over after a gap.
+type counterPair [2]int64
+
+func (v *counterPair) UnmarshalJSON(data []byte) error {
+	var values []*int64
+	if json.Unmarshal(data, &values) != nil || len(values) != 2 || values[0] == nil || values[1] == nil || *values[0] < 0 || *values[1] < 0 {
+		return errors.New("invalid counter pair")
+	}
+	*v = counterPair{*values[0], *values[1]}
+	return nil
+}
+
 type counterSnapshot struct {
-	Cores map[string]map[string][2]int64 `json:"cores,omitempty"`
-	Total *[2]int64                      `json:"total,omitempty"`
+	Cores map[string]map[string]counterPair `json:"cores,omitempty"`
+	Total *counterPair                      `json:"total,omitempty"`
 }
 
 func restoreCounters(ctx context.Context, q *sqlcgen.Queries, c Claim, p *State) (*State, error) {
@@ -267,12 +278,21 @@ func restoreCounters(ctx context.Context, q *sqlcgen.Queries, c Claim, p *State)
 	if err != nil {
 		return nil, errors.New("read node counter snapshot failed")
 	}
+	return decodeCounters(*c.Previous, data)
+}
+
+func decodeCounters(id uuid.UUID, data []byte) (*State, error) {
 	var snap counterSnapshot
-	if json.Unmarshal(data, &snap) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&snap) != nil || (len(snap.Cores) == 0 && snap.Total == nil) {
 		return nil, errors.New("invalid node counter snapshot")
 	}
-	state := &State{id: *c.Previous, cores: map[adapter]pair{}}
+	state := &State{id: id, cores: map[adapter]pair{}}
 	for protocol, engines := range snap.Cores {
+		if len(engines) == 0 {
+			return nil, errors.New("empty node counter group")
+		}
 		for engine, v := range engines {
 			state.cores[adapter{protocol, engine}] = pair{v[0], v[1]}
 		}
@@ -287,15 +307,15 @@ func saveCounters(ctx context.Context, q *sqlcgen.Queries, c Claim, next *State)
 	if len(next.cores) == 0 && next.total == nil {
 		return nil
 	}
-	snap := counterSnapshot{Cores: make(map[string]map[string][2]int64)}
+	snap := counterSnapshot{Cores: make(map[string]map[string]counterPair)}
 	for k, v := range next.cores {
 		if snap.Cores[k.protocol] == nil {
-			snap.Cores[k.protocol] = make(map[string][2]int64)
+			snap.Cores[k.protocol] = make(map[string]counterPair)
 		}
-		snap.Cores[k.protocol][k.engine] = [2]int64{v.in, v.out}
+		snap.Cores[k.protocol][k.engine] = counterPair{v.in, v.out}
 	}
 	if v := next.total; v != nil {
-		snap.Total = &[2]int64{v.in, v.out}
+		snap.Total = &counterPair{v.in, v.out}
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {

@@ -983,6 +983,8 @@ jobs:
             grep -F -- "--- PASS: $name (" "$RUNNER_TEMP/$name.log"
           )
           run_isolated_test iceslab_lifecycle_test USER_LIFECYCLE_TEST_DATABASE_URL ./internal/app TestUserLifecycleWrites
+          run_isolated_test iceslab_retention_river_test ICESLAB_RETENTION_RIVER_TEST_DATABASE_URL ./internal/app TestRetentionRiverMinute
+          run_isolated_test iceslab_retention_history_river_test ICESLAB_RETENTION_HISTORY_RIVER_TEST_DATABASE_URL ./internal/app TestRetentionRiverHistory
           run_isolated_test iceslab_queue_test ICESLAB_QUEUE_TEST_DATABASE_URL ./internal/views/queues TestRiverQueueHTTP
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficResets
           run_isolated_test iceslab_schedule_slots_test ICESLAB_SCHEDULE_SLOTS_TEST_DATABASE_URL ./internal/app TestStandSchedulerLegacySlots

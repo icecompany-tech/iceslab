@@ -128,14 +128,18 @@ func TestRetentionRiverMinute(t *testing.T) {
 		SELECT current_database()='iceslab_retention_river_test'
 		   AND NOT EXISTS (SELECT 1 FROM nodes)
 		   AND NOT EXISTS (SELECT 1 FROM node_minute_traffic)
+ AND NOT EXISTS (SELECT 1 FROM panel.node_counter_snapshots)
 		   AND NOT EXISTS (SELECT 1 FROM panel_scheduler.river_job)`).Scan(&empty); err != nil || !empty {
 		t.Fatal("retention fixture is not empty")
 	}
 
-	node := uuid.New()
+	node, orphan, receipt := uuid.New(), uuid.New(), uuid.New()
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if _, err := db.Exec(cleanupCtx, "DELETE FROM panel.node_counter_snapshots WHERE node_id IN ($1,$2)", node, orphan); err != nil {
+			t.Errorf("cleanup counters: %v", err)
+		}
 		if _, err := db.Exec(cleanupCtx, "DELETE FROM node_minute_traffic WHERE node_id=$1", node); err != nil {
 			t.Errorf("cleanup retention rows: %v", err)
 		}
@@ -154,7 +158,19 @@ func TestRetentionRiverMinute(t *testing.T) {
 		t.Fatal("insert retention rows")
 	}
 
-	runRetentionRiverJob(t, db, logger, "prune-node-minute-traffic", slot)
+	if _, err := db.Exec(ctx, "INSERT INTO node_stats_poll_cursors(node_id,observation_id) VALUES ($1,$2)", node, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO panel.node_counter_snapshots(node_id,observation_id,counters) VALUES ($1,$3,'{"total":[2,3]}'),($2,$3,'{"total":[7,9]}')`, node, orphan, receipt); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		runRetentionRiverJob(t, db, logger, "prune-node-minute-traffic", slot)
+		var valid bool
+		if err := db.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(node_id=$1 AND observation_id=$2 AND counters='{"total":[2,3]}'::jsonb) FROM panel.node_counter_snapshots`, node, receipt).Scan(&valid); err != nil || !valid {
+			t.Fatalf("counter retention valid=%v err=%v", valid, err)
+		}
+	}
 	var old, equal, newer int
 	if err := db.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE minute=$2), count(*) FILTER (WHERE minute=$3), count(*) FILTER (WHERE minute=$4)

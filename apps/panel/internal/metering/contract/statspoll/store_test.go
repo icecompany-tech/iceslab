@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+func TestInvalidCounterSnapshots(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"total":[1]}`, `{"total":[1,2,3]}`, `{"total":[1,null]}`, `{"total":[1,-2]}`, `{"total":[1,9223372036854775808]}`, `{"cores":{"xray":{"xray":[1]}}}`, `{"cores":{"xray":null}}`, `{"total":[1,2],"unknown":true}`} {
+		if _, err := decodeCounters(uuid.New(), []byte(raw)); err == nil {
+			t.Errorf("accepted invalid snapshot %s", raw)
+		}
+	}
+}
+
 func TestCommittedPollAndReset(t *testing.T) {
 	d := os.Getenv("STATSPOLL_TEST_DATABASE_URL")
 	if d == "" {
@@ -243,11 +251,15 @@ func TestCommittedPollAndReset(t *testing.T) {
 	nextPoll(roster)
 	check(hourly, n, beforeMTG+16)
 	// A legacy writer can advance the public cursor without refreshing this snapshot.
-	exec("update panel.node_counter_snapshots set observation_id=$2 where node_id=$1", n, uuid.New())
+	exec("update node_stats_poll_cursors set observation_id=$2 where node_id=$1", n, uuid.New())
 	prev = nil
 	s.Cores[0].BytesIn += 100
 	nextPoll(roster)
 	check(hourly, n, beforeMTG+16)
+	prev = nil
+	s.Cores[0].BytesOut += 11
+	nextPoll(roster)
+	check(hourly, n, beforeMTG+27)
 	check(used, id, 135)
 	check(day, id, before+129)
 	var current time.Time
