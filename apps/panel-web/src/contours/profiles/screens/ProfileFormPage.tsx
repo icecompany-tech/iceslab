@@ -21,6 +21,7 @@ import { RadioRow } from '@/ui/RadioRow/RadioRow'
 import { settleXrayFields, xrayFieldReactions } from '@/contours/profiles/lib/xrayFieldReactions'
 import { lastHostCheck, useSquads } from '@/lib/domain/squads'
 import { fmtNumber } from '@/lib/format'
+import { inboundWords } from '@/contours/profiles/console/inboundWords'
 import { useDict, useLocale } from '@/lib/i18n'
 import { guardedLeave, useLeaveGuard } from '@/lib/leaveGuard'
 import { failureText } from '@/lib/net/messages'
@@ -208,11 +209,11 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         setEditorError(null)
         return { values: next, raw: null }
       }
-      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values, words.duplicateKey, unsupported)
+      const parsed = draft === null ? { raw: currentRaw(), values } : readInbound(draft, values, words.duplicateKey, unsupported, inboundWords[locale])
       setEditorError(null)
       return parsed
     } catch (error) {
-      setEditorError(consoleError(error, draft ?? ''))
+      setEditorError(consoleError(error, draft ?? '', inboundWords[locale]))
       return null
     }
   }
@@ -222,9 +223,9 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     const timer = window.setTimeout(() => {
       try {
         if (hysteria) readHysteria(draft, values, locale)
-        else readInbound(draft, values, words.duplicateKey, unsupported)
+        else readInbound(draft, values, words.duplicateKey, unsupported, inboundWords[locale])
       } catch (error) {
-        setEditorError(consoleError(error, draft))
+        setEditorError(consoleError(error, draft, inboundWords[locale]))
       }
     }, 240)
     return () => window.clearTimeout(timer)
@@ -444,7 +445,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const switchProtocol = (target: Tile) => {
     let transferable = values
     if (draft !== null && supportsConsole(values) && target.protocol === 'xray') {
-      try { transferable = readInbound(draft, values, words.duplicateKey).values } catch { /* Keep the last valid form values. */ }
+      try { transferable = readInbound(draft, values, words.duplicateKey, undefined, inboundWords[locale]).values } catch { /* Keep the last valid form values. */ }
     }
     const fresh = forTile(target, transferable)
     const raw = fromForm(fresh)
@@ -487,10 +488,10 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     // The value under the cursor may still be incomplete. Repair only that token before parsing.
     const normalized = draft.replace(/("security"\s*:\s*)"[^"\n]*"/, (_, prefix: string) => prefix + JSON.stringify(values.xraySecurity))
     try {
-      const parsed = readInbound(normalized, values, words.duplicateKey)
+      const parsed = readInbound(normalized, values, words.duplicateKey, undefined, inboundWords[locale])
       const next = { ...parsed.values, xraySecurity: security }
       updateInConsole(next, rebase(fromForm(parsed.values), fromForm(next), parsed.raw))
-    } catch (err) { setEditorError(consoleError(err, draft)) }
+    } catch (err) { setEditorError(consoleError(err, draft, inboundWords[locale])) }
   }
   const generateInConsole = async () => {
     if (isEdit || hysteria || draft === null) return
@@ -512,7 +513,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         let offset = 0
         try { offset = keyPositions(visible, words.duplicateKey).get(field) ?? 0 }
         catch { /* A previous unfinished draft may not have a unique key. */ }
-        const error = consoleError(new ConsoleIssue(words.managedFields, offset), visible)
+        const error = consoleError(new ConsoleIssue(words.managedFields, offset), visible, inboundWords[locale])
         setEditorError({ ...error, rejectedEdit: true })
         return
       }

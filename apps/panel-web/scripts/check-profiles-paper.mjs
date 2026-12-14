@@ -41,7 +41,7 @@ try {
         await page.clock.setFixedTime(new Date('2026-11-04T11:00:00Z'))
         const main = page.getByRole('main')
         const editor=main.getByRole('textbox',{name:'config.json',exact:true})
-        const openConsole=()=>main.getByRole('radio',{name:'Консоль',exact:true}).click()
+        const openConsole=()=>main.getByRole('radio',{name:'Raw',exact:true}).click()
         const openProfile=async()=>{
           await page.goto(origin+'/profiles')
           await main.getByRole('button',{name:/ru-reality/}).click()

@@ -25,7 +25,7 @@ const ru = {
   discardDraft: 'Несохранённые изменения будут потеряны.',
   conflict: 'Профиль уже изменился. Сверьте разницу и подтвердите откат заново.',
   unknownRestore: 'Ответ не получен. Проверьте текущую ревизию.',
-  source: { baseline: 'исходная версия', created: 'создано', updated: 'изменено', restored: 'восстановлено', form: 'из формы', console: 'из консоли', recipe: 'рецепт', import: 'импорт' },
+  source: { baseline: 'исходная версия', created: 'создано', updated: 'изменено', restored: 'восстановлено', form: 'из формы', console: 'из Raw', recipe: 'рецепт', import: 'импорт' },
 }
 
 const en: typeof ru = {
@@ -55,7 +55,7 @@ const en: typeof ru = {
   discardDraft: 'Unsaved changes will be lost.',
   conflict: 'The profile changed. Review the diff and confirm again.',
   unknownRestore: 'No response. Check the current revision.',
-  source: { baseline: 'baseline', created: 'created', updated: 'updated', restored: 'restored', form: 'from form', console: 'from console', recipe: 'recipe', import: 'import' },
+  source: { baseline: 'baseline', created: 'created', updated: 'updated', restored: 'restored', form: 'from form', console: 'from Raw', recipe: 'recipe', import: 'import' },
 }
 
 export const DICT = { ru, en }

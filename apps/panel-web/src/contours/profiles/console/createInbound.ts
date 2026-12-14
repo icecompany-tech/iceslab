@@ -1,4 +1,5 @@
 import { ConsoleIssue, keyPositions } from './jsonKeys'
+import { inboundWords } from './inboundWords'
 import type { ProfileError } from '@/ui/CodeArea/text'
 import type { FormValues } from '@/contours/profiles/lib/profileFormValues'
 import { SOCKOPT_FIELDS, sockoptConfig, sockoptFromConfig } from '@/contours/profiles/lib/xraySockopt'
@@ -55,67 +56,67 @@ export function managedField(raw: JsonObject) {
   return null
 }
 
-function requireString(value: unknown, key: string): string {
-  if (typeof value !== 'string') throw Error('Ожидалась строка в ' + key)
+function requireString(value: unknown, key: string, words: typeof inboundWords.ru): string {
+  if (typeof value !== 'string') throw Error(words.string + key)
   return value
 }
-function stringList(value: unknown, key: string): string {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) throw Error('Ожидался список строк в ' + key)
+function stringList(value: unknown, key: string, words: typeof inboundWords.ru): string {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) throw Error(words.strings + key)
   return value.join(', ')
 }
-export function readInbound(text: string, v: FormValues, duplicate = 'Повторяющееся поле JSON', unsupported?: (field: string) => string): { raw: JsonObject; values: FormValues } {
+export function readInbound(text: string, v: FormValues, duplicate = 'Повторяющееся поле JSON', unsupported?: (field: string) => string, words = inboundWords.ru): { raw: JsonObject; values: FormValues } {
   const raw: unknown = JSON.parse(text)
   const positions = keyPositions(text, duplicate)
   const issue = (key: string, message: string) => new ConsoleIssue(message, positions.get(key) ?? 0)
-  if (!isObject(raw)) throw Error('Конфигурация должна быть объектом JSON')
+  if (!isObject(raw)) throw Error(words.object)
   const stream = pick(raw, 'streamSettings')
   const managed = managedField(raw)
-  if (managed) throw issue(managed, 'Поля tag, listen, port и clients задаёт панель')
-  if (raw.protocol !== v.xraySubprotocol) throw issue('protocol', 'Смените протокол через меню редактора')
+  if (managed) throw issue(managed, words.managed)
+  if (raw.protocol !== v.xraySubprotocol) throw issue('protocol', words.protocol)
   const network = stream.network, security = stream.security
-  if (!['raw','grpc','ws','xhttp','httpupgrade','kcp'].some((n) => n === network)) throw issue('streamSettings.network', 'Неизвестный транспорт streamSettings.network')
-  if (security !== 'reality' && security !== 'tls' && security !== 'none') throw issue('streamSettings.security', 'Допустимая защита: reality, tls или none')
+  if (!['raw','grpc','ws','xhttp','httpupgrade','kcp'].some((n) => n === network)) throw issue('streamSettings.network', words.transport)
+  if (security !== 'reality' && security !== 'tls' && security !== 'none') throw issue('streamSettings.security', words.security)
   if (security === 'reality' && v.xraySubprotocol === 'vmess') {
-    throw issue('streamSettings.security', 'VMess не поддерживает REALITY. Выберите tls или none.')
+    throw issue('streamSettings.security', words.vmess)
   }
   if (security === 'reality' && !['raw', 'xhttp', 'grpc'].includes(String(network))) {
-    throw issue('streamSettings.network', 'Для REALITY выберите raw, xhttp или grpc.')
+    throw issue('streamSettings.network', words.reality)
   }
   const next = { ...v, xrayNetwork: network as FormValues['xrayNetwork'], xraySecurity: security } as FormValues
   if (security === 'reality') {
     const r = pick(stream, 'realitySettings')
-    next.xrayDest = requireString(r.dest, 'dest')
-    next.xrayServerNames = stringList(r.serverNames, 'serverNames')
-    next.xrayShortIds = stringList(r.shortIds, 'shortIds')
-    if (r.xver !== 0 && r.xver !== 1 && r.xver !== 2) throw issue('streamSettings.realitySettings.xver', 'xver должен быть 0, 1 или 2')
+    next.xrayDest = requireString(r.dest, 'dest', words)
+    next.xrayServerNames = stringList(r.serverNames, 'serverNames', words)
+    next.xrayShortIds = stringList(r.shortIds, 'shortIds', words)
+    if (r.xver !== 0 && r.xver !== 1 && r.xver !== 2) throw issue('streamSettings.realitySettings.xver', words.xver)
     next.xrayRealityXver = r.xver
-    if (r.privateKey !== (v.xrayPrivateKey ? masked : '')) throw issue('streamSettings.realitySettings.privateKey', 'Измените пару ключей в шаге «Маскировка»')
+    if (r.privateKey !== (v.xrayPrivateKey ? masked : '')) throw issue('streamSettings.realitySettings.privateKey', words.key)
   }
   const tls = pick(stream, 'tlsSettings'), grpc = pick(stream, 'grpcSettings')
   if (security === 'tls') {
-    next.xrayTlsServerName = requireString(tls.serverName ?? '', 'serverName')
-    if ('rejectUnknownSni' in tls && typeof tls.rejectUnknownSni !== 'boolean') throw issue('streamSettings.tlsSettings.rejectUnknownSni', 'rejectUnknownSni должен быть true или false')
+    next.xrayTlsServerName = requireString(tls.serverName ?? '', 'serverName', words)
+    if ('rejectUnknownSni' in tls && typeof tls.rejectUnknownSni !== 'boolean') throw issue('streamSettings.tlsSettings.rejectUnknownSni', words.sni)
     next.xrayTlsRejectUnknownSni = tls.rejectUnknownSni === true
   }
   if (network === 'grpc') {
-    next.xrayServiceName = requireString(grpc.serviceName ?? '', 'serviceName')
-    if ('multiMode' in grpc && typeof grpc.multiMode !== 'boolean') throw issue('streamSettings.grpcSettings.multiMode', 'multiMode должен быть true или false')
+    next.xrayServiceName = requireString(grpc.serviceName ?? '', 'serviceName', words)
+    if ('multiMode' in grpc && typeof grpc.multiMode !== 'boolean') throw issue('streamSettings.grpcSettings.multiMode', words.multiMode)
     next.xrayGrpcMultiMode = grpc.multiMode === true
   }
   if (network === 'ws' || network === 'httpupgrade' || network === 'xhttp') {
     const transport = pick(stream, network + 'Settings')
-    next.xrayPath = requireString(transport.path ?? '', 'path')
-    next.xrayHostHeader = requireString((network === 'ws' ? pick(transport, 'headers').Host : transport.host) ?? '', 'host')
+    next.xrayPath = requireString(transport.path ?? '', 'path', words)
+    next.xrayHostHeader = requireString((network === 'ws' ? pick(transport, 'headers').Host : transport.host) ?? '', 'host', words)
     if (network === 'xhttp' && transport.mode !== undefined) {
       const mode = transport.mode
-      if (!['auto','packet-up','stream-up','stream-one'].some((item) => item === mode)) throw issue('streamSettings.xhttpSettings.mode', 'Неизвестное значение xhttpSettings.mode')
+      if (!['auto','packet-up','stream-up','stream-one'].some((item) => item === mode)) throw issue('streamSettings.xhttpSettings.mode', words.mode)
       next.xrayXhttpMode = mode as FormValues['xrayXhttpMode']
     }
   }
   const sockopt = pick(stream, 'sockopt')
   for (const { key, max } of SOCKOPT_FIELDS) {
     const n = sockopt[key]
-    if (n !== undefined && (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max)) throw issue('streamSettings.sockopt.' + key, 'Проверьте значение ' + key)
+    if (n !== undefined && (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max)) throw issue('streamSettings.sockopt.' + key, words.check + key)
   }
   Object.assign(next, sockoptFromConfig(sockopt))
   if (unsupported) {
@@ -125,8 +126,8 @@ export function readInbound(text: string, v: FormValues, duplicate = 'Повто
   return { raw, values: next }
 }
 
-export function consoleError(error: unknown, text: string): ProfileError {
-  const message = error instanceof Error ? error.message : 'Проверьте конфигурацию'
+export function consoleError(error: unknown, text: string, words = inboundWords.ru): ProfileError {
+  const message = error instanceof Error ? error.message : words.invalid
   const pos = /line (\d+) column (\d+)/.exec(message)
   const offset = /position (\d+)/.exec(message)
   if (error instanceof ConsoleIssue) {
@@ -135,7 +136,7 @@ export function consoleError(error: unknown, text: string): ProfileError {
   }
   const lines = text.slice(0, offset ? Number(offset[1]) : text.length).split('\n')
   return { line: pos ? Number(pos[1]) : lines.length, column: pos ? Number(pos[2]) : (lines.at(-1)?.length ?? 0) + 1,
-    reason: error instanceof SyntaxError ? 'Ошибка синтаксиса JSON' : message.replace(/ \(line \d+ column \d+\)$/, '') }
+    reason: error instanceof SyntaxError ? words.syntax : message.replace(/ \(line \d+ column \d+\)$/, '') }
 }
 
 /** Identify edits that the installed API cannot represent, independently of JSON key order. */

@@ -102,7 +102,7 @@ export default function ProfileReview() {
       </div></section>
       <section className={styles.protocol}><div className={styles.protocolTitle}><div><h2>Настройки протокола</h2>
         <small>{tab==='form' ? 'Откройте шаг, который нужно изменить.' : 'Строки с замком ведёт панель, остальное пишите сами.'}</small></div>
-        <Segmented<'form' | 'console'> label="Настройки протокола" value={tab} options={[{ value:'form', label:'Форма' },{ value:'console', label:'Консоль' }]} onChange={setTab} />
+        <Segmented<'form' | 'console'> label="Настройки протокола" value={tab} options={[{ value:'form', label:'Форма' },{ value:'console', label:'Raw' }]} onChange={setTab} />
       </div>
       {tab==='form' ? <>
         {steps.map(([name,value],i)=><div key={name}><button className={styles.step} aria-expanded={stepsOpen.isOpen(name)} onClick={()=>stepsOpen.toggle(name)}>

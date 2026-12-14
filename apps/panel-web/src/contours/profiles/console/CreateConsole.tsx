@@ -53,22 +53,22 @@ export function CreateConsole({ text, original, error, session: { isEdit, histor
   async function generate() {
     setWorking(true)
     try { await onGenerate(); setHelp(null) }
-    catch { setMessage('Не удалось сгенерировать ключи') }
+    catch { setMessage(words.raw.generateFailed) }
     finally { setWorking(false) }
   }
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)
-      setMessage('Скопировано')
+      setMessage(words.raw.copied)
     } catch {
-      setMessage('Браузер отказал в копировании')
+      setMessage(words.raw.copyFailed)
     }
   }
   async function fullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
       else await area.current?.requestFullscreen()
-    } catch { setMessage('Полноэкранный режим недоступен') }
+    } catch { setMessage(words.raw.fullscreenFailed) }
   }
   return <div ref={area} className={styles.consoleArea}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHelp(null) }}
@@ -96,23 +96,23 @@ export function CreateConsole({ text, original, error, session: { isEdit, histor
       </Popover>
       <span>{words.coreOn}</span><b>{file?.engine ?? 'xray'}</b><span className={styles.space} /><code>{file?.file ?? 'config.json'}</code>
       {historyButton}
-      <button type="button" disabled={!!revision} aria-label="Копировать конфиг" onClick={() => void copy()}><Icon name="copy" /></button>
-      <button type="button" aria-label="Во весь экран" onClick={() => void fullscreen()}><Icon name="fullscreen" /></button>
+      <button type="button" disabled={!!revision} aria-label={words.raw.copy} onClick={() => void copy()}><Icon name="copy" /></button>
+      <button type="button" aria-label={words.raw.fullscreen} onClick={() => void fullscreen()}><Icon name="fullscreen" /></button>
     </div>
-    {revision ? revision.body : comparing ? <Diff compact from={original} to={text} label={locale === 'ru' ? 'Разница конфигураций' : 'Configuration differences'} unchanged={count => locale === 'ru' ? 'Строк без изменений: ' + count : 'Unchanged lines: ' + count} /> : <Editor fileName={file?.file} text={text} saved={original} error={error} clientsLabel={isEdit ? 'задаёт панель' : 'появятся с юзерами'} edit={(value) => { setMessage(''); onEdit(value) }} />}
-    {!revision && help && <div className={styles.suggestion} ref={suggestion} aria-label="Подстановка">
+    {revision ? revision.body : comparing ? <Diff compact from={original} to={text} label={locale === 'ru' ? 'Разница конфигураций' : 'Configuration differences'} unchanged={count => locale === 'ru' ? 'Строк без изменений: ' + count : 'Unchanged lines: ' + count} /> : <Editor fileName={file?.file} text={text} saved={original} error={error} clientsLabel={isEdit ? words.raw.managed : words.raw.clients} edit={(value) => { setMessage(''); onEdit(value) }} />}
+    {!revision && help && <div className={styles.suggestion} ref={suggestion} aria-label={words.raw.suggestion}>
       <div>{help.key === 'security' ? (['reality','tls','none'] as const).map((value) =>
         <button key={value} type="button" onClick={() => { onSecurity(value); setHelp(null) }}>{value}</button>)
-        : <button type="button" disabled={working} onClick={() => void generate()}>Сгенерировать пару</button>}</div>
-      <div>{help.key === 'security' ? 'Защита соединения. Выбранное значение подставится в streamSettings.security.' : 'Ключ x25519. Пара и Short ID подставятся в настройки REALITY.'}</div>
+        : <button type="button" disabled={working} onClick={() => void generate()}>{words.raw.generate}</button>}</div>
+      <div>{help.key === 'security' ? words.raw.securityHint : words.raw.keyHint}</div>
     </div>}
     {!revision && error && <div className={styles.log} role="alert"><code>{file?.file ?? 'config.json'}:{error.line}:{error.column} {error.reason}</code></div>}
     {revision ? <div className={styles.status}>{revision.footer}</div> : <div className={styles.status} role="status">
       <span className={styles.dot} data-tone={error ? 'error' : text !== original ? 'warn' : 'success'} />
-      <span>{error ? 'Текст не сохранён' : message || (text === original ? (preview ? 'Образец Paper' : 'Собрано из формы') : 'Есть ручные правки')}</span>
+      <span>{error ? words.raw.unsaved : message || (text === original ? (preview ? words.raw.preview : words.raw.fromForm) : words.raw.modified)}</span>
       <span className={styles.space} />
       {canCompare && <Button onClick={() => { setHelp(null); setCompare(!comparing) }}>{comparing ? (locale === 'ru' ? 'К тексту' : 'Back to text') : (locale === 'ru' ? 'Разница' : 'Diff')}</Button>}
-      <kbd>Ctrl+S</kbd><small>{preview ? 'сохранит на тестовом стенде' : isEdit ? 'проверит и сохранит' : 'проверит и создаст'}</small>
+      <kbd>Ctrl+S</kbd><small>{preview ? words.raw.testSave : isEdit ? words.raw.save : words.raw.create}</small>
     </div>}
   </div>
 }

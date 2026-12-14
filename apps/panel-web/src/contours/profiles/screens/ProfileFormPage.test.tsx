@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProfileFormPage from '@/contours/profiles/screens/ProfileFormPage'
+import { LocaleProvider } from '@/lib/i18n'
 import { renderApp, stubServer } from '@/test/app'
 
 const xray = { id: 'p1', name: 'vless-1', protocol: 'xray', engine: null, effectiveEngine: 'xray', description: null, enabled: true, awgProtocol: null, bindingCount: 2, userCount: 12, config: { realityDest: 'www.cloudflare.com:443', realityServerNames: ['www.cloudflare.com'], realityShortIds: ['ab'], realityPrivateKey: 'priv', realityPublicKey: 'pub', network: 'raw', security: 'reality', subprotocol: 'vless', flow: 'xtls-rprx-vision', fingerprint: 'firefox', realityMode: 'steal-others' } }
@@ -39,10 +40,33 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('ProfileFormPage', () => {
+  it('localizes the Raw editor, managed fields, errors and save hint in English', async () => {
+    server()
+    renderApp(
+      <LocaleProvider locale="en" setLocale={vi.fn()}>
+        <Routes><Route path="/profiles/new" element={<ProfileFormPage />} /></Routes>
+      </LocaleProvider>,
+      { route: '/profiles/new?type=vless' },
+    )
+    await userEvent.click(await screen.findByRole('radio', { name: 'Raw' }))
+    const area = await screen.findByLabelText('config.json') as HTMLTextAreaElement
+    expect(screen.getByRole('radio', { name: 'Form' })).toBeTruthy()
+    expect(screen.getByText('Set in host settings')).toBeTruthy()
+    expect(screen.getByText('Populated when you add users')).toBeTruthy()
+    expect(screen.getByText('Generated from the form')).toBeTruthy()
+    expect(screen.getByText('Validate and create')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy configuration' })).toBeTruthy()
+    fireEvent.change(area, { target: { value: area.value.slice(0, -1) } })
+    await screen.findByText('Changes not saved')
+    expect(area.parentElement?.parentElement?.textContent).not.toMatch(/[а-яё]/i)
+  })
+
   it('проверяет ввод с задержкой, исправление не оставляет прежнюю ошибку', async () => {
     const api = server()
     page('/profiles/new?type=vless&mode=console')
     const area = await screen.findByLabelText('config.json') as HTMLTextAreaElement
+    expect(screen.getByRole('radio', { name: 'Raw' })).toBeTruthy()
+    expect(screen.getByText('Собрано из формы')).toBeTruthy()
     const original = area.value
     const edit = (value: string) => fireEvent.change(area, { target: { value } })
     edit(original.slice(0, -1))

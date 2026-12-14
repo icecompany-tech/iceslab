@@ -74,8 +74,8 @@ try {
   await main.getByRole('button', { name: /Без хостов/ }).click()
   assert.equal(await cards.count(), 1)
   await main.getByRole('link', { name: 'Создать' }).click()
-  await radio('Консоль').waitFor()
-  await shot('MFQ-0',1440,1282,'Создать профиль из реестра','В шапке действия, в настройках переключатель «Форма / Консоль». По умолчанию VLESS.')
+  await radio('Raw').waitFor()
+  await shot('MFQ-0',1440,1282,'Создать профиль из реестра','В шапке действия, в настройках переключатель «Форма / Raw». По умолчанию VLESS.')
   assert.ok(await button('Создать').isDisabled())
   await field('Имя').fill('Имя с пробелом')
   assert.ok(await button('Создать').isDisabled())
@@ -90,7 +90,7 @@ try {
   assert.equal(await enabled.isChecked(), false)
   await enabled.check()
   await radio('NaiveProxy').click()
-  await radio('Консоль').click()
+  await radio('Raw').click()
   const sample = profileReviewList([]).reviewExamples.naive
   assert.equal(await field(sample.file).inputValue(), sample.text)
   await radio('Форма').click()
@@ -131,10 +131,10 @@ try {
   }
   await field('Имя').fill('ru-reality')
   await field('Описание').fill('Вход из России, под Cloudflare')
-  await radio('Консоль').click()
+  await radio('Raw').click()
   const original = await editor.inputValue()
   assert.equal(JSON.parse(original).protocol,'vless')
-  await shot('RMO-0',1440,1099,'Выбрать «Консоль» в новом профиле VLESS','Редактор содержит 26 строк config.json. Доступны ввод, Ctrl+S, копирование и полный экран.')
+  await shot('RMO-0',1440,1099,'Выбрать «Raw» в новом профиле VLESS','Редактор содержит 26 строк config.json. Доступны ввод, Ctrl+S, копирование и полный экран.')
   const geometry = await main.locator('section[class*="basics"], div[class*="wizard"], header[class*="wizardHeading"], div[class*="tools"], div[class*="editor"], div[class*="status"], aside').evaluateAll((items) =>
     items.map((el) => { const r = el.getBoundingClientRect(); return { name: el.className.split("_")[1], x:r.x, y:r.y, width:r.width, height:r.height } }))
   await button('Во весь экран').click()
@@ -160,7 +160,7 @@ try {
   assert.equal(JSON.parse(await editor.inputValue()).streamSettings.security,'none')
   await radio('Форма').click()
   assert.match(await main.getByRole('button',{name:/^Защита/}).innerText(),/none|защиты/i)
-  await radio('Консоль').click()
+  await radio('Raw').click()
   await help('security')
   await button('reality').click()
   await help('privateKey')
@@ -192,7 +192,7 @@ try {
   assert.equal(JSON.parse(await editor.inputValue()).sniffing.routeOnly,false)
   await radio('Форма').click()
   assert.match(await main.getByRole('button',{name:/^Маскировка/}).innerText(),/cdn\.example\.invalid/)
-  await radio('Консоль').click()
+  await radio('Raw').click()
   await field('Имя').fill('review-console')
   await shot('create-console-wide',1920,945,'Открыть редактирование на широком экране','Поле, подсказки и команды доступны при 1920×945.')
   const saved = profileRequest('POST', /^\/api\/profiles$/)
@@ -205,7 +205,7 @@ try {
   assert.equal(row.reviewInbound.sniffing.routeOnly,false)
   await main.getByRole('heading',{name:'review-console'}).waitFor()
   await page.reload()
-  await radio('Консоль').click()
+  await radio('Raw').click()
   assert.equal(JSON.parse(await editor.inputValue()).sniffing.routeOnly,false)
   await radio('Форма').click()
   await field('Описание').fill('Правка из формы')
@@ -216,7 +216,7 @@ try {
   await radio('Список').click()
   await main.getByRole('link',{name:'review-console'}).press('Enter')
   assert.equal(await field('Описание').inputValue(),'Правка из формы')
-  await radio('Консоль').click()
+  await radio('Raw').click()
   assert.equal(JSON.parse(await editor.inputValue()).sniffing.routeOnly,false)
   await page.screenshot({path:join(dir,'browser','console-reopened.png')})
   await page.route('**/api/profiles',route => route.fulfill({json:profileReviewList([])}))
@@ -232,7 +232,7 @@ try {
   await writeFile(join(dir,'create-flow.json'),JSON.stringify({entry,chromium:browser.version(),dpr:1,frames,geometry,protocols:names,uncaught:errors,
     assertions:['Форма, 14 плиток, шесть шагов','Дубликат 409, исправление и создание 201','Отмена и подтверждение удаления 204','Применение рецепта gRPC',
     'Подстановки защиты и ключа','Синтаксическая ошибка без POST','Защита управляемого port','Отмена смены протокола с ручными правками',
-    'Консоль → форма → консоль, создание по Ctrl+S одним POST 201','Обновление описания PUT 200 и повторное открытие из таблицы с сохранением sniffing.routeOnly']},null,2))
+    'Raw → форма → Raw, создание по Ctrl+S одним POST 201','Обновление описания PUT 200 и повторное открытие из таблицы с сохранением sniffing.routeOnly']},null,2))
   console.log('Profile creation OK, '+frames.length+' browser captures, '+entry)
 } finally {
   await browser.close()
