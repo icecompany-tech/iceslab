@@ -99,6 +99,8 @@ export default defineConfig(({ mode }) => ({
               ...panelScreens,
               test(id: string) {
                 return panelScreens.test(id) ||
+                  /\/lib\/(?:storage|net\/portCheck|domain\/nodes)\.ts$/.test(id) ||
+                  /\/lib\/old\/(?:nodes|routingPresets|adapterSlot|geoSets)\.ts$/.test(id) ||
                   /\/lib\/domain\/(?:hostInventory|nodeUsers|expiringUsers|squads)\.ts$/.test(id) ||
                   /\/(?:lib\/old|ui\/CodeArea|contours\/(?:audit|overview)\/(?:screens|components|hooks|lib))\//.test(id)
               },

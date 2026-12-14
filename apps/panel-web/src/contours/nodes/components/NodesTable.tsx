@@ -14,7 +14,9 @@ import { CoreChips } from '@/ui/CoreChip/CoreChip'
 import { Flag } from '@/ui/Flag/Flag'
 import { Icon } from '@/ui/Icon/Icon'
 import { Popover } from '@/ui/Popover/Popover'
-import { moveNodeColumn, NODE_COLUMNS, type NodeColumn, type NodeColumnView, type NodeDensity, visibleNodeColumns } from '@/contours/nodes/lib/nodeColumns'
+import { DEFAULT_NODE_COLUMN_VIEW, moveNodeColumn, NODE_COLUMNS, type NodeColumn, type NodeColumnView, type NodeDensity, visibleNodeColumns } from '@/contours/nodes/lib/nodeColumns'
+import { RegistryColumnsPanel } from '@/ui/RegistryColumnsPanel/RegistryColumnsPanel'
+import { registryColumnDrag } from '@/lib/registry/columns'
 type Column = NodeColumn
 interface Props {
   rows: Node[]
@@ -44,10 +46,7 @@ export function NodesTable({ rows, context, open, footer, layout }: Props) {
   const tableBox = useRef<HTMLDivElement>(null)
   const [dragged, setDragged] = useState<NodeColumn | null>(null)
   const active = visibleNodeColumns(columnView)
-  const setVisible = (key: NodeColumn, shown: boolean) => onColumnView({
-    ...columnView,
-    hidden: shown ? columnView.hidden.filter((id) => id !== key) : [...columnView.hidden, key],
-  })
+  const moveColumn = (source: NodeColumn, target: NodeColumn) => onColumnView(moveNodeColumn(columnView, source, target))
   function cell(key: Column, node: Node) {
     const live = readings.get(node.id)
     const metrics = live?.metrics
@@ -87,36 +86,17 @@ export function NodesTable({ rows, context, open, footer, layout }: Props) {
       <button type="button" aria-label={words.density} title={words.density} aria-pressed={density !== 'normal'} onClick={()=>onDensityChange(density === 'normal' ? 'compact' : density === 'compact' ? 'relaxed' : 'normal')}><Icon name="density"/></button>
       {document.fullscreenEnabled && <button type="button" aria-label={words.fullTable} title={words.fullTable} onClick={()=>{if(document.fullscreenElement) void document.exitFullscreen(); else void tableBox.current?.requestFullscreen()}}><Icon name="fullscreen"/></button>}
       <Popover align="end" trigger={props=><button type="button" {...props} aria-label={words.columns} title={words.columns}><Icon name="columns"/></button>}>
-        <div className={styles.columnMenu}>
-          <button type="button" className={styles.resetColumns} onClick={() => onColumnView({ order: [...NODE_COLUMNS], hidden: NODE_COLUMNS.slice(11) })}>{words.resetColumns}</button>
-          {columnView.order.map((key, index) => <div key={key} className={styles.columnOption}>
-            <button type="button" className={styles.columnGrip} aria-label={words.moveColumn(words[key])} title={words.moveColumn(words[key])} aria-keyshortcuts="ArrowUp ArrowDown" draggable
-              onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', key); setDragged(key) }}
-              onDragEnd={() => setDragged(null)}
-              onDragOver={(event) => { if (dragged) event.preventDefault() }}
-              onDrop={(event) => { event.preventDefault(); if (dragged) onColumnView(moveNodeColumn(columnView, dragged, key)); setDragged(null) }}
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-                event.preventDefault()
-                const target = columnView.order[index + (event.key === 'ArrowUp' ? -1 : 1)]
-                if (target) onColumnView(moveNodeColumn(columnView, key, target))
-                const handle = event.currentTarget
-                requestAnimationFrame(() => handle.focus({ preventScroll: true }))
-              }}
-            ><Icon name="grip" size="sm" /></button>
-            <label><input type="checkbox" checked={active.includes(key)} disabled={key==='registryNode'} onChange={e=>setVisible(key, e.target.checked)}/>{words[key]}</label>
-          </div>)}
-        </div>
+        <RegistryColumnsPanel
+          view={columnView}
+          config={{ columns: NODE_COLUMNS, labels: words, defaultView: DEFAULT_NODE_COLUMN_VIEW, requiredColumn: 'registryNode',
+            texts: { title: words.columns, reset: words.resetColumns, move: words.moveColumn }, classes: { panel: styles.columnMenu, row: styles.columnOption, grip: styles.columnGrip, action: styles.resetColumns } }}
+          onChange={onColumnView}
+        />
       </Popover>
     </div></div>
     <div className={styles.tableScroll}><table className={styles.table} data-density={density} data-extended={active.length>11||undefined}>
       <colgroup>{active.map(key=><col key={key} data-col={key}/>)}</colgroup>
-      <thead><tr>{active.map(key=><th key={key} scope="col" draggable className={styles.columnHeader} title={key==='usersColumn'?words.lastNodeUsers:undefined}
-        onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', key); setDragged(key) }}
-        onDragEnd={() => setDragged(null)}
-        onDragOver={(event) => { if (dragged) event.preventDefault() }}
-        onDrop={(event) => { event.preventDefault(); if (dragged) onColumnView(moveNodeColumn(columnView, dragged, key)); setDragged(null) }}
-      >{words[key]}</th>)}</tr></thead>
+      <thead><tr>{active.map(key=><th key={key} scope="col" className={styles.columnHeader} title={key==='usersColumn'?words.lastNodeUsers:undefined} {...registryColumnDrag(key, dragged, setDragged, moveColumn)}>{words[key]}</th>)}</tr></thead>
       <tbody>{rows.map(node=><tr key={node.id} className={styles.row} data-health={nodeHealth(node.status)} onClick={()=>open(node)}>
         {active.map(key=><td key={key} data-col={key}>{cell(key,node)}</td>)}
       </tr>)}</tbody>

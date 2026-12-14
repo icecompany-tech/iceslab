@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { NodeCard } from '@/contours/nodes/components/NodeCard'
 import styles from '@/contours/nodes/components/nodes.module.css'
@@ -21,6 +21,7 @@ import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
 import { autoNodePageSize, loadNodeColumnView, loadNodeDensity, NODE_COLUMN_KEY, NODE_DENSITY_KEY, type NodeColumnView, type NodeDensity } from '@/contours/nodes/lib/nodeColumns'
 import { writeStored } from '@/lib/storage'
+import { useRegistryAutoRows, useRegistryGridTracks } from '@/lib/registry/useRegistryLayout'
 
 type ChipFilter = 'all' | NodeHealth
 type View = 'cards' | 'list' | 'cascades'
@@ -42,11 +43,8 @@ export default function NodesPage() {
 
   const [pageIndex,setPageIndex] = useState(0)
   const [perPage,setPerPage] = useState<number | null>(null)
-  const [autoRows,setAutoRows] = useState(10)
-  const previousAutoRows = useRef(10)
   const [density,setDensity] = useState<NodeDensity>(loadNodeDensity)
   const [columnView,setColumnView] = useState<NodeColumnView>(loadNodeColumnView)
-  const [columns,setColumns] = useState(3)
   const grid = useRef<HTMLDivElement>(null)
   const registry = useRef<HTMLDivElement>(null)
   const hosts = useHostsList()
@@ -96,45 +94,30 @@ export default function NodesPage() {
   }, [shown, memberships])
 
   const hasGrid = showCards && shown.length>0
-  useLayoutEffect(() => {
-    if (!hasGrid || !grid.current || typeof ResizeObserver==='undefined') return
-    const el = grid.current
-    const measure = () => setColumns(getComputedStyle(el).gridTemplateColumns.split(' ').length || 1)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [hasGrid])
-  const pageSize = perPage ?? (showCards ? columns*3 : autoRows)
-  useLayoutEffect(() => {
-    if (view !== 'list' || perPage !== null) return
-    const root = registry.current
-    if (!root) return
-    const update = () => {
+  const columns = useRegistryGridTracks(grid, hasGrid)
+  const autoRows = useRegistryAutoRows(
+    view === 'list',
+    perPage,
+    setPageIndex,
+    () => {
+      const root = registry.current
+      if (!root) return null
       const height = root.clientHeight || root.getBoundingClientRect().height
       const toolbar = root.querySelector<HTMLElement>(`.${styles.toolbar}`)?.getBoundingClientRect().height ?? 0
       const bar = root.querySelector<HTMLElement>(`.${styles.tableBar}`)?.getBoundingClientRect().height ?? 40
       const pager = root.querySelector<HTMLElement>(`.${styles.pager}`)?.getBoundingClientRect().height ?? 40
       const row = root.querySelector<HTMLElement>('tbody tr')?.getBoundingClientRect().height ?? (density === 'compact' ? 40 : density === 'relaxed' ? 54 : 46)
       const gap = Number.parseFloat(getComputedStyle(root).rowGap || getComputedStyle(root).gap) || 16
-      setAutoRows(autoNodePageSize(height - toolbar - bar - pager - gap * 2, row))
-    }
-    update()
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update)
-      return () => window.removeEventListener('resize', update)
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(root)
-    return () => observer.disconnect()
-  }, [view, perPage, density, shown.length, columnView.hidden.length, region, cascadeFilter])
-  useEffect(() => {
-    if (view === 'list' && perPage === null && previousAutoRows.current !== autoRows) {
-      const previous = previousAutoRows.current
-      setPageIndex((current) => Math.floor((current * previous) / autoRows))
-    }
-    previousAutoRows.current = autoRows
-  }, [autoRows, perPage, view])
+      return autoNodePageSize(height - toolbar - bar - pager - gap * 2, row)
+    },
+    registry,
+    density,
+    shown.length,
+    columnView.hidden.length,
+    region,
+    cascadeFilter,
+  )
+  const pageSize = perPage ?? (showCards ? columns*3 : autoRows)
   const saveColumnView = (next: NodeColumnView) => {
     setColumnView(next)
     writeStored(NODE_COLUMN_KEY, next)

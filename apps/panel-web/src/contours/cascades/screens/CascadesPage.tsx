@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CascadeCard } from '@/contours/cascades/components/CascadeCard'
 import { CascadeColumnsPanel } from '@/contours/cascades/components/CascadeColumnsPanel'
@@ -24,6 +24,8 @@ import { RegistryIcon } from '@/ui/Icon/RegistryIcon'
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
 import { Button } from '@/ui/Button/Button'
+import { useRegistryAutoRows } from '@/lib/registry/useRegistryLayout'
+import { registryColumnDrag } from '@/lib/registry/columns'
 
 type View = 'cards' | 'list'
 type Density = 'compact' | 'normal' | 'relaxed'
@@ -59,9 +61,6 @@ export default function CascadesPage() {
   const [draggedColumn, setDraggedColumn] = useState<CascadeColumnId | null>(null)
   const [page, setPage] = useState(0)
   const [pageOverride, setPageOverride] = useState<number | null>(null)
-  const [autoPageSize, setAutoPageSize] = useState(10)
-  const previousAutoPageSize = useRef(10)
-  const pageRef = useRef(0)
   const pageRoot = useRef<HTMLDivElement>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   const tableBox = useRef<HTMLElement>(null)
@@ -69,7 +68,6 @@ export default function CascadesPage() {
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
 
-  useEffect(() => { pageRef.current = page }, [page])
   const saveColumnView = (next: CascadeColumnView) => {
     setColumnView(next)
     writeStored('iceslab:cascade-columns:v1', next)
@@ -134,6 +132,30 @@ export default function CascadesPage() {
   })
   const active = Object.values(filters).filter(Boolean).length
   const columns = visibleCascadeColumns(columnView)
+  const autoPageSize = useRegistryAutoRows(
+    view === 'list' && shown.length > 0,
+    pageOverride,
+    setPage,
+    () => {
+      const box = tableBox.current
+      if (!box) return null
+      const row = box.querySelector('tbody tr')
+      const rowHeight = row?.getBoundingClientRect().height ?? 0
+      const headHeight = box.querySelector('thead')?.getBoundingClientRect().height ?? 0
+      const toolsHeight = box.querySelector('[data-cascade-tools]')?.getBoundingClientRect().height ?? 0
+      const pagerHeight = box.querySelector('footer')?.getBoundingClientRect().height ?? 0
+      const rootHeight = pageRoot.current?.getBoundingClientRect().height ?? box.getBoundingClientRect().height
+      const toolbarHeight = toolbar.current?.getBoundingClientRect().height ?? 0
+      const available = rootHeight - toolbarHeight - headHeight - toolsHeight - pagerHeight - 32
+      if (rowHeight <= 0 || available <= 0) return null
+      return Math.max(1, Math.floor(available / rowHeight))
+    },
+    pageRoot,
+    pageOverride,
+    shown.length,
+    columns.length,
+    density,
+  )
   const perPage = pageOverride ?? autoPageSize
   const lastPage = Math.max(0, Math.ceil(shown.length / perPage) - 1)
   const currentPage = Math.min(page, lastPage)
@@ -147,38 +169,6 @@ export default function CascadesPage() {
     today: words.colToday,
     push: words.colPush,
   }
-  const hasTable = view === 'list' && shown.length > 0
-  useLayoutEffect(() => {
-    if (!hasTable || pageOverride !== null) return
-    const box = tableBox.current
-    if (!box) return
-    const measure = () => {
-      const row = box.querySelector('tbody tr')
-      const rowHeight = row?.getBoundingClientRect().height ?? 0
-      const headHeight = box.querySelector('thead')?.getBoundingClientRect().height ?? 0
-      const toolsHeight = box.querySelector('[data-cascade-tools]')?.getBoundingClientRect().height ?? 0
-      const pagerHeight = box.querySelector('footer')?.getBoundingClientRect().height ?? 0
-      const rootHeight = pageRoot.current?.getBoundingClientRect().height ?? box.getBoundingClientRect().height
-      const toolbarHeight = toolbar.current?.getBoundingClientRect().height ?? 0
-      const available = rootHeight - toolbarHeight - headHeight - toolsHeight - pagerHeight - 32
-      if (rowHeight <= 0 || available <= 0) return
-      const next = Math.max(1, Math.floor(available / rowHeight))
-      if (previousAutoPageSize.current !== next) {
-        setPage(Math.floor((pageRef.current * previousAutoPageSize.current) / next))
-        previousAutoPageSize.current = next
-      }
-      setAutoPageSize((current) => current === next ? current : next)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [hasTable, pageOverride, shown.length, columns.length, density])
-  useEffect(() => {
-    if (view === 'list' && pageOverride === null && previousAutoPageSize.current !== autoPageSize) {
-      setPage(Math.floor((pageRef.current * previousAutoPageSize.current) / autoPageSize))
-      previousAutoPageSize.current = autoPageSize
-    }
-  }, [autoPageSize, pageOverride, view])
   const changeFilter = (next: Filters) => { setFilters(next); setPage(0) }
   const moveColumn = (source: CascadeColumnId, target: CascadeColumnId) => {
     if (source === target) return
@@ -293,20 +283,7 @@ export default function CascadesPage() {
           <table className={`${styles.table} ${styles[density]}`}>
             <thead>
               <tr>
-                {columns.map((id) => (
-                  <th
-                    key={id}
-                    scope="col"
-                    data-col={id}
-                    draggable
-                    onDragStart={() => setDraggedColumn(id)}
-                    onDragEnd={() => setDraggedColumn(null)}
-                    onDragOver={(event) => { if (draggedColumn) event.preventDefault() }}
-                    onDrop={(event) => { event.preventDefault(); if (draggedColumn) moveColumn(draggedColumn, id); setDraggedColumn(null) }}
-                  >
-                    <button type="button" className={styles.columnHeader} aria-label={words.moveColumn(columnLabels[id])}>{columnLabels[id]}</button>
-                  </th>
-                ))}
+                {columns.map((id) => <th key={id} scope="col" data-col={id} {...registryColumnDrag(id, draggedColumn, setDraggedColumn, moveColumn)}><button type="button" className={styles.columnHeader} aria-label={words.moveColumn(columnLabels[id])}>{columnLabels[id]}</button></th>)}
               </tr>
             </thead>
             <tbody>

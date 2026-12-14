@@ -1,4 +1,5 @@
 import { readStored } from '@/lib/storage'
+import { normalizeRegistryColumns } from '@/lib/registry/columns'
 
 export const CASCADE_COLUMNS = ['cascade', 'hops', 'path', 'reach', 'today', 'push'] as const
 export type CascadeColumnId = typeof CASCADE_COLUMNS[number]
@@ -27,10 +28,7 @@ export function loadCascadeColumnView(): CascadeColumnView {
     }
   })
   if (!stored) return DEFAULT_CASCADE_COLUMN_VIEW
-  const order = [...stored.order]
-  for (const id of CASCADE_COLUMNS) if (!order.includes(id)) order.push(id)
-  const hidden = stored.hidden.filter((id) => order.includes(id))
-  return { order, hidden }
+  return normalizeRegistryColumns(CASCADE_COLUMNS, stored.order, stored.hidden, 'cascade')
 }
 
 export function visibleCascadeColumns(view: CascadeColumnView): CascadeColumnId[] {

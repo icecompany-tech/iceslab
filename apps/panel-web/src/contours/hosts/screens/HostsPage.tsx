@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { HostToolbarIcon } from '@/contours/hosts/components/HostToolbarIcon'
 import { HostColumnsPanel } from '@/contours/hosts/components/HostColumnsPanel'
@@ -8,6 +8,7 @@ import { DICT } from '@/contours/hosts/dict'
 import { useBindingsList, useFleet, useHostsList, useOldSquads, useProfilesList, useReorderHosts } from '@/contours/hosts/hooks/useHosts'
 import { hiddenByOperator } from '@/contours/hosts/lib/hostVisibility'
 import { HOST_COLUMN_KEY, loadHostColumnView, type HostColumnId, type HostColumnView, type HostDensity } from '@/contours/hosts/lib/columns'
+import { registryColumnDrag } from '@/lib/registry/columns'
 import { autoHostPageSize } from '@/contours/hosts/lib/hostsView'
 import { nodeHealth } from '@/lib/domain/overview'
 import { fmtNumber } from '@/lib/format'
@@ -27,6 +28,7 @@ import { hostEndpoint, hostProtocol, statusAge } from '@/contours/hosts/lib/host
 import { profileTransport } from '@/lib/old/profileTransport'
 import { Select } from '@/ui/Select/Select'
 import { Switch } from '@/ui/Switch/Switch'
+import { useRegistryAutoRows, useRegistryGridTracks } from '@/lib/registry/useRegistryLayout'
 
 // PUT /api/hosts/reorder takes at most this many ids (hosts.routes.ts:162).
 const REORDER_LIMIT = 64
@@ -55,15 +57,11 @@ export default function HostsPage() {
   const [columnView, setColumnView] = useState<HostColumnView>(loadHostColumnView)
 
   const [pageIndex, setPageIndex] = useState(0)
-  const [columns, setColumns] = useState(3)
   const grid = useRef<HTMLDivElement>(null)
   const tableBox = useRef<HTMLDivElement>(null)
-  const previousAutoPageSize = useRef(10)
   const [pageOverride, setPageOverride] = useState<number | null>(null)
-  const [autoPageSize, setAutoPageSize] = useState(10)
   const columnOrder = columnView.order
   const visibleColumnOrder = columnOrder.filter((id) => !columnView.hidden.includes(id))
-  const pageSize = pageOverride ?? (view === 'cards' ? columns * 3 : autoPageSize)
 
   const bindingById = useMemo(() => new Map((bindings.data?.bindings ?? []).map((b) => [b.id, b])), [bindings.data])
   const nodeById = useMemo(() => new Map((nodes.data?.nodes ?? []).map((n) => [n.id, n])), [nodes.data])
@@ -94,21 +92,15 @@ export default function HostsPage() {
     return (chip === 'all' || stateOf(h) === chip) && (!country || node?.countryCode?.toUpperCase() === country) && searchable.includes(needle)
   })
   const hasCards = view === 'cards' && shown.length > 0
-  useLayoutEffect(() => {
-    const el = grid.current
-    if (!hasCards || !el) return
-    const update = () => setColumns(getComputedStyle(el).gridTemplateColumns.split(' ').length)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [hasCards])
-  useLayoutEffect(() => {
-    if (view !== 'list' || pageOverride !== null) return
-    const box = tableBox.current
-    const parent = box?.parentElement
-    if (!box || !parent) return
-    const update = () => {
+  const columns = useRegistryGridTracks(grid, hasCards)
+  const autoPageSize = useRegistryAutoRows(
+    view === 'list',
+    pageOverride,
+    setPageIndex,
+    () => {
+      const box = tableBox.current
+      const parent = box?.parentElement
+      if (!box || !parent) return null
       const header = box.querySelector<HTMLElement>('thead')?.getBoundingClientRect().height || 32
       const row = box.querySelector<HTMLElement>('tbody tr')?.getBoundingClientRect().height || 46
       const caption = box.querySelector<HTMLElement>('[data-host-table-caption]')?.getBoundingClientRect().height || 0
@@ -116,24 +108,15 @@ export default function HostsPage() {
       const parentRect = parent.getBoundingClientRect()
       const boxRect = box.getBoundingClientRect()
       const available = parentRect.bottom - boxRect.top - caption - footer
-      setAutoPageSize(autoHostPageSize(Math.max(0, available), header, row))
-    }
-    update()
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', update)
-      return () => window.removeEventListener('resize', update)
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [view, pageOverride, shown.length, showStale, columnView.density, columnView.hidden.length])
-  useEffect(() => {
-    if (view === 'list' && pageOverride === null && previousAutoPageSize.current !== autoPageSize) {
-      const previous = previousAutoPageSize.current
-      setPageIndex((current) => Math.floor((current * previous) / autoPageSize))
-    }
-    previousAutoPageSize.current = autoPageSize
-  }, [autoPageSize, pageOverride, view])
+      return autoHostPageSize(Math.max(0, available), header, row)
+    },
+    tableBox,
+    shown.length,
+    showStale,
+    columnView.density,
+    columnView.hidden.length,
+  )
+  const pageSize = pageOverride ?? (view === 'cards' ? columns * 3 : autoPageSize)
   const lastPage = Math.max(0, Math.ceil(shown.length / pageSize) - 1)
   const page = Math.min(pageIndex, lastPage)
   const start = page * pageSize
@@ -279,21 +262,7 @@ export default function HostsPage() {
           <div className={styles.tableScroll}><table className={`${styles.table} ${styles[columnView.density]}`} data-stale={showStale || undefined} data-hidden={columnView.hidden.join(' ') || undefined}>
             <thead>
               <tr>
-                {visibleColumnOrder.map((id) => <th key={id} scope="col" data-column={id} draggable
-                  className={styles.columnHeader}
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', id)
-                    setDraggedColumn(id)
-                  }}
-                  onDragOver={(event) => { if (draggedColumn) event.preventDefault() }}
-                  onDrop={(event) => {
-                    event.preventDefault()
-                    if (draggedColumn) moveColumn(draggedColumn, id)
-                    setDraggedColumn(null)
-                  }}
-                  onDragEnd={() => setDraggedColumn(null)}
-                >{words.col[id]}</th>)}
+                {visibleColumnOrder.map((id) => <th key={id} scope="col" data-column={id} className={styles.columnHeader} {...registryColumnDrag(id, draggedColumn, setDraggedColumn, moveColumn)}>{words.col[id]}</th>)}
                 {showStale && <th scope="col" data-column="stale">{words.col.stale}</th>}
                 <th scope="col" aria-label={words.moveTop} />
               </tr>
