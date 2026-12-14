@@ -275,7 +275,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		// lock here, before the node row, so an attach cannot deadlock a rule edit.
 		if p.HasPolicy && p.PolicyID != nil {
 			if err := nodepolicies.LockPolicyForAttach(ctx, tx, *p.PolicyID); err != nil {
-				return err
+				return fmt.Errorf("lock node policy for attach: %w", err)
 			}
 		}
 		current, err := fleet.LockNodeEdit(ctx, tx, id)
@@ -311,7 +311,7 @@ func (w nodeUpdateWriter) Update(ctx context.Context, id uuid.UUID, p nodeUpdate
 		if p.HasPolicy && p.PolicyID != nil {
 			bad, err := nodepolicies.PolicyFitForNode(ctx, tx, *p.PolicyID, id)
 			if err != nil {
-				return err
+				return fmt.Errorf("check node policy fit: %w", err)
 			}
 			if bad != nil {
 				reason := "it has a rule routing into WARP, and WARP egress is not enabled on this node"

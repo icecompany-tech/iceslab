@@ -120,7 +120,7 @@ func NewWriter(db writeDB, effects Effects) *Writer { return &Writer{db: db, eff
 // take this lock before the node row lock, matching Writer's lock order.
 func LockPolicyForAttach(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	if _, err := sqlcgen.New(tx).LockPolicyForAttach(ctx, id); errors.Is(err, pgx.ErrNoRows) {
-		return kernel.Refuse("NOT_FOUND", "node policy not found")
+		return fmt.Errorf("lock node policy for attach: %w", kernel.Refuse("NOT_FOUND", "node policy not found"))
 	} else if err != nil {
 		return fmt.Errorf("lock node policy for attach: %w", err)
 	}
