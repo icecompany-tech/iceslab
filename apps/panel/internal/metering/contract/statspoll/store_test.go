@@ -242,4 +242,15 @@ func TestCommittedPollAndReset(t *testing.T) {
 	if err := db.QueryRow(ctx, "select online_at from user_traffic where user_id=$1", id).Scan(&current); err != nil || !current.Equal(online) {
 		t.Fatalf("mtg roster changed presence: before=%v after=%v err=%v", online, current, err)
 	}
+
+	// Older agents omit false on every user. An idle cumulative core can
+	// set the global flag even when only Hysteria has users.
+	s.Cumulative = true
+	s.Cores = []Core{{Protocol: "xray", Engine: "xray", Cumulative: true}, {Protocol: "hysteria", Engine: "hysteria", BytesIn: 17, BytesOut: 5}}
+	row := User{UserID: id, Protocol: "hysteria", Engine: "hysteria", BytesIn: 17, BytesOut: 5}
+	nextPoll(row)
+	check(used, id, 157)
+	nextPoll(row)
+	check(used, id, 179)
+	check(day, id, before+173)
 }

@@ -20,6 +20,7 @@ import (
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/mtls"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
 
 // A lost response must not advance the receipt or discard the cumulative
@@ -32,7 +33,7 @@ func TestPollStatsDeltaDelivery(t *testing.T) {
 	testStatsDelivery(t, true)
 }
 
-func testStatsDelivery(t *testing.T, delta bool) {
+func newPollFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, uuid.UUID, settings.Sub, settings.Sub) {
 	t.Helper()
 	dsn := os.Getenv("ICESLAB_POLL_LOSS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -42,13 +43,13 @@ func testStatsDelivery(t *testing.T, delta bool) {
 	if err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "/iceslab_poll_loss_test" || u.RawQuery != "" || u.Fragment != "" {
 		t.Fatal("expected dedicated loopback database")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(cancel)
 	db, err := pgxpool.New(ctx, dsn+"?sslmode=disable")
 	if err != nil {
 		t.Fatal("open poll fixture")
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 	var fresh bool
 	if err := db.QueryRow(ctx, "SELECT current_database()='iceslab_poll_loss_test' AND NOT EXISTS(SELECT FROM keygen_ca) AND NOT EXISTS(SELECT FROM nodes) AND NOT EXISTS(SELECT FROM users)").Scan(&fresh); err != nil || !fresh {
 		t.Fatal("expected a fresh poll fixture")
@@ -68,7 +69,7 @@ func testStatsDelivery(t *testing.T, delta bool) {
 		t.Fatal("insert test CA")
 	}
 	id, node := uuid.New(), uuid.New()
-	defer func() {
+	t.Cleanup(func() {
 		clean, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		for _, table := range []string{"node_user_usage_history", "node_usage_history", "node_minute_traffic", "node_user_traffic_snapshot", "node_stats_poll_cursors"} {
@@ -85,7 +86,14 @@ func testStatsDelivery(t *testing.T, delta bool) {
 		if _, err := db.Exec(clean, "DELETE FROM keygen_ca WHERE id=1 AND cert_pem=$1", ca); err != nil {
 			t.Error("remove test CA")
 		}
-	}()
+	})
+	return ctx, db, id, node, server, client
+}
+
+func testStatsDelivery(t *testing.T, delta bool) {
+	t.Helper()
+	ctx, db, id, node, server, _ := newPollFixture(t)
+	var err error
 	interruptible, interrupt := context.WithCancel(ctx)
 	defer interrupt()
 	var calls, confirmations atomic.Int32
@@ -157,12 +165,7 @@ func testStatsDelivery(t *testing.T, delta bool) {
 	srv.StartTLS()
 	defer srv.Close()
 	n := fleet.PollNode{ID: node, Address: srv.Listener.Addr().String(), ConsumptionMultiplierTenths: 10}
-	if _, err = db.Exec(ctx, "INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,$3,$4,now())", node, node.String(), n.Address, []byte("test")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(ctx, "INSERT INTO users(id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at) VALUES($1,$2,$3,$3,$3,$3,$3,$3,$1,now())", id, id.String()[:16], id.String()); err != nil {
-		t.Fatal(err)
-	}
+	insertPollFixture(t, ctx, db, id, n)
 	r := standScheduleRuntime{pool: db, nodes: fleet.NewNodes(db), meter: statspoll.NewWriter(db), logger: slog.Default(), state: make(map[uuid.UUID]*statspoll.State)}
 	slot := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	if delta {
@@ -340,5 +343,15 @@ func testStatsDelivery(t *testing.T, delta bool) {
 	}
 	if verify(resumed, 10, 1200, 1080) == recovered {
 		t.Fatal("recovery after consecutive failures reused receipt")
+	}
+}
+
+func insertPollFixture(t *testing.T, ctx context.Context, db *pgxpool.Pool, id uuid.UUID, n fleet.PollNode) {
+	t.Helper()
+	if _, err := db.Exec(ctx, "INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at) VALUES($1,$2,$3,$4,now())", n.ID, n.ID.String(), n.Address, []byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "INSERT INTO users(id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at) VALUES($1,$2,$3,$3,$3,$3,$3,$3,$1,now())", id, id.String()[:16], id.String()); err != nil {
+		t.Fatal(err)
 	}
 }

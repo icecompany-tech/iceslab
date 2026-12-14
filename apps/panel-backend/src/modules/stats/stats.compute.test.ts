@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeNodeStatsWrites,
   computeNodeTotalsFromCores,
+  classifyCumulativeUsers,
   computeUserDeltas,
   snapshotKey,
   type StatsUserEntry,
@@ -355,6 +356,55 @@ describe('computeUserDeltas per adapter (A-163)', () => {
       start,
     );
     expect(billed).toBe(10 * MB + 9 * GB);
+  });
+});
+
+describe('classifyCumulativeUsers (legacy mixed agents)', () => {
+  it('uses an exact protocol/engine core match when user flags are omitted', () => {
+    const result = classifyCumulativeUsers(
+      [
+        { userId: 'h', bytesIn: 7, bytesOut: 0, protocol: 'hysteria', engine: 'hysteria' },
+        { userId: 'x', bytesIn: 100, bytesOut: 0, protocol: 'xray', engine: 'xray' },
+      ],
+      [
+        { protocol: 'xray', engine: 'xray', bytesIn: 100, bytesOut: 0, cumulative: true },
+        { protocol: 'hysteria', engine: 'hysteria', bytesIn: 7, bytesOut: 0, cumulative: false },
+      ],
+    );
+    expect(result.cumulative.map((u) => u.userId)).toEqual(['x']);
+    expect(result.delta.map((u) => u.userId)).toEqual(['h']);
+  });
+
+  it('does not snapshot a lone Hysteria row when Xray has no user rows', () => {
+    const result = classifyCumulativeUsers(
+      [{ userId: 'h', bytesIn: 7, bytesOut: 2, protocol: 'hysteria', engine: 'hysteria' }],
+      [
+        { protocol: 'xray', engine: 'xray', bytesIn: 100, bytesOut: 0, cumulative: true },
+        { protocol: 'hysteria', engine: 'hysteria', bytesIn: 7, bytesOut: 2, cumulative: false },
+      ],
+    );
+    expect(result.cumulative).toEqual([]);
+    expect(result.delta.map((u) => u.userId)).toEqual(['h']);
+  });
+
+  it('keeps the legacy all-cumulative fallback without an exact core match', () => {
+    const users = [{ userId: 'legacy', bytesIn: 12, bytesOut: 0 }];
+    const result = classifyCumulativeUsers(users, [
+      { protocol: 'xray', engine: 'xray', bytesIn: 12, bytesOut: 0, cumulative: true },
+    ]);
+    expect(result).toEqual({ cumulative: users, delta: [] });
+  });
+
+  it('preserves explicit per-user flags and ignores unavailable core matches', () => {
+    const users = [
+      { userId: 'delta', bytesIn: 0, bytesOut: 0, cumulative: false, protocol: 'mtproto', engine: 'mtproto' },
+      { userId: 'cum', bytesIn: 20, bytesOut: 0, cumulative: true, protocol: 'xray', engine: 'xray' },
+    ];
+    const result = classifyCumulativeUsers(users, [
+      { protocol: 'mtproto', engine: 'mtproto', bytesIn: 20, bytesOut: 0, cumulative: true, noData: true },
+    ]);
+    expect(result.cumulative.map((u) => u.userId)).toEqual(['cum']);
+    expect(result.delta.map((u) => u.userId)).toEqual(['delta']);
   });
 });
 

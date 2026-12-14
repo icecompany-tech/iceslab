@@ -109,6 +109,20 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 		reported[u.UserID] = false
 		tagged = tagged || u.Cumulative != nil
 	}
+	// Older agents omitted false for delta users. If all cumulative cores
+	// were idle, the only mode information left is in the per-core totals.
+	var legacyDelta map[adapter]bool
+	if s.Cumulative && !tagged && len(s.Cores) > 0 {
+		legacyDelta = make(map[adapter]bool, len(s.Cores))
+		for _, c := range s.Cores {
+			if c.Protocol != "" && c.Engine != "" && !c.NoData {
+				key := adapter{c.Protocol, c.Engine}
+				// Conflicting reports retain the conservative cumulative fallback.
+				previous, seen := legacyDelta[key]
+				legacyDelta[key] = !c.Cumulative && (!seen || previous)
+			}
+		}
+	}
 	if len(reported) > 0 {
 		ids := slices.SortedFunc(maps.Keys(reported), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 		existing, e := q.LockTrafficParents(ctx, ids)
@@ -152,7 +166,11 @@ func applySample(ctx context.Context, q *sqlcgen.Queries, c Claim, s Sample, pre
 	}
 	for _, u := range s.Users {
 		v := pair{u.BytesIn, u.BytesOut}
-		if s.Cumulative && (!tagged || (u.Cumulative != nil && *u.Cumulative)) {
+		cumulative := u.Cumulative != nil && *u.Cumulative
+		if !tagged {
+			cumulative = !legacyDelta[adapter{u.Protocol, u.Engine}]
+		}
+		if s.Cumulative && cumulative {
 			if !reported[u.UserID] {
 				continue
 			}

@@ -236,6 +236,55 @@ export interface CoreTotalEntry {
 }
 
 /**
+ * Split users for a response whose top-level cumulative bit is true.
+ *
+ * New agents tag each user explicitly.  Older mixed-node agents omitted that
+ * field, however, while still reporting protocol/engine on both the user and
+ * core rows.  In that narrow case the matching core is the authoritative
+ * counter mode.  If no unambiguous match exists, retain the historical
+ * all-users-cumulative fallback.
+ */
+export function classifyCumulativeUsers(
+  users: StatsUserEntry[],
+  cores: CoreTotalEntry[],
+): { cumulative: StatsUserEntry[]; delta: StatsUserEntry[] } {
+  if (users.some((u) => u.cumulative !== undefined)) {
+    return {
+      cumulative: users.filter((u) => u.cumulative),
+      delta: users.filter((u) => !u.cumulative),
+    };
+  }
+
+  const modes = new Map<string, boolean>();
+  const conflicted = new Set<string>();
+  for (const core of cores) {
+    if (core.noData || !core.protocol || !core.engine) continue;
+    const key = `${core.protocol}|${core.engine}`;
+    if (conflicted.has(key)) continue;
+    const previous = modes.get(key);
+    if (previous !== undefined && previous !== core.cumulative) {
+      modes.delete(key);
+      conflicted.add(key);
+      continue;
+    }
+    modes.set(key, core.cumulative);
+  }
+
+  const modeOf = (u: StatsUserEntry): boolean | undefined => {
+    if (!u.protocol || !u.engine) return undefined;
+    const key = `${u.protocol}|${u.engine}`;
+    return modes.has(key) ? modes.get(key) : undefined;
+  };
+  if (!users.some((u) => modeOf(u) !== undefined)) {
+    return { cumulative: users, delta: [] };
+  }
+  return {
+    cumulative: users.filter((u) => modeOf(u) !== false),
+    delta: users.filter((u) => modeOf(u) === false),
+  };
+}
+
+/**
  * A-152: the node's raw bytes this poll, adapter by adapter. A cumulative
  * adapter is deltaed against its own snapshot (first sight baselines to 0, a
  * drop below the snapshot is a restart and re-baselines to 0); a delta adapter

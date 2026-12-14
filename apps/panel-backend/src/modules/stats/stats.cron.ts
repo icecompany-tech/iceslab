@@ -7,6 +7,7 @@ import {
   computeNodeStatsWrites,
   computeNodeTotalsFromCores,
   computeUserDeltas,
+  classifyCumulativeUsers,
   snapshotKey,
   type StatsUserEntry,
 } from './stats.compute.js';
@@ -175,9 +176,7 @@ export async function pollNodeStats(scheduledAt?: Date): Promise<{ ok: number; f
         // ('', '') snapshot row on this node is dropped (A-163 transition).
         let adapterKeyedUsers: string[] = [];
         if (res.cumulative && userList.length > 0) {
-          const tagged = userList.some((u) => u.cumulative !== undefined);
-          const cumulativeUsers = tagged ? userList.filter((u) => u.cumulative) : userList;
-          const deltaUsers = tagged ? userList.filter((u) => !u.cumulative) : [];
+          const { cumulative: cumulativeUsers, delta: deltaUsers } = classifyCumulativeUsers(userList, res.cores ?? []);
           if (cumulativeUsers.length > 0) {
             const prevRows = await tx.nodeUserTrafficSnapshot.findMany({
               where: { nodeId: node.id, userId: { in: cumulativeUsers.map((u) => u.userId) } },
