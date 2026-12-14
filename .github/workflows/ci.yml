@@ -915,6 +915,12 @@ jobs:
           go build ./...
           go vet ./...
 
+      - name: Check panel-to-agent JSON compatibility and drawing digests
+        run: |
+          set -euo pipefail
+          go test -C packages/contract -count=1 -v ./...
+          python3 -I apps/panel/api/check-agent-json.py
+
       - name: Test the Go panel on the migrated database
         working-directory: apps/panel
         env:
