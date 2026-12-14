@@ -48,6 +48,14 @@ func TestHostWriteOpenAPIRequestBodiesMatchParser(t *testing.T) {
 	if port.Minimum == nil || *port.Minimum != 1 || port.Maximum == nil || *port.Maximum != 65535 {
 		t.Fatalf("port bounds=%#v", port)
 	}
+	move := updateSchema.Properties["portMove"]
+	if len(move.Enum) != 2 || move.Enum[0] != "host" || move.Enum[1] != "binding" {
+		t.Fatalf("port move enum=%v", move.Enum)
+	}
+	fingerprint := createSchema.Properties["fingerprintOverride"]
+	if !fingerprint.Nullable || len(fingerprint.Enum) != 8 || fingerprint.Enum[7] != nil {
+		t.Fatalf("fingerprint schema=%#v", fingerprint)
+	}
 	formats := createSchema.Properties["disableForFormats"]
 	if got := formats.Items.Enum; len(got) != 17 || formats.Items.MaxLength != nil {
 		t.Fatalf("format enum length=%d", len(got))

@@ -99,6 +99,17 @@ test('geo-set refresh has no request body', () => {
   assert.equal(op.requestBody, undefined, 'refresh is a bodyless POST')
 })
 
+test('only three writes accept both an omitted body and a payload', () => {
+  const optional = []
+  for (const item of Object.values(spec.paths)) {
+    for (const method of ['post', 'put', 'patch']) {
+      const op = item[method]
+      if (op?.requestBody && resolve(op.requestBody).required !== true) optional.push(op.operationId)
+    }
+  }
+  assert.deepEqual(optional.sort(), ['changeQueue', 'restoreDefaultSubscriptionTemplate', 'rotateCascadeTunnels'])
+})
+
 test('only explicitly bodyless writes omit a request schema', () => {
   const withoutBody = []
   for (const [path, item] of Object.entries(spec.paths)) {

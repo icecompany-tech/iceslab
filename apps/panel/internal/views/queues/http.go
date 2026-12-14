@@ -56,7 +56,7 @@ func Register(api huma.API, store storeAPI) {
 		}
 		rows, summary, err := store.Jobs(ctx, in.Name, in.State, in.Offset)
 		if err != nil {
-			return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("QUEUE_NOT_FOUND", err.Error()))
+			return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("QUEUE_NOT_FOUND", "Queue unavailable"))
 		}
 		out := &jobsOut{}
 		out.Body.Queue, out.Body.Rows, out.Body.PageSize = summary, rows, pageSize
@@ -78,7 +78,7 @@ func Register(api huma.API, store storeAPI) {
 		out := &actionOutput{}
 		if in.Action == "pause" || in.Action == "resume" {
 			if err := store.Pause(ctx, in.Name, in.Action == "pause"); err != nil {
-				return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("QUEUE_NOT_FOUND", err.Error()))
+				return nil, httpjson.Refused(http.StatusNotFound, kernel.Refuse("QUEUE_NOT_FOUND", "Queue unavailable"))
 			}
 			out.Body.Paused = new(in.Action == "pause")
 			return out, nil
@@ -92,7 +92,7 @@ func Register(api huma.API, store storeAPI) {
 		}
 		affected, requested, err := store.Change(ctx, in.Name, in.Action, refs, offset)
 		if err != nil {
-			return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("QUEUE_CHANGED", err.Error()))
+			return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("QUEUE_CHANGED", "Could not apply the selection. Refresh the queue and try again."))
 		}
 		out.Body.Affected, out.Body.Requested = &affected, &requested
 		return out, nil

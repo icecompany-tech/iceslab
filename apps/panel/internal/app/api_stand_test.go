@@ -106,6 +106,42 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 		}
 		return string(body)
 	}
+	// The shared JSON middleware owns the body. Check omission through the
+	// real HTTP stack, independently of the published OpenAPI required flag.
+	for _, route := range []struct{ method, path string }{
+		{"PUT", "/api/hosts/reorder"},
+		{"POST", "/api/named-outbounds"},
+		{"PUT", "/api/named-outbounds/{id}"},
+		{"POST", "/api/node-policies"},
+		{"PUT", "/api/node-policies/{id}"},
+		{"POST", "/api/profiles"},
+		{"PUT", "/api/profiles/{id}"},
+		{"POST", "/api/profiles/{id}/revisions/{revision}/restore"},
+		{"POST", "/api/regions"},
+		{"PUT", "/api/regions/{id}"},
+		{"POST", "/api/route-policies"},
+		{"PUT", "/api/route-policies/{id}"},
+		{"POST", "/api/routing-presets"},
+		{"PUT", "/api/routing-presets/{id}"},
+		{"POST", "/api/squads"},
+		{"PUT", "/api/squads/reorder"},
+		{"PUT", "/api/squads/{id}"},
+		{"POST", "/api/srr"},
+		{"PUT", "/api/srr/reorder"},
+		{"POST", "/api/srr/test"},
+		{"PUT", "/api/srr/{id}"},
+		{"POST", "/api/subscription-templates"},
+		{"POST", "/api/subscription-templates/dry-run"},
+		{"POST", "/api/subscription-templates/import"},
+		{"PUT", "/api/subscription-templates/{id}"},
+		{"POST", "/api/users"},
+		{"POST", "/api/users/bulk"},
+		{"PUT", "/api/users/{id}"},
+	} {
+		path := strings.NewReplacer("{id}", id.String(), "{revision}", "1").Replace(route.path)
+		call(route.method, path, "", true, http.StatusBadRequest)
+	}
+	call("POST", "/api/subscription-templates/"+id.String()+"/revisions/1/restore", "", true, http.StatusForbidden)
 	checkCascadeNodeDeletion(t, pool, call)
 	call("GET", "/-/live", "", false, 200)
 	call("GET", "/health", "", false, 200)

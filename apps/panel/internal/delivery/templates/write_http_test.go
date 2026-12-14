@@ -65,6 +65,13 @@ func TestTemplateWriteHTTP(t *testing.T) {
 	if got := call("PUT", id, map[string]any{"expectedCurrentRevision": 1}, 409, false); len(got) != 2 || got["currentRevision"] != float64(2) {
 		t.Fatal(got)
 	}
+	missing := httptest.NewRequest(http.MethodPost, base+id+"/revisions/1/restore", nil)
+	missing.Header.Set("Fixture-Session", "yes")
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, missing)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("restore without body: %d", recorder.Code)
+	}
 	if got := call("POST", id+"/revisions/1/restore", map[string]any{"expectedCurrentRevision": 2}, 403, false); got["error"] != "TEMPLATE_HISTORY_ADMIN_ONLY" {
 		t.Fatal(got)
 	}

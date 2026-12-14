@@ -86,7 +86,10 @@ CREATE TRIGGER queue_probe BEFORE DELETE OR UPDATE ON panel.river_job FOR EACH R
 	both := fmt.Sprintf(`{"offset":50,"refs":["%s","%s"]}`, a.Ref, b.Ref)
 	for _, action := range []string{"clear", "retry"} {
 		exec("ALTER SEQUENCE public.queue_probe RESTART WITH 1")
-		call("POST", action, both, 409)
+		response := string(call("POST", action, both, 409))
+		if !strings.Contains(response, "QUEUE_CHANGED") || strings.Contains(response, "second change refused") || strings.Contains(response, "SQLSTATE") {
+			t.Fatalf("unexpected conflict response: %s", response)
+		}
 		check("SELECT last_value=2 FROM public.queue_probe")
 		check("SELECT count(*)=52 AND bool_and(state='discarded') FROM panel.river_job")
 	}

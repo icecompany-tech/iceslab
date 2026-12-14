@@ -139,6 +139,7 @@ func (s *Shadow) OpenAPIJSON() ([]byte, error) {
 	if err := addManualOperations(mainDoc); err != nil {
 		return nil, err
 	}
+	requireParsedBodies(mainDoc)
 	merged, err := json.Marshal(mainDoc)
 	if err != nil {
 		return nil, fmt.Errorf("encode operator OpenAPI: %w", err)
@@ -149,6 +150,55 @@ func (s *Shadow) OpenAPIJSON() ([]byte, error) {
 	}
 	out.WriteByte('\n')
 	return out.Bytes(), nil
+}
+
+// ParseBody consumes JSON before Huma handles these operations. Setting
+// Required on the live operation would make Huma read the empty stream
+// again. Only annotate the independent document exported to clients.
+func requireParsedBodies(doc map[string]any) {
+	paths, _ := doc["paths"].(map[string]any)
+	for _, raw := range paths {
+		item, _ := raw.(map[string]any)
+		for _, method := range []string{"post", "put", "patch"} {
+			op, _ := item[method].(map[string]any)
+			body, _ := op["requestBody"].(map[string]any)
+			if body == nil {
+				continue
+			}
+			switch op["operationId"] {
+			case "reorderHosts",
+				"createNamedOutbound",
+				"updateNamedOutbound",
+				"createNodePolicy",
+				"updateNodePolicy",
+				"createProfile",
+				"updateProfile",
+				"restoreProfileRevision",
+				"createRegion",
+				"updateRegion",
+				"createRoutePolicy",
+				"updateRoutePolicy",
+				"createRoutingPreset",
+				"updateRoutingPreset",
+				"createSquad",
+				"reorderSquads",
+				"updateSquad",
+				"createSubscriptionRule",
+				"reorderSubscriptionRules",
+				"testSubscriptionRules",
+				"updateSubscriptionRule",
+				"createSubscriptionTemplate",
+				"dryRunSubscriptionTemplate",
+				"importSubscriptionTemplate",
+				"updateSubscriptionTemplate",
+				"restoreSubscriptionTemplateRevision",
+				"createUser",
+				"bulkUsers",
+				"updateUser":
+				body["required"] = true
+			}
+		}
+	}
 }
 
 func mergeOpenAPIDoc(base, extra map[string]any) error {
