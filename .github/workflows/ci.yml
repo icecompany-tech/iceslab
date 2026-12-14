@@ -89,6 +89,7 @@ jobs:
             web:
               - *common
               - 'apps/panel-web/**'
+              - 'apps/panel/api/operator-openapi.json'
               - 'docker-compose.go.yml'
               - 'scripts/install-go.sh'
               - 'scripts/iceslab.sh'
@@ -113,6 +114,8 @@ jobs:
               - *common
               - 'go.work'
               - 'apps/panel/**'
+              - 'apps/panel-backend/src/modules/subscription/subscription.page*.ts'
+              - 'packages/shared/**'
               - 'scripts/ops/test-go-stand-upgrade.sh'
               - 'scripts/ops/check-go-stand-subscription.py'
               - 'scripts/ops/test-go-stand-workers.sh'
@@ -811,6 +814,13 @@ jobs:
         run: |
           node --experimental-strip-types generate_core_gate.mjs
           git diff --exit-code -- core_gate_manifest.json
+
+      - name: Check the embedded subscription page against its sources
+        working-directory: apps/panel
+        run: |
+          go generate ./internal/delivery/subpage
+          git add -N -- internal/delivery/subpage/assets
+          git diff --exit-code --stat -- internal/delivery/subpage/assets
 
       - name: The sqlc snapshot matches Prisma's schema
         working-directory: apps/panel-backend
