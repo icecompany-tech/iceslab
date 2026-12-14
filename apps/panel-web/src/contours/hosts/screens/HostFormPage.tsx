@@ -1,5 +1,5 @@
 import { useOpenSteps } from '@/ui/Step/useOpenSteps'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import styles from '@/contours/hosts/components/hosts.module.css'
 import { DICT } from '@/contours/hosts/dict'
@@ -54,6 +54,7 @@ function HostForm({ host }: { host: Host | null }) {
   const initialFailures = transfer && transfer.hostId === host?.id ? transfer.failures : []
   const [url] = useSearchParams()
   const isNew = host === null
+  const nodeHintId = useId()
   const hosts = useHostsList()
   const bindings = useBindingsList()
   const fleet = useFleet()
@@ -326,7 +327,9 @@ function HostForm({ host }: { host: Host | null }) {
                   <input className={styles.search} aria-label={words.nodeFind} placeholder={words.nodeFind} value={nodeFind} onChange={(e) => setNodeFind(e.target.value)} />
                   {profile && <Switch label={words.onlyFree} checked={onlyFree} onChange={setOnlyFree} />}
                 </div>
-                <div className={styles.list} role="radiogroup" aria-label={words.stepNode} aria-required="true" data-missing={!effectiveNodeId || undefined}>
+                {!effectiveNodeId && <span id={nodeHintId} className={styles.nodeHint}>{words.chooseNode}</span>}
+                <div className={styles.list} role="radiogroup" aria-label={words.stepNode} aria-required="true"
+                  aria-describedby={!effectiveNodeId ? nodeHintId : undefined} data-missing={!effectiveNodeId || undefined}>
                   {nodeRows.map((r) => (
                     <RadioRow key={r.node.id} name="node" title={r.node.name} description={[r.reason, r.down ? words.downNode : null].filter(Boolean).join(' · ') || r.node.address} checked={nodeId === r.node.id} closedReason={r.blocked || r.taken ? (r.reason ?? undefined) : undefined} onSelect={() => setNodeId(r.node.id)} />
                   ))}

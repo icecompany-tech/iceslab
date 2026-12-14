@@ -253,6 +253,11 @@
   gap: var(--spacing-3);
 }
 
+.nodeHint {
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+}
+
 .list[data-missing] {
   border-radius: var(--radius-md);
   outline: var(--border-hairline) solid var(--color-accent-edge);

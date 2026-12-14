@@ -70,6 +70,7 @@ describe('HostFormPage', () => {
     expect(port.getAttribute('aria-required')).toBe('true')
     expect(port.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
     expect(nodes.getAttribute('aria-required')).toBe('true')
+    expect(nodes.getAttribute('aria-describedby')).toBe(screen.getByText('Выберите ноду для этого хоста.').id)
     expect(nodes.getAttribute('data-missing')).toBe('true')
   })
 
