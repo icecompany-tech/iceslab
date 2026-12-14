@@ -6,7 +6,7 @@ import { DICT } from '@/contours/subscription/dict'
 import { REVISION_WORDS } from '@/contours/subscription/templateRevisionDict'
 import { fmtDateTime } from '@/lib/format'
 import { plural, useDict, useLocale } from '@/lib/i18n'
-import { isApiError, NO_ANSWER } from '@/lib/net/errors'
+import { isApiError, NO_ANSWER, shouldRetryQuery } from '@/lib/net/errors'
 import { failureText } from '@/lib/net/messages'
 import { isNotImplemented, listTemplateRevisions, readTemplateRevisionDiff, restoreTemplateRevision, type SubscriptionTemplate, type TemplateRevisionDiff } from '@/lib/old/subscriptionTemplates'
 import { Button } from '@/ui/Button/Button'
@@ -29,7 +29,7 @@ export function useTemplateRevisions(id: string | undefined, dirty: boolean, loc
   const confirmButton = useRef<HTMLDivElement>(null)
   const listKey = ['template-revisions', id]
   const diffKey = ['template-revision-diff', id]
-  const retryHistory = (count: number, error: Error) => !isNotImplemented(error) && count < 1
+  const retryHistory = (count: number, error: Error) => count < 1 && !isNotImplemented(error) && shouldRetryQuery(count, error)
   const list = useInfiniteQuery({
     queryKey: listKey,
     queryFn: ({ pageParam }) => listTemplateRevisions(id!, pageParam),

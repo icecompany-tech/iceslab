@@ -1,7 +1,7 @@
 // Who is signed in is what the server says (F-14), never a token in the browser.
 import { useQuery } from '@tanstack/react-query'
 import { request, requestVoid } from '@/lib/net/client'
-import { isApiError } from '@/lib/net/errors'
+import { isApiError, shouldRetryQuery } from '@/lib/net/errors'
 import { maybe, obj, str, type Parser } from '@/lib/net/parse'
 
 export interface Admin {
@@ -25,7 +25,7 @@ export function useSession() {
     queryKey: SESSION_KEY,
     queryFn: fetchSession,
     staleTime: 60_000,
-    retry: (count, err) => !isSignedOut(err) && count < 2,
+    retry: (count, err) => !isSignedOut(err) && shouldRetryQuery(count, err),
   })
 }
 

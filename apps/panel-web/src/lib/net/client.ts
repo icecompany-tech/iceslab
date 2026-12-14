@@ -4,8 +4,20 @@ import { ApiError, NO_ANSWER } from '@/lib/net/errors'
 import { isRecord, type Parser } from '@/lib/net/parse'
 
 function retryAfterOf(res: Response): number | null {
-  const header = res.headers.get('retry-after')
-  return header !== null && /^\d+$/.test(header.trim()) ? Number(header) : null
+  const header = res.headers.get('retry-after')?.trim()
+  if (!header) return null
+  if (/^\d+$/.test(header)) {
+    const seconds = Number(header)
+    return Number.isSafeInteger(seconds) ? seconds : null
+  }
+  const at = Date.parse(header)
+  if (Number.isNaN(at)) return null
+  // RFC 9110 dates are relative to the server clock. Prefer its Date header;
+  // performance's epoch clock is the browser-side fallback when a proxy omits it.
+  const serverDate = res.headers.get('date')
+  const serverNow = serverDate === null ? performance.timeOrigin + performance.now() : Date.parse(serverDate)
+  const now = Number.isNaN(serverNow) ? performance.timeOrigin + performance.now() : serverNow
+  return Math.max(0, Math.ceil((at - now) / 1000))
 }
 
 async function refusalOf(res: Response): Promise<ApiError> {

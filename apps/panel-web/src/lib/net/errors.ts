@@ -8,7 +8,7 @@ export class ApiError extends Error {
   /** The server's own words, `message` in its JSON body. */
   readonly serverMessage: string | null
   readonly body: unknown
-  /** Seconds, from the Retry-After header. */
+  /** Seconds, from the Retry-After header (delay-seconds or HTTP-date). */
   readonly retryAfter: number | null
 
   constructor(init: { status: number; code?: string | null; serverMessage?: string | null; body?: unknown; retryAfter?: number | null }) {
@@ -29,3 +29,14 @@ export class ApiError extends Error {
 
 /** Input checked first: null, a string and a foreign shape are "not mine" (F-K7). */
 export const isApiError = (err: unknown): err is ApiError => err instanceof ApiError
+
+const isRefusal = (err: unknown) => isApiError(err) && err.status >= 400 && err.status < 500
+
+/** Shared TanStack Query policy: never multiply an operator-visible 4xx. */
+export const shouldRetryQuery = (failureCount: number, err: unknown): boolean => !isRefusal(err) && failureCount < 2
+
+/** Honour a server supplied Retry-After when a retry is actually allowed. */
+export const queryRetryDelay = (attemptIndex: number, err: unknown): number => {
+  if (isApiError(err) && err.retryAfter !== null) return Math.max(0, err.retryAfter * 1000)
+  return Math.min(1000 * 2 ** attemptIndex, 30_000)
+}

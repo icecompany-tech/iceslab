@@ -4,6 +4,7 @@ import { duplicateRecipeIds, fromWireRecipe, isCuratedRecipe, recipeFitsForm, re
 import { DICT } from '@/contours/profiles/recipesDict'
 import { useDict } from '@/lib/i18n'
 import { deleteMyRecipe, getProfileRecipe, getRecipeRegistry, importRecipes, setHiddenRecipes, type RecipeRegistryAnswer } from '@/lib/old/recipes'
+import { shouldRetryQuery } from '@/lib/net/errors'
 
 const REGISTRY_STALE_MS = 5 * 60 * 1000
 const REGISTRY = ['recipes', 'registry'] as const
@@ -18,7 +19,7 @@ export interface RecipeKind {
 
 /** Every recipe comes from the registry answer; a recipe lands on the tile its engine, protocol and subprotocol say. */
 export function useTileRecipes({ kindKey, subprotocol, protocol }: RecipeKind) {
-  const query = useQuery({ queryKey: [...REGISTRY, protocol], queryFn: () => getRecipeRegistry({ protocol }), staleTime: REGISTRY_STALE_MS, retry: 1 })
+  const query = useQuery({ queryKey: [...REGISTRY, protocol], queryFn: () => getRecipeRegistry({ protocol }), staleTime: REGISTRY_STALE_MS, retry: (count, err) => count < 1 && shouldRetryQuery(count, err) })
   const answer = query.data
   return useMemo(() => {
     const onTile = (answer?.recipes ?? []).map(fromWireRecipe).filter((recipe) => recipeFitsForm(recipe, kindKey, subprotocol))

@@ -68,6 +68,12 @@ func (s *Store) CountRequest(ctx context.Context, ip string) (LimitVerdict, erro
 	return s.count(ctx, LimitKey(ip), LimitPerMinute)
 }
 
+// CountOperatorRead keeps routine list refreshes out of the IP write budget.
+// The caller supplies the verified operator ID, never a cookie or request value.
+func (s *Store) CountOperatorRead(ctx context.Context, id string) (LimitVerdict, error) {
+	return s.count(ctx, LimitKey("operator-read-"+id), OperatorReadsPerMinute)
+}
+
 // CountRouteRequest uses the same child-store key as Fastify for a route with
 // an explicit rate limit. route must be a method and a static route template.
 func (s *Store) CountRouteRequest(ctx context.Context, route, ip string, limit int) (LimitVerdict, error) {

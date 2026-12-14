@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { shouldRetryQuery } from '@/lib/net/errors'
 import { useMemo } from 'react'
 import { refreshAfterNodePolicyChange } from '@/contours/traffic/lib/nodePolicyRefresh'
 import { listCascades } from '@/lib/old/cascades'
@@ -71,7 +72,7 @@ export function useSaveSettings() {
 
 /** One key with the geo screen, so a dozen rows ask once. A server with no geo sets answers 404: the hint stays silent. */
 export function useGeoSets() {
-  const query = useQuery({ queryKey: ['geo-sets'], queryFn: listGeoSets, retry: (count, err) => !isNotImplemented(err) && count < 2, staleTime: SETS_STALE_MS })
+  const query = useQuery({ queryKey: ['geo-sets'], queryFn: listGeoSets, retry: (count, err) => !isNotImplemented(err) && shouldRetryQuery(count, err), staleTime: SETS_STALE_MS })
   return useMemo(() => {
     const sets = query.data?.geoSets ?? []
     return { byName: new Map(sets.map((s) => [s.name, s])), kinds: new Map(sets.map((s) => [s.name, s.kind])) }

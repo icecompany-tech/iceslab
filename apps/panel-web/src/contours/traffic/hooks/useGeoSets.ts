@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { shouldRetryQuery } from '@/lib/net/errors'
 import { createGeoSet, deleteGeoSet, getGeoRolloutPlan, isNotImplemented, listGeoSets, refreshGeoSet, replaceGeoSetFile, rolloutGeoSet, uploadGeoSet } from '@/lib/old/geoSets'
 import { listAllNodes } from '@/lib/old/nodes'
 
@@ -10,8 +11,8 @@ export function useGeoSetList() {
   return useQuery({
     queryKey: KEY,
     queryFn: listGeoSets,
-    retry: (count, err) => !isNotImplemented(err) && count < 2,
-    refetchInterval: (query) => (query.state.data?.geoSets.some((s) => s.status === 'checking') ? CHECKING_POLL_MS : false),
+    retry: (count, err) => !isNotImplemented(err) && shouldRetryQuery(count, err),
+    refetchInterval: (query) => (query.state.error || !query.state.data?.geoSets.some((s) => s.status === 'checking') ? false : CHECKING_POLL_MS),
   })
 }
 

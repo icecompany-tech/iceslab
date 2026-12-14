@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { shouldRetryQuery } from '@/lib/net/errors'
 import { getSettings, getSubscriptionPreviewUrl, probeSubscriptionAddress, updateSettings, type UpdateSettingsInput } from '@/lib/old/settings'
 import { createSrrRule, deleteSrrRule, listSrrRules, updateSrrRule, type CreateSrrInput, type UpdateSrrInput } from '@/lib/old/srr'
 import { createTemplate, deleteTemplate, dryRunTemplate, importTemplate, isNotImplemented, listTemplates, restoreDefaultTemplate, updateTemplate, type TemplateType } from '@/lib/old/subscriptionTemplates'
@@ -45,7 +46,7 @@ export function useDeleteRule() {
 }
 
 /** A 404 is an answer, not a lost link: the server has no such route, asking again changes nothing. */
-export const useTemplates = () => useQuery({ queryKey: ['subscription-templates'], queryFn: listTemplates, retry: (count, err) => !isNotImplemented(err) && count < 2 })
+export const useTemplates = () => useQuery({ queryKey: ['subscription-templates'], queryFn: listTemplates, retry: (count, err) => !isNotImplemented(err) && shouldRetryQuery(count, err) })
 
 function useTemplatesRefresh() {
   const client = useQueryClient()

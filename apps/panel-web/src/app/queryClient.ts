@@ -1,8 +1,6 @@
 import { QueryCache, QueryClient } from '@tanstack/react-query'
 import { SESSION_KEY } from '@/lib/auth/session'
-import { isApiError } from '@/lib/net/errors'
-
-const isRefusal = (err: unknown) => isApiError(err) && err.status >= 400 && err.status < 500
+import { isApiError, queryRetryDelay, shouldRetryQuery } from '@/lib/net/errors'
 
 export function createQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
@@ -17,7 +15,8 @@ export function createQueryClient(): QueryClient {
     }),
     defaultOptions: {
       queries: {
-        retry: (count, err) => !isRefusal(err) && count < 2,
+        retry: shouldRetryQuery,
+        retryDelay: queryRetryDelay,
         refetchOnWindowFocus: false,
       },
     },

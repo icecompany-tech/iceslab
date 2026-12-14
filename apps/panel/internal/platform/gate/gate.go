@@ -26,7 +26,9 @@ const (
 
 	// LimitPerMinute is the old backend's global budget (app.ts:273-276).
 	LimitPerMinute = 100
-	limitWindow    = time.Minute
+	// OperatorReadsPerMinute is shared by all tabs of one signed-in operator.
+	OperatorReadsPerMinute = 300
+	limitWindow            = time.Minute
 )
 
 // IsTrap says whether a request URL is one of the paths nothing here serves and

@@ -42,6 +42,19 @@ const (
 	coreReleaseSession
 )
 
+// Match registered templates, never user-provided path prefixes. Exports,
+// credential reads, API tokens and mutations retain the original IP budget.
+func operatorList(path string) bool {
+	switch path {
+	case "/api/dashboard/overview", "/api/nodes", "/api/regions", "/api/hosts",
+		"/api/users", "/api/profiles", "/api/squads", "/api/bindings", "/api/cascades",
+		"/api/named-outbounds", "/api/route-policies", "/api/node-policies", "/api/routing-presets":
+		return true
+	default:
+		return false
+	}
+}
+
 func authenticatedGroup(api huma.API, caller verifier, parseBody func(huma.Context, func(huma.Context)), policy sessionPolicy) *huma.Group {
 	reads := huma.NewGroup(api)
 	reads.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
@@ -82,7 +95,11 @@ func authenticatedGroup(api huma.API, caller verifier, parseBody func(huma.Conte
 			httpjson.Write(w, 403, map[string]string{"error": "AUDIT_ADMIN_ONLY", "message": "The audit log is read by an admin session, not by an API token"})
 			return
 		}
-		if !gate.CountRoute(w, req) {
+		if principal.Token == nil && operatorList(ctx.Operation().Path) {
+			if !gate.CountOperatorRead(w, req, principal.AdminID) {
+				return
+			}
+		} else if !gate.CountRoute(w, req) {
 			return
 		}
 		authorize := func(ctx huma.Context) {

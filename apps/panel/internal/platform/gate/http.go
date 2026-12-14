@@ -160,15 +160,36 @@ func CountRoute(w http.ResponseWriter, r *http.Request) bool {
 	return !ok || edge.allowRequest(w, r)
 }
 
+// CountOperatorRead is for verified interactive sessions on list routes only.
+// Alternate stores without a dedicated counter retain the original IP limit.
+func CountOperatorRead(w http.ResponseWriter, r *http.Request, id string) bool {
+	edge, _ := r.Context().Value(budgetKey{}).(*Edge)
+	if edge == nil {
+		return true
+	}
+	store, ok := edge.store.(interface {
+		CountOperatorRead(context.Context, string) (LimitVerdict, error)
+	})
+	if !ok || id == "" || r.Method != http.MethodGet {
+		return edge.allowRequest(w, r)
+	}
+	v, err := store.CountOperatorRead(r.Context(), id)
+	return edge.applyVerdict(w, r, v, err, OperatorReadsPerMinute)
+}
+
 func (e *Edge) allowRequest(w http.ResponseWriter, r *http.Request) bool {
 	v, err := e.store.CountRequest(r.Context(), e.clientOf(r))
+	return e.applyVerdict(w, r, v, err, LimitPerMinute)
+}
+
+func (e *Edge) applyVerdict(w http.ResponseWriter, r *http.Request, v LimitVerdict, err error, limit int) bool {
 	if err != nil {
 		e.logger.Warn("gate: limit unavailable", "err", err)
 		e.serveUnavailable(w, r)
 		return false
 	}
 	h := w.Header()
-	h.Set("X-RateLimit-Limit", strconv.Itoa(LimitPerMinute))
+	h.Set("X-RateLimit-Limit", strconv.Itoa(limit))
 	h.Set("X-RateLimit-Remaining", strconv.Itoa(v.Remaining))
 	h.Set("X-RateLimit-Reset", strconv.Itoa(v.ResetSeconds))
 	if !v.Allowed {

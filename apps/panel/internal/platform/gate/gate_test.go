@@ -242,6 +242,45 @@ func TestRedisAway(t *testing.T) {
 	}
 }
 
+func TestOperatorReadBudgetIsSeparateFromWritesAndOtherOperators(t *testing.T) {
+	store, clock := newStore(t)
+	edge := gate.NewEdge(gate.EdgeOptions{
+		Store: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ClientOf: func(*http.Request) string { return "192.0.2.1" },
+	})
+	do := func(method, admin string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h := edge.RouteLimits(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if gate.CountOperatorRead(w, r, admin) {
+				w.WriteHeader(http.StatusOK)
+			}
+		}), func(*http.Request) bool { return true })
+		h.ServeHTTP(w, httptest.NewRequest(method, "/api/users", nil))
+		return w
+	}
+	for range 300 {
+		if w := do("GET", "alice"); w.Code != 200 || w.Header().Get("X-RateLimit-Limit") != "300" {
+			t.Fatalf("list request: %d, %v", w.Code, w.Header())
+		}
+	}
+	if w := do("GET", "alice"); w.Code != 429 || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("expected read refusal: %d, %v", w.Code, w.Header())
+	}
+	if w := do("POST", "alice"); w.Code != 200 || w.Header().Get("X-RateLimit-Remaining") != "99" {
+		t.Fatal("reading lists consumed write budget")
+	}
+	if w := do("GET", "bob"); w.Code != 200 || w.Header().Get("X-RateLimit-Remaining") != "299" {
+		t.Fatal("one operator blocked another on the same IP")
+	}
+	if w := do("GET", ""); w.Header().Get("X-RateLimit-Remaining") != "98" {
+		t.Fatal("missing operator ID bypassed the IP limit")
+	}
+	clock.FastForward(time.Minute)
+	if w := do("GET", "alice"); w.Code != 200 || w.Header().Get("X-RateLimit-Remaining") != "299" {
+		t.Fatal("read budget did not reset")
+	}
+}
+
 func TestTheLimit(t *testing.T) {
 	s := newStand(nil)
 	h := s.edge.Limit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))

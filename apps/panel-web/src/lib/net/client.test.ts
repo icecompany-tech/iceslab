@@ -32,6 +32,12 @@ describe('request', () => {
     expect(err).toMatchObject({ status: 409, code: 'NAME_TAKEN', serverMessage: 'taken', retryAfter: 7 })
   })
 
+  it('reads an HTTP-date Retry-After as seconds from now', async () => {
+    const retryAt = new Date('2026-12-14T10:00:08.000Z').toUTCString()
+    vi.stubGlobal('fetch', respond(503, { error: 'TEMPORARY' }, { date: 'Mon, 14 Dec 2026 10:00:00 GMT', 'retry-after': retryAt }))
+    await expect(request('/api/x', read)).rejects.toMatchObject({ status: 503, retryAfter: 8 })
+  })
+
   it('a proxy page instead of JSON is a refusal with only the status', async () => {
     vi.stubGlobal('fetch', respond(502, '<html>bad gateway</html>'))
     await expect(request('/api/x', read)).rejects.toMatchObject({ status: 502, code: null, serverMessage: null })
