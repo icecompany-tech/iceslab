@@ -94,6 +94,9 @@ jobs:
               - 'scripts/iceslab.sh'
               - 'scripts/ops/deploy-go.sh'
               - 'scripts/ops/go-workers.sh'
+              - 'scripts/ops/go-recover.py'
+              - 'scripts/ops/enable-go-recovery.sh'
+              - 'scripts/ops/iceslab-recover@.service'
               - 'scripts/ops/test-go-compose.py'
               - 'scripts/ops/test-go-legacy-upgrade.py'
               - 'scripts/ops/test-go-paired-features.py'
@@ -1598,6 +1601,8 @@ jobs:
           bash -n scripts/install-go.sh
           bash -n scripts/ops/deploy-go.sh
           bash -n scripts/ops/go-workers.sh
+          bash -n scripts/ops/enable-go-recovery.sh
+          systemd-analyze verify scripts/ops/iceslab-recover@.service
           bash -n scripts/iceslab.sh
           bash scripts/iceslab.sh deploy-go --help
           python3 -I scripts/ops/test-go-compose.py

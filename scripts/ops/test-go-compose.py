@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import shutil
 import subprocess
@@ -47,6 +48,32 @@ def certificates(root):
             file.chmod(0o644)
 
 
+def exercise_recovery(compose):
+    # Start the dependents before their network namespace exists. Docker
+    # persists the error even after the API is up, as on a cold daemon start.
+    recovery = runpy.run_path(str(ROOT / "scripts/ops/go-recover.py"))
+    docker, recover = recovery["docker"], recovery["recover"]
+    ids = {role: compose("ps", "-q", role) for role in ("api", "sub", "frontend")}
+    project = docker("inspect", "-f", '{{index .Config.Labels "com.docker.compose.project"}}', ids["api"])
+    require(project.startswith("iceslab-qa-"), "expected a disposable Go project")
+    compose("stop", "frontend", "sub", "api")
+    for role in ("frontend", "sub"):
+        result = subprocess.run(["docker", "start", ids[role]], capture_output=True, timeout=30)
+        require(result.returncode != 0 and recovery["join_failed"](recovery["state"](ids[role])),
+                f"failed to reproduce Docker namespace race for {role}")
+    docker("start", ids["api"])
+    require(recover(project, ROOT) == ["sub", "frontend"], "wrong recovery order")
+    require(recover(project, ROOT) == [], "recovery repeated a start")
+    for role, cid in ids.items():
+        require(compose("ps", "-q", role) == cid, "recovery replaced a container")
+    compose("stop", "frontend")
+    require(recover(project, ROOT) == [] and recovery["state"](ids["frontend"])["status"] == "exited",
+            "recovery overrode an operator stop")
+    docker("start", ids["frontend"])
+    recovery["wait_healthy"](ids["frontend"], "frontend", time.monotonic() + 60)
+    print("PASS Docker startup recovery, idempotence and manual stop", flush=True)
+
+
 def exercise(compose, root):
     def sql(statement):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
@@ -65,6 +92,9 @@ def exercise(compose, root):
             client.request(method, path, body=json.dumps(payload) if payload is not None else None, headers=headers)
             response = client.getresponse()
             data = response.read()
+            if path == "/api/nodes" and bearer:
+                expected = "300" if method == "GET" else "100"
+                require(response.getheader("X-RateLimit-Limit") == expected, "incorrect operator budget")
             if path.startswith(("/qa/", "/v1/subscriptions/")):
                 require("no-store" in response.getheader("Cache-Control", ""), "missing no-store")
             return response.status, data
@@ -93,6 +123,7 @@ def exercise(compose, root):
     status, data = call("/api/auth/login", "POST", operator)
     require(status == 200, f"operator login HTTP {status}")
     bearer = json.loads(data)["token"]
+    require(call("/api/nodes")[0] == 200, "cannot read the node list")
 
     def create(path, payload=None):
         status, data = call(path, "POST", payload)
@@ -213,6 +244,40 @@ def exercise(compose, root):
         raise SystemExit("agent did not record add followed by remove")
     control = [e["e"] for e in events if e["u"] == str(uid)]
     require(control and control[-1] == "add", "link revoke removed the control user from the agent")
+    exercise_recovery(compose)
+    # Docker may have selected a new ephemeral host port on API restart.
+    port = compose("port", "api", "80")
+    require(port.startswith("127.0.0.1:"), "recovery changed the bind address")
+    require(call("/health")[0] == 200 and call("/api/auth/me")[0] == 200, "recovered panel unavailable")
+    verify(token, "REVOKED")
+    verify(other_token, "DISABLED")
+    verify(limited["subscriptionToken"], "LIMITED")
+    # Increase the quota without resetting usage or forcing status. The node
+    # must acknowledge a new add, not just the one before the limit was hit.
+    started = time.monotonic()
+    status, data = call(f"/api/users/{limited_id}", "PUT", {"trafficLimitGb": 32})
+    require(status == 200 and json.loads(data)["status"] == "active", "quota increase did not restore access")
+    for _ in range(20):
+        status, data = call(f"/qa/{limited['subscriptionToken']}/raw")
+        if status == 200 and data.startswith(b"vless://"):
+            break
+        time.sleep(0.25)
+    else:
+        raise SystemExit("subscription unavailable after quota increase")
+    print(f"subscription resumed after {time.monotonic() - started:.2f}s", flush=True)
+    wait_for(f"""SELECT max(id) FILTER (WHERE metadata->'output'->>'action'='add') >
+                        max(id) FILTER (WHERE metadata->'output'->>'action'='remove')
+                  FROM panel.river_job WHERE kind='membership_node' AND state='completed'
+                  AND metadata->'output'->>'state'='acknowledged'
+                  AND args->>'userId'='{limited_id}' AND args->>'nodeId'='{node_id}'""",
+             "no new agent ACK after quota increase")
+    lines = compose("--profile", "fleet", "exec", "-T", "synth", "cat", "/tmp/events.ndjson")
+    actions = [e["e"] for e in map(json.loads, lines.splitlines()) if e["u"] == str(limited_id)]
+    require(actions[-1:] == ["add"] and actions.count("add") >= 2, "agent did not readmit the user")
+    require(sql(f"SELECT used_traffic_bytes >= 1073741824 FROM user_traffic WHERE user_id='{limited_id}'") == "t",
+            "quota increase reset the traffic counter")
+    verify(token, "REVOKED")
+    verify(other_token, "DISABLED")
     logs = compose("logs", "--no-color", "frontend")
     require(all(value not in logs for value in (token, other_token, limited["subscriptionToken"], bearer, operator["password"])),
             "frontend logged sensitive fixture data")

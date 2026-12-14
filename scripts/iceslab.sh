@@ -19,7 +19,9 @@ if [[ $install_base =~ ^/opt/iceslab-go(-[a-z0-9]+)*$ && $SCRIPT_DIR == "$instal
     export GO_PROJECT=${install_base##*/}
     case ${1:-help} in
         deploy|deploy-go) shift; exec bash "$SCRIPT_DIR/ops/deploy-go.sh" "$@" ;;
-        help|-h|--help) echo 'Go panel: bash scripts/iceslab.sh deploy [--cache|--no-cache]'; exit 0 ;;
+        recover) exec python3 -I "$SCRIPT_DIR/ops/go-recover.py" ;;
+        enable-recovery) exec bash "$SCRIPT_DIR/ops/enable-go-recovery.sh" ;;
+        help|-h|--help) echo 'Go panel: bash scripts/iceslab.sh {deploy [--cache|--no-cache]|recover|enable-recovery}'; exit 0 ;;
         *) echo 'This operation targets the legacy stack. See scripts/ops/go-compose.md.' >&2; exit 2 ;;
     esac
 fi

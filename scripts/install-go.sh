@@ -138,4 +138,9 @@ dc up -d --no-build --wait --wait-timeout 180
 workers_ready || die 'Go workers failed to register their queues'
 curl --noproxy '*' -fsS --max-time 10 "http://127.0.0.1:$port/health" >/dev/null
 printf '%s\n' "$sha" >installed
+if [[ ${GO_BOOT_RECOVERY:-1} == 1 && -d /run/systemd/system ]] && systemctl is-active --quiet docker.service; then
+    # The panel is already installed. A host policy may prevent adding a unit.
+    bash src/scripts/ops/enable-go-recovery.sh ||
+        echo 'Panel installed, but automatic Docker startup recovery is disabled. See scripts/ops/go-compose.md.' >&2
+fi
 printf 'Go panel ready locally on 127.0.0.1:%s. Verify https://%s/health after TLS issuance.\n' "$port" "$domain"
