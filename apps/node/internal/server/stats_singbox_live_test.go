@@ -130,7 +130,14 @@ func serveStatsSingbox(t *testing.T, dir, nodeID, userID string) {
 	t.Helper()
 	requireIsolatedStatsNetwork(t)
 	adapter, echo := startStatsSingbox(t, dir, userID)
-	s := newServerWith(t, adapter)
+	adapters := []core.CoreAdapter{adapter}
+	var nativeEcho func()
+	if os.Getenv("XRAY_BIN") != "" {
+		native, send := prepareStatsShadowsocks(t, dir, userID)
+		adapters = append(adapters, native)
+		nativeEcho = send
+	}
+	s := newServerWith(t, adapters...)
 	s.cfg.Payload.NodeID = nodeID
 	s.cfg.InboundsStorePath = filepath.Join(dir, "inbounds.json")
 	server, address := startStatsHTTPS(t, s, dir)
@@ -144,6 +151,13 @@ func serveStatsSingbox(t *testing.T, dir, nodeID, userID string) {
 		marker := filepath.Join(dir, fmt.Sprintf("echo-%d", i))
 		if _, err := os.Stat(marker); err == nil {
 			echo()
+			if nativeEcho != nil {
+				nativeEcho()
+				// Distinct byte counts make a swapped or repeated engine visible.
+				if i == 1 {
+					nativeEcho()
+				}
+			}
 			if err = os.WriteFile(marker+".done", nil, 0600); err != nil {
 				t.Fatal(err)
 			}

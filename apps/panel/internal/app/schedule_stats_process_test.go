@@ -34,6 +34,9 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 	} else {
 		cmd.Env = append(cmd.Env, fixture.binary+"="+os.Getenv(fixture.binary))
 	}
+	if fixture.mixed {
+		cmd.Env = append(cmd.Env, "XRAY_BIN="+os.Getenv("XRAY_BIN"))
+	}
 	if fixture.secondEcho {
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_SECOND_ECHO=1")
 	}
@@ -87,7 +90,7 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 
 type statsProcessFixture struct {
 	binary, protocol, engine string
-	secondEcho               bool
+	secondEcho, mixed        bool
 }
 
 func TestPollStatsAgentRestart(t *testing.T) {

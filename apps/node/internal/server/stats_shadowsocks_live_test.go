@@ -24,6 +24,12 @@ const statsShadowsocksMethod = "2022-blake3-aes-128-gcm"
 // exchange is deliberately the only traffic setup performs; callers can then
 // read stats through the normal panel path without a preliminary GetStats.
 func startStatsShadowsocks(t *testing.T, dir, userID string) core.CoreAdapter {
+	adapter, echo := prepareStatsShadowsocks(t, dir, userID)
+	echo()
+	return adapter
+}
+
+func prepareStatsShadowsocks(t *testing.T, dir, userID string) (core.CoreAdapter, func()) {
 	t.Helper()
 	bin := os.Getenv("XRAY_BIN")
 	if bin == "" {
@@ -102,8 +108,10 @@ func startStatsShadowsocks(t *testing.T, dir, userID string) core.CoreAdapter {
 	waitStatsListener(t, socksPort)
 	echoAddr, stopEcho := startStatsEcho(t)
 	t.Cleanup(stopEcho)
-	if err := statsProxyRoundTrip(t, socksPort, echoAddr); err != nil {
-		t.Fatalf("Shadowsocks loopback traffic: %v", err)
+	return adapter, func() {
+		t.Helper()
+		if err := statsProxyRoundTrip(t, socksPort, echoAddr); err != nil {
+			t.Fatalf("Shadowsocks loopback traffic: %v", err)
+		}
 	}
-	return adapter
 }
