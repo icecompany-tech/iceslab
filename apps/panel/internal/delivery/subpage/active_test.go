@@ -43,6 +43,33 @@ func TestActiveEmptyStillProvidesSetupAndManualImport(t *testing.T) {
 	}
 }
 
+func TestActiveTVSetup(t *testing.T) {
+	for _, tc := range []struct{ lang, label string }{
+		{"en", "SUBSCRIPTION URL"},
+		{"ru", "ССЫЛКА НА ПОДПИСКУ"},
+	} {
+		v := activeTestView()
+		v.Lang = tc.lang
+		v.Protocols = []string{"xray"}
+		page, err := Active(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, platform := range []string{"androidtv", "appletv"} {
+			_, rest, found := strings.Cut(page, `data-platform="`+platform+`"`)
+			panel, _, closed := strings.Cut(rest, "</section>")
+			if !found || !closed || strings.Count(panel, `class="step__title"`) != 4 {
+				t.Fatalf("%s/%s: expected four TV steps", tc.lang, platform)
+			}
+			requirePageFragments(t, panel, `class="step__field-label">`+tc.label+`</div>`,
+				`class="step__field-value">https://sub.example/sub/fixture?lang=en&amp;example=1</div>`)
+			if strings.Contains(strings.ToLower(panel), "apk") {
+				t.Errorf("%s/%s: unexpected APK instructions", tc.lang, platform)
+			}
+		}
+	}
+}
+
 func TestActiveShowsOnlyCarriedFormatsAndPerNodeHandouts(t *testing.T) {
 	v := activeTestView()
 	v.Protocols = []string{"xray", "amneziawg", "mtproto"}
