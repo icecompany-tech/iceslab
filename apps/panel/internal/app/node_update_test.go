@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -183,5 +184,42 @@ func TestPatchNodeRecipesKeepsRevisions(t *testing.T) {
 	}
 	if got["tproxy-server"].Revision != 3 || len(got["tproxy-server"].Recipe) > 0 && string(got["tproxy-server"].Recipe) != "null" {
 		t.Fatalf("patched recipe = %+v", got["tproxy-server"])
+	}
+}
+
+func TestNodeWriteFieldParity(t *testing.T) {
+	for _, tc := range []struct {
+		key, raw string
+		valid    bool
+	}{
+		{"domain", `""`, false}, {"domain", `null`, true}, {"address", `"abc:+44"`, false},
+		{"address", `"abc:000080"`, false}, {"address", `"abc:65535"`, true},
+		{"address", `"` + strings.Repeat("x", 254) + `:1"`, false},
+		{"dns", `null`, true}, {"dns", `{}`, false}, {"dns", `{"servers":[]}`, false},
+		{"dns", `{"servers":[{"address":"192.0.2.1","domains":[null]}]}`, false},
+		{"dns", `{"servers":[{"address":"192.0.2.1"}],"queryStrategy":"bad"}`, false},
+		{"dns", `{"servers":[{"address":"192.0.2.1","extra":true}],"disableCache":false}`, true},
+		{"coreVersions", `{"unknown":"v1"}`, false},
+		{"coreVersions", `{"xray":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa@` + strings.Repeat("a", 64) + `"}`, true},
+		{"coreVersions", `{"xray":"` + strings.Repeat("a", 65) + `"}`, false},
+	} {
+		body := map[string]json.RawMessage{"name": json.RawMessage(`"n"`), "address": json.RawMessage(`"node.test"`)}
+		body[tc.key] = json.RawMessage(tc.raw)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		create, cErr := nodeinput.Parse(raw)
+		patch, pErr := parseNodeUpdate(raw)
+		if (cErr == nil) != tc.valid || (pErr == nil) != tc.valid {
+			t.Errorf("%s: create %v, update %v", raw, cErr, pErr)
+			continue
+		}
+		if tc.valid && tc.key == "dns" {
+			expected, err := json.Marshal(create.DNS)
+			if err != nil || !patch.HasDNS || string(expected) != string(patch.DNS) {
+				t.Fatalf("DNS normalization mismatch: %s vs %s", expected, patch.DNS)
+			}
+		}
 	}
 }

@@ -180,6 +180,11 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 	call("GET", "/api/regions", "", false, 401)
 	call("POST", "/api/nodes", "{}", false, 401)
 	call("POST", "/api/nodes", "{}", true, 400)
+	for _, body := range []string{`{"maxUsers":100001}`, `{"domain":""}`, `{"address":"host:+80"}`, `{"dns":{"servers":[]}}`, `{"coreVersions":{"unknown":null}}`} {
+		if got := call("PUT", "/api/nodes/"+id.String(), body, true, 400); !strings.Contains(got, "VALIDATION_ERROR") {
+			t.Errorf("invalid node edit should return a validation error for %s", body)
+		}
+	}
 	call("POST", "/api/nodes", `{"name":"Created","address":"192.0.2.131","coreRecipes":{}}`, true, 403)
 	// No canonical panel origin in this fixture. Never put the raw request host in a payload.
 	call("POST", "/api/nodes", `{"name":"Created","address":"192.0.2.131"}`, true, 503)

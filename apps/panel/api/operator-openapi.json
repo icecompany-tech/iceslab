@@ -10918,46 +10918,286 @@
               "schema": {
                 "properties": {
                   "address": {
+                    "description": "Host with an optional port from 1 to 65535.",
+                    "maxLength": 255,
+                    "minLength": 3,
+                    "pattern": "^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$",
                     "type": "string"
                   },
                   "consumptionMultiplier": {
+                    "default": 1,
+                    "description": "Traffic charged to a user per unit of traffic on this node. Zero makes usage free.",
+                    "maximum": 100,
+                    "minimum": 0,
+                    "multipleOf": 0.1,
                     "type": "number"
                   },
                   "coreRecipes": {
                     "type": "object"
                   },
                   "coreVersions": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amneziawg-module": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amneziawg-tools": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "caddy-naive": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "hysteria": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mita": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mtg": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "singbox": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "xray": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
                     "type": "object"
                   },
                   "countryCode": {
-                    "type": "string"
+                    "pattern": "^[A-Z]{2}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "dns": {
-                    "type": "object"
+                    "properties": {
+                      "disableCache": {
+                        "type": "boolean"
+                      },
+                      "queryStrategy": {
+                        "enum": [
+                          "UseIP",
+                          "UseIPv4",
+                          "UseIPv6"
+                        ],
+                        "type": "string"
+                      },
+                      "servers": {
+                        "items": {
+                          "properties": {
+                            "address": {
+                              "maxLength": 253,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "domains": {
+                              "items": {
+                                "maxLength": 253,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "type": "array"
+                            },
+                            "expectIps": {
+                              "items": {
+                                "maxLength": 64,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 32,
+                              "type": "array"
+                            },
+                            "skipFallback": {
+                              "default": false,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "address"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 16,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "servers"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "domain": {
-                    "type": "string"
+                    "pattern": "^[a-zA-Z0-9.-]{1,255}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "hardening": {
-                    "type": "object"
+                    "additionalProperties": false,
+                    "properties": {
+                      "fail2ban": {
+                        "type": "boolean"
+                      },
+                      "realisticFallback": {
+                        "type": "boolean"
+                      },
+                      "sshAllowlist": {
+                        "items": {
+                          "description": "IP address or CIDR range.",
+                          "type": "string"
+                        },
+                        "maxItems": 16,
+                        "type": "array"
+                      },
+                      "ufwLockdown": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
                   },
                   "intendedEngines": {
                     "items": {
+                      "enum": [
+                        "xray",
+                        "hysteria",
+                        "singbox",
+                        "amneziawg",
+                        "naive",
+                        "mieru",
+                        "mtproto"
+                      ],
                       "type": "string"
                     },
-                    "type": "array"
+                    "maxItems": 7,
+                    "type": "array",
+                    "uniqueItems": true
                   },
                   "maxUsers": {
-                    "type": "integer"
+                    "description": "Relative node weight for user distribution. Null selects the default weight of 500.",
+                    "maximum": 100000,
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   },
                   "name": {
+                    "pattern": "^[a-zA-Z0-9._-]{1,64}$",
                     "type": "string"
                   },
                   "protocol": {
+                    "enum": [
+                      "xray",
+                      "hysteria",
+                      "amneziawg",
+                      "naive",
+                      "shadowsocks",
+                      "mtproto",
+                      "mieru",
+                      "tuic",
+                      "anytls",
+                      "shadowtls"
+                    ],
                     "type": "string"
                   },
                   "regionId": {
-                    "type": "string"
+                    "format": "uuid",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "singboxEngine": {
                     "type": "boolean"
@@ -10970,7 +11210,8 @@
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
@@ -11090,6 +11331,301 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "address": {
+                    "description": "Host with an optional port from 1 to 65535.",
+                    "maxLength": 255,
+                    "minLength": 3,
+                    "pattern": "^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$",
+                    "type": "string"
+                  },
+                  "consumptionMultiplier": {
+                    "description": "Traffic charged to a user per unit of traffic on this node. Zero makes usage free.",
+                    "maximum": 100,
+                    "minimum": 0,
+                    "multipleOf": 0.1,
+                    "type": "number"
+                  },
+                  "coreRecipes": {
+                    "type": "object"
+                  },
+                  "coreVersions": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "amneziawg-module": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "amneziawg-tools": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "caddy-naive": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "hysteria": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mita": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "mtg": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "singbox": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "xray": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          {
+                            "pattern": "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "countryCode": {
+                    "pattern": "^[A-Z]{2}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dns": {
+                    "properties": {
+                      "disableCache": {
+                        "type": "boolean"
+                      },
+                      "queryStrategy": {
+                        "enum": [
+                          "UseIP",
+                          "UseIPv4",
+                          "UseIPv6"
+                        ],
+                        "type": "string"
+                      },
+                      "servers": {
+                        "items": {
+                          "properties": {
+                            "address": {
+                              "maxLength": 253,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "domains": {
+                              "items": {
+                                "maxLength": 253,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "type": "array"
+                            },
+                            "expectIps": {
+                              "items": {
+                                "maxLength": 64,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 32,
+                              "type": "array"
+                            },
+                            "skipFallback": {
+                              "default": false,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "address"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 16,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "servers"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "domain": {
+                    "pattern": "^[a-zA-Z0-9.-]{1,255}$",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "hardening": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fail2ban": {
+                        "type": "boolean"
+                      },
+                      "realisticFallback": {
+                        "type": "boolean"
+                      },
+                      "sshAllowlist": {
+                        "items": {
+                          "description": "IP address or CIDR range.",
+                          "type": "string"
+                        },
+                        "maxItems": 16,
+                        "type": "array"
+                      },
+                      "ufwLockdown": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "maxUsers": {
+                    "description": "Relative node weight for user distribution. Null selects the default weight of 500.",
+                    "maximum": 100000,
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "pattern": "^[a-zA-Z0-9._-]{1,64}$",
+                    "type": "string"
+                  },
+                  "policyId": {
+                    "format": "uuid",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "regionId": {
+                    "format": "uuid",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -11394,6 +11930,88 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dns": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "disableCache": {
+                        "type": "boolean"
+                      },
+                      "queryStrategy": {
+                        "enum": [
+                          "UseIP",
+                          "UseIPv4",
+                          "UseIPv6"
+                        ],
+                        "type": "string"
+                      },
+                      "servers": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "description": "Unique IP address or HTTPS resolver URL.",
+                              "maxLength": 253,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "domains": {
+                              "items": {
+                                "maxLength": 253,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 64,
+                              "type": "array"
+                            },
+                            "expectIps": {
+                              "items": {
+                                "description": "IP address or CIDR range.",
+                                "maxLength": 64,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "maxItems": 32,
+                              "type": "array"
+                            },
+                            "skipFallback": {
+                              "default": false,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "address"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 16,
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "servers"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "dns"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

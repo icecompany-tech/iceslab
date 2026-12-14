@@ -216,18 +216,6 @@ func createRefusal(err error) *httpjson.Answer {
 
 func registerCreateNode(api huma.API, w nodeCreateWriter, origin string, publicIP func(context.Context) string, alerts alerter) {
 	op := huma.Operation{OperationID: "createNode", Method: http.MethodPost, Path: "/api/nodes", DefaultStatus: 201, Summary: "Register a node and issue its one-time installation materials", Tags: []string{"nodes"}}
-	schema := &huma.Schema{Type: "object", Required: []string{"name", "address"}, Properties: map[string]*huma.Schema{}}
-	for _, k := range strings.Fields("name address protocol countryCode regionId domain") {
-		schema.Properties[k] = &huma.Schema{Type: "string"}
-	}
-	for _, k := range strings.Fields("coreVersions coreRecipes hardening dns") {
-		schema.Properties[k] = &huma.Schema{Type: "object"}
-	}
-	schema.Properties["intendedEngines"] = &huma.Schema{Type: "array", Items: &huma.Schema{Type: "string"}}
-	schema.Properties["maxUsers"] = &huma.Schema{Type: "integer"}
-	schema.Properties["singboxEngine"] = &huma.Schema{Type: "boolean"}
-	schema.Properties["consumptionMultiplier"] = &huma.Schema{Type: "number"}
-	op.RequestBody = &huma.RequestBody{Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
 	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*createNodeReply, error) {
 		raw, ok := httpjson.ParsedJSON(ctx)
 		if !ok {
@@ -273,4 +261,6 @@ func registerCreateNode(api huma.API, w nodeCreateWriter, origin string, publicI
 		out.Body.Bootstrap = installTicketReply{Token: b.Token, ExpiresAt: httpjson.ISO(b.ExpiresAt), Command: b.Command, PayloadOnly: b.PayloadOnly}
 		return out, nil
 	})
+	path := api.OpenAPI().Paths[op.Path]
+	path.Post = documentNodeWrite(path.Post, nodeWriteBody(true))
 }

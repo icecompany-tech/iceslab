@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,14 +48,14 @@ type nodeUpdatePatch struct {
 var nodeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 var nodeAddressPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,255}$`)
 var nodeCountryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
-var nodeDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{0,255}$`)
+var nodeDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9.-]{1,255}$`)
 
 func validNodeAddress(s string) bool {
-	if len(s) < 3 {
+	if len(s) < 3 || len(s) > 255 {
 		return false
 	}
 	host, port, hasPort := strings.Cut(s, ":")
-	if !nodeAddressPattern.MatchString(host) || strings.Contains(port, ":") {
+	if !nodeAddressPattern.MatchString(host) || len(port) > 5 || strings.HasPrefix(port, "+") {
 		return false
 	}
 	if !hasPort {
@@ -173,8 +174,15 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 		}
 	}
 	if v, ok := values["dns"]; ok {
+		dns, err := nodeinput.ParseDNS(v)
+		if err != nil {
+			return out, fmt.Errorf("invalid dns: %w", err)
+		}
+		out.DNS, err = json.Marshal(dns)
+		if err != nil {
+			return out, fmt.Errorf("encode dns: %w", err)
+		}
 		out.HasDNS = true
-		out.DNS = v
 	}
 	if v, ok := values["coreRecipes"]; ok {
 		out.HasCoreRecipes = true
@@ -201,7 +209,7 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 				return out, fmt.Errorf("coreVersions must be an object")
 			}
 			for component, version := range out.CoreVersions {
-				if version != nil && (len(*version) == 0 || len(*version) > 64) {
+				if !slices.Contains(strings.Fields(nodeinput.Components), component) || (version != nil && !nodeinput.ValidVersion(*version)) {
 					return out, fmt.Errorf("coreVersions.%s is invalid", component)
 				}
 			}
@@ -425,6 +433,8 @@ func registerUpdateNode(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.Node
 		}
 		return &struct{ Body nodes.PublicNode }{Body: nodes.CreatedNode(row)}, nil
 	})
+	path := api.OpenAPI().Paths["/api/nodes/{id}"]
+	path.Put = documentNodeWrite(path.Put, nodeWriteBody(false))
 }
 
 func validateNodeDNS(raw []byte) error {
@@ -540,4 +550,6 @@ func registerUpdateNodeDNS(api huma.API, w nodeUpdateWriter, fleetNodes *fleet.N
 		}
 		return &struct{ Body nodes.PublicNode }{Body: nodes.CreatedNode(row)}, nil
 	})
+	path := api.OpenAPI().Paths["/api/nodes/{id}/dns"]
+	path.Put = documentNodeWrite(path.Put, dnsEditorBody())
 }

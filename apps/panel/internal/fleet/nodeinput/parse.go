@@ -16,6 +16,9 @@ import (
 
 // MaxUsersLimit bounds the relative node weight used for distribution.
 const MaxUsersLimit = 100_000
+const Engines = "xray hysteria singbox amneziawg naive mieru mtproto"
+const Protocols = "xray hysteria amneziawg naive shadowsocks mtproto mieru tuic anytls shadowtls"
+const Components = "xray singbox hysteria amneziawg-module amneziawg-tools mtg mita caddy-naive"
 
 type Create struct {
 	// CoreVersionOrder preserves request order for catalog validation errors.
@@ -356,7 +359,19 @@ func number(max int, whole bool) rule {
 	}
 }
 
-var versionRE = regexp.MustCompile("(?i)^[0-9a-f-]{36}@[0-9a-z.+-]{1,64}$")
+const CatalogVersionPattern = "^[0-9a-fA-F-]{36}@[0-9a-zA-Z.+-]{1,64}$"
+
+var versionRE = regexp.MustCompile(CatalogVersionPattern)
+
+func ValidVersion(value string) bool {
+	n := utf8.RuneCountInString(value)
+	return (n >= 1 && n <= 64) || versionRE.MatchString(value)
+}
+
+func dnsRule() rule {
+	server := obj(map[string]rule{"address": str(1, 253, ""), "domains": list(str(1, 253, ""), 0, 64), "expectIps": list(str(1, 64, ""), 0, 32), "skipFallback": boolean}, "address", false)
+	return obj(map[string]rule{"servers": list(server, 1, 16), "queryStrategy": one("UseIP UseIPv4 UseIPv6"), "disableCache": boolean}, "servers", false)
+}
 
 func rules() rule {
 	addr := refine(str(3, 255, "^[a-zA-Z0-9.-]+(:\\d{1,5})?$"), func(v any) bool {
@@ -376,9 +391,7 @@ func rules() rule {
 		return n >= 1 && n <= 65535
 	}, "Address port must be between 1 and 65535")
 	hard := obj(map[string]rule{"ufwLockdown": boolean, "fail2ban": boolean, "realisticFallback": boolean, "sshAllowlist": list(ipEntry, 0, 16)}, "", true)
-	server := obj(map[string]rule{"address": str(1, 253, ""), "domains": list(str(1, 253, ""), 0, 64), "expectIps": list(str(1, 64, ""), 0, 32), "skipFallback": boolean}, "address", false)
-	dns := obj(map[string]rule{"servers": list(server, 1, 16), "queryStrategy": one("UseIP UseIPv4 UseIPv6"), "disableCache": boolean}, "servers", false)
-	eng := refine(list(one("xray hysteria singbox amneziawg naive mieru mtproto"), 0, 7), func(v any) bool {
+	eng := refine(list(one(Engines), 0, 7), func(v any) bool {
 		seen := map[string]bool{}
 		for _, x := range v.([]any) {
 			s := x.(string)
@@ -390,10 +403,10 @@ func rules() rule {
 		return true
 	}, "an engine is listed twice")
 	versions := map[string]rule{}
-	for _, k := range strings.Fields("xray singbox hysteria amneziawg-module amneziawg-tools mtg mita caddy-naive") {
+	for _, k := range strings.Fields(Components) {
 		versions[k] = version
 	}
-	return obj(map[string]rule{"name": str(1, 64, "^[a-zA-Z0-9._-]+$"), "address": addr, "protocol": one("xray hysteria amneziawg naive shadowsocks mtproto mieru tuic anytls shadowtls"), "intendedEngines": eng, "singboxEngine": boolean, "countryCode": nullable(str(2, 2, "^[A-Z]{2}$")), "regionId": nullable(str(0, 0, "^(?:00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|(?i:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))$")), "maxUsers": nullable(number(MaxUsersLimit, true)), "consumptionMultiplier": number(100, false), "domain": nullable(str(0, 255, "^[a-zA-Z0-9.-]+$")), "dns": nullable(dns), "hardening": nullable(hard), "coreVersions": obj(versions, "", true), "coreRecipes": recipes()}, "name address", false)
+	return obj(map[string]rule{"name": str(1, 64, "^[a-zA-Z0-9._-]+$"), "address": addr, "protocol": one(Protocols), "intendedEngines": eng, "singboxEngine": boolean, "countryCode": nullable(str(2, 2, "^[A-Z]{2}$")), "regionId": nullable(str(0, 0, "^(?:00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|(?i:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))$")), "maxUsers": nullable(number(MaxUsersLimit, true)), "consumptionMultiplier": number(100, false), "domain": nullable(str(0, 255, "^[a-zA-Z0-9.-]+$")), "dns": nullable(dnsRule()), "hardening": nullable(hard), "coreVersions": obj(versions, "", true), "coreRecipes": recipes()}, "name address", false)
 }
 
 func Parse(body []byte) (Create, error) {
@@ -418,9 +431,14 @@ func Parse(body []byte) (Create, error) {
 	if versions, ok := raw.(*ordered).values["coreVersions"].(*ordered); ok {
 		v.CoreVersionOrder = versions.keys
 	}
-	if v.DNS != nil {
-		for i := range v.DNS.Servers {
-			s := &v.DNS.Servers[i]
+	normalizeDNS(v.DNS)
+	return v, nil
+}
+
+func normalizeDNS(dns *DNS) {
+	if dns != nil {
+		for i := range dns.Servers {
+			s := &dns.Servers[i]
 			if s.Domains == nil {
 				s.Domains = []string{}
 			}
@@ -429,5 +447,28 @@ func Parse(body []byte) (Create, error) {
 			}
 		}
 	}
-	return v, nil
+}
+
+// ParseDNS applies the same defaults and field filtering as node creation.
+// The dedicated DNS editor performs extra checks on resolver addresses.
+func ParseDNS(data []byte) (*DNS, error) {
+	raw, err := readBody(data)
+	if err != nil {
+		return nil, fmt.Errorf("decode dns: %w", err)
+	}
+	c := new(check)
+	value := nullable(dnsRule())(c, []any{"dns"}, raw)
+	if len(c.Issues) != 0 {
+		return nil, &c.ValidationError
+	}
+	clean, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("marshal dns: %w", err)
+	}
+	var dns *DNS
+	if err := json.Unmarshal(clean, &dns); err != nil {
+		return nil, fmt.Errorf("decode normalized dns: %w", err)
+	}
+	normalizeDNS(dns)
+	return dns, nil
 }
