@@ -40,6 +40,20 @@ export function ChainNotes({ form, ids }: { form: CascadeForm; ids: readonly str
   )
 }
 
+function coreInventory(node: CascadeForm['nodes'][number]) {
+  const installed = node.cores?.cores
+    .filter(core => core.installed !== false)
+    .map(core => [core.engine ?? core.name, core.version].filter(Boolean).join(' '))
+    .filter(Boolean)
+  const counts = new Map<string, number>()
+  for (const label of installed?.length ? installed : node.engines ?? []) {
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return Array.from(counts, ([label, count]) => ({
+    label, text: count > 1 ? `${label} ×${count}` : label,
+  }))
+}
+
 function EntryNodes({ form }: { form: CascadeForm }) {
   const words = useDict(DICT)
   const chosen = form.entryIds
@@ -50,13 +64,16 @@ function EntryNodes({ form }: { form: CascadeForm }) {
   })
   const render = (node: (typeof form.nodes)[number]) => {
     const owner = form.claimedBy.get(node.id)
-    const engines = node.cores?.cores.filter(core => core.installed !== false).map(core => [core.engine ?? core.name, core.version].filter(Boolean).join(' '))
-    const inventory = engines?.join(', ') || (node.engines?.length ? node.engines.join(', ') : node.cores ? words.agentOnly : words.coreUnknown)
+    const inventory = coreInventory(node)
     return <label className={styles.entryChoice} key={node.id}>
       <input type="checkbox" aria-label={node.name} checked={chosen.includes(node.id)} disabled={used.has(node.id)}
         onChange={e => form.setPoolNodes(0, e.target.checked ? [...chosen,node.id] : chosen.filter(id => id !== node.id))} />
       <Flag code={node.countryCode} /><strong>{node.name}</strong>
-      <span>{owner ? words.nodeInCascade(owner) : inventory}</span>
+      <span className={styles.entryInventory}>
+        {owner ? words.nodeInCascade(owner) : inventory.length
+          ? inventory.map(core => <span key={core.label}>{core.text}</span>)
+          : node.cores ? words.agentOnly : words.coreUnknown}
+      </span>
     </label>
   }
   const limit = Math.max(6, chosen.length)

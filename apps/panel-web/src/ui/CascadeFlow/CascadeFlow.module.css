@@ -54,7 +54,7 @@
 }
 
 .hop {
-  flex: 0 0 clamp(var(--size-col-cert), 12cqi, var(--size-cascade-name));
+  flex: 0 0 clamp(var(--size-cascade-flow-dense-hop-max), 21cqi, var(--size-cascade-flow-base));
   min-width: 0;
 }
 
@@ -207,15 +207,15 @@
 .noteDanger { color: var(--color-danger); }
 
 .link {
-  flex: 0 0 clamp(var(--size-cascade-hops), 23cqi, var(--size-cascade-flow-base));
-  min-width: 0;
+  flex: 0 1 clamp(var(--size-cascade-hops), 23cqi, var(--size-cascade-flow-base));
+  min-width: var(--size-cascade-hops);
   text-align: center;
 }
 
 .track:has(> .hop:nth-of-type(5)) .link { flex-basis: clamp(var(--size-cascade-hops), 13cqi, var(--size-cascade-flow-transit-link)); }
 .track:has(> .hop:nth-of-type(5)) .hop[data-exit=true] { flex-basis: clamp(var(--size-cascade-flow-base), 43cqi, var(--size-cascade-flow-exit-transit-max)); }
 .track:has(> .hop:nth-of-type(7)) .hop:not([data-exit=true]) {
-  flex-basis: clamp(var(--size-cascade-flow-dense-hop-min), 10.75cqi, var(--size-cascade-flow-dense-hop-max));
+  flex-basis: var(--size-cascade-flow-dense-hop-max);
 }
 
 .track:has(> .hop:nth-of-type(7)) .link {

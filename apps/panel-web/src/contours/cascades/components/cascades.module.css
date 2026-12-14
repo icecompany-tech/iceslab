@@ -397,10 +397,8 @@
 .chainSteps > section > button { min-height: var(--spacing-12); padding-inline: var(--spacing-6); }
 .chainSteps > section > div { padding-inline: var(--spacing-6); }
 .formBlocker { margin: 0; color: var(--color-amber); font-size: var(--text-sm); }
-.entryChoices { display: grid; gap: var(--spacing-2); }
-.entryChoice { display: flex; min-height: var(--size-row); align-items: center; gap: var(--spacing-2); font-size: var(--text-sm); cursor: pointer; }
+.entryChoices { display: grid; gap: var(--spacing-2); container-type: inline-size; }
 .entryChoice input { accent-color: var(--color-accent); }
-.entryChoice > span:last-child { margin-left: auto; color: var(--color-text-muted); text-align: right; }
 .entryChoices summary { cursor: pointer; color: var(--color-text-secondary); }
 .formPage .listRow { padding: var(--spacing-2) var(--spacing-3); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); }
 
@@ -420,15 +418,46 @@
 }
 
 .entryChoice {
+  display: grid;
+  grid-template-columns: auto auto minmax(var(--size-cascade-reach), max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
   min-height: var(--size-field-lg);
-  padding-inline: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3);
 }
 
 .entryChoice + .entryChoice {
   border-top: var(--border-hairline) solid var(--color-border);
 }
 
-.entryChoice > strong { font-family: var(--font-mono); }
+.entryChoice > strong {
+  max-width: var(--size-cascade-flow-base);
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.entryInventory {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-half) var(--spacing-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 460px) {
+  .entryChoice { grid-template-columns: auto auto minmax(0, 1fr); }
+  .entryChoice > strong { max-width: none; }
+  .entryInventory {
+    grid-column: 3;
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
 
 .protocols {
   display: grid;

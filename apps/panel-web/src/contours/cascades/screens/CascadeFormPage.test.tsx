@@ -61,6 +61,23 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('CascadeFormPage', () => {
+  it('groups identical installed core versions and keeps the node selectable', async () => {
+    const cores = [
+      { engine: 'xray', version: '26.3.27' }, { engine: 'xray', version: '26.3.27' },
+      { engine: 'xray', version: '26.4.1' }, { engine: 'xray', version: '26.3.27', installed: false },
+      ...Array.from({ length: 6 }, () => ({ engine: 'singbox', version: '1.13.14' })),
+    ]
+    const paris = node('fr', 'aeza-pars-01', { countryCode: 'FR', cores: { cores } })
+    server({ 'GET /api/nodes': { body: { nodes: [paris], total: 1 } } })
+    page('/cascades/new')
+    await userEvent.click(await screen.findByRole('button', { name: /^Вход/ }))
+    expect(screen.getByText('xray 26.3.27 ×2')).toBeTruthy()
+    expect(screen.getByText('xray 26.4.1')).toBeTruthy()
+    expect(screen.getByText('singbox 1.13.14 ×6')).toBeTruthy()
+    await userEvent.click(screen.getByRole('checkbox', { name: paris.name }))
+    expect(within(screen.getByRole('figure')).getByText(paris.name)).toBeTruthy()
+  })
+
   it('загрузка', () => {
     server()
     page()
