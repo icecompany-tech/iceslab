@@ -8,10 +8,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -45,7 +48,7 @@ func runRetentionRiverJob(t *testing.T, db *pgxpool.Pool, logger *slog.Logger, n
 	if err != nil {
 		t.Fatal("create retention River client")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	if err := client.Start(ctx); err != nil {
 		t.Fatal("start retention River client")
@@ -70,11 +73,15 @@ func runRetentionRiverJob(t *testing.T, db *pgxpool.Pool, logger *slog.Logger, n
 		t.Fatal("enqueue retention operation")
 	}
 	jobID = job.Job.ID
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(100 * time.Second)
 	for {
 		var state string
-		if err := db.QueryRow(ctx, "SELECT state::text FROM panel_scheduler.river_job WHERE id=$1", jobID).Scan(&state); err != nil {
+		var attempt int
+		if err := db.QueryRow(ctx, "SELECT state::text,attempt FROM panel_scheduler.river_job WHERE id=$1", jobID).Scan(&state, &attempt); err != nil {
 			t.Fatal("read retention River state")
+		}
+		if attempt > 1 || state == "retryable" {
+			t.Fatalf("unexpected River retry state=%s attempt=%d", state, attempt)
 		}
 		if state == "completed" {
 			return
@@ -182,6 +189,70 @@ func TestRetentionRiverMinute(t *testing.T) {
 	}
 }
 
+// Observe the command tag of the production DELETE, including a zero-row retry.
+type requestPruneTrace struct {
+	calls atomic.Int64
+	rows  atomic.Int64
+}
+type requestPruneKey struct{}
+
+func (p *requestPruneTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(q.SQL, "-- name: PruneSubscriptionRequests ") {
+		return context.WithValue(ctx, requestPruneKey{}, true)
+	}
+	return ctx
+}
+
+func (p *requestPruneTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryEndData) {
+	if ctx.Value(requestPruneKey{}) == true && q.Err == nil && q.CommandTag.Delete() {
+		p.rows.Add(q.CommandTag.RowsAffected())
+		p.calls.Add(1)
+	}
+}
+
+func seedRequestRetention(t *testing.T, ctx context.Context, db *pgxpool.Pool, slot time.Time, rows int64) func() {
+	t.Helper()
+	user := uuid.New()
+	_, err := db.Exec(ctx, `INSERT INTO users(id,short_id,username,subscription_token,hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at)
+ VALUES($1,'retention','retention','fixture','fixture','fixture','fixture','fixture',$1,now())`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := db.Exec(cleanup, "DELETE FROM users WHERE id=$1", user); err != nil {
+			t.Error(err)
+		}
+	})
+	cutoff := slot.Add(-90 * 24 * time.Hour)
+	for start := int64(0); start < rows; start += 50000 {
+		_, err = db.Exec(ctx, `INSERT INTO subscription_request_history(user_id,request_ip,user_agent,requested_at)
+ SELECT $1,'10.0.0.1','Happ/3.8.1',date_trunc('day',$2::timestamptz,'UTC') - interval '24 hours' + (i::float8/$3::bigint)*interval '24 hours'
+ FROM generate_series($4::bigint,$5::bigint) i`, user, cutoff, rows, start, min(start+49999, rows-1))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO subscription_request_history(user_id,requested_at) VALUES($1,$2::timestamptz),($1,$2::timestamptz+interval '1 microsecond')`, user, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	check := func(expected int64) {
+		t.Helper()
+		var ok bool
+		err := db.QueryRow(ctx, `SELECT count(*)=$3::bigint+2 AND bool_and(user_id=$1)
+ AND count(*) FILTER (WHERE requested_at >= date_trunc('day',$2::timestamptz,'UTC')-interval '24 hours' AND requested_at < date_trunc('day',$2::timestamptz,'UTC'))=$3
+ AND count(*) FILTER (WHERE requested_at=$2)=1
+ AND count(*) FILTER (WHERE requested_at=$2+interval '1 microsecond')=1
+ FROM subscription_request_history`, user, cutoff, expected).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("unexpected subscription history, expected old=%d equal=1 newer=1 err=%v", expected, err)
+		}
+	}
+	check(rows)
+	return func() { check(0) }
+}
+
 func TestRetentionRiverHistory(t *testing.T) {
 	dsn := os.Getenv("ICESLAB_RETENTION_HISTORY_RIVER_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -196,7 +267,15 @@ func TestRetentionRiverHistory(t *testing.T) {
 	if err != nil || cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Database != "iceslab_retention_history_river_test" || len(cfg.ConnConfig.Fallbacks) != 0 {
 		t.Fatal("expected a direct loopback PostgreSQL connection")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	rows := int64(1)
+	timeout := 45 * time.Second
+	if os.Getenv("ICESLAB_RETENTION_LARGE") == "1" {
+		rows = 7600000
+		timeout = 20 * time.Minute
+	}
+	trace := &requestPruneTrace{}
+	cfg.ConnConfig.Tracer = trace
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "db", "migrations")), logger); err != nil {
@@ -206,19 +285,19 @@ func TestRetentionRiverHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal("open retention history fixture")
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 	guard, err := db.Acquire(ctx)
 	if err != nil {
 		t.Fatal("acquire retention history fixture guard")
 	}
-	defer guard.Release()
+	t.Cleanup(guard.Release)
 	var locked bool
 	if err := guard.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended('iceslab.retention.history.river.fixture',0))").Scan(&locked); err != nil || !locked {
 		t.Fatal("could not reserve retention history fixture")
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_, _ = guard.Exec(context.Background(), "SELECT pg_advisory_unlock(hashtextextended('iceslab.retention.history.river.fixture',0))")
-	}()
+	})
 	var empty bool
 	if err := guard.QueryRow(ctx, `
 		SELECT current_database()='iceslab_retention_history_river_test'
@@ -256,7 +335,16 @@ func TestRetentionRiverHistory(t *testing.T) {
 			t.Fatal("insert retention history row")
 		}
 	}
-	runRetentionRiverJob(t, db, logger, "prune-history", slot)
+	check := seedRequestRetention(t, ctx, db, slot, rows)
+	for pass := int64(1); pass <= 2; pass++ {
+		start := time.Now()
+		runRetentionRiverJob(t, db, logger, "prune-history", slot)
+		t.Logf("pass=%d total deleted=%d elapsed=%v", pass, trace.rows.Load(), time.Since(start))
+		if trace.calls.Load() != pass || trace.rows.Load() != rows {
+			t.Fatalf("unexpected deletes calls=%d rows=%d", trace.calls.Load(), trace.rows.Load())
+		}
+		check()
+	}
 	var old, equal, newer int
 	if err := db.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE id=$1), count(*) FILTER (WHERE id=$2), count(*) FILTER (WHERE id=$3)

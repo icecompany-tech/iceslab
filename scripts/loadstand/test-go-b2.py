@@ -151,10 +151,57 @@ def check_limit_wave(compose, sql, port):
           "control retained on all three nodes, five original links verified, post-removal stats 0/0/1")
 
 
-def exercise(compose, root, *, wave=False):
-    def sql(statement, *options):
+# Exact device counts and retention windows for local table sizing.
+# P200 measures 14 days of requests. Its 90-day size remains an estimate.
+VOLUMES = {
+    "z": (30000, 6804, 14521, 5, 648000, 90),
+    "p30": (30000, 22200, 47400, 20, 102384000, 90),
+    "p200": (200000, 148000, 316000, 50, 106176000, 14),
+}
+
+
+def measure_volume(compose, sql, cell):
+    total, active, devices, nodes, rows, days = VOLUMES[cell]
+    # Keep the dataset stable while measuring the committed tables.
+    compose("stop", "frontend", "sub", "scheduler", "geo", "notifications", "memberships", "api")
+    disk = compose("exec", "-T", "postgres", "df", "-Pk", "/var/lib/postgresql/data")
+    require(int(disk.splitlines()[-1].split()[-3]) >= 50 * 1024**2, "need 50 GiB free on the PostgreSQL volume")
+    shape = sql("""SELECT count(*),min(n),max(n) FROM (
+        SELECT g.id,count(DISTINCT b.node_id) n
+        FROM groups g LEFT JOIN group_hosts gh ON gh.group_id=g.id
+        LEFT JOIN hosts h ON h.id=gh.host_id
+        LEFT JOIN profile_node_bindings b ON b.id=h.binding_id
+        WHERE g.name LIKE 'b2-squad-%' GROUP BY g.id
+    ) rings""")
+    require(shape == f"{nodes}|3|3" and sql("SELECT count(*) FROM nodes") == str(nodes),
+            "wrong fleet or squad reach")
+    print(f"B-2 {cell} sizing: {nodes} nodes, {total} users, {rows} request rows", flush=True)
+    started = time.monotonic()
+    counts = sql((HERE / "seed.sql").read_text(encoding="utf-8"),
+                 "-v", f"users={total}", "-v", f"active={active}", "-v", f"devices={devices}",
+                 "-v", f"history_rows={rows}", "-v", f"history_days={days}", "-v", "usage_days=180",
+                 timeout=5400).splitlines()
+    expected = f"{total}|{active}|{devices}|{rows}|{(active + active // 5) * 90}"
+    require(expected in counts, "unexpected committed row counts")
+    sizes = sql("""SELECT relname,pg_table_size(oid),pg_indexes_size(oid),pg_total_relation_size(oid)
+        FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname IN
+        ('users','group_members','user_traffic','hwid_user_devices',
+         'subscription_request_history','node_user_usage_history') ORDER BY relname""")
+    require(len(sizes.splitlines()) == 6, "missing measured table")
+    for line in sizes.splitlines():
+        table, data, indexes, size = line.split("|")
+        require(int(data) > 0 and int(indexes) > 0 and int(size) == int(data) + int(indexes), "invalid table size")
+        print(f"{cell} {table} data_bytes={data} index_bytes={indexes} total_bytes={size}")
+    db_bytes = int(sql("SELECT pg_database_size(current_database())"))
+    print(f"{cell} database_bytes={db_bytes}")
+    print(f"PASS: {cell} users|active|devices|requests|usage={expected}, "
+          f"request_days={days}, usage_days=180, seed_and_vacuum_s={time.monotonic()-started:.1f}")
+
+
+def exercise(compose, root, *, wave=False, volume=None):
+    def sql(statement, *options, timeout=180):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
-                       "-U", "postgres", "-d", "iceslab_b2", *options, stdin=statement)
+                       "-U", "postgres", "-d", "iceslab_b2", *options, stdin=statement, timeout=timeout)
 
     def wait(statement, message):
         for _ in range(60):
@@ -174,11 +221,13 @@ def exercise(compose, root, *, wave=False):
         shutil.copyfile(HERE / script, root / script)
         env = {**os.environ, "PANEL_URL": "http://" + port, "B2_ADMIN_USER": "b2-admin",
                "B2_ADMIN_PASSWORD": password, "NO_PROXY": "127.0.0.1"}
-        result = subprocess.run(["node", script, *args], cwd=root, env=env, capture_output=True, timeout=90)
+        result = subprocess.run(["node", script, *args], cwd=root, env=env, capture_output=True, timeout=240 if volume else 90)
         require(result.returncode == 0, f"{script} failed")
 
     sql((HERE / "stand-init.sql").read_text(encoding="utf-8"))
-    client("setup.mjs", "3", "synth", "3")
+    client("setup.mjs", str(VOLUMES[volume][3]) if volume else "3", "synth", "3")
+    if volume:
+        return measure_volume(compose, sql, volume)
     work = root / ".work"
     load = work / "load"
     load.mkdir()
@@ -261,8 +310,12 @@ def exercise(compose, root, *, wave=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--limit-wave", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--limit-wave", action="store_true")
+    modes.add_argument("--volume", choices=VOLUMES)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        harness["main"](Path(temp), scenario=lambda compose, root: exercise(compose, root, wave=args.limit_wave),
-                        overlay=HERE / "docker-compose.go-b2.yml")
+        def scenario(compose, root):
+            exercise(compose, root, wave=args.limit_wave, volume=args.volume)
+
+        harness["main"](Path(temp), scenario=scenario, overlay=HERE / "docker-compose.go-b2.yml")

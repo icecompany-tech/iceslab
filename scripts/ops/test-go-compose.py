@@ -422,10 +422,10 @@ services:
     prefix = ["docker", "compose", "--env-file", os.devnull, "-p", project,
               "-f", "docker-compose.go.yml", "-f", str(override), *extra]
 
-    def compose(*args, stdin=None):
+    def compose(*args, stdin=None, timeout=180):
         cmd = [*prefix, *args]
         result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, input=stdin,
-                                text=True, encoding="utf-8", errors="replace", timeout=180)
+                                text=True, encoding="utf-8", errors="replace", timeout=timeout)
         if result.returncode:
             # Keep logs, DSNs and fixture tokens out of CI.
             raise SystemExit(f"compose {args[0]} failed with status {result.returncode}")
@@ -453,7 +453,19 @@ services:
                             "scheduler", "notifications"}, "unexpected set of running Go services")
         scenario(compose, root)
     finally:
-        compose("--profile", "fleet", "down", "--volumes", "--remove-orphans")
+        compose("--profile", "fleet", "down", "--volumes", "--remove-orphans",
+                timeout=900 if overlay else 180)
+        if overlay:
+            # A large history can take longer to remove than an ordinary service.
+            # Inspect only this randomly named project's resources.
+            for resource in ("container", "volume", "network"):
+                command = ["docker", resource, "ls", "-q"]
+                if resource == "container":
+                    command.append("-a")
+                command.extend(["--filter", f"label=com.docker.compose.project={project}"])
+                result = subprocess.run(command, env=env, capture_output=True, timeout=30)
+                require(result.returncode == 0 and not result.stdout.strip(),
+                        f"could not verify disposable project {resource} cleanup")
 
 
 if __name__ == "__main__":

@@ -56,6 +56,32 @@ The timings include the wait for scheduled work and local polling overhead.
 This case measures a single wave on a small fleet. The longer background,
 burst and overnight runs still require dedicated resources.
 
+### Measure tables on the Go schema
+
+Use the same images and run one cell at a time. For example, run
+`python3 -I scripts/loadstand/test-go-b2.py --volume z`, then repeat with
+`--volume p30` or `--volume p200`. Each invocation creates a new project and
+removes its volumes when finished. Allow at least 50 GiB free both on the
+host and inside the PostgreSQL volume. On Docker Desktop the virtual disk
+may report more free space than the host.
+
+The runner creates nodes, hosts and groups through the Go API, verifies
+three distinct nodes per group, then stops the application before seeding.
+After vacuum it checks the row counts and reports data, index and total
+bytes for six tables and the database size from pg_database_size. These
+figures exclude WAL and Docker storage overhead. The runner checks for
+remaining project containers, networks and volumes after teardown.
+It does not exercise the synthetic agents or measure serving capacity.
+
+| Cell | Requests | Request days | Usage rows over 180 days |
+| --- | ---: | ---: | ---: |
+| Z | 648,000 | 90 | 734,760 |
+| P30 | 102,384,000 | 90 | 2,397,600 |
+| P200 | 106,176,000 | 14 | 15,984,000 |
+
+P200 uses 316,000 devices at one request per device per hour for 14 days.
+The 90-day estimate of 682,560,000 requests is outside this measurement.
+
 ## Original load stand
 
 Measures a released panel at 30 000 and 200 000 users without changing it: every
@@ -133,3 +159,26 @@ Use an empty disposable stand after running setup. A missing node binding,
 invalid population or incomplete history fails the seed. Population, history
 and index changes commit together. Vacuum runs after commit. If it fails,
 retry maintenance separately or recreate the disposable stand before reseeding.
+
+### Expiry and daily history cleanup
+
+Use only a disposable database named `iceslab_b2` initialized with
+`stand-init.sql` (the `b2` schema) and `seed.sql`. Run these preparations
+separately on fresh copies of the fixture.
+
+* `psql -X -d iceslab_b2 -v wave=1000 -f expire-wave.sql` changes only
+  expiry timestamps of active synthetic users. The scheduler owns status
+  changes and membership reconciliation. Insufficient candidates roll back.
+* `psql -X -d iceslab_b2 -v rows=7600000 -v active=148000 -f expired-history.sql`
+  adds one UTC day 92 days ago. The expected active population must match.
+  A second insert on the same day fails. This prepares rows only.
+
+The separate Go `TestRetentionRiverHistory` requires an empty, isolated
+`iceslab_retention_history_river_test` database on IPv4 loopback through
+`ICESLAB_RETENTION_HISTORY_RIVER_TEST_DATABASE_URL`. It checks a real River
+delete and a zero-row retry at the same scheduled time. For the manual
+large run set `ICESLAB_RETENTION_LARGE=1` and use a Go test timeout of at
+least 23 minutes. It loads 7,600,000 expired requests for **one synthetic
+user** and keeps two rows at and just above the cutoff. This isolates
+delete correctness. It does not measure concurrent request latency, the
+full P200 population, or disk reclamation.
