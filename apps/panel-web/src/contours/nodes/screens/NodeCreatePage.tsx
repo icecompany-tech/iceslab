@@ -244,7 +244,7 @@ export default function NodeCreatePage() {
         <div className={styles.hardenFields}><p className={styles.note}>{words.hardenHint}</p>
         {([['ufw', words.hardenUfw], ['f2b', words.hardenF2b], ['fallback', words.hardenFallback]] as const).map(([key, label]) => (
           <label key={key} className={styles.engineRow}>
-            <Check label={label} checked={harden[key]} onChange={(on) => setHarden({ ...harden, [key]: on })} />
+            <Check label={label} disabled={key === 'fallback'} checked={harden[key]} onChange={(on) => setHarden({ ...harden, [key]: on })} />
             <span>{label}<small>{words.hardeningDetails[key]}</small></span>
           </label>
         ))}

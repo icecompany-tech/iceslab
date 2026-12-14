@@ -25,6 +25,22 @@ const fill = (name: string, host: string) => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('NodeCreatePage', () => {
+  it('sends only the selected installer options and excludes the unsupported site flag', async () => {
+    const s = server({ 'POST /api/nodes': { status: 409, body: { error: 'NODE_EXISTS' } } })
+    renderApp(<NodeCreatePage />, { route: '/nodes/new' })
+    fill('de-09', '9.9.9.9')
+    await userEvent.click(screen.getByRole('button', { name: /Защита сервера/ }))
+    expect((screen.getByRole('checkbox', { name: /Сайт на порту/ }) as HTMLInputElement).disabled).toBe(true)
+    await userEvent.click(screen.getByRole('checkbox', { name: /UFW/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /fail2ban/ }))
+    fireEvent.change(screen.getByLabelText('Адреса для входа по SSH'), { target: { value: '192.0.2.1, 192.0.2.2' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes()).toHaveLength(1))
+    expect((s.writes()[0]?.body as { hardening: object }).hardening).toEqual({
+      ufwLockdown: true, fail2ban: true, sshAllowlist: ['192.0.2.1', '192.0.2.2'],
+    })
+  })
+
   it('names who holds the name and the address before asking the server', async () => {
     const s = server()
     renderApp(<NodeCreatePage />, { route: '/nodes/new' })
