@@ -51,6 +51,8 @@ def exercise(compose, root):
     shutil.copyfile(work / "state.json", load / "state.json")
     sql((HERE / "seed.sql").read_text(encoding="utf-8"), "-v", "users=120", "-v", "active=90",
         "-v", "history_rows=240", "-v", "history_days=2", "-v", "usage_days=2")
+    require(sql("SELECT (SELECT count(*) FROM subscription_request_history)=240 AND "
+                "(SELECT count(*) FROM node_user_usage_history)=108") == "t", "incomplete seed history")
     devices = sql((HERE / "tokens.sql").read_text(encoding="utf-8"))
     require(len(devices.splitlines()) == 192, "wrong active device count")
     (load / "tokens.csv").write_bytes((devices + "\n").encode("ascii"))

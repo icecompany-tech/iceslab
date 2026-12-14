@@ -2,30 +2,49 @@
 -- squads. Straight into the tables, not through the API: 200 000 creations
 -- through the API would measure the seed.
 --
---   psql -v users=30000 -v active=6804 -v history_rows=648000 -v history_days=90 \
+--   psql -v users=30000 -v active=6804 -v devices=14521 -v history_rows=648000 -v history_days=90 \
 --        -v usage_days=180 -f seed.sql
 --
--- Devices follow the operator's measured 14 521 for 6 804 active users, 2.13
--- each. Everything is derived from the row number, so two seeds of one cell
--- hold the same tokens and users.
-
+-- Each active user has two or three devices. Spread the extra devices
+-- deterministically across the cell without rounding down the target.
 \set ON_ERROR_STOP on
 
-select current_database() = 'iceslab_b2' as is_stand \gset
-\if :is_stand
+\if :{?devices}
 \else
-  \echo refusing: this seed runs only on a database named iceslab_b2
-  \quit
+  select case :active
+    when 6804 then 14521
+    when 22200 then 47400
+    when 148000 then 316000
+    else round(:active * 2.13)::bigint
+  end as devices \gset
 \endif
 
-select count(*) = 0 as is_empty from users \gset
-\if :is_empty
-\else
-  \echo refusing: users is not empty, a seed is for a fresh stand
-  \quit
-\endif
+begin;
+do $guard$
+begin
+  if current_database() <> 'iceslab_b2' then
+    raise exception 'refusing to seed outside iceslab_b2';
+  end if;
+  if exists (select from users) or exists (select from hwid_user_devices)
+    or exists (select from subscription_request_history) or exists (select from node_user_usage_history) then
+    raise exception 'seed requires a fresh stand';
+  end if;
+end $guard$;
 
 \timing on
+
+-- Validate the requested shape before writing any persistent rows.
+create temporary table b2_population (
+  total bigint not null,
+  active bigint not null check (active between 1 and total),
+  devices bigint not null check (devices between 2 * active and 3 * active),
+  history_rows bigint not null check (history_rows > 0),
+  history_days integer not null check (history_days > 0),
+  usage_days integer not null check (usage_days > 0),
+  actual bigint check (actual = devices)
+);
+insert into b2_population values (:'users', :'active', :'devices',
+  :'history_rows', :'history_days', :'usage_days', null);
 
 create temporary table b2_squads as
   select row_number() over (order by name) - 1 as idx, id
@@ -33,20 +52,33 @@ create temporary table b2_squads as
 
 select count(*) as squad_count from b2_squads \gset
 
-select :squad_count > 0 as has_squads \gset
-\if :has_squads
-\else
-  \echo refusing: no b2-squad-* squads, run setup.mjs first
-  \quit
-\endif
+-- One user in two carries traffic on a given day, on the first node of its squad
+-- ring and on the second one time in five: 1.2 rows per online user a day. The
+-- ring is worked out once: asked per row, sixteen million rows took 50 minutes.
+create temporary table b2_ring as
+  select s.idx, pb.node_id, row_number() over (partition by s.idx order by pb.node_id) as pos
+  from b2_squads s
+  join group_hosts gh on gh.group_id = s.id
+  join hosts h on h.id = gh.host_id
+  join profile_node_bindings pb on pb.id = h.binding_id;
+create index on b2_ring (idx, pos);
+analyze b2_ring;
+
+do $guard$
+begin
+  if not exists (select from b2_squads) or exists (
+    select from b2_squads s left join b2_ring r on r.idx = s.idx
+    group by s.idx having count(r.node_id) = 0 or count(distinct r.node_id) <> count(*)
+  ) then
+    raise exception 'each b2 squad needs a non-empty ring of distinct nodes';
+  end if;
+end $guard$;
 
 -- Without foreign key triggers. Each inserted row queues a trigger event in memory
 -- until the statement ends, and a hundred million of them took Postgres past the
 -- production memory ceiling of 512m (OOM-killed, 06.11). The rows are correct by
 -- construction.
-set session_replication_role = replica;
-
-begin;
+set local session_replication_role = replica;
 
 insert into users (
   id, short_id, username, status, expire_at, traffic_limit_bytes, traffic_limit_strategy,
@@ -103,9 +135,10 @@ select
   now() - ((n % 300) + 1) * interval '1 day',
   now() - (n % 7) * interval '1 day'
 from generate_series(1, :active) as n
-cross join lateral generate_series(1, case when n % 100 < 13 then 3 else 2 end) as k;
+cross join lateral generate_series(1, (n::bigint * :devices / :active)
+  - ((n - 1)::bigint * :devices / :active)) as k;
 
-commit;
+update b2_population set actual = (select count(*) from hwid_user_devices);
 
 -- History goes in without its index, then the index is built: on a hundred
 -- million rows that is the difference between minutes and hours.
@@ -122,23 +155,20 @@ from generate_series(1::bigint, :history_rows) as i;
 create index subscription_request_history_user_id_requested_at_idx
   on subscription_request_history (user_id, requested_at desc);
 
--- One user in two carries traffic on a given day, on the first node of its squad
--- ring and on the second one time in five: 1.2 rows per online user a day. The
--- ring is worked out once: asked per row, sixteen million rows took 50 minutes.
-create temporary table b2_ring as
-  select s.idx, pb.node_id, row_number() over (partition by s.idx order by pb.node_id) as pos
-  from b2_squads s
-  join group_hosts gh on gh.group_id = s.id
-  join hosts h on h.id = gh.host_id
-  join profile_node_bindings pb on pb.id = h.binding_id;
-create index on b2_ring (idx, pos);
-analyze b2_ring;
-
 insert into node_user_usage_history (node_id, user_id, date, bytes_in, bytes_out)
 select r.node_id, md5('b2-user-' || n)::uuid, (now() - d * interval '1 day')::date, 1048576, 10485760
 from generate_series(1, :usage_days) as d
 cross join lateral generate_series(1 + (d % 2), :active, 2) as n
 join b2_ring r on r.idx = n % :squad_count and r.pos <= case when n % 5 = 0 then 2 else 1 end;
+
+do $guard$
+begin
+  if (select count(*) from subscription_request_history) <> (select history_rows from b2_population)
+    or not exists (select from node_user_usage_history) then
+    raise exception 'incomplete seed history';
+  end if;
+end $guard$;
+commit;
 
 -- A parallel vacuum wants more of /dev/shm than the 64 MB a container gets.
 set max_parallel_maintenance_workers = 0;

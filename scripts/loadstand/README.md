@@ -71,7 +71,7 @@ psql_in < scripts/loadstand/stand-init.sql
 
 set -a; . scripts/loadstand/.work/b2.env; set +a
 PANEL_URL=http://127.0.0.1:2680 node scripts/loadstand/setup.mjs 20 <fleet-ip> 3
-psql_in -v users=30000 -v active=22200 -v history_rows=102384000 -v history_days=90 \
+psql_in -v users=30000 -v active=22200 -v devices=47400 -v history_rows=102384000 -v history_days=90 \
   -v usage_days=180 < scripts/loadstand/seed.sql
 psql_in -q < scripts/loadstand/tokens.sql > scripts/loadstand/.work/tokens.csv
 
@@ -93,3 +93,22 @@ kills it.
 
 `RATE_LIMIT_SUB_*` are raised in the env file, otherwise one source address hits
 them within seconds. What a client population needs is a separate question.
+
+## Device counts for the load cells
+
+| Cell | Users | Active users | Devices | Nodes |
+| --- | ---: | ---: | ---: | ---: |
+| Z | 30,000 | 6,804 | 14,521 | 5 |
+| P30 | 30,000 | 22,200 | 47,400 | 20 |
+| P200 | 200,000 | 148,000 | 316,000 | 50 |
+
+The five nodes in Z are a test assumption. Pass the device count as
+`-v devices=47400` for P30. If omitted, the seed selects the table value by
+active user count, or rounds 2.13 devices per active user for a custom cell.
+The seed checks the total before committing. Check the exported token row
+count against the same target before starting k6.
+
+Use an empty disposable stand after running setup. A missing node binding,
+invalid population or incomplete history fails the seed. Population, history
+and index changes commit together. Vacuum runs after commit. If it fails,
+retry maintenance separately or recreate the disposable stand before reseeding.
