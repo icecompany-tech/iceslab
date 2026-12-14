@@ -167,6 +167,31 @@ begin
     or not exists (select from node_user_usage_history) then
     raise exception 'incomplete seed history';
   end if;
+
+  -- Derive two daily totals from the population, independently of the
+  -- day-by-day INSERT. Every fifth user has a second row if the squad has
+  -- another node. Odd days select even user numbers and vice versa.
+  if exists (
+    with reach as (
+      select idx, count(*) as nodes from b2_ring group by idx
+    ), population as (
+      select n % 2 as parity,
+        count(*) + count(*) filter (where n % 5 = 0 and nodes > 1) as rows_per_day
+      from b2_population p cross join lateral generate_series(1, p.active) as n
+      join reach on reach.idx = n % (select count(*) from b2_squads)
+      group by n % 2
+    ), expected as (
+      select current_date - d as day, rows_per_day
+      from b2_population p cross join lateral generate_series(1, p.usage_days) as d
+      join population on parity <> d % 2
+    ), actual as (
+      select date as day, count(*) as rows_per_day from node_user_usage_history group by date
+    )
+    select from expected full join actual using (day)
+    where expected.rows_per_day is distinct from actual.rows_per_day
+  ) then
+    raise exception 'daily traffic history does not match the requested population';
+  end if;
 end $guard$;
 commit;
 

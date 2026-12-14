@@ -105,7 +105,8 @@ them within seconds. What a client population needs is a separate question.
 The five nodes in Z are a test assumption. Pass the device count as
 `-v devices=47400` for P30. If omitted, the seed selects the table value by
 active user count, or rounds 2.13 devices per active user for a custom cell.
-The seed checks the total before committing. Check the exported token row
+The seed checks the device total and every day of traffic history before committing.
+It accounts for squads that reach just one node. Check the exported token row
 count against the same target before starting k6.
 
 Use an empty disposable stand after running setup. A missing node binding,
