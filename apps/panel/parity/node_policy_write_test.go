@@ -75,7 +75,7 @@ func TestNodePolicyWriteHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
 	defer cancel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "panel-backend", "prisma", "migrations")), logger); err != nil {
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), logger); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)

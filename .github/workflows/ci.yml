@@ -80,6 +80,7 @@ jobs:
             backend:
               - *common
               - 'apps/panel-backend/**'
+              - 'apps/panel/db/migrations/**'
               - 'packages/shared/**'
             frontend:
               - *common
@@ -90,6 +91,7 @@ jobs:
               - *common
               - 'apps/panel-web/**'
               - 'apps/panel/api/operator-openapi.json'
+              - 'apps/panel/db/migrations/**'
               - 'docker-compose.go.yml'
               - 'scripts/install-go.sh'
               - 'scripts/iceslab.sh'
@@ -791,7 +793,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The tables the auth store reads, by the old backend's own migrations.
+      # The tables the auth store reads, using the shared SQL history via Prisma.
       - name: Generate the Fastify inventory client and apply migrations
         working-directory: apps/panel-backend
         env:
@@ -800,6 +802,54 @@ jobs:
           pnpm exec prisma generate
           pnpm exec prisma migrate deploy
           test -s src/generated/prisma/client.ts
+
+      - name: Verify public migration history in both directions and resume after failure
+        working-directory: apps/panel
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: ice
+          PGPASSWORD: ice
+        run: |
+          set -euo pipefail
+          history_digest() {
+            psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "
+              SELECT md5(string_agg(to_jsonb(m)::text, '' ORDER BY migration_name))
+              FROM public._prisma_migrations m
+              HAVING count(*) = 114 AND count(DISTINCT migration_name) = 114
+                AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)"
+          }
+          check_replay() (
+            local db=$1 first=$2 url="postgres://ice:ice@127.0.0.1:5432/$1"
+            if [[ $first == prisma ]]; then
+              createdb -T iceslab_panel_test "$db"
+            else
+              createdb "$db"
+            fi
+            trap 'dropdb "$db"' EXIT
+            migrate_go() {
+              ICESLAB_STAND_DATABASE_URL="$url" go run ./cmd/iceslab api migrate db/migrations
+            }
+            if [[ $first == go ]]; then
+              migrate_go
+            fi
+            before=$(history_digest "$db")
+            test -n "$before"
+            if [[ $first == prisma ]]; then
+              migrate_go
+            else
+              (cd ../panel-backend && DATABASE_URL="$url" pnpm exec prisma migrate deploy)
+            fi
+            after=$(history_digest "$db")
+            test "$before" = "$after"
+          )
+          check_replay iceslab_prisma_first prisma
+          check_replay iceslab_go_first go
+          createdb iceslab_resume_test
+          trap 'dropdb iceslab_resume_test' EXIT
+          export PANEL_RESUME_TEST_DATABASE_URL=postgres://ice:ice@127.0.0.1:5432/iceslab_resume_test
+          go test ./internal/platform/schema -run '^TestBootstrapStandResumesAfterPublicFailure$' -count=1 -v | tee "$RUNNER_TEMP/resume.log"
+          grep -F -- '--- PASS: TestBootstrapStandResumesAfterPublicFailure (' "$RUNNER_TEMP/resume.log"
 
       # The snapshot sqlc reads and the code it writes are committed; a schema
       # that moved without them is what this stops.
@@ -863,7 +913,7 @@ jobs:
           # Child builds deliberately run offline. Warm the agent dependencies first.
           (cd ../node && go build -o "$RUNNER_TEMP/synth-agent" ./cmd/synth-agent)
           createdb iceslab_features_base
-          go run ./cmd/iceslab api migrate "$GITHUB_WORKSPACE/apps/panel-backend/prisma/migrations"
+          go run ./cmd/iceslab api migrate "$GITHUB_WORKSPACE/apps/panel/db/migrations"
           for scenario in LoginHarness SquadNarrowing TrafficLimit SubscriptionFormats SubscriptionRefusals OperatorDisable; do
             createdb -T iceslab_features_base iceslab_features_test
             test_name="TestPanelFeatures${scenario}"

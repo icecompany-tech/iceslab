@@ -13,7 +13,7 @@ import { closeRedis } from '../../lib/infra/redis.js';
 
 const MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  '../../../prisma/migrations/20261024232932_link_changed_at/migration.sql',
+  '../../../../panel/db/migrations/20261024232932_link_changed_at/migration.sql',
 );
 const sql = readFileSync(MIGRATION, 'utf8');
 

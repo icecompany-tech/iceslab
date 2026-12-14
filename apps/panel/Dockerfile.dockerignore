@@ -5,7 +5,7 @@
 !apps/node/go.mod
 !apps/panel/go.mod
 !apps/panel/go.sum
-!apps/panel-backend/prisma/migrations
+!apps/panel/db/migrations
 !apps/panel/cmd
 !apps/panel/internal
 !packages/contract

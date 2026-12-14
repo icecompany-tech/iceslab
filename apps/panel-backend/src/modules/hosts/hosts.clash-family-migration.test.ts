@@ -19,7 +19,7 @@ import { _resetBindingsCacheForTest, registerBindingsCacheBust } from '../subscr
 
 const MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  '../../../prisma/migrations/20261024194248_host_clash_family_off/migration.sql',
+  '../../../../panel/db/migrations/20261024194248_host_clash_family_off/migration.sql',
 );
 const sql = readFileSync(MIGRATION, 'utf8');
 

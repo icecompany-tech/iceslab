@@ -179,6 +179,13 @@ git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/old.tar" "$OLD_COMM
 git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/new.tar" "$NEW_COMMIT"
 tar -xf "$TMP_ROOT/old.tar" -C "$OLD_TREE"
 tar -xf "$TMP_ROOT/new.tar" -C "$NEW_TREE"
+
+# The old binary must replay the exact SQL shipped with its own revision.
+OLD_MIGRATIONS="$OLD_TREE/apps/panel/db/migrations"
+if [[ ! -d $OLD_MIGRATIONS ]]; then
+    OLD_MIGRATIONS="$OLD_TREE/apps/panel-backend/prisma/migrations"
+fi
+readonly OLD_MIGRATIONS
 rm -f -- "$TMP_ROOT/old.tar" "$TMP_ROOT/new.tar"
 
 (
@@ -301,7 +308,7 @@ start_api() {
 }
 
 stop_api
-run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" "old"
+run_migrate "$OLD_BIN" "$OLD_MIGRATIONS" "old"
 sql "CREATE TABLE IF NOT EXISTS public.__go_stand_qa_probe (marker text PRIMARY KEY, value text NOT NULL); INSERT INTO public.__go_stand_qa_probe(marker,value) VALUES ('go-stand-upgrade','${OLD_COMMIT}') ON CONFLICT (marker) DO UPDATE SET value=EXCLUDED.value;"
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row was not written after old install'
@@ -355,7 +362,7 @@ offline_events="SELECT count(*),count(DISTINCT user_agent) FROM subscription_req
     WHERE user_id='$user_id' AND format='raw' AND user_agent IN ('qa-offline-1','qa-offline-2','qa-offline-3')"
 [[ $(sql "$offline_events") == '0|0' ]] || die 'offline events persisted before upgrade'
 
-run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel-backend/prisma/migrations" "new update"
+run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel/db/migrations" "new update"
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during new update'
 [[ "$(sql "SELECT string_agg(nspname,',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('panel','panel_scheduler','public')")" == 'panel,panel_scheduler,public' ]] \
@@ -372,7 +379,7 @@ probe_sub drained
 stop_publisher
 probe_sub offline-revoked
 
-run_migrate "$OLD_BIN" "$OLD_TREE/apps/panel-backend/prisma/migrations" 'old rollback'
+run_migrate "$OLD_BIN" "$OLD_MIGRATIONS" 'old rollback'
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during old rollback'
 start_api "$OLD_BIN" "$OLD_TREE" 'old rollback' "$OLD_LOG"

@@ -237,7 +237,7 @@ describe('POST and PUT /api/nodes with intendedEngines', () => {
 describe('the migration backfill', () => {
   const MIGRATION = join(
     dirname(fileURLToPath(import.meta.url)),
-    '../../../prisma/migrations/20260924012425_node_intended_engines/migration.sql',
+    '../../../../panel/db/migrations/20260924012425_node_intended_engines/migration.sql',
   );
   /** The migration's UPDATE, read out of the file so the file is what is tested. */
   function backfill(): string {

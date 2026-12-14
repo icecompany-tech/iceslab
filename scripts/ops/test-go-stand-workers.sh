@@ -244,7 +244,7 @@ sql() {
 run_stand_migrate() {
     local output
     if ! output=$(env -i PATH="$PATH" HOME="${HOME:-/tmp}" \
-        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$BIN" api migrate "$TREE/apps/panel-backend/prisma/migrations" 2>&1); then
+        ICESLAB_STAND_DATABASE_URL="$PG_DSN" "$BIN" api migrate "$TREE/apps/panel/db/migrations" 2>&1); then
         printf '%s\n' "$output" >&2
         die 'api migration failed'
     fi

@@ -7,7 +7,7 @@ config({ path: "../../.env" });
 export default defineConfig({
   schema: "prisma",
   migrations: {
-    path: "prisma/migrations",
+    path: "../panel/db/migrations",
   },
   datasource: {
     url: process.env["DATABASE_URL"],

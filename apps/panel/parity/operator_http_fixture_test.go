@@ -50,7 +50,7 @@ func withNativeOperatorPeers(t *testing.T, peers string, run func(nativeOperator
 	ctx, stop := context.WithTimeout(t.Context(), 45*time.Second)
 	defer stop()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "panel-backend", "prisma", "migrations")), log); err != nil {
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), log); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)

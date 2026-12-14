@@ -48,7 +48,7 @@ func TestStandSchedulerLegacySlots(t *testing.T) {
 	if err := guard.QueryRow(ctx, `SELECT current_database()='iceslab_schedule_slots_test' AND pg_try_advisory_lock(759801687)`).Scan(&allowed); err != nil || !allowed {
 		t.Fatal("scheduler fixture busy or wrong database")
 	}
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS("../../../panel-backend/prisma/migrations"), logger); err != nil {
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS("../../db/migrations"), logger); err != nil {
 		t.Fatal("bootstrap scheduler fixture")
 	}
 	const jobs = schema.StandSchedulerSchema + ".river_job"

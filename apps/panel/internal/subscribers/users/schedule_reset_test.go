@@ -49,7 +49,7 @@ func scheduledFixture(t *testing.T) (*pgxpool.Pool, *river.Client[pgx.Tx]) {
 	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/iceslab_reset_window_test" || u.RawQuery != "" {
 		t.Fatal("expected dedicated iceslab_reset_window_test on IPv4 loopback")
 	}
-	if err := schema.BootstrapStand(t.Context(), dsn, os.DirFS(filepath.Join("..", "..", "..", "..", "panel-backend", "prisma", "migrations")), slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := schema.BootstrapStand(t.Context(), dsn, os.DirFS(filepath.Join("..", "..", "..", "db", "migrations")), slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(t.Context(), dsn)

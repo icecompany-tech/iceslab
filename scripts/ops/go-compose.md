@@ -115,7 +115,7 @@ bash scripts/iceslab.sh enable-recovery
 
 ## Ручная установка
 
-Файл `docker-compose.go.yml` запускает отдельный проект. Нужны Docker Compose v2 с поддержкой `depends_on.restart`, свободный локальный порт и собственный домен с HTTPS на внешнем прокси. Сборка использует миграции public из репозитория и компилятор frontend. Node.js, Prisma CLI и BullMQ в работающем проекте отсутствуют. Прежняя поставка через `docker-compose.prod.yml` сохраняет свой отдельный порядок обновления.
+Файл `docker-compose.go.yml` запускает отдельный проект. Нужны Docker Compose v2 с поддержкой `depends_on.restart`, свободный локальный порт и собственный домен с HTTPS на внешнем прокси. Go и Prisma читают единую историю SQL из `apps/panel/db/migrations`. В образе Go она доступна по пути `/usr/local/share/iceslab/migrations`. При обновлении не меняйте имена и содержимое уже применённых миграций. Для сборки интерфейса нужен компилятор frontend. Node.js, Prisma CLI и BullMQ в работающем проекте отсутствуют. Прежняя поставка через `docker-compose.prod.yml` сохраняет свой отдельный порядок обновления.
 
 ## Перед запуском
 

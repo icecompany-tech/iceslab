@@ -69,7 +69,7 @@ func TestOrphanRiverSchedule(t *testing.T) {
 		t.Fatal("unexpected orphan River fixture database")
 	}
 	pre.Close()
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "..", "panel-backend", "prisma", "migrations")), logger); err != nil {
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "..", "db", "migrations")), logger); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, dsn)

@@ -22,7 +22,7 @@ import { cleanDatabase } from '../../../tests/helpers/db.js';
  * read straight out of their files, so the file is what is tested.
  */
 
-const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '../../../prisma/migrations');
+const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '../../../../panel/db/migrations');
 const SEEDS = ['20260505152655_add_subscription_response_rules', '20260617020000_seed_more_subscription_rules'];
 const CATALOG = '20260923131631_client_catalog_rules';
 

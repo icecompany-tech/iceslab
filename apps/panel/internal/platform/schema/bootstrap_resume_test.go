@@ -37,7 +37,7 @@ func TestBootstrapStandResumesAfterPublicFailure(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `CREATE SCHEMA panel; CREATE TABLE panel.goose_platform (probe boolean)`); err != nil {
 		t.Fatal(err)
 	}
-	root := os.DirFS("../../../../panel-backend/prisma/migrations")
+	root := os.DirFS("../../../db/migrations")
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +76,18 @@ func TestBootstrapStandResumesAfterPublicFailure(t *testing.T) {
 			t.Fatalf("chain columns=%d want %d: %v", got, want, err)
 		}
 	}
+	checkLock := func(label string) {
+		t.Helper()
+		var locked bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(72707369)`).Scan(&locked); err != nil || !locked {
+			t.Fatalf("%s lock=%v err=%v", label, locked, err)
+		}
+		var unlocked bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock(72707369)`).Scan(&unlocked); err != nil || !unlocked {
+			t.Fatalf("%s unlock=%v err=%v", label, unlocked, err)
+		}
+	}
+	checkLock("after public failure")
 	checkColumns(0)
 	if _, err := conn.ExecContext(ctx, `ALTER TABLE public._prisma_migrations DROP CONSTRAINT resume_probe`); err != nil {
 		t.Fatal(err)
@@ -91,13 +103,7 @@ func TestBootstrapStandResumesAfterPublicFailure(t *testing.T) {
 		if err != nil || next != len(files) {
 			t.Fatalf("%s history next=%d want %d err=%v", label, next, len(files), err)
 		}
-		var locked bool
-		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(72707369)`).Scan(&locked); err != nil || !locked {
-			t.Fatalf("%s lock=%v err=%v", label, locked, err)
-		}
-		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(72707369)`); err != nil {
-			t.Fatalf("%s unlock: %v", label, err)
-		}
+		checkLock(label)
 	}
 	if err := BootstrapStand(ctx, dsn, root, slog.Default()); err == nil || !strings.Contains(err.Error(), "initialize Go schema") {
 		t.Fatalf("unexpected bootstrap error: %v", err)

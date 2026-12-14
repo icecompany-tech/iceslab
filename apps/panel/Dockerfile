@@ -28,7 +28,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime-base
 RUN apk add --no-cache ca-certificates && adduser -D -H iceslab
 COPY --from=builder /iceslab /usr/local/bin/iceslab
 # Only the SQL history is shared with Prisma. The Go binary applies it.
-COPY apps/panel-backend/prisma/migrations /usr/local/share/iceslab/migrations
+COPY apps/panel/db/migrations /usr/local/share/iceslab/migrations
 USER iceslab
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD wget -qO- "http://${ICESLAB_STAND_LISTEN:-127.0.0.1:3181}/-/live" > /dev/null 2>&1 || exit 1

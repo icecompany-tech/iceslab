@@ -10,7 +10,7 @@ import (
 )
 
 func TestStandBundleMatchesCommittedPublicMigrations(t *testing.T) {
-	root := os.DirFS("../../../../panel-backend/prisma/migrations")
+	root := os.DirFS("../../../db/migrations")
 	files, err := standPublicFiles(root)
 	if err != nil {
 		t.Fatal(err)

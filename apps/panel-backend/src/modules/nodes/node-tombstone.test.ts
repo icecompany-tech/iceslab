@@ -100,7 +100,7 @@ describe('deleting a node leaves a tombstone', () => {
  */
 describe('20261026100207_deleted_node_secrets', () => {
   const sql = readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), '../../../prisma/migrations/20261026100207_deleted_node_secrets/migration.sql'),
+    join(dirname(fileURLToPath(import.meta.url)), '../../../../panel/db/migrations/20261026100207_deleted_node_secrets/migration.sql'),
     'utf8',
   );
   const forward = sql

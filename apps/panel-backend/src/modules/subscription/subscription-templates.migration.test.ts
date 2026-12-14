@@ -17,7 +17,7 @@ import { cleanDatabase } from '../../../tests/helpers/db.js';
 
 const MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  '../../../prisma/migrations/20261023163439_subscription_templates/migration.sql',
+  '../../../../panel/db/migrations/20261023163439_subscription_templates/migration.sql',
 );
 const sql = readFileSync(MIGRATION, 'utf8');
 
