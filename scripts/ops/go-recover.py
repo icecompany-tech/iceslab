@@ -38,9 +38,18 @@ def state(cid):
 
 
 def join_failed(s):
-    return (s["status"] == "exited" and s["code"] == 128 and
-            s["restart"] == "unless-stopped" and
-            s["error"].startswith("cannot join network namespace of "))
+    if s["status"] != "exited" or s["restart"] != "unless-stopped":
+        return False
+    if s["code"] == 128:
+        return s["error"].startswith("cannot join network namespace of ")
+    # runc also returns 127 if Docker already resolved an API PID that went
+    # away during boot. Never retry unrelated missing commands or mounts.
+    return s["code"] == 127 and re.fullmatch(
+        r"failed to create task for container: failed to create shim task: "
+        r"OCI runtime create failed: runc create failed: unable to create new parent process: "
+        r"namespace path: lstat /proc/[1-9][0-9]*/ns/net: no such file or directory",
+        s["error"],
+    ) is not None
 
 
 def wait_healthy(cid, role, deadline):
@@ -73,6 +82,8 @@ def recover(project, root):
             # In particular, never undo an operator's explicit stop.
             if role == "sub" and join_failed(states[1]):
                 raise SystemExit("recovery: sub was stopped separately, leaving frontend stopped")
+            if current["error"]:
+                raise SystemExit(f"recovery: {role} failed for a different reason")
             break
         wait_healthy(cid, role, deadline)
     return started

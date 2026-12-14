@@ -48,10 +48,46 @@ def certificates(root):
             file.chmod(0o644)
 
 
+def check_namespace_errors(join_failed):
+    # Docker can resolve the API PID just before the old process disappears.
+    error = ("failed to create task for container: failed to create shim task: "
+             "OCI runtime create failed: runc create failed: unable to create new parent process: "
+             "namespace path: lstat /proc/1466/ns/net: no such file or directory")
+    failed = dict(status="exited", code=127, restart="unless-stopped", error=error)
+    require(join_failed(failed), "missed stale API network namespace")
+    for change in (
+        dict(status="running"), dict(code=0), dict(code=128), dict(restart="no"),
+        dict(error=""), dict(error="exec: executable file not found"),
+        dict(error=error.replace("/ns/net", "/ns/mnt")),
+        dict(error=error.replace("1466", "self")),
+        dict(error=error.replace("no such file or directory", "permission denied")),
+        dict(error=error + " (unrelated)"),
+    ):
+        require(not join_failed({**failed, **change}), "unsafe Docker recovery match")
+
+
+    from unittest.mock import patch
+    recover = join_failed.__globals__["recover"]
+    states = {"sub": dict(failed, network="container:api"),
+              "frontend": dict(failed, network="container:api", error="exec failed")}
+    calls = []
+    with patch.dict(recover.__globals__, container=lambda project, root, role: role,
+                    state=states.get, wait_healthy=lambda *args: None,
+                    docker=lambda *args: calls.append(args)):
+        try:
+            recover("test", "/test")
+        except SystemExit as exc:
+            require("frontend failed for a different reason" in str(exc), "unexpected refusal")
+        else:
+            raise AssertionError("unrelated frontend failure reported as recovered")
+    require(calls == [("start", "sub")], "started an unrelated failure")
+
+
 def exercise_recovery(compose):
     # Start the dependents before their network namespace exists. Docker
     # persists the error even after the API is up, as on a cold daemon start.
     recovery = runpy.run_path(str(ROOT / "scripts/ops/go-recover.py"))
+    check_namespace_errors(recovery["join_failed"])
     docker, recover = recovery["docker"], recovery["recover"]
     ids = {role: compose("ps", "-q", role) for role in ("api", "sub", "frontend")}
     project = docker("inspect", "-f", '{{index .Config.Labels "com.docker.compose.project"}}', ids["api"])
