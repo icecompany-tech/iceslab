@@ -110,7 +110,19 @@ describe('buildSubscriptionPage', () => {
     const names = [...body.matchAll(/class="app-card__name">([^<]+)</g)].map((m) => m[1]);
     expect(names).toEqual(['Happ', 'Karing', 'INCY']);
     // And it says so out loud, because a short list reads like a sample.
-    expect(body).toContain('whole list');
+    expect(body).toContain('All compatible apps for Android TV are shown above.');
+  });
+
+  it('keeps TV instructions short, shared, and free of platform-specific dead ends', () => {
+    const html = buildSubscriptionPage(base({ protocols: ['xray', 'shadowsocks', 'hysteria'] }));
+    for (const platform of ['androidtv', 'appletv']) {
+      const from = html.slice(html.indexOf(`data-platform="${platform}"`));
+      const panel = from.slice(0, from.indexOf('</section>')).toLowerCase();
+      expect(panel.match(/class="step(?: |")/g)).toHaveLength(4);
+      expect(panel).not.toContain('apk');
+      expect(panel).not.toContain('google');
+      expect(panel).toContain('class="step__field-value">https://panel.example.com/sub/abc123');
+    }
   });
 
   it('offers an MTProto-only subscription no config format at all', () => {

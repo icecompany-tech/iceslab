@@ -622,6 +622,30 @@
   .active-layout .step__title {font:600 14px/20px var(--sans)}
   .active-layout .step__text {font:13px/18px var(--sans)}
   .active-layout .step-btn {width:100%;max-width:100%;height:auto;min-height:36px;white-space:normal}
+  /* A TV has one short, ordered path. Keep its four steps vertical even on
+     the wide panel: four narrow columns make the copy and the URL needlessly
+     tall. The platform attribute is present in both the TS page and the Go
+     renderer, so the embedded asset stays in lockstep without a second view. */
+  .active-layout [data-platform=androidtv] .connect-steps,
+  .active-layout [data-platform=appletv] .connect-steps {grid-template-columns:1fr;gap:16px}
+  .active-layout [data-platform=androidtv] .connect-steps .step,
+  .active-layout [data-platform=appletv] .connect-steps .step {
+    display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px 12px;align-items:start;
+  }
+  .active-layout [data-platform=androidtv] .connect-steps .step__col,
+  .active-layout [data-platform=appletv] .connect-steps .step__col {display:contents}
+  .active-layout [data-platform=androidtv] .connect-steps .step__title,
+  .active-layout [data-platform=androidtv] .connect-steps .step__text,
+  .active-layout [data-platform=appletv] .connect-steps .step__title,
+  .active-layout [data-platform=appletv] .connect-steps .step__text {grid-column:2}
+  .active-layout [data-platform=androidtv] .connect-steps .step__field,
+  .active-layout [data-platform=appletv] .connect-steps .step__field {
+    grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box;margin-top:0;
+  }
+  .active-layout [data-platform=androidtv] .connect-steps .step__field-value,
+  .active-layout [data-platform=appletv] .connect-steps .step__field-value {
+    font-size:15px;line-height:22px;overflow-wrap:anywhere;word-break:break-word;white-space:normal;
+  }
   @media(min-width:961px){
     .active-layout .install [data-platform-picker] {width:100%}
     .active-layout .install [data-platform-btn] {display:none}

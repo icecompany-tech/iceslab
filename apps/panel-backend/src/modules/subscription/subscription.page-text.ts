@@ -181,8 +181,8 @@ export const L: Record<'ru' | 'en', Labels> = {
       'MTProto, SOCKS5 or HTTP. Only the messenger itself, and only in the app: the web version has no proxy settings.',
     pickPlatformBtn: 'Device',
     allApps: 'All apps for {p}',
-    allAppsNote: 'The ones above are enough. This is everything else that works.',
-    wholeList: 'This is the whole list for {p}, not a selection.',
+    allAppsNote: 'Expand this list to see more compatible apps.',
+    wholeList: 'All compatible apps for {p} are shown above.',
     showAll: 'Show',
     hideAll: 'Hide',
     groupPlain: 'INSTALL AND IT WORKS',
@@ -207,20 +207,20 @@ export const L: Record<'ru' | 'en', Labels> = {
     ],
     stepsTv: [
       {
-        title: 'Install it on the television',
-        text: 'Search for the app by name in the store on the television itself. If the firmware has no store, it installs as an apk through Downloader; ask your operator for the address.',
+        title: 'Install the app',
+        text: 'Find the app you chose in your TV’s app store and install it.',
       },
       {
-        title: 'Getting the subscription onto the television',
-        text: 'The add button is no help here: the television cannot open a link pressed on your phone. It has no camera either, so there is nothing to scan the code with. The link is typed on the television, in the app’s add-by-URL field.',
+        title: 'Add the subscription',
+        text: 'Open the app on your TV and choose the option to add a subscription by URL.',
       },
       {
-        title: 'If typing with the remote is painful',
-        text: 'Install your television’s remote-control app on your phone: it gives you a normal keyboard, and the link is pasted in seconds. On Android TV boxes, entering text through the Google account page does the same job.',
+        title: 'Enter the link',
+        text: 'Enter the full link and save it. You can also use the keyboard in your phone’s TV remote app.',
       },
       {
-        title: 'Connect and use',
-        text: 'Pick a server with the remote and connect; the television asks for VPN permission once. Keep the app in the recents list: some firmware evicts it from memory and the tunnel drops.',
+        title: 'Connect',
+        text: 'Choose a server and select Connect. If your TV asks for VPN access, allow it.',
       },
     ],
     stepsRouter: [
@@ -245,7 +245,7 @@ export const L: Record<'ru' | 'en', Labels> = {
         text: 'A router can carry the ordinary subscription too, just not as a file. On Keenetic that is Entware from a USB drive plus Xray; on OpenWrt the PassWall or HomeProxy package. The XKeen file is right here on this page, in the `take it as a config file` block below.',
       },
     ],
-    enterOnTv: 'TYPE THIS ON THE TELEVISION',
+    enterOnTv: 'SUBSCRIPTION URL',
     dlTitle: 'Manual setup',
     dlNote:
       'For when the app cannot be given a subscription link: a router, an offline machine, a client that only imports files.',
@@ -383,8 +383,8 @@ export const L: Record<'ru' | 'en', Labels> = {
       'MTProto, SOCKS5 или HTTP. Работает только сам мессенджер и только в приложении: в веб-версии полей прокси нет.',
     pickPlatformBtn: 'Устройство',
     allApps: 'Все приложения для {p}',
-    allAppsNote: 'Тех, что выше, достаточно. Здесь всё остальное, что тоже работает.',
-    wholeList: 'Это весь список для {p}, а не выборка.',
+    allAppsNote: 'Раскройте список, чтобы посмотреть другие подходящие приложения.',
+    wholeList: 'Выше показаны все подходящие приложения для {p}.',
     showAll: 'Показать',
     hideAll: 'Скрыть',
     groupPlain: 'ПОСТАВИЛ И РАБОТАЕТ',
@@ -409,20 +409,20 @@ export const L: Record<'ru' | 'en', Labels> = {
     ],
     stepsTv: [
       {
-        title: 'Установка на телевизор',
-        text: 'Найдите приложение по названию в магазине на самом телевизоре. Если магазина на прошивке нет, приложение ставится apk через Downloader, адрес спросите у оператора.',
+        title: 'Установите приложение',
+        text: 'Найдите выбранное приложение в магазине на телевизоре и установите его.',
       },
       {
-        title: 'Перенос подписки на телевизор',
-        text: 'Кнопка добавления тут не поможет: телевизор не откроет ссылку, нажатую на телефоне. Камеры у телевизора тоже нет, сканировать код нечем. Поэтому ссылку вводят на самом телевизоре, в приложении это пункт добавления по URL.',
+        title: 'Добавьте подписку',
+        text: 'Откройте приложение на телевизоре и выберите добавление подписки по ссылке.',
       },
       {
-        title: 'Если вводить пультом неудобно',
-        text: 'Поставьте на телефон приложение-пульт для своего телевизора: оно даёт обычную клавиатуру, и ссылка вставляется за несколько секунд. На приставках Android TV ту же роль выполняет ввод через аккаунт Google на странице устройства.',
+        title: 'Введите ссылку',
+        text: 'Введите ссылку целиком и сохраните её. Вместо пульта можно использовать клавиатуру телефона.',
       },
       {
-        title: 'Подключение и использование',
-        text: 'Выберите сервер пультом и нажмите подключение, телевизор один раз спросит разрешение на VPN. Держите приложение в списке недавних: на части прошивок система выгружает его из памяти и туннель рвётся.',
+        title: 'Подключитесь',
+        text: 'Выберите сервер и нажмите «Подключить». Если телевизор запросит разрешение на VPN, подтвердите его.',
       },
     ],
     stepsRouter: [
@@ -447,7 +447,7 @@ export const L: Record<'ru' | 'en', Labels> = {
         text: 'Роутер потянет и обычную подписку, только ставится она не файлом. На Keenetic это Entware с USB-накопителя и Xray, на OpenWrt пакет PassWall или HomeProxy. Готовый файл для XKeen лежит ниже, в блоке «Забрать конфигом».',
       },
     ],
-    enterOnTv: 'ВВЕСТИ НА ТЕЛЕВИЗОРЕ',
+    enterOnTv: 'ССЫЛКА НА ПОДПИСКУ',
     dlTitle: 'Настройка вручную',
     dlNote:
       'На случай, когда приложению нельзя отдать ссылку подписки: роутер, машина без интернета, клиент, который умеет только файл.',
