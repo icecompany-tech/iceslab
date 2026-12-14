@@ -3,6 +3,7 @@ package steps
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -25,6 +26,7 @@ type Config struct {
 	SynthAgent string
 	// LocalSub runs in the same network namespace and on the same clock as the runner.
 	LocalSub bool
+	Paired   bool
 }
 
 // ConfigFromEnv reads PANEL_URL, PANEL_ADMIN_USER, PANEL_ADMIN_PASSWORD and
@@ -35,6 +37,7 @@ func ConfigFromEnv() (Config, bool, error) {
 		AdminUser:     os.Getenv("PANEL_ADMIN_USER"),
 		AdminPassword: os.Getenv("PANEL_ADMIN_PASSWORD"),
 		SynthAgent:    os.Getenv("SYNTH_AGENT"),
+		Paired:        os.Getenv("FEATURES_PAIRED") == "1",
 		LocalSub:      os.Getenv("FEATURES_LOCAL_SUB") == "1",
 	}
 	if c.PanelURL == "" {
@@ -123,6 +126,18 @@ func latin(s string) string {
 	return b.String()
 }
 
+// Paired runs use fresh databases. Match corresponding objects without
+// copying generated IDs or credentials. Outline rows share a name but
+// have different expanded steps.
+func pairedSuffix(s *godog.Scenario) string {
+	parts := []string{s.Uri, s.Name}
+	for _, step := range s.Steps {
+		parts = append(parts, step.Text)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:6])
+}
+
 // Scenario binds the language to one scenario's world.
 func Scenario(cfg Config) func(*godog.ScenarioContext) {
 	return func(sc *godog.ScenarioContext) {
@@ -134,8 +149,12 @@ func Scenario(cfg Config) func(*godog.ScenarioContext) {
 			squads:  map[string]string{},
 			users:   map[string]*userState{},
 		}
-		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-			w.suffix = randomHex(3)
+		sc.Before(func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+			if cfg.Paired {
+				w.suffix = pairedSuffix(scenario)
+			} else {
+				w.suffix = randomHex(3)
+			}
 			dir, err := os.MkdirTemp("", "iceslab-features-")
 			if err != nil {
 				return ctx, fmt.Errorf("scenario dir: %w", err)
