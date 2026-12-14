@@ -776,10 +776,21 @@ jobs:
       PANEL_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_panel_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/panel/go.mod
           cache-dependency-path: apps/panel/go.sum
+
+      - name: Check HTTP compatibility against the previous contracts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          GOWORK=off GOBIN="$RUNNER_TEMP" go install github.com/oasdiff/oasdiff@v1.44.0
+          python3 -I apps/panel/api/check-compatibility.py --base "$BASE_SHA" --oasdiff "$RUNNER_TEMP/oasdiff"
 
       - name: Enforce panel lint rules
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

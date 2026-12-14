@@ -36,3 +36,16 @@ pnpm --filter @iceslab/operator-types --fail-if-no-match run check
 ```
 
 Commit the resulting `apps/panel-web/src/lib/net/operator.d.ts` alongside the document. CI checks that the file can be reproduced. Node creation, updates, DNS and port checks use the generated request types. Response adapters and HTTP authentication still live in the web client. Type generation does not validate runtime responses.
+
+## Compatibility checks
+
+The panel job checks the edge, operator and [public subscription](subscription-v1-openapi.json) documents independently. Run the same check from the repository root in a checkout with Git history. Replace the base SHA with the target branch commit or the previous push.
+
+```sh
+GOWORK=off go install github.com/oasdiff/oasdiff@v1.44.0
+python3 -I apps/panel/api/check-compatibility.py --base "$(git rev-parse origin/blackhole)" --oasdiff "$(go env GOPATH)/bin/oasdiff"
+```
+
+Pull requests compare against the base SHA and pushes use the previous tip. Manual runs and new refs use the first parent. If a document did not exist at the base, the comparison uses the first revision containing all three documents (`ef5f23b8`). A missing Git revision fails the job. External references are disabled.
+
+The [severity overrides](oasdiff-levels.txt) protect optional response fields, error statuses, alternatives and explicit nulls. Clients distinguish missing values from null, and use error responses to select the correct screen. A self-test accepts an optional query parameter and requires the detector to identify deliberately incompatible changes on temporary copies. Golden tests separately verify that the committed contracts reflect the current Go exports.
