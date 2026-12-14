@@ -6,14 +6,19 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -109,7 +114,7 @@ func (d *statsDiagnostics) Write(p []byte) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	line := strings.ToLower(string(p))
-	for _, label := range []string{"subprocess exited", "connected to server", "authentication failed", "auth rejected", "connection refused", "timeout", "invalid config", "permission denied", "tls", "certificate", "handshake", "address already in use", "socks5", "no such file", "home directory", "missing port", "failed to load", "failed to start", "invalid address", "panic", "udp", "quic", "resolver", "no such host", "network is unreachable", "failed to connect", "auth error", "sni"} {
+	for _, label := range []string{"subprocess exited", "connected to server", "authentication failed", "auth rejected", "connection refused", "timeout", "invalid config", "permission denied", "tls", "certificate", "handshake", "crypto_error", "internal error", "alert", "bad certificate", "x509", "no application protocol", "unrecognized name", "unsupported", "no supported versions", "invalid port", "address already in use", "socks5", "no such file", "home directory", "missing port", "failed to load", "failed to start", "invalid address", "panic", "udp", "quic", "resolver", "no such host", "network is unreachable", "failed to connect", "auth error", "sni"} {
 		if strings.Contains(line, label) {
 			d.labels[label] = true
 		}
@@ -129,14 +134,48 @@ func statsLog(t *testing.T, role string) *statsDiagnostics {
 	return d
 }
 
-func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
+// Keep the node management key separate from the QUIC server identity.
+func statsCoreIdentity(t *testing.T) ([]byte, []byte) {
 	t.Helper()
-	serverCert, err := os.ReadFile(filepath.Join(dir, "server.crt"))
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverKey, err := os.ReadFile(filepath.Join(dir, "server.key"))
+	now := time.Now()
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"stats.test"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
 	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})
+}
+
+func TestStatsCoreIdentity(t *testing.T) {
+	cert, key := statsCoreIdentity(t)
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(cert)
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "stats.test", Roots: roots}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
+	t.Helper()
+	serverCert, serverKey := statsCoreIdentity(t)
+	trustPath := filepath.Join(dir, "core-trust.crt")
+	if err := os.WriteFile(trustPath, serverCert, 0600); err != nil {
 		t.Fatal(err)
 	}
 	password := "fixture-hysteria-password"
@@ -188,7 +227,7 @@ func runNativeHysteriaStats(t *testing.T, dir, nodeID, userID string) {
 	defer stopEcho()
 	socksPort := statsTCPPort(t)
 	clientPath := filepath.Join(dir, "hysteria-client.yaml")
-	clientYAML := fmt.Sprintf("server: 127.0.0.1:%d\nauth: %s\ntls:\n  ca: %s\nsocks5:\n  listen: 127.0.0.1:%d\n", listenPort, password, filepath.Join(dir, "ca.crt"), socksPort)
+	clientYAML := fmt.Sprintf("server: 127.0.0.1:%d\nauth: %s\ntls:\n  sni: stats.test\n  ca: %s\nsocks5:\n  listen: 127.0.0.1:%d\n", listenPort, password, trustPath, socksPort)
 	if err := os.WriteFile(clientPath, []byte(clientYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
