@@ -57,7 +57,7 @@ function poolColumn(pool: PositionDraft, i: number, input: FlowInput, words: Wor
   const balanced = !isEntry && ids.length > 1
   return {
     key: `p${pool.key}`,
-    title: isEntry ? words.flowEntry(pool.entryProtocol) : words.flowTransit(i),
+    title: isEntry ? words.flowEntry(pool.entryProtocol) : words.flowTransit,
     ...(isEntry && ids.length > 1 ? { caption: words.entryPool } : {}),
     groups: [
       {

@@ -292,6 +292,6 @@ describe('CascadeFormPage', () => {
     page()
     await screen.findByText(/Это обрыв связи, а не отказ ядра/)
     expect(screen.queryByText(/дро отказало/)).toBeNull()
-    expect(screen.getByText('агент не отвечает панели')).toBeTruthy()
+    expect(screen.getByText('Нет связи').parentElement?.title).toBe('агент не отвечает панели')
   })
 })
