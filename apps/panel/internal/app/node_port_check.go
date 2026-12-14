@@ -157,6 +157,26 @@ func registerNodePortCheck(api huma.API, w nodePortCheckWriter) {
 	path := api.OpenAPI().Paths["/api/nodes/{id}/port-check"]
 	schema := &huma.Schema{Type: "object", Required: []string{"port", "transport"}, Properties: map[string]*huma.Schema{"port": {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)}, "transport": {Type: "string", Enum: []any{"tcp", "udp"}}, "exceptBindingId": {Type: "string", Format: "uuid"}}}
 	path.Post = documentNodeWrite(path.Post, &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}})
+	path.Post.Responses["200"].Content["application/json"].Schema = portCheckResultSchema()
+}
+
+func portCheckResultSchema() *huma.Schema {
+	holder := func(kind, label string) *huma.Schema {
+		return &huma.Schema{Type: "object", AdditionalProperties: false, Required: []string{"kind", "port", "transport", label}, Properties: map[string]*huma.Schema{
+			"kind":      {Type: "string", Enum: []any{kind}},
+			"port":      {Type: "integer", Minimum: new(1.0), Maximum: new(65535.0)},
+			"transport": {Type: "string", Enum: []any{"tcp", "udp"}},
+			label:       {Type: "string"},
+		}}
+	}
+	owner := &huma.Schema{OneOf: []*huma.Schema{holder("profile", "name"), holder("cascade", "name"), holder("core-service", "ownerKey")}}
+	return &huma.Schema{Type: "object", Required: []string{"ok", "certainty", "conflicts", "otherTransport", "note"}, Properties: map[string]*huma.Schema{
+		"ok":             {Type: "boolean"},
+		"certainty":      {Type: "string", Enum: []any{"full", "partial"}},
+		"conflicts":      {Type: "array", Items: owner},
+		"otherTransport": {Type: "object", Nullable: true, Required: []string{"holder"}, Properties: map[string]*huma.Schema{"holder": owner}},
+		"note":           {Type: "string", Nullable: true, Enum: []any{"reserved-ports-unknown", nil}},
+	}}
 }
 
 func otherTransportValue(holder map[string]any) any {

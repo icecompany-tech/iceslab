@@ -1,5 +1,4 @@
 import type { operations } from '@/lib/net/operator';
-import type { Transport } from '@iceslab/shared';
 import { api } from '@/lib/old/api';
 
 /**
@@ -13,10 +12,7 @@ import { api } from '@/lib/old/api';
 
 /** Кто держит порт. `core-service` отдаёт КЛЮЧ, а не готовую фразу: страница
  *  двуязычная и пишет предложение сама. */
-export type PortOwner =
-  | { kind: 'profile'; port: number; transport: Transport; name: string }
-  | { kind: 'cascade'; port: number; transport: Transport; name: string }
-  | { kind: 'core-service'; port: number; transport: Transport; ownerKey: string };
+export type PortOwner = PortCheckResult['conflicts'][number];
 
 /**
  * Полон ли ответ.
@@ -29,24 +25,8 @@ export type PortOwner =
  * незнанию значило бы запретить порт, который на этой ноде свободен с тех пор,
  * как агент ещё не умел о нём рассказывать.
  */
-export type PortCertainty = 'full' | 'partial';
-
-export interface PortCheckResult {
-  ok: boolean;
-  certainty: PortCertainty;
-  conflicts: PortOwner[];
-  /**
-   * Тот же номер порта, занятый ДРУГИМ транспортом.
-   *
-   * Не конфликт: 443/tcp и 443/udp это разные сокеты, и рядом они стоят
-   * штатно. Сказано отдельным полем как раз затем, чтобы соседство было видно
-   * и не пугало: человек, набравший занятый на вид номер, должен понимать, что
-   * панель это заметила и не возражает.
-   */
-  otherTransport: { holder: PortOwner } | null;
-  /** Ключ пояснения либо `null`, когда пояснять нечего. */
-  note: 'reserved-ports-unknown' | null;
-}
+export type PortCertainty = PortCheckResult['certainty'];
+export type PortCheckResult = operations['checkNodePort']['responses'][200]['content']['application/json'];
 
 /** Коды, которыми сохранение отказывает по занятому порту. */
 export type PortTakenCode =

@@ -70,3 +70,22 @@ for (const [path, method] of [['/api/nodes', 'post'], ['/api/nodes/{id}', 'put']
     assert.deepEqual(multiplierPatch('', editing), editing ? {} : { consumptionMultiplier: multiplier.default })
   })
 }
+
+test('port conflicts and other transport expose the same three kinds of owner', () => {
+  const operation = spec.paths['/api/nodes/{id}/port-check'].post
+  const result = operation.responses[200].content['application/json'].schema
+  assert.deepEqual(result.required, ['ok', 'certainty', 'conflicts', 'otherTransport', 'note'])
+  const { certainty, conflicts, otherTransport, note } = result.properties
+  assert.deepEqual(certainty.enum, ['full', 'partial'])
+  assert.deepEqual(note.enum, ['reserved-ports-unknown', null])
+  assert.ok(otherTransport.type.includes('null'))
+  assert.deepEqual(otherTransport.required, ['holder'])
+  assert.deepEqual(otherTransport.properties.holder, conflicts.items)
+  assert.deepEqual(conflicts.items.oneOf.map(x => x.properties.kind.enum[0]), ['profile', 'cascade', 'core-service'])
+  for (const variant of conflicts.items.oneOf) {
+    assert.equal(variant.additionalProperties, false)
+    const label = variant.properties.kind.enum[0] === 'core-service' ? 'ownerKey' : 'name'
+    assert.deepEqual(variant.required, ['kind', 'port', 'transport', label])
+    assert.deepEqual(variant.properties.transport.enum, ['tcp', 'udp'])
+  }
+})

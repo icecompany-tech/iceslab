@@ -5,6 +5,7 @@ import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import HostFormPage from '@/contours/hosts/screens/HostFormPage'
 import { ALL_SQUAD_ID } from '@/lib/domain/squads'
+import type { operations } from '@/lib/net/operator'
 import { renderApp, stubServer } from '@/test/app'
 
 const host = { id: 'h1', bindingId: 'b1', remark: 'Direct', enabled: true, addressOverride: null, portOverride: null, sniOverride: null, hostHeaderOverride: null, pathOverride: null, fingerprintOverride: null, alpn: [], allowInsecure: false, securityLayer: 'default', disableForFormats: [], serverDescription: null, isHidden: false, hiddenByCascade: null, reach: { squads: 1, users: 10 } }
@@ -19,7 +20,9 @@ const server = (over: Record<string, object> = {}) =>
     'GET /api/squads': { body: { squads: [squad(ALL_SQUAD_ID, 'All', [], ['p1']), squad('s1', 'premium', ['other'], ['p9'])] } },
     'GET /api/profiles/p1/host-fields': { body: { fields: { sniOverride: { supported: true } } } },
     'GET /api/profiles/p1/formats': { body: { door: 'x', formats: [{ format: 'xray', carried: true, why: 'carried' }] } },
-    'POST /api/nodes/n1/port-check': { body: { ok: true, certainty: 'known', conflicts: [] } },
+    'POST /api/nodes/n1/port-check': {
+      body: { ok: true, certainty: 'full', conflicts: [], otherTransport: null, note: null } satisfies operations['checkNodePort']['responses'][200]['content']['application/json'],
+    },
     ...over,
   })
 

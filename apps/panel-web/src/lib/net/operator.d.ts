@@ -8226,7 +8226,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {string} */
+                        certainty: "full" | "partial";
+                        conflicts: ({
+                            /** @enum {string} */
+                            kind: "profile";
+                            name: string;
+                            port: number;
+                            /** @enum {string} */
+                            transport: "tcp" | "udp";
+                        } | {
+                            /** @enum {string} */
+                            kind: "cascade";
+                            name: string;
+                            port: number;
+                            /** @enum {string} */
+                            transport: "tcp" | "udp";
+                        } | {
+                            /** @enum {string} */
+                            kind: "core-service";
+                            ownerKey: string;
+                            port: number;
+                            /** @enum {string} */
+                            transport: "tcp" | "udp";
+                        })[];
+                        /** @enum {string|null} */
+                        note: "reserved-ports-unknown" | null;
+                        ok: boolean;
+                        otherTransport: {
+                            holder: {
+                                /** @enum {string} */
+                                kind: "profile";
+                                name: string;
+                                port: number;
+                                /** @enum {string} */
+                                transport: "tcp" | "udp";
+                            } | {
+                                /** @enum {string} */
+                                kind: "cascade";
+                                name: string;
+                                port: number;
+                                /** @enum {string} */
+                                transport: "tcp" | "udp";
+                            } | {
+                                /** @enum {string} */
+                                kind: "core-service";
+                                ownerKey: string;
+                                port: number;
+                                /** @enum {string} */
+                                transport: "tcp" | "udp";
+                            };
+                        } | null;
                     };
                 };
             };
