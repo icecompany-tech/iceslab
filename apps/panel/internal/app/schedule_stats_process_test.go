@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract/statspoll"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
 
 // Run the node test binary in a separate process so no adapter state survives
@@ -34,6 +33,9 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_SYNTHETIC=1")
 	} else {
 		cmd.Env = append(cmd.Env, fixture.binary+"="+os.Getenv(fixture.binary))
+	}
+	if fixture.secondEcho {
+		cmd.Env = append(cmd.Env, "ICESLAB_STATS_SECOND_ECHO=1")
 	}
 	if replay {
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_REPLAY=1")
@@ -85,6 +87,7 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 
 type statsProcessFixture struct {
 	binary, protocol, engine string
+	secondEcho               bool
 }
 
 func TestPollStatsAgentRestart(t *testing.T) {
@@ -103,13 +106,7 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 		t.Skip("requires node test executable and the requested core")
 	}
 	ctx, db, user, node, server, client := newPollFixture(t)
-	dir := t.TempDir()
-	for name, src := range map[string]string{"ca.crt": server.CAFile, "server.crt": server.CertFile, "server.key": server.KeyFile} {
-		data, err := os.ReadFile(src)
-		if err != nil || os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
-			t.Fatal("prepare node identity")
-		}
-	}
+	dir := pollIdentityDir(t, server)
 	address, stop := startPollProcess(t, ctx, dir, user, node, false, fixture)
 	n := fleet.PollNode{ID: node, Address: address, ConsumptionMultiplierTenths: 10}
 	insertPollFixture(t, ctx, db, user, n)
@@ -166,9 +163,6 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 	if _, err = db.Exec(ctx, "UPDATE nodes SET address=$2 WHERE id=$1", node, n.Address); err != nil {
 		t.Fatal(err)
 	}
-	runtime := func() *standScheduleRuntime {
-		return &standScheduleRuntime{pool: db, nodes: fleet.NewNodes(db), meter: statspoll.NewWriter(db), logger: slog.Default(), state: make(map[uuid.UUID]*statspoll.State)}
-	}
 	slot := time.Now().UTC().Truncate(time.Second)
 	if _, err = db.Exec(ctx, "CREATE SEQUENCE replay_attempt; ALTER TABLE node_stats_poll_cursors ADD CONSTRAINT reject_replay CHECK (observation_id IS NULL OR nextval('replay_attempt') < 0)"); err != nil {
 		t.Fatal(err)
@@ -178,7 +172,7 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 			t.Error(err)
 		}
 	}()
-	err = runtime().pollStats(ctx, n, slot)
+	err = pollTestRuntime(db).pollStats(ctx, n, slot)
 	// A sequence increment survives rollback and proves FinishPoll reached the injected failure.
 	if err == nil || string(read()) == "null" {
 		t.Fatal("rejected write consumed the batch", err)
@@ -193,7 +187,7 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 	if _, err = db.Exec(ctx, "ALTER TABLE node_stats_poll_cursors DROP CONSTRAINT reject_replay"); err != nil {
 		t.Fatal(err)
 	}
-	if err = runtime().pollStats(ctx, n, slot); err != nil {
+	if err = pollTestRuntime(db).pollStats(ctx, n, slot); err != nil {
 		t.Fatal(err)
 	}
 	if string(read()) != "null" {
@@ -201,7 +195,7 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 	}
 	stop()
 	// A duplicate slot must not touch the now stopped agent.
-	if err = runtime().pollStats(ctx, n, slot); err != nil {
+	if err = pollTestRuntime(db).pollStats(ctx, n, slot); err != nil {
 		t.Fatal(err)
 	}
 	var receipt uuid.UUID
@@ -214,4 +208,16 @@ func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 		t.Fatal("receipt or charged bytes mismatch", err)
 	}
 	t.Logf("replayed and committed %d bytes once", want)
+}
+
+func pollIdentityDir(t *testing.T, server settings.Sub) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, src := range map[string]string{"ca.crt": server.CAFile, "server.crt": server.CertFile, "server.key": server.KeyFile} {
+		data, err := os.ReadFile(src)
+		if err != nil || os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
+			t.Fatal("prepare node identity")
+		}
+	}
+	return dir
 }

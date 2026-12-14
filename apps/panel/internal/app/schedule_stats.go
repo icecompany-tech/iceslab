@@ -99,7 +99,7 @@ func (r *standScheduleRuntime) pollStats(ctx context.Context, n fleet.PollNode, 
 	r.mu.Unlock()
 	if observation == uuid.Nil && previous == nil {
 		for _, c := range p.Cores {
-			if !c.Cumulative && (c.Engine == "hysteria" || c.Engine == "shadowsocks" || c.Engine == "amneziawg") {
+			if !c.Cumulative && (c.Engine == "hysteria" || c.Engine == "shadowsocks" || (c.Protocol == "shadowsocks" && c.Engine == "xray") || c.Engine == "amneziawg") {
 				r.logger.WarnContext(ctx, "legacy delta statistics without delivery confirmation; upgrade the node agent", "node", n.ID)
 				break
 			}

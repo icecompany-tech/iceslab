@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 )
 
 // statsDeltaAdapter is deliberately a delta-producing adapter. The delivery
@@ -27,8 +28,13 @@ type statsDeltaAdapter struct {
 	name  string
 }
 
-func (a *statsDeltaAdapter) Name() string                            { return a.name }
-func (a *statsDeltaAdapter) Engine() string                          { return a.name }
+func (a *statsDeltaAdapter) Name() string { return a.name }
+func (a *statsDeltaAdapter) Engine() string {
+	if a.name == "shadowsocks" {
+		return "xray"
+	}
+	return a.name
+}
 func (a *statsDeltaAdapter) Start(context.Context) error             { return nil }
 func (a *statsDeltaAdapter) Stop(context.Context) error              { return nil }
 func (a *statsDeltaAdapter) Healthy() bool                           { return true }
@@ -341,6 +347,23 @@ func TestStatsFirstEmptyInterval(t *testing.T) {
 		}
 		if status, h, _ := statsDeliveryRequest(t, s, "initial"); status != 200 || h.Get("X-Iceslab-Stats-Id") != id || a.callCount() != 1 {
 			t.Fatal("duplicate initial read", name)
+		}
+	}
+}
+
+func TestStatsJournalDistinguishesProtocolFromEngine(t *testing.T) {
+	// Only the Xray-backed Shadowsocks adapter resets counters on read.
+	for _, missing := range []bool{false, true} {
+		sample := dto.GetStatsResponse{Cumulative: true, Cores: []dto.CoreTrafficTotal{
+			{Protocol: "xray", Engine: "xray", Cumulative: true, NoData: missing},
+			{Protocol: "shadowsocks", Engine: "singbox", Cumulative: true, NoData: missing},
+		}}
+		if requiresStatsJournal(sample) {
+			t.Fatalf("cumulative adapters acquired a journal (missing=%t)", missing)
+		}
+		sample.Cores = append(sample.Cores, dto.CoreTrafficTotal{Protocol: "shadowsocks", Engine: "xray", NoData: missing})
+		if !requiresStatsJournal(sample) {
+			t.Fatalf("unprotected native Shadowsocks interval (missing=%t)", missing)
 		}
 	}
 }

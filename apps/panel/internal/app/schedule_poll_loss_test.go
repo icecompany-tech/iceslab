@@ -33,7 +33,7 @@ func TestPollStatsDeltaDelivery(t *testing.T) {
 	testStatsDelivery(t, true)
 }
 
-func newPollFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, uuid.UUID, settings.Sub, settings.Sub) {
+func pollFixtureDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("ICESLAB_POLL_LOSS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -43,6 +43,12 @@ func newPollFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, uu
 	if err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "/iceslab_poll_loss_test" || u.RawQuery != "" || u.Fragment != "" {
 		t.Fatal("expected dedicated loopback database")
 	}
+	return dsn
+}
+
+func newPollFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, uuid.UUID, settings.Sub, settings.Sub) {
+	t.Helper()
+	dsn := pollFixtureDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	db, err := pgxpool.New(ctx, dsn+"?sslmode=disable")

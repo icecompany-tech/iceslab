@@ -1215,8 +1215,8 @@ jobs:
           docker exec -u postgres -e ICESLAB_STAND_DATABASE_URL="$dsn?sslmode=disable" "$pg" /tmp/iceslab api migrate /migrations
           docker exec -u postgres -e ICESLAB_POLL_LOSS_TEST_DATABASE_URL="$dsn" \
             -e ICESLAB_STATS_NODE_TEST=/tmp/node.test -e HYSTERIA_BIN=/tmp/hysteria -e XRAY_BIN=/tmp/xray "$pg" \
-            /tmp/panel.test -test.run '^TestPollStats(Agent|Hysteria|Shadowsocks)Restart$' -test.v -test.timeout=4m | tee "$fixture/result"
-          for name in TestPollStatsAgentRestart TestPollStatsHysteriaRestart TestPollStatsShadowsocksRestart; do
+            /tmp/panel.test -test.run '^TestPollStats(Agent|Hysteria|Shadowsocks|Panel)Restart$' -test.v -test.timeout=4m | tee "$fixture/result"
+          for name in TestPollStatsAgentRestart TestPollStatsHysteriaRestart TestPollStatsShadowsocksRestart TestPollStatsPanelRestart; do
             grep -F -- "--- PASS: $name (" "$fixture/result"
           done
 

@@ -95,7 +95,7 @@ func requiresStatsJournal(s dto.GetStatsResponse) bool {
 	for _, c := range s.Cores {
 		// Fence the first empty or unavailable interval as well. Otherwise
 		// a delayed initial GET can drain the next interval after a new lease.
-		if c.Engine == "hysteria" || c.Engine == "shadowsocks" || c.Engine == "amneziawg" {
+		if c.Engine == "hysteria" || c.Engine == "shadowsocks" || (c.Protocol == "shadowsocks" && c.Engine == "xray") || c.Engine == "amneziawg" {
 			return true
 		}
 		if !c.Cumulative && !c.NoData && !(c.Protocol == "mtproto" && c.Engine == "mtproto") && (c.BytesIn > 0 || c.BytesOut > 0) {

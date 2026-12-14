@@ -368,6 +368,9 @@ func statsProxyRoundTrip(t *testing.T, socksPort int, target string) error {
 			err = socksConnect(conn, target)
 			if err == nil {
 				payload := []byte("iceslab-stats-fixture-traffic")
+				if os.Getenv("ICESLAB_STATS_SECOND_ECHO") == "1" {
+					payload = []byte("second-echo-after-commit")
+				}
 				if _, err = conn.Write(payload); err == nil {
 					got := make([]byte, len(payload))
 					_, err = io.ReadFull(conn, got)
