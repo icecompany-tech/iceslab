@@ -406,6 +406,58 @@ describe('computeNodeTotalsFromCores (A-152)', () => {
     expect(r.snapshots.has('xray|singbox')).toBe(false); // the caller keeps the old one
   });
 
+  it('treats mtproto Prometheus totals as cumulative despite the wire flag', () => {
+    const first = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 100, bytesOut: 40, cumulative: false }],
+      new Map(),
+    );
+    expect(first.upload).toBe(0n);
+    expect(first.download).toBe(0n);
+
+    const repeated = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 100, bytesOut: 40, cumulative: false }],
+      first.snapshots,
+    );
+    expect(repeated.upload).toBe(0n);
+    expect(repeated.download).toBe(0n);
+
+    const increment = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 135, bytesOut: 55, cumulative: false }],
+      repeated.snapshots,
+    );
+    expect(increment.upload).toBe(35n);
+    expect(increment.download).toBe(15n);
+  });
+
+  it('keeps the mtproto baseline through noData and re-baselines after reset', () => {
+    const first = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 500, bytesOut: 200, cumulative: false }],
+      new Map(),
+    );
+    const unavailable = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 0, bytesOut: 0, cumulative: false, noData: true }],
+      first.snapshots,
+    );
+    expect(unavailable.upload).toBe(0n);
+    expect(unavailable.download).toBe(0n);
+    expect(unavailable.snapshots.size).toBe(0);
+
+    const reset = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 20, bytesOut: 8, cumulative: false }],
+      first.snapshots,
+    );
+    expect(reset.upload).toBe(0n);
+    expect(reset.download).toBe(0n);
+    expect(reset.snapshots.get('mtproto|mtproto')).toEqual({ in: 20n, out: 8n });
+
+    const afterReset = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 27, bytesOut: 12, cumulative: false }],
+      reset.snapshots,
+    );
+    expect(afterReset.upload).toBe(7n);
+    expect(afterReset.download).toBe(4n);
+  });
+
   it('feeds computeNodeStatsWrites as the node total', () => {
     const w = computeNodeStatsWrites({
       users: [{ userId: 'u', bytesIn: 1 * MB, bytesOut: 0 }],

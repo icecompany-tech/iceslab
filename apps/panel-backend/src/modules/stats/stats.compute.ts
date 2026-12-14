@@ -258,7 +258,12 @@ export function computeNodeTotalsFromCores(
     if (c.noData) continue;
     const inB = BigInt(c.bytesIn || 0);
     const outB = BigInt(c.bytesOut || 0);
-    if (!c.cumulative) {
+    // mtg exposes Prometheus counters.  The node wire leaves the generic
+    // cumulative bit false for this single-counter adapter, but these totals
+    // still represent lifetime values and must be deltaed against their own
+    // adapter snapshot.
+    const cumulative = c.cumulative || (c.protocol === 'mtproto' && c.engine === 'mtproto');
+    if (!cumulative) {
       upload += inB;
       download += outB;
       continue;

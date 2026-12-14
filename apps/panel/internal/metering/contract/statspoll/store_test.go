@@ -214,4 +214,32 @@ func TestCommittedPollAndReset(t *testing.T) {
 	nextPoll(other)
 	check(used, id, 135)
 	check(day, id, before+129)
+
+	// Legacy mtg reports a node-wide Prometheus counter and zero user bytes.
+	// A repeated scrape must not inflate node history or touch quota/presence.
+	const hourly = "select sum(upload_bytes+download_bytes) from node_usage_history where node_id=$1"
+	var beforeMTG int64
+	var online time.Time
+	if err := db.QueryRow(ctx, hourly, n).Scan(&beforeMTG); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, "select online_at from user_traffic where user_id=$1", id).Scan(&online); err != nil {
+		t.Fatal(err)
+	}
+	s.Cumulative = false
+	s.Cores = []Core{{Protocol: "mtproto", Engine: "mtproto", BytesIn: 1000, BytesOut: 500}}
+	roster := User{UserID: id, Protocol: "mtproto", Engine: "mtproto", Cumulative: &no}
+	nextPoll(roster)
+	nextPoll(roster)
+	check(hourly, n, beforeMTG)
+	s.Cores[0].BytesIn += 7
+	s.Cores[0].BytesOut += 9
+	nextPoll(roster)
+	check(hourly, n, beforeMTG+16)
+	check(used, id, 135)
+	check(day, id, before+129)
+	var current time.Time
+	if err := db.QueryRow(ctx, "select online_at from user_traffic where user_id=$1", id).Scan(&current); err != nil || !current.Equal(online) {
+		t.Fatalf("mtg roster changed presence: before=%v after=%v err=%v", online, current, err)
+	}
 }

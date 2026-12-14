@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
@@ -75,6 +77,8 @@ func TestPollStatsLostResponse(t *testing.T) {
 			t.Error("remove test CA")
 		}
 	}()
+	interruptible, interrupt := context.WithCancel(ctx)
+	defer interrupt()
 	var calls atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/stats" || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
@@ -83,8 +87,23 @@ func TestPollStatsLostResponse(t *testing.T) {
 			return
 		}
 		n := calls.Add(1)
-		if n == 2 {
+		switch n {
+		case 2:
 			panic(http.ErrAbortHandler)
+		case 6:
+			w.Header().Set("Content-Length", "1024")
+			_, _ = fmt.Fprint(w, `{"users":[`)
+			return
+		case 7:
+			_, _ = fmt.Fprint(w, `{"users":[{"userId":"invalid","bytesIn":100,"bytesOut":20}],"uptime":210,"totalBytesIn":100,"totalBytesOut":20}`)
+			return
+		case 8:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case 9:
+			// Cancel only once the authenticated request has reached the agent.
+			interrupt()
+			return
 		}
 		_, _ = fmt.Fprintf(w, `{"users":[{"userId":"%s","bytesIn":%d,"bytesOut":%d,"protocol":"xray","engine":"xray","cumulative":true}],"uptime":%d,"totalBytesIn":%d,"totalBytesOut":%d,"cumulative":true}`, id, 100*n, 20*n, 30*n, 100*n, 20*n)
 	}))
@@ -108,14 +127,15 @@ func TestPollStatsLostResponse(t *testing.T) {
 		var receipt uuid.UUID
 		var scheduled time.Time
 		var free bool
-		var baseline, used, lifetime, history int64
+		var baseline, used, lifetime, history, hourly int64
 		err := db.QueryRow(ctx, `SELECT c.observation_id,c.scheduled_at,c.lease_token IS NULL AND c.lease_until IS NULL,
 			s.cum_in+s.cum_out,coalesce(t.used_traffic_bytes,0),coalesce(t.lifetime_traffic_bytes,0),
-			coalesce((SELECT sum(bytes_in+bytes_out) FROM node_user_usage_history WHERE node_id=c.node_id AND user_id=s.user_id),0)
+			coalesce((SELECT sum(bytes_in+bytes_out) FROM node_user_usage_history WHERE node_id=c.node_id AND user_id=s.user_id),0),
+			coalesce((SELECT sum(upload_bytes+download_bytes) FROM node_usage_history WHERE node_id=c.node_id),0)
 			FROM node_stats_poll_cursors c JOIN node_user_traffic_snapshot s ON s.node_id=c.node_id
-			LEFT JOIN user_traffic t ON t.user_id=s.user_id WHERE c.node_id=$1 AND s.user_id=$2 AND s.engine='xray' AND s.protocol='xray'`, node, id).Scan(&receipt, &scheduled, &free, &baseline, &used, &lifetime, &history)
-		if err != nil || !free || !scheduled.Equal(wantSlot) || calls.Load() != wantCalls || baseline != wantBaseline || used != wantUsed || lifetime != wantUsed || history != wantUsed {
-			t.Fatalf("calls %d, lease released %t, slot %v, baseline %d, used/lifetime/history %d/%d/%d, error %v", calls.Load(), free, scheduled, baseline, used, lifetime, history, err)
+			LEFT JOIN user_traffic t ON t.user_id=s.user_id WHERE c.node_id=$1 AND s.user_id=$2 AND s.engine='xray' AND s.protocol='xray'`, node, id).Scan(&receipt, &scheduled, &free, &baseline, &used, &lifetime, &history, &hourly)
+		if err != nil || !free || !scheduled.Equal(wantSlot) || calls.Load() != wantCalls || baseline != wantBaseline || used != wantUsed || lifetime != wantUsed || history != wantUsed || hourly != wantUsed {
+			t.Fatalf("calls %d, lease released %t, slot %v, baseline %d, used/lifetime/history/hourly %d/%d/%d/%d, error %v", calls.Load(), free, scheduled, baseline, used, lifetime, history, hourly, err)
 		}
 		return receipt
 	}
@@ -142,5 +162,91 @@ func TestPollStatsLostResponse(t *testing.T) {
 	}
 	if verify(next, 3, 360, 240) != last {
 		t.Fatal("duplicate poll replaced receipt")
+	}
+
+	// Fail at COMMIT, after the receipt and the charge have both been written.
+	// Claim and Release only change lease fields and must still succeed.
+	if _, err := db.Exec(ctx, `CREATE FUNCTION fail_poll_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NOT EXISTS (
+			SELECT FROM node_user_traffic_snapshot s JOIN user_traffic t ON t.user_id=s.user_id
+			WHERE s.node_id=NEW.node_id AND s.cum_in+s.cum_out=480
+				AND t.used_traffic_bytes=360 AND t.lifetime_traffic_bytes=360
+		) THEN
+			RAISE EXCEPTION 'missing provisional charge';
+		END IF;
+		RAISE EXCEPTION 'poll commit probe' USING ERRCODE='P4321';
+	END $$;
+	CREATE CONSTRAINT TRIGGER fail_poll_commit AFTER UPDATE ON node_stats_poll_cursors
+	DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+	WHEN (OLD.observation_id IS DISTINCT FROM NEW.observation_id)
+	EXECUTE FUNCTION fail_poll_commit()`); err != nil {
+		t.Fatal(err)
+	}
+	const disarm = `DROP TRIGGER IF EXISTS fail_poll_commit ON node_stats_poll_cursors;
+		DROP FUNCTION IF EXISTS fail_poll_commit()`
+	defer func() {
+		clean, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if _, err := db.Exec(clean, disarm); err != nil {
+			t.Error(err)
+		}
+	}()
+	retry := next.Add(30 * time.Second)
+	var pgErr *pgconn.PgError
+	if err := r.pollStats(ctx, n, retry); !errors.As(err, &pgErr) || pgErr.Code != "P4321" {
+		t.Fatalf("expected deferred rejection after applying traffic, got %v", err)
+	}
+	if verify(next, 4, 360, 240) != last {
+		t.Fatal("failed commit replaced receipt")
+	}
+	if _, err := db.Exec(ctx, disarm); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.pollStats(ctx, n, retry); err != nil {
+		t.Fatal(err)
+	}
+	recovered := verify(retry, 5, 600, 480)
+	if recovered == last {
+		t.Fatal("retry did not commit a new receipt")
+	}
+	if err := r.pollStats(ctx, n, retry); err != nil {
+		t.Fatal(err)
+	}
+	if verify(retry, 5, 600, 480) != recovered {
+		t.Fatal("replayed retry replaced receipt")
+	}
+
+	// Several failed polls in a row must preserve the last committed snapshot.
+	// Cancellation also exercises Release with an already cancelled parent.
+	for i, probe := range []struct {
+		name    string
+		ctx     context.Context
+		matches func(error) bool
+	}{
+		{"short body", ctx, func(err error) bool { return errors.Is(err, fleet.ErrAgentUnconfirmed) }},
+		{"bad user ID", ctx, func(err error) bool { return err.Error() == "invalid subscriber in node statistics" }},
+		{"agent unavailable", ctx, func(err error) bool {
+			var refusal *fleet.AgentError
+			return errors.As(err, &refusal) && refusal.Status == http.StatusServiceUnavailable
+		}},
+		{"cancelled", interruptible, func(err error) bool { return errors.Is(err, context.Canceled) }},
+	} {
+		if err := r.pollStats(probe.ctx, n, retry.Add(time.Duration(i+1)*30*time.Second)); err == nil || !probe.matches(err) {
+			t.Fatalf("%s: unexpected poll result %v", probe.name, err)
+		}
+		if verify(retry, int32(6+i), 600, 480) != recovered {
+			t.Fatalf("%s: replaced receipt", probe.name)
+		}
+	}
+	if interruptible.Err() != context.Canceled {
+		t.Fatal("cancellation probe did not run")
+	}
+	resumed := retry.Add(150 * time.Second)
+	if err := r.pollStats(ctx, n, resumed); err != nil {
+		t.Fatal(err)
+	}
+	if verify(resumed, 10, 1200, 1080) == recovered {
+		t.Fatal("recovery after consecutive failures reused receipt")
 	}
 }

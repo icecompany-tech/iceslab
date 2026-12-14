@@ -80,7 +80,9 @@ func (s Sample) node(prev *State, next *State, raw pair) (pair, error) {
 				return raw, errors.New("invalid core counter")
 			}
 			k := adapter{c.Protocol, c.Engine}
-			if c.Cumulative {
+			// mtg exposes Prometheus counters even on agents that omit
+			// the cumulative flag for its node-wide totals.
+			if c.Cumulative || (c.Protocol == "mtproto" && c.Engine == "mtproto") {
 				next.cores[k] = v
 				p, ok := prev.cores[k]
 				if !ok {
