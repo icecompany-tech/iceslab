@@ -175,6 +175,7 @@ func Scenario(cfg Config) func(*godog.ScenarioContext) {
 		sc.Step(`^юзер "([^"]*)" в скваде "([^"]*)" с лимитом (\d+) ГБ$`, w.user)
 		sc.Step(`^ноды на связи$`, w.nodesOnline)
 		sc.Step(`^нода "([^"]*)" отдала расход "([^"]*)"$`, w.usageHandedOver)
+		sc.Step(`^нода "([^"]*)" отдала расход "([^"]*)" после повторного добавления$`, w.usageAfterRestore)
 		sc.Step(`^статус "([^"]*)" "([^"]*)"$`, w.statusIs)
 		sc.Step(`^"([^"]*)" нет в ростере ноды "([^"]*)"$`, w.notOnNode)
 		sc.Step(`^в подписке "([^"]*)" есть хост "([^"]*)"$`, func(ctx context.Context, u, h string) error {
@@ -406,6 +407,23 @@ func (w *world) usageHandedOver(ctx context.Context, node, user string) error {
 		}
 		if !ok {
 			return fmt.Errorf("the panel has not polled %s for %s's traffic yet", node, user)
+		}
+		return nil
+	})
+}
+
+func (w *world) usageAfterRestore(ctx context.Context, node, user string) error {
+	u, n, err := w.userAndNode(user, node)
+	if err != nil {
+		return err
+	}
+	return eventually(ctx, 150*time.Second, func() error {
+		events, err := n.agent.eventsSoFar()
+		if err != nil {
+			return err
+		}
+		if !restoredAndPolled(events, u.id, u.name) {
+			return fmt.Errorf("waiting for readmission and a new poll on %s", node)
 		}
 		return nil
 	})

@@ -51,7 +51,7 @@ def scenarios(project, admin, fixtures):
     summary = re.findall(r"^\d+ (?:scenarios|steps) \([\d a-z,]+\)", text, re.M)
     print(name, result.returncode, summary, flush=True)
     check(result.returncode == 0 and "--- PASS: TestScenarios " in text and
-          summary == ["20 scenarios (20 passed)", "84 steps (84 passed)"], name + " feature suite incomplete")
+          summary == ["20 scenarios (20 passed)", "88 steps (88 passed)"], name + " feature suite incomplete")
 
 
 def paired(source, target):

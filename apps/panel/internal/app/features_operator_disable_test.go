@@ -87,10 +87,12 @@ func TestPanelFeaturesOperatorDisable(t *testing.T) {
  SELECT j.id,j.state,j.metadata->'output'->>'action' AS action,j.metadata->'output'->>'state' AS outcome
  FROM panel.river_job j JOIN users u ON u.id::text=j.args->>'userId'
  JOIN nodes n ON n.id::text=j.args->>'nodeId'
- WHERE j.kind='membership_node' AND u.username LIKE 'anna-%' AND u.status='disabled' AND n.name='de-1-' || substr(u.username,6)
+ WHERE j.kind='membership_node' AND u.username LIKE 'anna-%' AND u.status='active' AND n.name='de-1-' || substr(u.username,6)
  )
  SELECT COALESCE(min(id) FILTER (WHERE action='add' AND outcome='acknowledged') <
- max(id) FILTER (WHERE action='remove' AND outcome='acknowledged') AND bool_and(state='completed'),false) FROM receipts`).Scan(&ok)
+ max(id) FILTER (WHERE action='remove' AND outcome='acknowledged') AND
+ max(id) FILTER (WHERE action='remove' AND outcome='acknowledged') <
+ max(id) FILTER (WHERE action='add' AND outcome='acknowledged') AND bool_and(state='completed'),false) FROM receipts`).Scan(&ok)
 		if err != nil {
 			t.Fatal("verify operator delivery receipts")
 		}
@@ -99,7 +101,7 @@ func TestPanelFeaturesOperatorDisable(t *testing.T) {
 		}
 		select {
 		case <-wait.Done():
-			t.Fatal("missing scoped add/remove acknowledgements")
+			t.Fatal("missing scoped add/remove/add acknowledgements")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

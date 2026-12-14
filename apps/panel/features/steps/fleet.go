@@ -180,6 +180,31 @@ func (a *agent) statsAfterAdd(userIDs ...string) (bool, error) {
 	return false, nil
 }
 
+// A previous poll cannot prove access after reactivation. This scenario
+// has a single user on the agent. A later removal invalidates the proof.
+func restoredAndPolled(events []coreEvent, ids ...string) bool {
+	var admitted, removed, polled bool
+	for _, e := range events {
+		if e.Kind == "stats" {
+			if admitted && removed && e.Count == 1 {
+				polled = true
+			}
+			continue
+		}
+		if !matchesAny(e.User, ids) {
+			continue
+		}
+		switch e.Kind {
+		case "add":
+			admitted = true
+		case "remove":
+			removed = removed || admitted
+			admitted, polled = false, false
+		}
+	}
+	return polled
+}
+
 // matchesAny: the core knows a user by the id the roster gives it, which carries the
 // panel's user id.
 func matchesAny(coreUser string, ids []string) bool {

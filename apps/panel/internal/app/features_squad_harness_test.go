@@ -237,6 +237,12 @@ func runAgentFeature(t *testing.T, featureFile string, traffic, refusal bool, ex
 
 func classifyFeatureFailure(output string) string {
 	switch {
+	// The scenario itself contains "Subscription is disabled". Match
+	// the actual polling error before checking any quoted step text.
+	case strings.Contains(output, "waiting for readmission and a new poll"):
+		return "FEATURE_READMISSION_OR_POLL"
+	case strings.Contains(output, "the panel has not polled"):
+		return "FEATURE_STATS_OR_ADD"
 	case strings.Contains(output, "never reached node"):
 		return "FEATURE_NODE_NEVER_REACHED"
 	case strings.Contains(output, "is still on node"):

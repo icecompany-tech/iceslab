@@ -28,6 +28,9 @@ func (w *world) deliverySteps(sc *godog.ScenarioContext) {
 	sc.Step(`^юзер "([^"]*)" выключен$`, func(ctx context.Context, u string) error {
 		return w.changeUser(ctx, u, map[string]any{"status": "disabled"})
 	})
+	sc.Step(`^юзер "([^"]*)" снова включён$`, func(ctx context.Context, u string) error {
+		return w.changeUser(ctx, u, map[string]any{"status": "active"})
+	})
 	sc.Step(`^срок юзера "([^"]*)" вышел$`, func(ctx context.Context, u string) error {
 		return w.changeUser(ctx, u, map[string]any{"expireAt": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)})
 	})
