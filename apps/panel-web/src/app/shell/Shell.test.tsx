@@ -43,6 +43,16 @@ it('lets the operator collapse the active navigation group and reopen it with th
   expect(screen.getByRole('link', { name: 'Устройства' }).getAttribute('aria-current')).toBe('page')
 })
 
+it('opens each traffic destination and moves the active link', async () => {
+  shell('/geo')
+  for (const path of ['/routes', '/outbounds', '/geo']) {
+    const link = screen.getAllByRole('link').find((item) => item.getAttribute('href') === path)
+    if (!link) throw new Error(`Missing traffic link ${path}`)
+    await userEvent.click(link)
+    expect(link.getAttribute('aria-current')).toBe('page')
+  }
+})
+
 describe('the right panel, Paper ZGN-0 shell/Rail/open', () => {
   it('Esc closes it', async () => {
     shell()
