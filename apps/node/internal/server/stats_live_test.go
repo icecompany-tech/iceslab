@@ -34,12 +34,12 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/hysteria"
 )
 
-// TestStatsHysteriaProcess is an opt-in fixture for the complete stats path.
+// TestStatsDeliveryProcess is an opt-in fixture for the complete stats path.
 // It intentionally skips unless a caller supplies the private fixture
 // directory. The directory contains only local test material:
 // server.crt, server.key and ca.crt. REPLAY=1 starts only the HTTP routes over
-// the same journal, so a restart can be checked without starting Hysteria.
-func TestStatsHysteriaProcess(t *testing.T) {
+// the same journal, so a restart can be checked without starting a core.
+func TestStatsDeliveryProcess(t *testing.T) {
 	dir := os.Getenv("ICESLAB_STATS_FIXTURE_DIR")
 	if dir == "" {
 		t.Skip("set ICESLAB_STATS_FIXTURE_DIR for the opt-in stats fixture")
@@ -66,6 +66,10 @@ func TestStatsHysteriaProcess(t *testing.T) {
 		runStatsReplay(t, dir, nodeID)
 		return
 	}
+	if os.Getenv("XRAY_BIN") != "" {
+		serveStatsAdapter(t, dir, nodeID, startStatsShadowsocks(t, dir, userID))
+		return
+	}
 	if os.Getenv("ICESLAB_STATS_SYNTHETIC") == "1" {
 		runSyntheticStats(t, dir, nodeID, userID)
 		return
@@ -82,6 +86,11 @@ func runSyntheticStats(t *testing.T, dir, nodeID, userID string) {
 		Users:        []core.UserStats{{UserID: userID, BytesIn: 100, BytesOut: 20}},
 		TotalBytesIn: 100, TotalBytesOut: 20,
 	})
+	serveStatsAdapter(t, dir, nodeID, adapter)
+}
+
+func serveStatsAdapter(t *testing.T, dir, nodeID string, adapter core.CoreAdapter) {
+	t.Helper()
 	s := newServerWith(t, adapter)
 	s.cfg.Payload.NodeID = nodeID
 	s.cfg.InboundsStorePath = filepath.Join(dir, "inbounds.json")
@@ -128,7 +137,7 @@ func statsLog(t *testing.T, role string) *statsDiagnostics {
 		if t.Failed() {
 			d.mu.Lock()
 			defer d.mu.Unlock()
-			t.Logf("Hysteria %s diagnostics: %v", role, d.labels)
+			t.Logf("stats fixture %s diagnostics: %v", role, d.labels)
 		}
 	})
 	return d
@@ -295,7 +304,7 @@ func waitStatsListener(t *testing.T, port int) {
 			return
 		}
 	}
-	t.Fatal("Hysteria server did not open the local traffic API")
+	t.Fatal("stats fixture listener did not open on loopback")
 }
 
 func writeStatsReady(t *testing.T, dir, addr string) {

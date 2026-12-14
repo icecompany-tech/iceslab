@@ -22,18 +22,18 @@ import (
 
 // Run the node test binary in a separate process so no adapter state survives
 // restart. Only the journal and the fixture identity cross the process boundary.
-func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node uuid.UUID, replay, synthetic bool) (string, func()) {
+func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node uuid.UUID, replay bool, fixture statsProcessFixture) (string, func()) {
 	t.Helper()
 	ready, stop := filepath.Join(dir, "ready"), filepath.Join(dir, "stop")
-	cmd := exec.CommandContext(ctx, os.Getenv("ICESLAB_STATS_NODE_TEST"), "-test.run=^TestStatsHysteriaProcess$", "-test.timeout=75s")
+	cmd := exec.CommandContext(ctx, os.Getenv("ICESLAB_STATS_NODE_TEST"), "-test.run=^TestStatsDeliveryProcess$", "-test.timeout=75s")
 	// The isolated container runs as postgres with a read-only working directory.
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "ICESLAB_STATS_FIXTURE_DIR=" + dir, "ICESLAB_STATS_USER=" + user.String(), "ICESLAB_STATS_NODE=" + node.String()}
-	if synthetic {
+	if fixture.binary == "" {
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_SYNTHETIC=1")
 	} else {
-		cmd.Env = append(cmd.Env, "HYSTERIA_BIN="+os.Getenv("HYSTERIA_BIN"))
+		cmd.Env = append(cmd.Env, fixture.binary+"="+os.Getenv(fixture.binary))
 	}
 	if replay {
 		cmd.Env = append(cmd.Env, "ICESLAB_STATS_REPLAY=1")
@@ -83,12 +83,23 @@ func startPollProcess(t *testing.T, ctx context.Context, dir string, user, node 
 	}
 }
 
-func TestPollStatsAgentRestart(t *testing.T)    { testPollProcess(t, true) }
-func TestPollStatsHysteriaRestart(t *testing.T) { testPollProcess(t, false) }
+type statsProcessFixture struct {
+	binary, protocol, engine string
+}
 
-func testPollProcess(t *testing.T, synthetic bool) {
+func TestPollStatsAgentRestart(t *testing.T) {
+	testPollProcess(t, statsProcessFixture{protocol: "hysteria", engine: "hysteria"})
+}
+func TestPollStatsHysteriaRestart(t *testing.T) {
+	testPollProcess(t, statsProcessFixture{binary: "HYSTERIA_BIN", protocol: "hysteria", engine: "hysteria"})
+}
+func TestPollStatsShadowsocksRestart(t *testing.T) {
+	testPollProcess(t, statsProcessFixture{binary: "XRAY_BIN", protocol: "shadowsocks", engine: "xray"})
+}
+
+func testPollProcess(t *testing.T, fixture statsProcessFixture) {
 	t.Helper()
-	if os.Getenv("ICESLAB_STATS_NODE_TEST") == "" || (!synthetic && os.Getenv("HYSTERIA_BIN") == "") {
+	if os.Getenv("ICESLAB_STATS_NODE_TEST") == "" || (fixture.binary != "" && os.Getenv(fixture.binary) == "") {
 		t.Skip("requires node test executable and the requested core")
 	}
 	ctx, db, user, node, server, client := newPollFixture(t)
@@ -99,7 +110,7 @@ func testPollProcess(t *testing.T, synthetic bool) {
 			t.Fatal("prepare node identity")
 		}
 	}
-	address, stop := startPollProcess(t, ctx, dir, user, node, false, synthetic)
+	address, stop := startPollProcess(t, ctx, dir, user, node, false, fixture)
 	n := fleet.PollNode{ID: node, Address: address, ConsumptionMultiplierTenths: 10}
 	insertPollFixture(t, ctx, db, user, n)
 
@@ -138,14 +149,20 @@ func testPollProcess(t *testing.T, synthetic bool) {
 		return b.Body
 	}
 	var p fleet.PollStats
-	if json.Unmarshal(read(), &p) != nil || len(p.Users) != 1 || p.Users[0].UserID != user.String() || p.Users[0].Protocol != "hysteria" || p.Users[0].Engine != "hysteria" || p.Users[0].Cumulative == nil || *p.Users[0].Cumulative || p.Users[0].BytesIn <= 0 || p.Users[0].BytesOut <= 0 {
+	if json.Unmarshal(read(), &p) != nil || len(p.Users) != 1 || p.Users[0].UserID != user.String() || p.Users[0].Protocol != fixture.protocol || p.Users[0].Engine != fixture.engine || p.Users[0].Cumulative == nil || *p.Users[0].Cumulative || p.Users[0].BytesIn <= 0 || p.Users[0].BytesOut <= 0 {
 		t.Fatal("expected bidirectional delta for fixture user")
 	}
-	want := p.Users[0].BytesIn + p.Users[0].BytesOut
-	if synthetic && want != 120 {
-		t.Fatal("unexpected synthetic bytes")
+	// Independent of the agent's report: one plaintext echo, or the fixed synthetic pair.
+	const payloadBytes = int64(len("iceslab-stats-fixture-traffic"))
+	wantIn, wantOut := payloadBytes, payloadBytes
+	if fixture.binary == "" {
+		wantIn, wantOut = 100, 20
 	}
-	n.Address, stop = startPollProcess(t, ctx, dir, user, node, true, synthetic)
+	if p.Users[0].BytesIn != wantIn || p.Users[0].BytesOut != wantOut {
+		t.Fatalf("traffic in/out = %d/%d, want %d/%d", p.Users[0].BytesIn, p.Users[0].BytesOut, wantIn, wantOut)
+	}
+	want := wantIn + wantOut
+	n.Address, stop = startPollProcess(t, ctx, dir, user, node, true, fixture)
 	if _, err = db.Exec(ctx, "UPDATE nodes SET address=$2 WHERE id=$1", node, n.Address); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +209,7 @@ func testPollProcess(t *testing.T, synthetic bool) {
   AND (SELECT used_traffic_bytes=$3 AND lifetime_traffic_bytes=$3 FROM user_traffic WHERE user_id=$2)
   AND (SELECT sum(bytes_in)=$4::bigint AND sum(bytes_out)=$5::bigint FROM node_user_usage_history WHERE node_id=$1 AND user_id=$2)
   AND (SELECT sum(upload_bytes)=$4::bigint AND sum(download_bytes)=$5::bigint FROM node_usage_history WHERE node_id=$1)
-  FROM node_stats_poll_cursors WHERE node_id=$1`, node, user, want, p.Users[0].BytesIn, p.Users[0].BytesOut).Scan(&receipt, &ok)
+  FROM node_stats_poll_cursors WHERE node_id=$1`, node, user, want, wantIn, wantOut).Scan(&receipt, &ok)
 	if err != nil || !ok || hex.EncodeToString(receipt[:]) != first {
 		t.Fatal("receipt or charged bytes mismatch", err)
 	}
