@@ -21,19 +21,19 @@ import {
 } from '@iceslab/shared';
 import { amneziaQrChunkFromKey } from '../../core-adapters/amneziawg/vpnlink.js';
 import { withProtocols, withQuery } from './subscription.protocols.js';
-import { PAGE_CSS } from './subscription.page-styles.js';
-import { pageScript } from './subscription.page-script.js';
-import { QR_SCRIPT, qrBox } from './subscription.page-qr.js';
-import { L, type Labels, type StepText } from './subscription.page-text.js';
+import { deeplinkHref } from './subscription.deeplink.js';
+import { PAGE_CSS } from '@iceslab/shared/subpage/subscription.page-styles';
+import { pageScript } from '@iceslab/shared/subpage/subscription.page-script';
+import { QR_SCRIPT, qrBox } from '@iceslab/shared/subpage/subscription.page-qr';
+import { L, type Labels, type StepText } from '@iceslab/shared/subpage/subscription.page-text';
 import {
   APPS,
   PLATFORM_GLYPH,
   PLATFORM_LABEL,
   PLATFORM_ORDER,
-  deeplinkHref,
   type AppDef,
   type PlatformId,
-} from './subscription.page-apps.js';
+} from '@iceslab/shared/subpage/subscription.page-apps';
 import {
   APP_MARK,
   GLYPHS,
@@ -41,7 +41,7 @@ import {
   type Glyph,
   type GlyphKey,
   type GlyphSheet,
-} from './subscription.page-icons.js';
+} from '@iceslab/shared/subpage/subscription.page-icons';
 
 export interface SubscriptionPageData {
   appIds?: readonly ClientId[] | null;

@@ -1,7 +1,7 @@
 import type { TemplateType } from '@iceslab/shared';
 import type { Prisma, SubscriptionTemplate, SubscriptionTemplateRevision } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
-import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_NAME, DEFAULT_TEMPLATES_REVISION, defaultTypeOf } from './templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_NAME, DEFAULT_TEMPLATES_REVISION, defaultTypeOf } from '@iceslab/shared/templates.defaults';
 
 export type TemplateRevisionActor = { type: 'admin' | 'apiToken'; name: string };
 type Revision = SubscriptionTemplateRevision;

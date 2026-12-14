@@ -116,7 +116,6 @@ jobs:
               - *common
               - 'go.work'
               - 'apps/panel/**'
-              - 'apps/panel-backend/src/modules/subscription/subscription.page*.ts'
               - 'packages/shared/**'
               - 'scripts/ops/test-go-stand-upgrade.sh'
               - 'scripts/ops/check-go-stand-subscription.py'
@@ -865,12 +864,21 @@ jobs:
           node --experimental-strip-types generate_core_gate.mjs
           git diff --exit-code -- core_gate_manifest.json
 
-      - name: Check the embedded subscription page against its sources
-        working-directory: apps/panel
+      - name: Rebuild subscription assets and default templates without Fastify
         run: |
-          go generate ./internal/delivery/subpage
-          git add -N -- internal/delivery/subpage/assets
-          git diff --exit-code --stat -- internal/delivery/subpage/assets
+          set -euo pipefail
+          root=$(mktemp -d)
+          cp --parents -R packages/shared/{package.json,src} apps/panel/go.mod \
+            apps/panel/internal/delivery/subpage/{assets.go,generate-assets.ts} \
+            apps/panel/internal/delivery/templates/{types.go,generate-defaults.ts} "$root"
+          ln -s "$PWD/packages/shared/node_modules" "$root/packages/shared/node_modules"
+          (
+            cd "$root/apps/panel"
+            GOWORK=off GOPROXY=off go generate ./internal/delivery/subpage ./internal/delivery/templates
+          )
+          delivery=apps/panel/internal/delivery
+          diff -qr "$delivery/subpage/assets" "$root/$delivery/subpage/assets"
+          cmp "$delivery/templates/defaults.go" "$root/$delivery/templates/defaults.go"
 
       - name: The sqlc snapshot matches Prisma's schema
         working-directory: apps/panel-backend

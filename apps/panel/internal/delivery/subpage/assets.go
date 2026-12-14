@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-//go:generate node ../../../../panel-backend/node_modules/tsx/dist/cli.mjs generate-assets.ts
+//go:generate node ../../../../../packages/shared/node_modules/tsx/dist/cli.mjs generate-assets.ts
 
 //go:embed assets/page.css
 var pageCSS string

@@ -5,7 +5,7 @@ import { prisma } from '../../prisma.js';
 import { closeRedis } from '../../lib/infra/redis.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { DEFAULT_ADMIN, loginAdmin, registerAndLogin } from '../../../tests/helpers/auth.js';
-import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_IDS } from './templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_IDS } from '@iceslab/shared/templates.defaults';
 import { invalidateTemplateCache } from './templates.service.js';
 
 let app: FastifyInstance;

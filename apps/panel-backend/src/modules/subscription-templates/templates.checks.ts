@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { TemplateType } from '@iceslab/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
-import { DEFAULT_TEMPLATE_BODIES } from './templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES } from '@iceslab/shared/templates.defaults';
 
 const RECENT_NONCURRENT_PER_TYPE = 64;
 

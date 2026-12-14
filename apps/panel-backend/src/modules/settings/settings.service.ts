@@ -1,5 +1,5 @@
 import type { ClientId } from '@iceslab/shared';
-import { isPageAppId } from '../subscription/subscription.page-apps.js';
+import { isPageAppId } from '@iceslab/shared/subpage/subscription.page-apps';
 import {
   DEFAULT_FORMAT_NAMES,
   isRoutingPresetId,

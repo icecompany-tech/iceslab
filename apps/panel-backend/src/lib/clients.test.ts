@@ -8,7 +8,7 @@ import {
 } from '@iceslab/shared';
 import { compileRule } from '../modules/srr/srr.service.js';
 import { testLinearRule } from '../modules/srr/linear-regex.js';
-import { APPS } from '../modules/subscription/subscription.page-apps.js';
+import { APPS } from '@iceslab/shared/subpage/subscription.page-apps';
 
 /**
  * The client catalog against the strings the apps really send.

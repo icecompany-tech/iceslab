@@ -15,6 +15,8 @@ pnpm install --frozen-lockfile
 pnpm --filter @iceslab/panel-web dev
 ```
 
+The subscription page sources and built-in templates live in `packages/shared/src/subpage` and `packages/shared/src/templates.defaults.ts`. From the repository root, run `pnpm --filter @iceslab/shared install --frozen-lockfile`, then run `go generate ./internal/delivery/subpage ./internal/delivery/templates` from `apps/panel`. Commit the generated assets and `defaults.go` with the sources. CI rebuilds both in a clean directory without Fastify. The separate comparison fixtures for sample rendering and validation still use the legacy implementation as a reference.
+
 For a complete test installation, follow the [Go Compose guide](scripts/ops/go-compose.md). Use a separate database and Redis instance. The [operator API reference](apps/panel/api/operator-openapi.md) explains how to generate and verify the API contract.
 
 ### Fastify and the 0.3.x interface

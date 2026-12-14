@@ -10,7 +10,7 @@ import { redis } from '../../lib/infra/redis.js';
 import { subscriptionSupportUrl } from '../../lib/util/header-url.js';
 import { config, subscriptionOrigin } from '../../config.js';
 import { buildSubscriptionPage } from '../subscription/subscription.page.js';
-import { isPageAppId, PAGE_APP_OPTIONS } from '../subscription/subscription.page-apps.js';
+import { isPageAppId, PAGE_APP_OPTIONS } from '@iceslab/shared/subpage/subscription.page-apps';
 import {
   getSubscriptionSettings,
   invalidateSubscriptionSettingsCache,

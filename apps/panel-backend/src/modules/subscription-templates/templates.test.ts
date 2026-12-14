@@ -11,7 +11,7 @@ import { closeRedis, redis } from '../../lib/infra/redis.js';
 import { config } from '../../config.js';
 import { cleanDatabase } from '../../../tests/helpers/db.js';
 import { registerAndLogin } from '../../../tests/helpers/auth.js';
-import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_IDS } from './templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES, DEFAULT_TEMPLATE_IDS } from '@iceslab/shared/templates.defaults';
 import { checkTemplateBody, TemplateInvalidError } from './templates.parse.js';
 import { invalidateTemplateCache } from './templates.service.js';
 

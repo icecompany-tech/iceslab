@@ -1,18 +1,18 @@
-// Run from the checkout with the backend's tsx. Go serves the resulting assets.
+// Run with the shared package's tsx. Go serves the resulting assets.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { APPS, PLATFORM_GLYPH, PLATFORM_ORDER, PLATFORM_LABEL } from '../../../../panel-backend/src/modules/subscription/subscription.page-apps.js';
-import { APP_MARK, GLYPHS } from '../../../../panel-backend/src/modules/subscription/subscription.page-icons.js';
-import { QR_SCRIPT } from '../../../../panel-backend/src/modules/subscription/subscription.page-qr.js';
-import { pageScript } from '../../../../panel-backend/src/modules/subscription/subscription.page-script.js';
-import { PAGE_CSS } from '../../../../panel-backend/src/modules/subscription/subscription.page-styles.js';
-import { L } from '../../../../panel-backend/src/modules/subscription/subscription.page-text.js';
+import { APPS, PLATFORM_GLYPH, PLATFORM_ORDER, PLATFORM_LABEL } from '../../../../../packages/shared/src/subpage/subscription.page-apps.js';
+import { APP_MARK, GLYPHS } from '../../../../../packages/shared/src/subpage/subscription.page-icons.js';
+import { QR_SCRIPT } from '../../../../../packages/shared/src/subpage/subscription.page-qr.js';
+import { pageScript } from '../../../../../packages/shared/src/subpage/subscription.page-script.js';
+import { PAGE_CSS } from '../../../../../packages/shared/src/subpage/subscription.page-styles.js';
+import { L } from '../../../../../packages/shared/src/subpage/subscription.page-text.js';
 import { FORMAT_DOORS, PROTOCOL_NAMES, XRAY_SUBPROTOCOLS, doorOf } from '../../../../../packages/shared/src/index.js';
 
-const backend = new URL('../../../../panel-backend/src/modules/subscription/', import.meta.url);
+const sources = new URL('../../../../../packages/shared/src/subpage/', import.meta.url);
 const assets = new URL('assets/', import.meta.url);
 mkdirSync(assets, { recursive: true });
 const write = (name: string, content: string) => writeFileSync(new URL(name, assets), content);
-const source = (file: string) => readFileSync(new URL(file, backend), 'utf8');
+const source = (file: string) => readFileSync(new URL(file, sources), 'utf8');
 
 write('page.css', PAGE_CSS);
 write('qr.js', QR_SCRIPT);

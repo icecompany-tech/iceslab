@@ -8,7 +8,7 @@ import {
   DEFAULT_TEMPLATES_REVISION,
   defaultTypeOf,
   isReservedName,
-} from './templates.defaults.js';
+} from '@iceslab/shared/templates.defaults';
 import { checkTemplateBody, TEMPLATE_BODY_MAX, TemplateInvalidError } from './templates.parse.js';
 import { templateChecks, type TemplateCheck } from './templates.checks.js';
 import { readFrame, type Frame } from '../subscription/subscription.frames.js';

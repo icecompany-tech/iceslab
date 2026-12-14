@@ -6,7 +6,7 @@
  * значений, и ни одно из них не адрес конфига: тело конфига на странице не
  * печатается, за ним всегда идёт запрос.
  */
-import { withProtocols } from './subscription.protocols.js';
+import { withProtocols } from './protocol-url.js';
 
 export interface PageScriptOpts {
   /** Адрес подписки, его копируют кнопки и показывает окно переноса. */

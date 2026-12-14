@@ -1,4 +1,4 @@
-import type { TemplateType } from '@iceslab/shared';
+import type { TemplateType } from './transport-support.js';
 
 /**
  * A-236: the built-in "Default" template of each type, held HERE, in the code

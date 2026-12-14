@@ -1,6 +1,6 @@
 // Reference files for the operator dry run. The three peers are synthetic.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { DEFAULT_TEMPLATE_BODIES } from '../../../../panel-backend/src/modules/subscription-templates/templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES } from '../../../../../packages/shared/src/templates.defaults.js';
 import { renderTemplateSample } from '../../../../panel-backend/src/modules/subscription-templates/templates.dryrun.js';
 const dir = new URL('./testdata/', import.meta.url);
 mkdirSync(dir, {recursive:true});

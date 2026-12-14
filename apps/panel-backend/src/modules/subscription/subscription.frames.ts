@@ -1,6 +1,6 @@
 import { parse as parseYaml } from 'yaml';
 import type { TemplateType } from '@iceslab/shared';
-import { DEFAULT_TEMPLATE_BODIES } from '../subscription-templates/templates.defaults.js';
+import { DEFAULT_TEMPLATE_BODIES } from '@iceslab/shared/templates.defaults';
 
 /**
  * A-236 step 3: the frame a format builder fills, the operator template's body

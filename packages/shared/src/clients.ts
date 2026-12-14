@@ -5,7 +5,7 @@ import type { SubscriptionFormat } from './transport.js';
  * when it asks for one, and what it should get.
  *
  * ONE LIST. The subscription page's app registry
- * (apps/panel-backend/src/modules/subscription/subscription.page-apps.ts) takes
+ * (packages/shared/src/subpage/subscription.page-apps.ts) takes
  * names, platforms and download pages from here, and the User-Agent rules the
  * panel seeds (subscription_response_rules) are generated from CLIENT_RULES
  * below. Before this file the same client was spelt in three places: the page,

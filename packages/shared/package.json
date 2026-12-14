@@ -11,6 +11,11 @@
       "default": "./src/index.ts"
     },
     "./recipes.snapshot.json": "./src/recipes.snapshot.json",
-    "./recipe.schema.json": "./recipe.schema.json"
+    "./recipe.schema.json": "./recipe.schema.json",
+    "./templates.defaults": "./src/templates.defaults.ts",
+    "./subpage/*": "./src/subpage/*.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }

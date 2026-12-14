@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import QRCode from 'qrcode-svg';
-import { QRCODEGEN_MIN } from './subscription.page-qrcodegen.js';
+import { QRCODEGEN_MIN } from '@iceslab/shared/subpage/subscription.page-qrcodegen';
 import {
   qrBox,
   qrSidePx,
@@ -9,7 +9,7 @@ import {
   QR_MIN_PX,
   QR_PX_PER_MODULE,
   QR_SCRIPT,
-} from './subscription.page-qr.js';
+} from '@iceslab/shared/subpage/subscription.page-qr';
 
 /**
  * The vendored encoder against the one it replaces.
