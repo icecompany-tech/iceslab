@@ -155,7 +155,7 @@ func noticeUsage(v View, w pageLabels) (string, string) {
 		if *u.TrafficLimitBytes >= 1<<30 && u.TrafficUsedBytes >= 1<<30 {
 			join, unit := " of ", " GiB"
 			if v.Lang == "ru" {
-				join, unit = " из ", " ГБ"
+				join, unit = " из ", " ГиБ"
 			}
 			return w.Traffic, localizedGiB(u.TrafficUsedBytes, v.Lang) + join + localizedGiB(*u.TrafficLimitBytes, v.Lang) + unit
 		}

@@ -56,7 +56,7 @@ const words = {
     settingsError: 'Could not load page settings', retry: 'Retry', loading: 'Loading…',
     dirty: 'unsaved', cancel: 'Cancel', save: 'Save', saved: 'Saved',
     dead: { expired: 'Subscription expired', limited: 'Traffic limit reached', disabled: 'Access disabled' },
-    state: { active: 'active', expiring: 'expiring', expired: 'expired', limited: 'limit', disabled: 'disabled' },
+    state: { active: 'active', expiring: 'expiring', expired: 'expired', limited: 'limit reached', disabled: 'disabled' },
   },
 }
 

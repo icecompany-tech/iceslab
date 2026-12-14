@@ -321,7 +321,7 @@ export const L: Record<'ru' | 'en', Labels> = {
     protocolsHint: 'Pick the ones to keep: the link, its code and the Add buttons then hand out only those.',
     protocolsEmptyTitle: 'Nothing to hand out. ',
     protocolsEmpty: (list) =>
-      `This subscription has no hosts of ${list}. Pick another protocol above, or all of them.`,
+      `No servers in this subscription support ${list}. Choose another protocol above or select all protocols.`,
     subLink: 'Subscription link',
     deadLinkNote:
       'The link does not change. Keep it: it starts working again as soon as the subscription does.',
@@ -332,8 +332,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     awg3Client: 'AmneziaWG 3.1: needs AmneziaVPN 5.0.1.5 or newer.',
     setup: 'How to connect',
     scanTitle: 'AmneziaWG keys',
-    oneTunnel: 'One key is one tunnel to one server, not the whole subscription.',
-    oneTunnelMany: 'One key is one tunnel to ONE server, not the whole subscription. Pick the server first, then scan: importing all of them gives you one connection each, not a set that switches.',
+    oneTunnel: 'Each key sets up a connection to one server.',
+    oneTunnelMany: 'Choose a server, then scan its QR code. Each key adds a separate connection. You can switch between connections in the app.',
     support: 'Support',
     routerLabel: 'Router',
     statusValues: {
@@ -363,7 +363,7 @@ export const L: Record<'ru' | 'en', Labels> = {
         revoked: { badge: 'Отозвана', title: 'Эта ссылка больше не работает', body: 'Попросите новую ссылку в поддержке.' },
       },
       expiredDate: 'Действовала до', contact: 'Написать в поддержку', link: 'Ваша ссылка', copy: 'Копировать ссылку',
-      volume: (used, limit) => `${used} из ${limit} ГБ`,
+      volume: (used, limit) => `${used} из ${limit} ГиБ`,
     },
     copyLink: 'Скопировать ссылку',
     copyLinkShort: 'Ссылка',
@@ -525,7 +525,7 @@ export const L: Record<'ru' | 'en', Labels> = {
     protocolsHint: 'Отметьте нужные: ссылка, её код и кнопки «Добавить в» будут выдавать только их.',
     protocolsEmptyTitle: 'Выдавать нечего. ',
     protocolsEmpty: (list) =>
-      `У этой подписки нет хостов протоколов ${list}. Выберите выше другой протокол или все.`,
+      `В этой подписке нет серверов с поддержкой ${list}. Выберите выше другой протокол или отметьте все протоколы.`,
     subLink: 'Ссылка подписки',
     deadLinkNote:
       'Ссылка не меняется. Сохраните её: она заработает снова, как только заработает подписка.',
@@ -536,8 +536,8 @@ export const L: Record<'ru' | 'en', Labels> = {
     awg3Client: 'AmneziaWG 3.1: нужен AmneziaVPN 5.0.1.5 или новее.',
     setup: 'Как подключиться',
     scanTitle: 'Ключи AmneziaWG',
-    oneTunnel: 'Один ключ это один туннель до одного сервера, а не вся подписка.',
-    oneTunnelMany: 'Один ключ это один туннель до ОДНОГО сервера, а не вся подписка. Сначала выберите сервер, потом сканируйте: если импортировать все, получится по отдельному подключению на каждый, а не набор с переключением.',
+    oneTunnel: 'Каждый ключ настраивает подключение к одному серверу.',
+    oneTunnelMany: 'Выберите сервер и отсканируйте его QR-код. Каждый ключ добавляет отдельное подключение. Переключаться между ними можно в приложении.',
     support: 'Поддержка',
     routerLabel: 'Роутер',
     statusValues: {

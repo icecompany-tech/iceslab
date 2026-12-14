@@ -30,7 +30,7 @@ func TestStoppedTrafficUnits(t *testing.T) {
 	amount := int64(1234 << 30)
 	v := View{Lang: "ru", User: User{Status: "limited", TrafficUsedBytes: amount / 2, TrafficLimitBytes: &amount}}
 	_, formatted := noticeUsage(v, activeRegistry.Labels["ru"])
-	if formatted != "617 из 1\u00a0234 ГБ" {
+	if formatted != "617 из 1\u00a0234 ГиБ" {
 		t.Fatal(formatted)
 	}
 	if formatBytes(1536) != "1.5 KiB" || formatBytes(100<<20) != "100 MiB" || formatBytes(-1) != "0 B" {
