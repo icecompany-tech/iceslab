@@ -282,7 +282,9 @@ describe('?protocols= on the subscription', () => {
     ]);
 
     const empty = new JSDOM((await html('?protocols=tuic')).body).window.document;
-    expect(empty.querySelector('[data-proto-empty]')?.textContent).toContain('no hosts of tuic');
+    expect(empty.querySelector('[data-proto-empty]')?.textContent).toContain(
+      'No servers in this subscription support tuic.',
+    );
   });
 });
 
