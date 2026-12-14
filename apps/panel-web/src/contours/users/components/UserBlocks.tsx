@@ -226,7 +226,7 @@ export function ClientBlock({ user, nodes, squads }: { user: User; nodes: Readon
           <div className={styles.configCount}>{words.configsCount(words.configsWord(all.length), words.nodesWord(nodeIds.length), words.protocolsWord(protocols.length))}</div>
           <div className={styles.configTools}>
             <input className={styles.blockSearch} aria-label={words.configFind} placeholder={words.configFind} value={find} onChange={(e) => setFind(e.target.value)} />
-            <Select aria-label={words.allProtocols} value={protocol} onChange={(e) => setProtocol(e.target.value)} options={[{ value: '', label: words.allProtocols }, ...protocols.map((p) => ({ value: p, label: p }))]} />
+            <Select look="filter" aria-label={words.allProtocols} value={protocol} onChange={(e) => setProtocol(e.target.value)} options={[{ value: '', label: words.allProtocols }, ...protocols.map((p) => ({ value: p, label: p }))]} />
           </div>
           <div className={`${styles.innerTable} ${styles.configScroll}`}>
             <table className={styles.devices}>

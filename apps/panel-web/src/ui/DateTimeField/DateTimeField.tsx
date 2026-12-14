@@ -63,7 +63,7 @@ export function DateTimeField({ label, value, onChange, timeZone, error, texts, 
       onChange={(next) => onChange(next === null ? null : toInstant(next, timeZone))}
     >
       {!hideLabel && <Label className={styles.label}>{label}</Label>}
-      <Group className={styles.field}>
+      <Group className={`${styles.field} ${hideLabel ? styles.inlineField : ''}`}>
         <DateInput className={styles.input}>
           {(segment) => <DateSegment segment={segment} className={styles.segment} />}
         </DateInput>

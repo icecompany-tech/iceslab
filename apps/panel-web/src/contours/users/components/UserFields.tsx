@@ -111,7 +111,7 @@ export function TermField({ draft, onChange, errors, leftLabel }: FieldsProps & 
             <LazyDateTimeField
               locale={locale}
               label={words.termDate}
-              kind={leftLabel ? 'datetime' : 'inlineDatetime'}
+              kind="inlineDatetime"
               value={draft.expireAt}
               timeZone={TIME_ZONE}
               error={errors.term}

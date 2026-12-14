@@ -1321,6 +1321,15 @@ dialog:has(> div > .newLayout) > header button {
   gap: var(--spacing-2);
 }
 
+.configTools .blockSearch {
+  padding-inline: var(--spacing-2-5);
+  border-radius: var(--radius-md);
+}
+
+.configTools .blockSearch::placeholder {
+  color: var(--color-text-muted);
+}
+
 .routingRow {
   display: flex;
   align-items: center;

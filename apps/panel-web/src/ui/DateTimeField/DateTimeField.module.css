@@ -40,6 +40,11 @@
   background: var(--color-bg);
 }
 
+/* Inline term fields share the 40px edit-row rhythm and inherit the 36px new-user override. */
+.inlineField {
+  height: var(--size-field-md);
+}
+
 .field[data-focus-within] {
   border-color: var(--color-accent-edge);
 }
