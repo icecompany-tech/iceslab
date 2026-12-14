@@ -11,6 +11,13 @@ export function listsArrived(...lists: readonly { data: unknown }[]): boolean {
   return lists.every((q) => q.data !== undefined);
 }
 
+/** Rows that fit in the list viewport, leaving the header visible. */
+export function autoHostPageSize(viewportHeight: number, headerHeight = 32, rowHeight = 46): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 10;
+  const available = Math.max(0, viewportHeight - Math.max(0, headerHeight));
+  return Math.max(1, Math.floor(available / Math.max(1, rowHeight)));
+}
+
 /**
  * The three counts of the hosts bar (A-234). «Live» and «no node» are facts
  * only with the binding and node lists in hand: without them «live» is «-»

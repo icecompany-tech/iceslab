@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostEditGate, hostsBarCounts, listsArrived } from '@/contours/hosts/lib/hostsView';
+import { autoHostPageSize, hostEditGate, hostsBarCounts, listsArrived } from '@/contours/hosts/lib/hostsView';
 import { portConflict } from '@/lib/old/hosts';
 import { coreGateRefusal, coreGateText } from '@/lib/old/nodeCoreFit';
 
@@ -8,6 +8,15 @@ describe('listsArrived (A-247)', () => {
     expect(listsArrived({ data: { bindings: [] } }, { data: { nodes: [] } })).toBe(true);
     expect(listsArrived({ data: { bindings: [] } }, { data: undefined })).toBe(false);
     expect(listsArrived({ data: undefined }, { data: { profiles: [] } })).toBe(false);
+  });
+});
+
+describe('autoHostPageSize', () => {
+  it('fits complete rows after the header and never returns zero', () => {
+    expect(autoHostPageSize(492, 32, 46)).toBe(10);
+    expect(autoHostPageSize(77, 32, 46)).toBe(1);
+    expect(autoHostPageSize(20, 32, 46)).toBe(1);
+    expect(autoHostPageSize(0, 32, 46)).toBe(10);
   });
 });
 

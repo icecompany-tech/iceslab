@@ -125,4 +125,40 @@ describe('HostsPage', () => {
     fireEvent.dragEnd(rows[1]!)
     await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/hosts/reorder', body: { hostIds: ['h2', 'h1', 'h3'] } }]))
   })
+
+  it('uses height auto by default and header drag reorders columns without a row PUT for long lists', async () => {
+    const many = Array.from({ length: 118 }, (_, index) => host({ id: `h${index}`, remark: `Host ${index}`, bindingId: 'b1' }))
+    const s = server({ 'GET /api/hosts': { body: { hosts: many } } })
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Host 0')
+    expect((screen.getByRole('combobox', { name: 'Размер страницы' }) as HTMLSelectElement).value).toBe('auto')
+    expect(screen.getByText(/Сервер принимает до/)).toBeTruthy()
+
+    const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim()).filter(Boolean)
+    const source = screen.getByRole('columnheader', { name: 'Профиль' })
+    const target = screen.getByRole('columnheader', { name: 'Состояние' })
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn(), effectAllowed: 'move' } })
+    fireEvent.drop(target)
+    fireEvent.dragEnd(source)
+    await waitFor(() => expect(headers()).toEqual(['Хост', 'Адрес', 'Протокол', 'Нода', 'Сквады', 'Юзеры', 'Профиль', 'Состояние']))
+    expect(s.writes()).toEqual([])
+  })
+
+  it('keeps visibility and density in the host-only v1 preference', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    })
+    server()
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    await userEvent.click(screen.getByRole('button', { name: 'Колонки' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Адрес' }))
+    expect(screen.queryByRole('columnheader', { name: 'Адрес' })).toBeNull()
+    expect(JSON.parse(storage.get('iceslab:host-columns:v1') ?? '{}')).toMatchObject({ hidden: ['address'], density: 'normal' })
+    await userEvent.click(screen.getByRole('button', { name: 'Плотность строк' }))
+    expect(JSON.parse(storage.get('iceslab:host-columns:v1') ?? '{}')).toMatchObject({ hidden: ['address'], density: 'compact' })
+  })
 })

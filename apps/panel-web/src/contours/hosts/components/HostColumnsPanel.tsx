@@ -4,24 +4,32 @@ import { DICT } from '@/contours/hosts/dict'
 import { HOST_COLUMNS, type HostColumnId } from '@/contours/hosts/lib/columns'
 import { useDict } from '@/lib/i18n'
 import { Icon } from '@/ui/Icon/Icon'
+import { Switch } from '@/ui/Switch/Switch'
 
-export function HostColumnsPanel({ order, onChange }: { order: HostColumnId[]; onChange: (next: HostColumnId[]) => void }) {
+type HostColumnView = { order: HostColumnId[]; hidden: HostColumnId[] }
+
+export function HostColumnsPanel({ view, onChange }: { view: HostColumnView; onChange: (next: HostColumnView) => void }) {
   const words = useDict(DICT)
   const [dragged, setDragged] = useState<HostColumnId | null>(null)
   const move = (source: HostColumnId, target: HostColumnId | undefined) => {
     if (!target || source === target) return
-    const next = order.filter((id) => id !== source)
+    const next = view.order.filter((id) => id !== source)
     next.splice(next.indexOf(target), 0, source)
-    onChange(next)
+    onChange({ ...view, order: next })
   }
+  const shown = view.order.length - view.hidden.length
   return (
     <div className={styles.columnsPanel}>
       <div className={styles.columnsHead}>
-        <b>{words.columns}</b>
-        <button type="button" className={styles.textButton} onClick={() => onChange([...HOST_COLUMNS])}>{words.resetColumns}</button>
+        <b>{words.columns}</b><span className={styles.columnsCount}>{words.columnsCount(shown, view.order.length)}</span>
+      </div>
+      <div className={styles.columnsLinks}>
+        <button type="button" className={styles.textButton} onClick={() => onChange({ ...view, order: [...HOST_COLUMNS], hidden: [] })}>{words.resetColumns}</button>
+        <button type="button" className={styles.textButton} onClick={() => onChange({ ...view, hidden: view.order.filter((id) => id !== 'host') })}>{words.hideAll}</button>
+        <button type="button" className={styles.textButton} onClick={() => onChange({ ...view, hidden: [] })}>{words.showAll}</button>
       </div>
       <ul className={styles.columnsList}>
-        {order.map((id, index) => {
+        {view.order.map((id, index) => {
           const name = words.col[id]
           return (
             <li key={id} className={styles.columnsRow}
@@ -43,14 +51,21 @@ export function HostColumnsPanel({ order, onChange }: { order: HostColumnId[]; o
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                   event.preventDefault()
-                  move(id, order[index + (event.key === 'ArrowUp' ? -1 : 1)])
+                  move(id, view.order[index + (event.key === 'ArrowUp' ? -1 : 1)])
                   const handle = event.currentTarget
                   requestAnimationFrame(() => handle.focus({ preventScroll: true }))
                 }}
               >
                 <Icon name="grip" size="md" />
               </button>
-              <span>{name}</span>
+              <span className={styles.columnsSwitch}>
+                <Switch
+                  label={name}
+                  checked={!view.hidden.includes(id)}
+                  lockedReason={id === 'host' ? words.hostColumnLocked : undefined}
+                  onChange={(on) => onChange({ ...view, hidden: on ? view.hidden.filter((hidden) => hidden !== id) : [...view.hidden, id] })}
+                />
+              </span>
             </li>
           )
         })}

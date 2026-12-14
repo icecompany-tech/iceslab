@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { HostToolbarIcon } from '@/contours/hosts/components/HostToolbarIcon'
 import { HostColumnsPanel } from '@/contours/hosts/components/HostColumnsPanel'
@@ -7,7 +7,8 @@ import styles from '@/contours/hosts/components/hosts.module.css'
 import { DICT } from '@/contours/hosts/dict'
 import { useBindingsList, useFleet, useHostsList, useOldSquads, useProfilesList, useReorderHosts } from '@/contours/hosts/hooks/useHosts'
 import { hiddenByOperator } from '@/contours/hosts/lib/hostVisibility'
-import { loadHostColumnOrder, type HostColumnId } from '@/contours/hosts/lib/columns'
+import { HOST_COLUMN_KEY, loadHostColumnView, type HostColumnId, type HostColumnView, type HostDensity } from '@/contours/hosts/lib/columns'
+import { autoHostPageSize } from '@/contours/hosts/lib/hostsView'
 import { nodeHealth } from '@/lib/domain/overview'
 import { fmtNumber } from '@/lib/format'
 import { useNow } from '@/lib/clock'
@@ -50,13 +51,19 @@ export default function HostsPage() {
   const [country, setCountry] = useState('')
   const [showStale, setShowStale] = useState(false)
   const [dragged, setDragged] = useState<string | null>(null)
-  const [columnOrder, setColumnOrder] = useState<HostColumnId[]>(loadHostColumnOrder)
+  const [draggedColumn, setDraggedColumn] = useState<HostColumnId | null>(null)
+  const [columnView, setColumnView] = useState<HostColumnView>(loadHostColumnView)
 
   const [pageIndex, setPageIndex] = useState(0)
   const [columns, setColumns] = useState(3)
   const grid = useRef<HTMLDivElement>(null)
+  const tableBox = useRef<HTMLDivElement>(null)
+  const previousAutoPageSize = useRef(10)
   const [pageOverride, setPageOverride] = useState<number | null>(null)
-  const pageSize = pageOverride ?? (view === 'cards' ? columns * 3 : 10)
+  const [autoPageSize, setAutoPageSize] = useState(10)
+  const columnOrder = columnView.order
+  const visibleColumnOrder = columnOrder.filter((id) => !columnView.hidden.includes(id))
+  const pageSize = pageOverride ?? (view === 'cards' ? columns * 3 : autoPageSize)
 
   const bindingById = useMemo(() => new Map((bindings.data?.bindings ?? []).map((b) => [b.id, b])), [bindings.data])
   const nodeById = useMemo(() => new Map((nodes.data?.nodes ?? []).map((n) => [n.id, n])), [nodes.data])
@@ -96,14 +103,60 @@ export default function HostsPage() {
     observer.observe(el)
     return () => observer.disconnect()
   }, [hasCards])
+  useLayoutEffect(() => {
+    if (view !== 'list' || pageOverride !== null) return
+    const box = tableBox.current
+    const parent = box?.parentElement
+    if (!box || !parent) return
+    const update = () => {
+      const header = box.querySelector<HTMLElement>('thead')?.getBoundingClientRect().height || 32
+      const row = box.querySelector<HTMLElement>('tbody tr')?.getBoundingClientRect().height || 46
+      const caption = box.querySelector<HTMLElement>('[data-host-table-caption]')?.getBoundingClientRect().height || 0
+      const footer = box.querySelector<HTMLElement>('footer')?.getBoundingClientRect().height || 0
+      const parentRect = parent.getBoundingClientRect()
+      const boxRect = box.getBoundingClientRect()
+      const available = parentRect.bottom - boxRect.top - caption - footer
+      setAutoPageSize(autoHostPageSize(Math.max(0, available), header, row))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [view, pageOverride, shown.length, showStale, columnView.density, columnView.hidden.length])
+  useEffect(() => {
+    if (view === 'list' && pageOverride === null && previousAutoPageSize.current !== autoPageSize) {
+      const previous = previousAutoPageSize.current
+      setPageIndex((current) => Math.floor((current * previous) / autoPageSize))
+    }
+    previousAutoPageSize.current = autoPageSize
+  }, [autoPageSize, pageOverride, view])
   const lastPage = Math.max(0, Math.ceil(shown.length / pageSize) - 1)
   const page = Math.min(pageIndex, lastPage)
   const start = page * pageSize
   const visible = shown.slice(start, start + pageSize)
   const canReorder = all.length <= REORDER_LIMIT && chip === 'all' && needle === '' && country === ''
-  const saveColumnOrder = (next: HostColumnId[]) => {
-    setColumnOrder(next)
-    writeStored('iceslab:host-columns:v1', { order: next })
+  const saveColumnView = (next: HostColumnView) => {
+    const hidden = next.hidden.filter((id) => id !== 'host')
+    const view = { ...next, hidden: [...new Set(hidden)] }
+    setColumnView(view)
+    writeStored(HOST_COLUMN_KEY, view)
+  }
+  const moveColumn = (source: HostColumnId, target: HostColumnId) => {
+    if (source === target) return
+    const next = columnOrder.filter((id) => id !== source)
+    const index = next.indexOf(target)
+    next.splice(index < 0 ? next.length : index, 0, source)
+    saveColumnView({ ...columnView, order: next })
+  }
+
+  const cycleDensity = () => {
+    const order: readonly HostDensity[] = ['normal', 'compact', 'relaxed']
+    const next = order[(order.indexOf(columnView.density) + 1) % order.length] ?? 'normal'
+    saveColumnView({ ...columnView, density: next })
   }
 
   const move = (id: string, to: 'top' | 'bottom' | string) => {
@@ -136,8 +189,9 @@ export default function HostsPage() {
     {dragged && <span className={styles.dropTargets}>
       {(['top', 'bottom'] as const).map((to) => <button key={to} type="button" onDragOver={e => e.preventDefault()} onDrop={() => dropAt(to)} onClick={() => dropAt(to)}>{to === 'top' ? words.moveTop : words.moveBottom}</button>)}
     </span>}
-    <select aria-label={words.pageSize} value={pageSize} onChange={e => {setPageOverride(Number(e.target.value)); setPageIndex(0)}}>
-      {[...new Set([view === 'cards' ? columns * 3 : 10, 20, 50, pageSize])].map(n => <option key={n} value={n}>{words.perPage(n)}</option>)}
+    <select aria-label={words.pageSize} value={pageOverride === null ? 'auto' : String(pageOverride)} onChange={e => {setPageOverride(e.target.value === 'auto' ? null : Number(e.target.value)); setPageIndex(0)}}>
+      <option value="auto">{words.perPageAuto}</option>
+      {[10, 20, 50].map(n => <option key={n} value={n}>{words.perPage(n)}</option>)}
     </select>
     <button type="button" aria-label={words.previous} disabled={page === 0} onClick={() => setPageIndex(page - 1)}><Icon name="chevronLeft" /></button>
     <button type="button" aria-label={words.next} disabled={page >= lastPage} onClick={() => setPageIndex(page + 1)}><Icon name="chevronRight" /></button>
@@ -162,8 +216,11 @@ export default function HostsPage() {
             </div>
           </Popover>
           <Popover align="end" look="sheet" fitViewport trigger={props => <Button {...props} icon={<Icon name="columns" />}>{words.columns}</Button>}>
-            <HostColumnsPanel order={columnOrder} onChange={saveColumnOrder} />
+            <HostColumnsPanel view={columnView} onChange={(next) => saveColumnView({ ...columnView, ...next })} />
           </Popover>
+          <button type="button" className={styles.densityButton} aria-label={words.density} title={words.density} onClick={cycleDensity}>
+            <Icon name="density" size="lg" />
+          </button>
           <div role="radiogroup" aria-label={words.viewLabel} className={styles.views}>
             {(['cards', 'list'] as const).map(v => <button key={v} type="button" role="radio" aria-label={words.views[v]} title={words.views[v]} aria-checked={view === v} onClick={() => {setView(v); setPageOverride(null); setPageIndex(0)}}>
               {v === 'cards' ? <HostToolbarIcon name="cards" /> : <Icon name="density" />}
@@ -217,12 +274,26 @@ export default function HostsPage() {
         </div>
       )}
       {shown.length > 0 && view === 'list' && (
-        <div className={styles.tableBox}>
-          <div className={styles.tableCaption}>{words.tableHint(showStale ? 9 : 8)}</div>
-          <div className={styles.tableScroll}><table className={styles.table} data-stale={showStale || undefined}>
+        <div className={styles.tableBox} ref={tableBox}>
+          <div className={styles.tableCaption} data-host-table-caption>{words.tableHint(visibleColumnOrder.length + (showStale ? 1 : 0))}</div>
+          <div className={styles.tableScroll}><table className={`${styles.table} ${styles[columnView.density]}`} data-stale={showStale || undefined} data-hidden={columnView.hidden.join(' ') || undefined}>
             <thead>
               <tr>
-                {columnOrder.map((id) => <th key={id} scope="col" data-column={id}>{words.col[id]}</th>)}
+                {visibleColumnOrder.map((id) => <th key={id} scope="col" data-column={id} draggable
+                  className={styles.columnHeader}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', id)
+                    setDraggedColumn(id)
+                  }}
+                  onDragOver={(event) => { if (draggedColumn) event.preventDefault() }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    if (draggedColumn) moveColumn(draggedColumn, id)
+                    setDraggedColumn(null)
+                  }}
+                  onDragEnd={() => setDraggedColumn(null)}
+                >{words.col[id]}</th>)}
                 {showStale && <th scope="col" data-column="stale">{words.col.stale}</th>}
                 <th scope="col" aria-label={words.moveTop} />
               </tr>
@@ -244,7 +315,7 @@ export default function HostsPage() {
                 }
                 return (
                   <tr key={host.id} className={styles.row} onClick={() => void navigate(`/hosts/${host.id}`)} {...dragProps(host)}>
-                    {columnOrder.map((id) => <td key={id} data-column={id}>{cells[id]}</td>)}
+                    {visibleColumnOrder.map((id) => <td key={id} data-column={id}>{cells[id]}</td>)}
                     {showStale && <td data-column="stale"><FreshnessCell id={host.id} name={host.remark} /></td>}
                     <td onClick={(e) => e.stopPropagation()}>
                       {canReorder && (
