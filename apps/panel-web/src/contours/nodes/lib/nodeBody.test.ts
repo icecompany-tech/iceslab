@@ -49,7 +49,12 @@ describe('the body of a node save', () => {
   it('refuses at the field', () => {
     const draft = draftOfNode(node)
     expect(draftErrors(draft)).toEqual({})
-    expect(draftErrors({ ...draft, name: ' ', port: '70000', domain: 'https://x', multiplier: 'x', maxUsers: '-1' })).toEqual({ name: true, port: true, domain: true, multiplier: true, maxUsers: true })
+    expect(draftErrors({ ...draft, name: ' ', port: '70000', domain: 'https://x', multiplier: 'x', maxUsers: '-1' })).toEqual({ name: true, port: true, domain: true, multiplier: 'bad', maxUsers: true })
+  })
+
+  it('explains why clearing the stored multiplier is invalid on edit', () => {
+    const draft = draftOfNode(node)
+    expect(draftErrors({ ...draft, multiplier: '' })).toEqual({ multiplier: 'required' })
   })
 
   it('tells a change of host from a change of port', () => {

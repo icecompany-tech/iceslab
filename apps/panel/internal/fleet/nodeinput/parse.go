@@ -14,6 +14,9 @@ import (
 	"unicode/utf8"
 )
 
+// MaxUsersLimit bounds the relative node weight used for distribution.
+const MaxUsersLimit = 100_000
+
 type Create struct {
 	// CoreVersionOrder preserves request order for catalog validation errors.
 	CoreVersionOrder      []string                     `json:"-"`
@@ -390,7 +393,7 @@ func rules() rule {
 	for _, k := range strings.Fields("xray singbox hysteria amneziawg-module amneziawg-tools mtg mita caddy-naive") {
 		versions[k] = version
 	}
-	return obj(map[string]rule{"name": str(1, 64, "^[a-zA-Z0-9._-]+$"), "address": addr, "protocol": one("xray hysteria amneziawg naive shadowsocks mtproto mieru tuic anytls shadowtls"), "intendedEngines": eng, "singboxEngine": boolean, "countryCode": nullable(str(2, 2, "^[A-Z]{2}$")), "regionId": nullable(str(0, 0, "^(?:00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|(?i:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))$")), "maxUsers": nullable(number(100000, true)), "consumptionMultiplier": number(100, false), "domain": nullable(str(0, 255, "^[a-zA-Z0-9.-]+$")), "dns": nullable(dns), "hardening": nullable(hard), "coreVersions": obj(versions, "", true), "coreRecipes": recipes()}, "name address", false)
+	return obj(map[string]rule{"name": str(1, 64, "^[a-zA-Z0-9._-]+$"), "address": addr, "protocol": one("xray hysteria amneziawg naive shadowsocks mtproto mieru tuic anytls shadowtls"), "intendedEngines": eng, "singboxEngine": boolean, "countryCode": nullable(str(2, 2, "^[A-Z]{2}$")), "regionId": nullable(str(0, 0, "^(?:00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|(?i:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}))$")), "maxUsers": nullable(number(MaxUsersLimit, true)), "consumptionMultiplier": number(100, false), "domain": nullable(str(0, 255, "^[a-zA-Z0-9.-]+$")), "dns": nullable(dns), "hardening": nullable(hard), "coreVersions": obj(versions, "", true), "coreRecipes": recipes()}, "name address", false)
 }
 
 func Parse(body []byte) (Create, error) {

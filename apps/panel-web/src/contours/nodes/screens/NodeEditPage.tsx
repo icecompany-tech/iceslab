@@ -76,6 +76,17 @@ function NodeForm({ node }: { node: Node }) {
   const degraded = node.status === 'degraded'
   const linkDown = health === 'problem' && !degraded
   const coreError = (health === 'ok' || degraded) ? node.lastInboundSyncError : null
+  const regionWarning = regions.isPending
+    ? words.regionsLoading
+    : regions.isError
+      ? <>{words.regionsFailed}. <button type="button" className={styles.textButton} onClick={() => void regions.refetch()}>{words.retry}</button></>
+      : undefined
+  const knownRegion = regions.data?.regions.some((region) => region.id === draft.regionId) ?? false
+  const regionOptions = [
+    { value: '', label: words.regionNone },
+    ...(draft.regionId && !knownRegion ? [{ value: draft.regionId, label: draft.regionId }] : []),
+    ...(regions.data?.regions ?? []).map((region) => ({ value: region.id, label: region.name })),
+  ]
 
   const save = () => {
     setRefusal(null)
@@ -155,8 +166,8 @@ function NodeForm({ node }: { node: Node }) {
           <Step optional title={words.limits} open={steps.isOpen('limits')} onToggle={() => steps.toggle('limits')} value={draft.domain || '-'}>
             <div className={styles.limitFields}>
               <Field label={words.domain} error={errors.domain ? words.domainBad : undefined} hint={words.domainHint}>{(a11y) => <Input {...a11y} value={draft.domain} onChange={(e) => patch({ domain: e.target.value })} />}</Field>
-              <Field label={words.region} hint={words.regionHint}>{(a11y) => <Select {...a11y} value={draft.regionId} onChange={(e) => patch({ regionId: e.target.value })} options={[{ value: '', label: words.regionNone }, ...(regions.data?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))]} />}</Field>
-              <Field label={words.multiplier} error={errors.multiplier ? words.multiplierBad : undefined} hint={words.multiplierHint}>{(a11y) => <Input {...a11y} inputMode="decimal" value={draft.multiplier} onChange={(e) => patch({ multiplier: e.target.value })} />}</Field>
+              <Field label={words.region} hint={regionWarning ?? words.regionHint} warning={regionWarning}>{(a11y) => <Select {...a11y} value={draft.regionId} onChange={(e) => patch({ regionId: e.target.value })} options={regionOptions} />}</Field>
+              <Field label={words.multiplier} error={errors.multiplier === 'required' ? words.multiplierRequired : errors.multiplier ? words.multiplierBad : undefined} hint={words.multiplierHint}>{(a11y) => <Input {...a11y} inputMode="decimal" value={draft.multiplier} onChange={(e) => patch({ multiplier: e.target.value })} />}</Field>
               <Field label={words.maxUsers} error={errors.maxUsers ? words.maxUsersBad : undefined} hint={words.maxUsersHint}>{(a11y) => <Input {...a11y} inputMode="numeric" value={draft.maxUsers} onChange={(e) => patch({ maxUsers: e.target.value })} />}</Field>
             </div>
           </Step>

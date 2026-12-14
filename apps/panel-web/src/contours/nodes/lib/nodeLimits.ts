@@ -7,10 +7,12 @@
  *               0 makes the node free. Typed with a comma or a dot. A second
  *               decimal (1,25) is refused at the field, never rounded: a
  *               rounded charge is a different price than the one typed.
- *   maxUsers    empty is no ceiling, otherwise a whole number from 1.
+ *   maxUsers    distribution weight: empty uses the default weight 500,
+ *               otherwise a whole number from 1 to 100000.
  */
 
 export const MULTIPLIER_MAX = 100;
+export const MAX_USERS = 100_000;
 
 export function parseMultiplier(input: string | number): { ok: true; value: number } | { ok: false } {
   const s = String(input).trim();
@@ -25,7 +27,7 @@ export function parseMaxUsers(input: string | number): { ok: true; value: number
   if (s === '') return { ok: true, value: null };
   if (!/^\d+$/.test(s)) return { ok: false };
   const value = Number(s);
-  return value >= 1 && Number.isSafeInteger(value) ? { ok: true, value } : { ok: false };
+  return value >= 1 && value <= MAX_USERS && Number.isSafeInteger(value) ? { ok: true, value } : { ok: false };
 }
 
 /**

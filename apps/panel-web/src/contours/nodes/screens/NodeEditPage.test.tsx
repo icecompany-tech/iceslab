@@ -85,6 +85,15 @@ describe('NodeEditPage', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Загружаем/)
   })
 
+  it('keeps a stored region visible while the region source is unavailable', async () => {
+    const stored = node({ regionId: 'region-old' })
+    server(stored, { 'GET /api/regions': { status: 500, body: {} } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Домен и распределение/ }))
+    await screen.findByText(/Список регионов не загрузился/)
+    expect((screen.getByRole('combobox', { name: 'Регион' }) as HTMLSelectElement).value).toBe('region-old')
+  })
+
   it('сбой: says it did not load', async () => {
     server(node(), { 'GET /api/nodes/n1': { status: 500, body: {} }, 'GET /api/nodes': { status: 500, body: {} } })
     page()

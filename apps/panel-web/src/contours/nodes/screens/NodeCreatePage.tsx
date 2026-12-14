@@ -128,6 +128,12 @@ export default function NodeCreatePage() {
     multiplier: parseMultiplier(multiplier).ok ? undefined : words.multiplierBad,
     maxUsers: parseMaxUsers(maxUsers).ok ? undefined : words.maxUsersBad,
   }
+  const regionWarning = regions.isPending
+    ? words.regionsLoading
+    : regions.isError
+      ? <>{words.regionsFailed}. <button type="button" className={styles.textButton} onClick={() => void regions.refetch()}>{words.retry}</button></>
+      : undefined
+  const regionOptions = [{ value: '', label: words.regionNone }, ...(regions.data?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))]
   const ready = name.trim() !== '' && host.trim() !== '' && Object.values(bad).every((v) => v === undefined) &&
     (!web || Boolean(selectedRecipes['tproxy-server'])) && Object.values(selectedRecipes).every(recipe => !recipe || recipeFilled(recipe))
 
@@ -235,7 +241,7 @@ export default function NodeCreatePage() {
       <Step optional title={words.domainStep} open={steps.isOpen('limits')} onToggle={() => steps.toggle('limits')} value={domain || '-'}>
         <div className={styles.limitFields}>
           <Field label={words.domain} error={bad.domain} hint={words.domainHint}>{(a11y) => <Input {...a11y} value={domain} onChange={(e) => setDomain(e.target.value)} />}</Field>
-          <Field label={words.region} hint={words.regionHint}>{(a11y) => <Select {...a11y} value={region} onChange={(e) => setRegion(e.target.value)} options={[{ value: '', label: words.regionNone }, ...(regions.data?.regions ?? []).map((r) => ({ value: r.id, label: r.name }))]} />}</Field>
+          <Field label={words.region} hint={regionWarning ?? words.regionHint} warning={regionWarning}>{(a11y) => <Select {...a11y} value={region} onChange={(e) => setRegion(e.target.value)} options={regionOptions} />}</Field>
           <Field label={words.multiplier} error={bad.multiplier} hint={words.multiplierHint}>{(a11y) => <Input {...a11y} inputMode="decimal" value={multiplier} onChange={(e) => setMultiplier(e.target.value)} />}</Field>
           <Field label={words.maxUsers} error={bad.maxUsers} hint={words.maxUsersHint}>{(a11y) => <Input {...a11y} inputMode="numeric" value={maxUsers} onChange={(e) => setMaxUsers(e.target.value)} />}</Field>
         </div>

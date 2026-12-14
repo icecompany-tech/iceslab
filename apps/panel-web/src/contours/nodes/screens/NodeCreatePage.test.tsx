@@ -69,6 +69,14 @@ describe('NodeCreatePage', () => {
     expect(address.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
   })
 
+  it('shows when the region source is loading or unavailable', async () => {
+    server({ 'GET /api/regions': { status: 500, body: {} } })
+    renderApp(<NodeCreatePage />, { route: '/nodes/new' })
+    await userEvent.click(screen.getByRole('button', { name: /Домен и распределение/ }))
+    await screen.findByText(/Список регионов не загрузился/)
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+  })
+
   it('не проверено: a list that did not come claims nothing taken, the server decides', async () => {
     const s = server({ 'GET /api/nodes': { status: 500, body: {} }, 'POST /api/nodes': { status: 409, body: { error: 'NODE_EXISTS', message: 'Node with this name exists' } } })
     renderApp(<NodeCreatePage />, { route: '/nodes/new' })

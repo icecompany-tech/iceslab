@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodeinput"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
@@ -27,6 +28,40 @@ func TestParseNodeUpdateValidationAndPresence(t *testing.T) {
 	for _, body := range []string{`{"consumptionMultiplier":null}`, `{"consumptionMultiplier":1.25}`, `{"consumptionMultiplier":101}`, `{"maxUsers":0}`, `{"regionId":"bad"}`, `{"name":null}`, `{"address":null}`, `{"name":"bad name"}`, `{"address":"host:65536"}`, `{"countryCode":"us"}`} {
 		if _, err := parseNodeUpdate([]byte(body)); err == nil {
 			t.Errorf("accepted invalid node patch %s", body)
+		}
+	}
+}
+
+func TestNodeWeightParity(t *testing.T) {
+	omitted, err := parseNodeUpdate([]byte(`{}`))
+	if err != nil || omitted.HasMax {
+		t.Fatal("omitted weight should preserve previous value")
+	}
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+		want  int
+	}{
+		{"null", true, 0}, {"1", true, 1}, {"100000", true, 100000}, {"1e3", true, 1000},
+		{"0", false, 0}, {"100001", false, 0}, {"1.5", false, 0}, {`"5"`, false, 0},
+	} {
+		create, createErr := nodeinput.Parse([]byte(`{"name":"n","address":"node.example","maxUsers":` + tc.raw + "}"))
+		update, updateErr := parseNodeUpdate([]byte(`{"maxUsers":` + tc.raw + "}"))
+		if (createErr == nil) != tc.valid || (updateErr == nil) != tc.valid {
+			t.Fatalf("weight %s: create %v, update %v", tc.raw, createErr, updateErr)
+		}
+		if !tc.valid {
+			continue
+		}
+		if !update.HasMax {
+			t.Fatal("missing weight patch")
+		}
+		if tc.want == 0 {
+			if create.MaxUsers != nil || update.MaxUsers != nil {
+				t.Fatal("null must clear weight")
+			}
+		} else if create.MaxUsers == nil || *create.MaxUsers != tc.want || update.MaxUsers == nil || int(*update.MaxUsers) != tc.want {
+			t.Fatalf("incorrect weight for %s", tc.raw)
 		}
 	}
 }

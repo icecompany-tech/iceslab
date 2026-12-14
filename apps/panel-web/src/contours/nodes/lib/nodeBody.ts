@@ -1,6 +1,6 @@
 // What a save of a node sends: only what changed (F-K3). The old server rewrites and pushes the
 // node on some of these, so an untouched field must not travel.
-import { maxUsersPatch, multiplierPatch, multiplierInput, parseMaxUsers, parseMultiplier } from '@/contours/nodes/lib/nodeLimits'
+import { maxUsersPatch, multiplierFieldError, multiplierPatch, multiplierInput, parseMaxUsers } from '@/contours/nodes/lib/nodeLimits'
 import { domainOk, domainPatch } from '@/contours/nodes/lib/nodeEditForm'
 import { DEFAULT_NODE_PORT } from '@/contours/nodes/lib/nodeProtocols'
 import type { NodeCoreVersions } from '@iceslab/shared'
@@ -68,14 +68,15 @@ export function nodeUpdateBody(initial: NodeDraft, draft: NodeDraft, stored: Pic
   return body
 }
 
-export function draftErrors(draft: NodeDraft): { name?: true; host?: true; port?: true; country?: true; domain?: true; multiplier?: true; maxUsers?: true } {
+export function draftErrors(draft: NodeDraft): { name?: true; host?: true; port?: true; country?: true; domain?: true; multiplier?: 'required' | 'bad'; maxUsers?: true } {
+  const multiplierError = multiplierFieldError(draft.multiplier, true)
   return {
     ...(draft.name.trim() === '' ? { name: true as const } : {}),
     ...(draft.host.trim() === '' ? { host: true as const } : {}),
     ...(!validNodePort(draft.port) ? { port: true as const } : {}),
     ...(!validCountryCode(draft.countryCode) ? { country: true as const } : {}),
     ...(domainOk(draft.domain) ? {} : { domain: true as const }),
-    ...(parseMultiplier(draft.multiplier).ok ? {} : { multiplier: true as const }),
+    ...(multiplierError === null ? {} : { multiplier: multiplierError }),
     ...(parseMaxUsers(draft.maxUsers).ok ? {} : { maxUsers: true as const }),
   }
 }

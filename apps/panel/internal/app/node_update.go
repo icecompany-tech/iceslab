@@ -21,6 +21,7 @@ import (
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodecreate"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/nodeinput"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	provisioning "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
@@ -150,12 +151,11 @@ func parseNodeUpdate(raw []byte) (nodeUpdatePatch, error) {
 	if v, ok := values["maxUsers"]; ok {
 		out.HasMax = true
 		if string(v) != "null" {
-			if json.Unmarshal(v, &out.MaxUsers) != nil {
-				return out, fmt.Errorf("maxUsers must be an integer")
+			var weight float64
+			if json.Unmarshal(v, &weight) != nil || weight < 1 || weight > nodeinput.MaxUsersLimit || math.Trunc(weight) != weight {
+				return out, fmt.Errorf("maxUsers must be an integer between 1 and %d", nodeinput.MaxUsersLimit)
 			}
-			if *out.MaxUsers <= 0 {
-				return out, fmt.Errorf("maxUsers must be positive")
-			}
+			out.MaxUsers = new(int32(weight))
 		}
 	}
 	if v, ok := values["consumptionMultiplier"]; ok {
