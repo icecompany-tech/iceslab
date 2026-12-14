@@ -1,4 +1,4 @@
-# Profile connection checks on the Go API stand
+# Profile connection checks in the Go API
 
 `POST /api/profiles/{id}/test-connect` checks services selected from a stored profile.
 It requires an authenticated operator or a token with `profiles:write`. Additional

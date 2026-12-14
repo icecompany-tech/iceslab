@@ -1,10 +1,23 @@
 # Contributing
 
-Iceslab is in alpha. Bug reports and small PRs are welcome. Before sinking time into a large change, open an issue first to check it lines up with where the project is heading.
+Bug reports and small pull requests are welcome. For larger changes, open an issue first so we can agree on the scope. Include the branch and version when reporting a bug.
 
 ## Development setup
 
-Requirements: Node 22+, pnpm 10+, Go 1.22+, Docker. Tested on Ubuntu (WSL2 on Windows works).
+Use Node.js 22.22, pnpm 10.33.2, Go 1.27.3 and Docker Compose v2.20 or later. Run the commands below from the repository root.
+
+### Go preview (`blackhole`)
+
+The API and background workers live in [apps/panel](apps/panel/). The React interface lives in [apps/panel-web](apps/panel-web/). To start the web development server, run
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @iceslab/panel-web dev
+```
+
+For a complete test installation, follow the [Go Compose guide](scripts/ops/go-compose.md). Use a separate database and Redis instance. The [operator API reference](apps/panel/api/operator-openapi.md) explains how to generate and verify the API contract.
+
+### Fastify and the 0.3.x interface
 
 ```bash
 pnpm install
@@ -16,16 +29,25 @@ pnpm --filter @iceslab/panel-frontend dev    # SPA on :5173
 
 ## Branches
 
-- `main` is the release branch: what the installer scripts pull, and where the
-  tags (`v0.1.0`, `v0.1.1`, ...) are cut from. Keep it deployable.
+- `main` is the stable release branch. Keep it deployable.
+- `blackhole` contains the Go preview. Base Go panel and panel-web changes on this branch and target it in your pull request.
 - `develop` is where work lands first and gets tested. It publishes rolling
   images to GHCR under the `develop` tag, which is what test servers pull.
-- Fork, branch off `develop`, and open your PR back into `develop`. A fix for a
+- For the 0.3.x line, branch off `develop` and open your PR back into `develop`. A fix for a
   released bug can target `main` directly; say so in the PR.
 
 ## Before opening a PR
 
-Run the checks the CI will run:
+For the Go panel and its web interface, start with these checks. Database and integration tests require the isolated services described in [CI](.github/workflows/ci.yml).
+
+```bash
+go test ./apps/panel/... ./apps/node/...
+pnpm --filter @iceslab/panel-web typecheck
+pnpm --filter @iceslab/panel-web lint
+pnpm --filter @iceslab/panel-web test
+```
+
+For the Fastify backend and the 0.3.x interface, run
 
 ```bash
 pnpm --filter @iceslab/panel-backend exec tsc --noEmit

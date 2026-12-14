@@ -1,6 +1,6 @@
 # Panel-side Core Adapters
 
-Per-protocol modules that build client-facing subscription wire formats (URIs and config blobs the user pastes into their VPN client). Each subdirectory mirrors a Go-side `apps/node/internal/core/<protocol>/` adapter that handles the server-facing lifecycle of the same protocol.
+These TypeScript modules generate connection links and configuration files for VPN clients. The Go agent manages the corresponding server processes. For the Go panel, see [the subscription renderer](../../../panel/internal/delivery/render/).
 
 ## Current adapters
 
@@ -13,12 +13,14 @@ Per-protocol modules that build client-facing subscription wire formats (URIs an
 | [`shadowsocks/`](./shadowsocks/) | SIP002 `ss://...` URI |
 | [`mtproto/`](./mtproto/) | `tg://proxy?...` + `https://t.me/proxy?...` |
 | [`mieru/`](./mieru/) | JSON profile + `mieru://...` URI |
+| [`tuic/`](./tuic/) | `tuic://...` URI |
+| [`anytls/`](./anytls/) | `anytls://...` URI |
 
 Each module exports a `build<Protocol>Uri(...)` function (or `buildAmneziawgClientConfig` for the WG case where there's no URL form).
 
-## How they're orchestrated
+## How subscriptions are built
 
-The subscription generator at [`../subscription/`](../subscription/) is a thin fan-out: it iterates the user's enabled inbounds, calls the matching builder, and the route handler glues the output into the requested wire format.
+The [subscription service](../modules/subscription/) selects the user's enabled inbounds and calls the builder for each protocol. The route returns the endpoints in the format requested by the client.
 
 ```
 inbounds (DB) ─► subscription.service.ts ─► [per-protocol builders] ─► structured endpoints
@@ -33,7 +35,7 @@ inbounds (DB) ─► subscription.service.ts ─► [per-protocol builders] ─�
 ## Adding a new wire format
 
 1. Decide whether it's URI-style or full-config. URI builders go in `<protocol>/uri.ts` (see Xray for the canonical example). Config builders go in `<protocol>/<format>.ts` next to it.
-2. Update the `SubscriptionEndpoint` discriminated union in [`../subscription/subscription.formats.ts`](../subscription/subscription.formats.ts) if the new format needs structured fields the existing union doesn't carry.
-3. Wire the builder into [`../subscription/formats/`](../subscription/formats/) if it's a format-level aggregator (Clash YAML, Sing-box JSON) rather than a per-protocol URI.
-4. Add a route case in [`../subscription/subscription.routes.ts`](../subscription/subscription.routes.ts) if the new format gets its own `?format=` value.
-5. Tests next to the builder. Add a route-level test that verifies the `Content-Type` and body shape end-to-end.
+2. Extend [`SubscriptionEndpoint`](../modules/subscription/subscription.formats.ts) if the format needs additional fields.
+3. Put encoders that combine endpoints into a single file, such as Clash YAML or sing-box JSON, in [`formats/`](../modules/subscription/formats/).
+4. Update [the subscription route](../modules/subscription/subscription.routes.ts) if the format has its own `?format=` value.
+5. Test the builder alongside its implementation. Add a route test that checks the `Content-Type` and response body.
