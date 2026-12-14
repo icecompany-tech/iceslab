@@ -75,7 +75,7 @@ function RuleSetEditor({ item, finish }: { item?: RuleSet; finish: (result?: Rul
   function patch(next: Partial<RuleSetInput>) { setDraft(d => ({ ...d, ...next })); setIssue(undefined) }
   const message = (field: string) => issue?.field === field ? issue.message : undefined
   const fields = <div className={styles.window}>
-    <Field label={w.name} error={message('name')}>{props=><Input {...props} maxLength={100} disabled={busy} value={draft.name} onChange={e=>patch({name:e.target.value})} />}</Field>
+    <Field label={w.name} requiredValue={stored ? undefined : draft.name} error={message('name')}>{props=><Input {...props} maxLength={100} disabled={busy} value={draft.name} onChange={e=>patch({name:e.target.value})} />}</Field>
     <div className={styles.fieldPair}>
       <div><p className={styles.muted}>{w.kind}</p><Segmented label={w.kind} value={draft.kind} options={kinds.map(value=>({value,label:w[value],disabledReason:busy ? words.loading : undefined}))} onChange={kind=>patch({kind})} />
         {message('kind') && <p className={styles.error}>{message('kind')}</p>}</div>
@@ -83,7 +83,7 @@ function RuleSetEditor({ item, finish }: { item?: RuleSet; finish: (result?: Rul
         {message('source') && <p className={styles.error}>{message('source')}</p>}</div>
     </div>
     {draft.source === 'manual' ? <Field label={w.entries} error={message('entries')}>{props=><textarea {...props} disabled={busy} className={styles.area} rows={7} value={entries} onChange={e=>{setEntries(e.target.value);setIssue(undefined)}} />}</Field> : <>
-      <Field label={w.link} error={message('url')}>{props=><Input {...props} disabled={busy} type="url" value={draft.url ?? ''} onChange={e=>patch({url:e.target.value})}/>}</Field>
+      <Field label={w.link} requiredValue={stored ? undefined : draft.url ?? null} error={message('url')}>{props=><Input {...props} disabled={busy} type="url" value={draft.url ?? ''} onChange={e=>patch({url:e.target.value})}/>}</Field>
       <Field label={w.hours} error={message('refreshHours')}>{props=><Input {...props} disabled={busy} type="number" min={1} max={720} value={draft.refreshHours || ''} onChange={e=>patch({refreshHours:Number(e.target.value)})}/>}</Field>
     </>}
     {message('') && !deleting && <p className={styles.error} role="alert">{message('')}</p>}

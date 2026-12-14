@@ -55,6 +55,24 @@ describe('HostFormPage', () => {
     await screen.findByText('Уже удалён')
   })
 
+  it('marks create name, profile, node and port as required by their roles', async () => {
+    server()
+    page('/hosts/new')
+    const name = await screen.findByRole('textbox', { name: 'Имя' })
+    const profile = screen.getByRole('combobox', { name: 'Профиль' })
+    expect(name.getAttribute('aria-required')).toBe('true')
+    expect(profile.getAttribute('aria-required')).toBe('true')
+    expect(profile.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: /Нода и порт/ }))
+    const port = screen.getByRole('textbox', { name: 'Порт на ноде' })
+    const nodes = screen.getByRole('radiogroup', { name: 'Нода и порт' })
+    expect(port.getAttribute('aria-required')).toBe('true')
+    expect(port.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
+    expect(nodes.getAttribute('aria-required')).toBe('true')
+    expect(nodes.getAttribute('data-missing')).toBe('true')
+  })
+
   it('не проверено: fields that did not come say so', async () => {
     server({ 'GET /api/profiles/p1/host-fields': { status: 500, body: {} } })
     page()

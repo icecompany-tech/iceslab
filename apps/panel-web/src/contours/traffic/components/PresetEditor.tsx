@@ -15,7 +15,7 @@ import { routingPresetRefusal, unknownInMatch, type RouteAction, type RouteRule,
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { Confirm } from '@/ui/Dialog/Confirm'
-import { Input } from '@/ui/Field/Field'
+import { Field, Input } from '@/ui/Field/Field'
 import { Icon } from '@/ui/Icon/Icon'
 import { Select } from '@/ui/Select/Select'
 import { useToast } from '@/ui/Toast/useToast'
@@ -106,16 +106,12 @@ export function PresetEditor({ preset, isDefault, dns, onDone }: PresetEditorPro
           <h2 className={styles.panelTitle}>{name}</h2>
         ) : (
           <div className={styles.nameField}>
-            <Input
-              aria-label={words.presetName}
-              placeholder={words.presetName}
-              value={name}
-              onChange={(e) => {
+            <Field label={words.presetName} labelHidden requiredValue={isNew ? name : undefined} error={nameError}>
+              {a11y => <Input {...a11y} placeholder={words.presetName} value={name} onChange={(e) => {
                 setNameError(null)
                 setName(e.target.value)
-              }}
-            />
-            {nameError && <p className={styles.danger}>{nameError}</p>}
+              }} />}
+            </Field>
           </div>
         )}
         {isDefault && <span className={styles.chip}>{words.isDefault}</span>}

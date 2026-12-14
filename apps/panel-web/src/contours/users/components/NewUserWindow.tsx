@@ -55,7 +55,7 @@ function NameField({ value, onChange, error }: { value: string; onChange: (next:
   const free = valid && debounced === name && same.data !== undefined && !taken
   const refusal = error ?? (taken ? words.nameTaken : name !== '' && !valid ? words.nameRule : undefined)
   return (
-    <Field label={words.name} error={refusal}>
+    <Field label={words.name} requiredValue={value} error={refusal}>
       {(a11y) => (
         <span className={styles.nameBox}>
           <Input {...a11y} name="username" autoFocus value={value} onChange={(e) => onChange(e.target.value)} />

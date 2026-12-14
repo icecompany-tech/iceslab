@@ -25,7 +25,7 @@ import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { Check } from '@/ui/Check/Check'
 import { Confirm } from '@/ui/Dialog/Confirm'
-import { Field, Input } from '@/ui/Field/Field'
+import { Field, Input, RequiredHint } from '@/ui/Field/Field'
 import { Flag } from '@/ui/Flag/Flag'
 import { QueryFailed, QueryFailedLine, QueryLoading } from '@/ui/QueryState/QueryState'
 import { RadioRow } from '@/ui/RadioRow/RadioRow'
@@ -267,7 +267,7 @@ function HostForm({ host }: { host: Host | null }) {
           <section className={styles.panel}>
             <h2 className={styles.panelTitle}>{words.stepBasics}</h2>
             <div className={styles.basicFields}>
-              <Field label={words.name} error={problems.remark ? words.nameRequired : undefined}>{(a11y) => <Input {...a11y} autoFocus={isNew} value={draft.remark} onChange={(e) => patch({ remark: e.target.value })} />}</Field>
+              <Field label={words.name} requiredValue={isNew ? draft.remark : undefined} error={!isNew && problems.remark ? words.nameRequired : undefined}>{(a11y) => <Input {...a11y} autoFocus={isNew} value={draft.remark} onChange={(e) => patch({ remark: e.target.value })} />}</Field>
               <Field label={words.description} error={problems.description ? words.descriptionBad : undefined}>{(a11y) => <Input {...a11y} value={draft.description} onChange={(e) => patch({ description: e.target.value })} />}</Field>
             </div>
             <div className={styles.switches}>
@@ -277,7 +277,7 @@ function HostForm({ host }: { host: Host | null }) {
           </section>
           <div className={styles.steps}>
             <header><h2 className={styles.panelTitle}>{words.settingsTitle}</h2><p className={styles.note}>{words.stepHint}</p></header>
-          <Step optional={!isNew} title={words.stepProfile} open={steps.isOpen('profile')} onToggle={() => steps.toggle('profile')} value={profile ? profile.name + ', ' + hostProtocol(profile) : '-'}>
+          <Step optional={!isNew} title={words.stepProfile} open={steps.isOpen('profile')} onToggle={() => steps.toggle('profile')} value={isNew && !effectiveProfileId ? <RequiredHint /> : profile ? profile.name + ', ' + hostProtocol(profile) : '-'}>
             {isNew ? (
               profiles.data?.profiles.length === 0 ? (
                 <>
@@ -287,7 +287,7 @@ function HostForm({ host }: { host: Host | null }) {
                   </div>
                 </>
               ) : (
-                <Field label={words.stepProfile}>{(a11y) => <Select {...a11y} value={profileId ?? ''} onChange={(e) => setProfileId(e.target.value || null)} options={[{ value: '', label: words.profilePick }, ...(profiles.data?.profiles ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.protocol})` }))]} />}</Field>
+                <Field label={words.stepProfile} requiredValue={isNew ? effectiveProfileId : undefined}>{(a11y) => <Select {...a11y} value={profileId ?? ''} onChange={(e) => setProfileId(e.target.value || null)} options={[{ value: '', label: words.profilePick }, ...(profiles.data?.profiles ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.protocol})` }))]} />}</Field>
               )
             ) : (
               <p className={styles.note}>
@@ -295,9 +295,9 @@ function HostForm({ host }: { host: Host | null }) {
               </p>
             )}
           </Step>
-          <Step optional={!isNew} title={words.stepNode} open={steps.isOpen('node')} onToggle={() => steps.toggle('node')} value={`${node?.name ?? '-'}${port === '' ? '' : `:${port}`}`}>
+          <Step optional={!isNew} title={words.stepNode} open={steps.isOpen('node')} onToggle={() => steps.toggle('node')} value={isNew && (!effectiveNodeId || port === '') ? <RequiredHint /> : `${node?.name ?? '-'}${port === '' ? '' : `:${port}`}`}>
             <div className={styles.twoFields}>
-              <Field label={words.port} error={portInvalid ? words.portInvalid : portBusy ? words.portBusy(owners.map(ownerWord).join(', ')) : undefined} hint={!portBusy && check.data?.ok ? words.portCheckFree : undefined}>
+              <Field label={words.port} requiredValue={isNew ? String(port) : undefined} error={portInvalid ? words.portInvalid : portBusy ? words.portBusy(owners.map(ownerWord).join(', ')) : undefined} hint={!portBusy && check.data?.ok ? words.portCheckFree : undefined}>
                 {(a11y) => (
                   <Input
                     {...a11y}
@@ -326,7 +326,7 @@ function HostForm({ host }: { host: Host | null }) {
                   <input className={styles.search} aria-label={words.nodeFind} placeholder={words.nodeFind} value={nodeFind} onChange={(e) => setNodeFind(e.target.value)} />
                   {profile && <Switch label={words.onlyFree} checked={onlyFree} onChange={setOnlyFree} />}
                 </div>
-                <div className={styles.list}>
+                <div className={styles.list} role="radiogroup" aria-label={words.stepNode} aria-required="true" data-missing={!effectiveNodeId || undefined}>
                   {nodeRows.map((r) => (
                     <RadioRow key={r.node.id} name="node" title={r.node.name} description={[r.reason, r.down ? words.downNode : null].filter(Boolean).join(' · ') || r.node.address} checked={nodeId === r.node.id} closedReason={r.blocked || r.taken ? (r.reason ?? undefined) : undefined} onSelect={() => setNodeId(r.node.id)} />
                   ))}
@@ -354,7 +354,7 @@ function HostForm({ host }: { host: Host | null }) {
                 {map?.sniOverride?.reason ? `: ${map.sniOverride.reason}` : ''}
               </p>
             )}
-            {can('sniOverride') && <Field label={words.sni} error={sniExpected ? words.sniRequiredOne(sniExpected.join(', ')) : undefined} hint={map?.sniOverride?.inherited ? words.inherited(String(map.sniOverride.inherited)) : undefined}>{(a11y) => <Input {...a11y} value={draft.sni} onChange={(e) => patch({ sni: e.target.value })} />}</Field>}
+            {can('sniOverride') && <Field label={words.sni} requiredValue={isNew && sniExpected !== null ? draft.sni : undefined} error={sniExpected ? words.sniRequiredOne(sniExpected.join(', ')) : undefined} hint={map?.sniOverride?.inherited ? words.inherited(String(map.sniOverride.inherited)) : undefined}>{(a11y) => <Input {...a11y} value={draft.sni} onChange={(e) => patch({ sni: e.target.value })} />}</Field>}
             {can('hostHeaderOverride') && <Field label={words.hostHeader} hint={map?.hostHeaderOverride?.inherited ? words.inherited(String(map.hostHeaderOverride.inherited)) : words.sniFollows}>{(a11y) => <Input {...a11y} value={draft.hostHeader} onChange={(e) => patch({ hostHeader: e.target.value })} />}</Field>}
             {can('pathOverride') && <Field label={words.path} hint={map?.pathOverride?.inherited ? words.inherited(String(map.pathOverride.inherited)) : undefined}>{(a11y) => <Input {...a11y} value={draft.path} onChange={(e) => patch({ path: e.target.value })} />}</Field>}
             {can('fingerprintOverride') && <Field label={words.fingerprint}>{(a11y) => <Select {...a11y} value={draft.fingerprint} onChange={(e) => patch({ fingerprint: e.target.value })} options={[{ value: '', label: words.fpInherit }, ...FINGERPRINTS.map((f) => ({ value: f, label: f }))]} />}</Field>}

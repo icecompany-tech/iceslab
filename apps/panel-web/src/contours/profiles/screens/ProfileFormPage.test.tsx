@@ -40,6 +40,25 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('ProfileFormPage', () => {
+  it('guides the user to the missing name in English Hysteria Raw mode', async () => {
+    server()
+    renderApp(
+      <LocaleProvider locale="en" setLocale={vi.fn()}>
+        <Routes><Route path="/profiles/new" element={<ProfileFormPage />} /></Routes>
+      </LocaleProvider>,
+      { route: '/profiles/new?type=hysteria&mode=console' },
+    )
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    expect(name.getAttribute('aria-required')).toBe('true')
+    expect(screen.getByText('Required')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Raw' })).toBeTruthy()
+    expect(await screen.findByText('Generated from the form')).toBeTruthy()
+    expect(screen.getByText('Validate and create')).toBeTruthy()
+    await userEvent.type(name, 'paris')
+    expect(screen.queryByText('Required')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('localizes the Raw editor, managed fields, errors and save hint in English', async () => {
     server()
     renderApp(

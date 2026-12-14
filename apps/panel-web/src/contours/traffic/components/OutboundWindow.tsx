@@ -105,8 +105,15 @@ export function OutboundWindow({ stored, onClose }: OutboundWindowProps) {
   const imported = !CREATABLE_OUTBOUND_TYPES.includes(v.type)
   const types: readonly NamedOutboundType[] = imported ? [v.type] : CREATABLE_OUTBOUND_TYPES
   const secured = v.security !== 'none'
+  function requiredValue(key: Key) {
+    if (stored) return undefined
+    const required = key === 'name' || key === 'server' || key === 'port' || key === 'uuid'
+      || (v.security === 'reality' && (key === 'realityPublicKey' || key === 'sni'))
+      || (key === 'username' && v.password) || (key === 'password' && v.username.trim())
+    return required ? String(v[key]) : undefined
+  }
   const text = (key: Key, label: string, hint?: string) => (
-    <Field label={label} hint={hint} error={errorOf(key)}>
+    <Field label={label} requiredValue={requiredValue(key)} hint={hint} error={errorOf(key)}>
       {(a11y) => <Input {...a11y} value={String(v[key])} onChange={(e) => set(key, e.target.value as never)} />}
     </Field>
   )
@@ -135,7 +142,7 @@ export function OutboundWindow({ stored, onClose }: OutboundWindowProps) {
         {!imported && (
           <div className={styles.threeFields}>
             {text('server', words.field.server)}
-            <Field label={words.field.port} error={errorOf('port')}>
+            <Field label={words.field.port} requiredValue={requiredValue('port')} error={errorOf('port')}>
               {(a11y) => (
                 <Input
                   {...a11y}
@@ -175,7 +182,7 @@ export function OutboundWindow({ stored, onClose }: OutboundWindowProps) {
           <>
             <div className={styles.twoFields}>
               {text('username', words.field.username)}
-              <Field label={words.field.password} error={errorOf('password')}>
+              <Field label={words.field.password} requiredValue={requiredValue('password')} error={errorOf('password')}>
                 {(a11y) => <PasswordInput {...a11y} showLabel={words.field.showPassword} hideLabel={words.field.hidePassword} value={v.password} onChange={(e) => set('password', e.target.value)} />}
               </Field>
             </div>

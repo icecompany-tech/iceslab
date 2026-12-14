@@ -126,14 +126,14 @@ export function RuleWindow({ rule, rules, onClose, onDelete }: RuleWindowProps) 
           <p className={styles.note}>{rule ? words.rulePosition(rules.findIndex(item => item.id === rule.id) + 1) : words.ruleNewIntro}</p>
           <details className={styles.note}>
             <summary>{words.fieldPriority}</summary>
-            <Field label={words.fieldPriority} hint={words.fieldPriorityHint} error={priorityOk ? undefined : words.priorityBad}>{a11y => <Input {...a11y} inputMode="numeric" value={draft.priority} onChange={e => patch({ priority: e.target.value })} />}</Field>
+            <Field label={words.fieldPriority} requiredValue={rule ? undefined : draft.priority} hint={words.fieldPriorityHint} error={priorityOk ? undefined : words.priorityBad}>{a11y => <Input {...a11y} inputMode="numeric" value={draft.priority} onChange={e => patch({ priority: e.target.value })} />}</Field>
           </details>
         </div>
         {failure && <Banner tone="danger">{failure}</Banner>}
         <div ref={fields}>
-          <Field label={words.ruleNameLong} error={nameTaken ? words.nameTaken : nameOk || (rule === null && draft.name === '') ? undefined : words.nameRequired}>{(a11y) => <Input {...a11y} aria-label={words.fieldName} maxLength={64} autoFocus={rule === null} placeholder="Happ" value={draft.name} onChange={(e) => patch({ name: e.target.value })} />}</Field>
+          <Field label={words.ruleNameLong} requiredValue={rule ? undefined : draft.name} error={nameTaken ? words.nameTaken : nameOk || (rule === null && draft.name === '') ? undefined : words.nameRequired}>{(a11y) => <Input {...a11y} aria-label={words.fieldName} maxLength={64} autoFocus={rule === null} placeholder="Happ" value={draft.name} onChange={(e) => patch({ name: e.target.value })} />}</Field>
         </div>
-        <Field label={words.rulePatternLong} error={patternRefused ? words.patternServer : draft.uaPattern.length > 0 && !patternOk ? words.patternBad : undefined}>{(a11y) => <Input {...a11y} aria-label={words.fieldPattern} mono maxLength={512} placeholder="(?i)happ" value={draft.uaPattern} onChange={(e) => patch({ uaPattern: e.target.value })} />}</Field>
+        <Field label={words.rulePatternLong} requiredValue={rule ? undefined : draft.uaPattern} error={patternRefused ? words.patternServer : draft.uaPattern.length > 0 && !patternOk ? words.patternBad : undefined}>{(a11y) => <Input {...a11y} aria-label={words.fieldPattern} mono maxLength={512} placeholder="(?i)happ" value={draft.uaPattern} onChange={(e) => patch({ uaPattern: e.target.value })} />}</Field>
         {isCatchAll(draft.uaPattern) && <p className={styles.amber}>{words.catchAllWarn}</p>}
         <div className={delivery.ruleFields}>
           <Field label={words.fieldFormat}>{(a11y) => <RuleFormatSelect {...a11y} value={draft.format} formats={formats} descriptions={words.formatAbout} onChange={format => patch({ format })} />}</Field>

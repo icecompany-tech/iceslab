@@ -42,6 +42,17 @@ describe('NodeCreatePage', () => {
     expect(screen.queryByText('Такое имя уже есть')).toBeNull()
   })
 
+  it('marks the actually required create fields by their roles', () => {
+    server()
+    renderApp(<NodeCreatePage />, { route: '/nodes/new' })
+    const name = screen.getByRole('textbox', { name: 'Имя' })
+    const address = screen.getByRole('textbox', { name: 'Адрес сервера' })
+    expect(name.getAttribute('aria-required')).toBe('true')
+    expect(address.getAttribute('aria-required')).toBe('true')
+    expect(name.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
+    expect(address.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
+  })
+
   it('не проверено: a list that did not come claims nothing taken, the server decides', async () => {
     const s = server({ 'GET /api/nodes': { status: 500, body: {} }, 'POST /api/nodes': { status: 409, body: { error: 'NODE_EXISTS', message: 'Node with this name exists' } } })
     renderApp(<NodeCreatePage />, { route: '/nodes/new' })

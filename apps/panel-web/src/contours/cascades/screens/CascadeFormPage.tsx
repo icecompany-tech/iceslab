@@ -22,7 +22,7 @@ import type { Cascade } from '@/lib/old/cascades'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { CascadeFlow } from '@/ui/CascadeFlow/CascadeFlow'
-import { Field, Input } from '@/ui/Field/Field'
+import { Field, Input, RequiredHint } from '@/ui/Field/Field'
 import { Icon } from '@/ui/Icon/Icon'
 import { HopMeter } from '@/ui/HopMeter/HopMeter'
 import { QueryFailed, QueryLoading } from '@/ui/QueryState/QueryState'
@@ -101,18 +101,22 @@ function Steps({ form }: { form: CascadeForm }) {
   const countries = draft.directions.map((d) => d.countryCode).filter(Boolean).join(', ') || words.notPicked
   const legs = draft.pools.length + draft.directions.filter((d) => !directionEmpty(d)).length - 1
   const { missing, policy, autoAvailable } = exitSelection(draft.pools, draft.directions)
+  const entryMissing = form.cascade === null && form.entryIds.length === 0
+  const exitMissing = form.cascade === null && draft.directions.some(directionEmpty)
   const autoSummary = policy ? words.exitAutoPolicy : draft.autoProfile ? autoAvailable && draft.enabled ? words.summaryOn : words.summarySaved : words.summaryOff
   const autoHint = policy ? words.autoPolicyOnly : missing === 'entry' ? words.autoNeedsEntry : missing === 'transit' ? words.blockerTransit : autoAvailable ? words.autoProfileHint : words.autoNeedsTwo
   const exitNames = draft.directions.flatMap((d) => d.nodeIds).filter(Boolean).map(form.nodeName).join(', ')
   return (
     <>
-      <Step title={words.stepEntry} value={refusedAt(['entryChain', 'policyGone']) ?? (entryNames ? `${entryNames}, ${draft.pools[0]?.entryProtocol ?? ''}` : words.notPicked)} {...step('entry')}>
+      <Step title={words.stepEntry} value={refusedAt(['entryChain', 'policyGone']) ?? (entryMissing ? <RequiredHint /> : entryNames ? `${entryNames}, ${draft.pools[0]?.entryProtocol ?? ''}` : words.notPicked)} {...step('entry')}>
+        {entryMissing && <RequiredHint />}
         <EntryStep form={form} />
       </Step>
       <Step optional title={words.stepTransit} value={draft.pools.length > 1 ? words.summaryHops(draft.pools.length - 1) : words.noTransitSummary} {...step('transit')}>
         <TransitStep form={form} />
       </Step>
-      <Step title={words.stepExit} value={refusedAt(['direction', 'tags']) ?? countries} {...step('exit')}>
+      <Step title={words.stepExit} value={refusedAt(['direction', 'tags']) ?? (exitMissing ? <RequiredHint /> : countries)} {...step('exit')}>
+        {exitMissing && <RequiredHint />}
         <ExitStep form={form} />
       </Step>
       <Step optional title={words.stepLink} value={refusedAt(['cells', 'ports', 'underlay']) ?? words.summaryLegs(Math.max(legs, 0))} {...step('link')}>
@@ -183,7 +187,7 @@ function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascade
         <div className={styles.left}>
           <section className={styles.panel}>
             <h2 className={styles.panelTitle}>{words.basics}</h2>
-            <Field label={words.name} hint={words.nameHint}>{(a11y) => <Input {...a11y} autoFocus={cascade === null} value={draft.name} onChange={(e) => form.patch({ name: e.target.value })} />}</Field>
+            <Field requiredValue={cascade === null ? draft.name : undefined} label={words.name} hint={words.nameHint}>{(a11y) => <Input {...a11y} autoFocus={cascade === null} value={draft.name} onChange={(e) => form.patch({ name: e.target.value })} />}</Field>
             {cascade !== null && <><Switch label={words.stateLabel} checked={draft.enabled} onChange={(enabled) => form.patch({ enabled })} />
             <p className={styles.note}>{words.stateHint}</p></>}
           </section>

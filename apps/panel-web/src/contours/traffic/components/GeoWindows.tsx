@@ -82,13 +82,13 @@ export function AddUrlWindow({ onClose }: CloseOnly) {
     >
       <div className={styles.windowBody}>
         <div className={styles.twoFields}>
-          <Field label={words.name} error={name !== '' && nameProblem ? words.nameProblem[nameProblem] : undefined}>
+          <Field label={words.name} requiredValue={name} error={name !== '' && nameProblem ? words.nameProblem[nameProblem] : undefined}>
             {(a11y) => <Input {...a11y} value={name} onChange={(e) => setName(e.target.value)} />}
           </Field>
           <Field label={words.kind}>{(a11y) => <Select {...a11y} value={kind} options={KINDS} onChange={(e) => setKind(e.target.value as GeoSetKind)} />}</Field>
         </div>
         <div className={styles.threeFields}>
-          <Field label={words.url}>{(a11y) => <Input {...a11y} placeholder="https://example.com/geosite.dat" value={url} onChange={(e) => setUrl(e.target.value)} />}</Field>
+          <Field label={words.url} requiredValue={url}>{(a11y) => <Input {...a11y} placeholder="https://example.com/geosite.dat" value={url} onChange={(e) => setUrl(e.target.value)} />}</Field>
           <Field label={words.refreshHours} error={hoursBad ? words.refreshHours : undefined}>
             {(a11y) => <Input {...a11y} inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value)} />}
           </Field>
@@ -103,7 +103,7 @@ export function AddUrlWindow({ onClose }: CloseOnly) {
           ]}
         />
         {shaSource === 'manual' && (
-          <Field label={words.sha} error={sha !== '' && shaBad ? words.shaBad : undefined}>
+          <Field label={words.sha} requiredValue={sha} error={sha !== '' && shaBad ? words.shaBad : undefined}>
             {(a11y) => <Input {...a11y} value={sha} onChange={(e) => setSha(e.target.value)} />}
           </Field>
         )}
@@ -171,7 +171,7 @@ export function UploadWindow({ onClose }: CloseOnly) {
       }
     >
       <div className={styles.windowBody}>
-        <Field label={words.file} error={fileProblem === 'too-large' ? words.tooLarge : undefined}>
+        <Field label={words.file} requiredValue={file?.name ?? null} error={fileProblem === 'too-large' ? words.tooLarge : undefined}>
           {(a11y) => (
             <input
               {...a11y}
@@ -198,7 +198,7 @@ export function UploadWindow({ onClose }: CloseOnly) {
           )}
         </Field>
         <div className={styles.twoFields}>
-          <Field label={words.name} error={name !== '' && nameProblem ? words.nameProblem[nameProblem] : undefined}>
+          <Field label={words.name} requiredValue={name} error={name !== '' && nameProblem ? words.nameProblem[nameProblem] : undefined}>
             {(a11y) => <Input {...a11y} value={name} onChange={(e) => setName(e.target.value)} />}
           </Field>
           <Field label={words.kind}>{(a11y) => <Select {...a11y} value={kind} options={KINDS} onChange={(e) => setKind(e.target.value as GeoSetKind)} />}</Field>

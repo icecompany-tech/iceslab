@@ -84,6 +84,16 @@ describe('SquadFormPage, gates B2', () => {
     expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Удалить сквад' })).toBeNull()
     expect((screen.getByRole('checkbox', { name: 'h1' }) as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByRole('textbox', { name: 'Имя' }).getAttribute('aria-required')).toBeNull()
+  })
+
+  it('marks only a new squad name as required by its role', async () => {
+    server()
+    page('/squads/new')
+    const name = await screen.findByRole('textbox', { name: 'Имя' })
+    expect(name.getAttribute('aria-required')).toBe('true')
+    expect(name.closest('[data-missing]')?.getAttribute('data-missing')).toBe('true')
+    expect((screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('an untouched squad sends nothing; a name goes alone, without the lists', async () => {

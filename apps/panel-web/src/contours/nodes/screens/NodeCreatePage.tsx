@@ -189,11 +189,11 @@ export default function NodeCreatePage() {
       <section className={styles.panel}>
         <h2 className={styles.panelTitle}>{words.basics}</h2>
         <div className={styles.formRow}>
-          <Field label={words.name} error={bad.name}>{(a11y) => <Input {...a11y} autoFocus placeholder={words.nameExample} value={name} onChange={(e) => { setName(e.target.value); setRefused((old) => ({ ...old, name: undefined })) }} />}</Field>
+          <Field label={words.name} requiredValue={name} error={bad.name}>{(a11y) => <Input {...a11y} autoFocus placeholder={words.nameExample} value={name} onChange={(e) => { setName(e.target.value); setRefused((old) => ({ ...old, name: undefined })) }} />}</Field>
           <NodeCountry auto value={country} onChange={setCountry} />
         </div>
         <div className={styles.createAddress}>
-          <Field label={words.host} error={bad.host} hint={words.hostHint}>{(a11y) => <Input {...a11y} placeholder={words.addressExample} value={host} onChange={(e) => { setHost(e.target.value); setRefused((old) => ({ ...old, address: undefined })) }} />}</Field>
+          <Field label={words.host} requiredValue={host} error={bad.host} hint={words.hostHint}>{(a11y) => <Input {...a11y} placeholder={words.addressExample} value={host} onChange={(e) => { setHost(e.target.value); setRefused((old) => ({ ...old, address: undefined })) }} />}</Field>
           <Field label={words.port} error={bad.port}>{(a11y) => <Input {...a11y} inputMode="numeric" value={port} onChange={(e) => { setPort(e.target.value); setRefused((old) => ({ ...old, address: undefined })) }} />}</Field>
         </div>
       </section>

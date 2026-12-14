@@ -144,7 +144,7 @@ function TokenEditor({original}:{original?:ApiToken}) {
       <div className={styles.tokenColumns}>
         <div className={styles.left}>
           <section className={styles.panel}>
-            <Field label={words.tokenName} hint={words.tokenNameHint}>{(a11y) => <Input {...a11y} autoFocus maxLength={64} placeholder={words.tokenNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+            <Field label={words.tokenName} requiredValue={baseline ? undefined : name} hint={words.tokenNameHint}>{(a11y) => <Input {...a11y} autoFocus maxLength={64} placeholder={words.tokenNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
           </section>
           <section className={styles.panel}>
             <h2 className={styles.panelTitle}>{words.setTitle}</h2>

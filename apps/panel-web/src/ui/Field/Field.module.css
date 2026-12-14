@@ -49,6 +49,29 @@
   border-color: var(--color-danger-edge);
 }
 
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--spacing-2);
+}
+
+.required {
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-medium);
+}
+
+.field[data-missing] :is(input, select, textarea)[aria-required="true"]:enabled {
+  border-color: var(--color-accent-edge);
+  box-shadow: 0 0 var(--spacing-3) var(--color-pill-accent-edge);
+}
+
+.field[data-missing] :is(input, select, textarea)[aria-required="true"]:focus {
+  border-color: var(--color-accent);
+}
+
 .input:disabled,
 .input:read-only {
   color: var(--color-text-secondary);

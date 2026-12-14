@@ -17,12 +17,12 @@ const FIELDS = ['name', 'code'] as const
 const CODE_MAX = 16
 type Taken = { field: 'name' | 'code'; message: string } | null
 
-function RegionFields({ value, taken, onChange }: { value: { name: string; code: string }; taken: Taken; onChange: (next: { name: string; code: string }) => void }) {
+function RegionFields({ value, taken, onChange, creating }: { creating?: boolean; value: { name: string; code: string }; taken: Taken; onChange: (next: { name: string; code: string }) => void }) {
   const words = useDict(DICT)
   return (
     <>
-      <Field label={words.regionName} error={taken?.field === 'name' ? taken.message : undefined}>{(a11y) => <Input {...a11y} placeholder={words.regionNamePlaceholder} value={value.name} onChange={(e) => onChange({ ...value, name: e.target.value })} />}</Field>
-      <Field label={words.regionCode} error={taken?.field === 'code' ? taken.message : undefined}>{(a11y) => <Input {...a11y} maxLength={CODE_MAX} placeholder={words.regionCodePlaceholder} value={value.code} onChange={(e) => onChange({ ...value, code: e.target.value.toUpperCase() })} />}</Field>
+      <Field label={words.regionName} requiredValue={creating ? value.name : undefined} error={taken?.field === 'name' ? taken.message : undefined}>{(a11y) => <Input {...a11y} placeholder={words.regionNamePlaceholder} value={value.name} onChange={(e) => onChange({ ...value, name: e.target.value })} />}</Field>
+      <Field label={words.regionCode} requiredValue={creating ? value.code : undefined} error={taken?.field === 'code' ? taken.message : undefined}>{(a11y) => <Input {...a11y} maxLength={CODE_MAX} placeholder={words.regionCodePlaceholder} value={value.code} onChange={(e) => onChange({ ...value, code: e.target.value.toUpperCase() })} />}</Field>
     </>
   )
 }
@@ -152,7 +152,7 @@ export function RegionsCard() {
         )
       })}
       <div className={styles.addRow}>
-        <RegionFields
+        <RegionFields creating
           value={draft}
           taken={taken}
           onChange={(next) => {

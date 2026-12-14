@@ -187,7 +187,7 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
             <div className={styles.blockHead}><h2 className={styles.panelTitle}>{words.blockMain}</h2>{readOnly && <small>{words.system}</small>}</div>
             {readOnly && <p className={styles.note}>{words.allBody}</p>}
             <div className={styles.twoFields}>
-            <Field label={words.name} error={!readOnly && nameBad && draft.name !== '' ? words.nameRule : undefined} hint={squad ? undefined : words.nameRule}>{(a11y) => <Input {...a11y} readOnly={readOnly} autoFocus={!squad} placeholder={words.nameExample} value={draft.name} onChange={(e: ChangeEvent<HTMLInputElement>) => patch({ name: e.target.value })} />}</Field>
+            <Field label={words.name} requiredValue={!squad ? draft.name : undefined} error={!readOnly && nameBad && draft.name !== '' ? words.nameRule : undefined} hint={squad ? undefined : words.nameRule}>{(a11y) => <Input {...a11y} readOnly={readOnly} autoFocus={!squad} placeholder={words.nameExample} value={draft.name} onChange={(e: ChangeEvent<HTMLInputElement>) => patch({ name: e.target.value })} />}</Field>
             <Field label={words.description}>{(a11y) => <Input {...a11y} readOnly={readOnly} placeholder={words.optional} value={draft.description} onChange={(e) => patch({ description: e.target.value })} />}</Field>
             </div>
             <div className={styles.twoFields}>

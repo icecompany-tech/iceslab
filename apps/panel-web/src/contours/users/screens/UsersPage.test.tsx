@@ -417,7 +417,7 @@ describe('UsersPage', () => {
     const dialog = await screen.findByRole('dialog')
     const create = within(dialog).getByRole('button', { name: 'Создать' }) as HTMLButtonElement
     expect(create.disabled).toBe(true)
-    fireEvent.change(within(dialog).getByLabelText('Имя'), { target: { value: 'new_user' } })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /^Имя/ }), { target: { value: 'new_user' } })
     await waitFor(() => expect(create.disabled).toBe(false))
     await userEvent.click(create)
     await within(dialog).findByText('Такое имя уже есть')
@@ -425,5 +425,14 @@ describe('UsersPage', () => {
     expect(sent.username).toBe('new_user')
     expect(sent.trafficLimitGb).toBe(50)
     expect(Date.parse(sent.expireAt)).toBe(NOW + 30 * 86_400_000)
+  })
+
+  it('a new user: an empty required name is announced at its field', async () => {
+    server()
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('textbox', { name: /^Имя/ }).getAttribute('aria-required')).toBe('true')
+    expect(within(dialog).getByText('Обязательно')).toBeTruthy()
   })
 })

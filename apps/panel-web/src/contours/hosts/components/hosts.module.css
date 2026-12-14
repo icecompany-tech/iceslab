@@ -253,6 +253,12 @@
   gap: var(--spacing-3);
 }
 
+.list[data-missing] {
+  border-radius: var(--radius-md);
+  outline: var(--border-hairline) solid var(--color-accent-edge);
+  box-shadow: 0 0 var(--spacing-3) var(--color-pill-accent-edge);
+}
+
 .list {
   display: flex;
   flex-direction: column;

@@ -79,8 +79,8 @@ export function SourcesCard() {
         </div>
       ))}
       <div className={styles.addRow}>
-        <Field label={words.sourceName}>{(a11y) => <Input {...a11y} placeholder={words.sourceNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-        <Field label={words.sourceUrl} error={urlError ? words.sourceUrlHint : undefined}>{(a11y) => <Input {...a11y} placeholder="https://.../index.json" value={url} onChange={(e) => { setUrlError(false); setUrl(e.target.value) }} />}</Field>
+        <Field label={words.sourceName} requiredValue={name}>{(a11y) => <Input {...a11y} placeholder={words.sourceNamePlaceholder} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+        <Field label={words.sourceUrl} requiredValue={url} error={urlError ? words.sourceUrlHint : undefined}>{(a11y) => <Input {...a11y} placeholder="https://.../index.json" value={url} onChange={(e) => { setUrlError(false); setUrl(e.target.value) }} />}</Field>
         <Button loading={addSource.isPending} disabled={name.trim() === '' || url.trim() === ''} onClick={add}>
           {words.add}
         </Button>

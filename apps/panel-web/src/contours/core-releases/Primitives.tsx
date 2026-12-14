@@ -11,7 +11,7 @@ export function Box({ title, extra, children, className }: { title: string; extr
 export function TextField({ label, value, change, placeholder, mono = false, required = false, disabled = false }: {
   label: string; value: string; change: (v: string) => void; placeholder?: string; mono?: boolean; required?: boolean; disabled?: boolean
 }) {
-  return <Field label={label}>{a => <Input {...a} required={required} disabled={disabled} value={value} placeholder={placeholder} mono={mono} onChange={e => change(e.target.value)} />}</Field>
+  return <Field label={label} requiredValue={required && !disabled ? value : undefined}>{a => <Input {...a} required={required} disabled={disabled} value={value} placeholder={placeholder} mono={mono} onChange={e => change(e.target.value)} />}</Field>
 }
 export function Choice({ label, value, values, change, disabled = false }: { label: string; value: string; values: [string, string][]; change: (v: string) => void; disabled?: boolean }) {
   return <Field label={label}>{a => <Select {...a} value={value} disabled={disabled} options={values.map(([v, text]) => ({ value: v, label: text }))} onChange={e => change(e.target.value)} />}</Field>

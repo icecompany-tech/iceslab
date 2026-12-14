@@ -568,7 +568,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
           <section className={isEdit ? styles.panel : styles.basics}>
             <h2 className={styles.panelTitle}>{words.stepName}</h2>
             <div className={styles.twoFields}>
-              <Field label={words.name} error={nameVisited && problems.name === 'required' ? words.nameRequired : problems.name === 'latin' ? words.nameLatin : undefined}>
+              <Field label={words.name} requiredValue={isEdit ? undefined : values.name} error={nameVisited && problems.name === 'required' ? words.nameRequired : problems.name === 'latin' ? words.nameLatin : undefined}>
                 {(a11y) => <Input {...a11y} placeholder={words.namePlaceholder} onBlur={() => setNameVisited(true)} value={values.name} onChange={(e) => patch({ name: e.target.value })} />}
               </Field>
               <Field label={words.description}>{(a11y) => <Input {...a11y} placeholder={words.descriptionPlaceholder} value={values.description} onChange={(e) => patch({ description: e.target.value })} />}</Field>

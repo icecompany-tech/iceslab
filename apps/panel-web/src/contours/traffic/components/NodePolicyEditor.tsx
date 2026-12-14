@@ -14,7 +14,7 @@ import { policyRefusal, type NodePolicy, type PolicyActionKind, type PolicyRule 
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
 import { Confirm } from '@/ui/Dialog/Confirm'
-import { Input } from '@/ui/Field/Field'
+import { Field, Input } from '@/ui/Field/Field'
 import { Icon } from '@/ui/Icon/Icon'
 import { Select } from '@/ui/Select/Select'
 import { useToast } from '@/ui/Toast/useToast'
@@ -125,7 +125,9 @@ export function NodePolicyEditor({ policy, directions, onDone }: NodePolicyEdito
       {leave}
       <div className={styles.detailHead}>
         <div className={styles.nameField}>
-          <Input aria-label={words.policyName} placeholder={words.policyName} value={name} onChange={(e) => setName(e.target.value)} />
+          <Field label={words.policyName} labelHidden requiredValue={isNew ? name : undefined}>
+            {a11y => <Input {...a11y} placeholder={words.policyName} value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
         </div>
         {!isNew && <span className={styles.chip}>{count.chip}</span>}
         {!untouched && name.trim() !== '' && <span className={styles.amber}>{words.unsaved}</span>}

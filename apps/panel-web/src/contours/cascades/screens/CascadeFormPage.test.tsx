@@ -175,6 +175,8 @@ describe('CascadeFormPage', () => {
     page('/cascades/new')
     const figure = () => screen.getByRole('figure', { name: /Схема каскада/ })
     await screen.findByRole('figure', { name: /Схема каскада/ })
+    expect(screen.getByRole('button', { name: /^Вход/ }).textContent).toContain('Обязательно')
+    expect(screen.getByRole('button', { name: /^Выход/ }).textContent).toContain('Обязательно')
     expect(within(figure()).getAllByText('не выбран')).toHaveLength(2)
     expect(within(figure()).getByText('vless')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /^Вход/ }))
