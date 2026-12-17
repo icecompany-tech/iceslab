@@ -465,6 +465,10 @@ func allowedIP(a netip.Addr) bool {
 
 // Resolve once and dial only the vetted address. The TLS transport retains the original server name.
 func geoClient() *http.Client {
+	return geoClientFor(checkURL, allowedIP)
+}
+
+func geoClientFor(check func(string) error, allowed func(netip.Addr) bool) *http.Client {
 	t := &http.Transport{MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 60 * time.Second, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		h, p, e := net.SplitHostPort(addr)
 		if e != nil {
@@ -475,7 +479,7 @@ func geoClient() *http.Client {
 			return nil, errors.New("download host could not be resolved")
 		}
 		for _, a := range ips {
-			if !allowedIP(a.Unmap()) {
+			if !allowed(a.Unmap()) {
 				return nil, errors.New("download host is not public")
 			}
 		}
@@ -491,7 +495,7 @@ func geoClient() *http.Client {
 		if len(via) > 3 {
 			return errors.New("too many download redirects")
 		}
-		return checkURL(r.URL.String())
+		return check(r.URL.String())
 	}}
 }
 func fetch(ctx context.Context, client *http.Client, s downloadSpec) fetched {

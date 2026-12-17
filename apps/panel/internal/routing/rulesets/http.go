@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/routing/geosets"
 )
 
 type idInput struct {
@@ -126,6 +127,9 @@ func Register(api huma.API, s store) {
 		r, err := s.Refresh(ctx, id)
 		if errors.Is(err, ErrNotFound) {
 			return nil, huma.Error404NotFound("RULE_SET_NOT_FOUND")
+		}
+		if errors.Is(err, geosets.ErrRuleURL) {
+			return nil, huma.Error400BadRequest("RULE_SET_INVALID")
 		}
 		if err != nil {
 			return nil, fmt.Errorf("refresh rule set: %w", err)

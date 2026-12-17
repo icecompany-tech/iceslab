@@ -317,6 +317,10 @@ func Publish(ctx context.Context, tx Tx, id uuid.UUID, kind, name string, in Fil
 		}
 		return broken("not a valid " + kind + " file: " + strings.TrimPrefix(e.Error(), "not a valid geo file: "))
 	}
+	return publishVerifiedGeo(ctx, q, id, format, sourceSHA, in, dat, idx)
+}
+
+func publishVerifiedGeo(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, format, sourceSHA string, in File, dat []byte, idx *routing.GeoIndex) error {
 	tags, e := json.Marshal(idx.TagList())
 	if e != nil {
 		return fmt.Errorf("encode verified tags: %w", e)
@@ -343,8 +347,10 @@ func Publish(ctx context.Context, tx Tx, id uuid.UUID, kind, name string, in Fil
 // Network retrieval is outside all SQL transactions. A locked generation check
 // prevents stale content from winning against a source change or deletion.
 type fetchStore struct {
-	pool     *pgxpool.Pool
-	download func(context.Context, downloadSpec) fetched
+	pool         *pgxpool.Pool
+	download     func(context.Context, downloadSpec) fetched
+	downloadRule func(context.Context, string, string) ruleDownload
+	onRuleChange func(context.Context, Tx, uuid.UUID) error
 }
 
 func (f *fetchStore) work(ctx context.Context, id uuid.UUID, job *river.Job[fetchJob]) error {
@@ -357,7 +363,14 @@ func (f *fetchStore) work(ctx context.Context, id uuid.UUID, job *river.Job[fetc
 		return fmt.Errorf("read geo fetch source: %w", e)
 	}
 	spec := downloadSpec{Current: s.CurrentVersionID != nil, ETag: s.Etag, Modified: s.LastModified}
+	var rule ruleDownload
+	var result fetched
 	switch s.SourceType {
+	case "rule-url":
+		if s.Url == nil || *s.Url == "" {
+			return nil
+		}
+		rule = f.downloadRule(ctx, *s.Url, s.Kind)
 	case "url":
 		if s.Url == nil {
 			return errors.New("geo source URL missing")
@@ -380,7 +393,9 @@ func (f *fetchStore) work(ctx context.Context, id uuid.UUID, job *river.Job[fetc
 	default:
 		return nil
 	}
-	result := f.download(ctx, spec)
+	if s.SourceType != "rule-url" {
+		result = f.download(ctx, spec)
+	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("fetch interrupted: %w", ctx.Err())
 	}
@@ -403,6 +418,12 @@ func (f *fetchStore) work(ctx context.Context, id uuid.UUID, job *river.Job[fetc
 		return fmt.Errorf("geo source changed: %w", river.JobSnooze(time.Second))
 	}
 	switch {
+	case s.SourceType == "rule-url":
+		var changed bool
+		changed, e = storeRuleDownload(ctx, q, id, s.Kind, s.Sha256, rule)
+		if e == nil && changed && f.onRuleChange != nil {
+			e = f.onRuleChange(ctx, tx, id)
+		}
 	case result.NotModified:
 		e = q.RefreshUnchangedGeo(ctx, id)
 	case result.Broken != "":
@@ -432,6 +453,27 @@ func (f *fetchStore) work(ctx context.Context, id uuid.UUID, job *river.Job[fetc
 	}
 	return nil
 }
+
+func storeRuleDownload(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, kind string, priorSHA *string, rule ruleDownload) (bool, error) {
+	var changed bool
+	if rule.broken == "" {
+		idx, err := routing.ParseGeoDat(rule.dat, kind)
+		if err != nil {
+			return false, fmt.Errorf("validate compiled rule list: %w", err)
+		}
+		digest := sha256.Sum256(rule.dat)
+		hash := hex.EncodeToString(digest[:])
+		if err := publishVerifiedGeo(ctx, q, id, "dat", hash, File{}, rule.dat, idx); err != nil {
+			return false, err
+		}
+		changed = priorSHA == nil || *priorSHA != hash
+	} else {
+		if err := q.BreakGeoSource(ctx, sqlcgen.BreakGeoSourceParams{ID: id, Reason: &rule.broken}); err != nil {
+			return false, fmt.Errorf("record rule list failure: %w", err)
+		}
+	}
+	return changed, q.RecordRuleRefresh(ctx, sqlcgen.RecordRuleRefreshParams{ID: id, Entries: rule.entries})
+}
 func geoProducer(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 	client, e := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: "panel"})
 	if e != nil {
@@ -439,12 +481,45 @@ func geoProducer(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 	}
 	return client, nil
 }
-func enqueue(ctx context.Context, client *river.Client[pgx.Tx], tx Tx, id uuid.UUID) error {
-	_, e := client.InsertTx(ctx, tx, fetchJob{SetID: id}, &river.InsertOpts{Queue: geoQueue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled}}})
+func enqueueIfNew(ctx context.Context, client *river.Client[pgx.Tx], tx Tx, id uuid.UUID) (bool, error) {
+	result, e := client.InsertTx(ctx, tx, fetchJob{SetID: id}, &river.InsertOpts{Queue: geoQueue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled}}})
 	if e != nil {
-		return fmt.Errorf("enqueue geo fetch: %w", e)
+		return false, fmt.Errorf("enqueue geo fetch: %w", e)
 	}
-	return nil
+	return !result.UniqueSkippedAsDuplicate, nil
+}
+
+func enqueue(ctx context.Context, client *river.Client[pgx.Tx], tx Tx, id uuid.UUID) error {
+	_, err := enqueueIfNew(ctx, client, tx, id)
+	return err
+}
+
+// EnqueueRuleFetch shares the scheduler's queue and its source lock. A manual
+// retry joining an existing job leaves that worker's source snapshot valid.
+func EnqueueRuleFetch(ctx context.Context, pool *pgxpool.Pool, tx Tx, id uuid.UUID) error {
+	q := sqlcgen.New(tx)
+	source, err := q.LockedGeoSource(ctx, id)
+	if err != nil {
+		return err
+	}
+	if source.SourceType != "rule-url" {
+		if source.SourceType == "rule-manual" {
+			return ErrRuleURL
+		}
+		return pgx.ErrNoRows
+	}
+	if source.Url == nil || CheckRuleURL(*source.Url) != nil {
+		return ErrRuleURL
+	}
+	p, err := geoProducer(pool)
+	if err != nil {
+		return err
+	}
+	inserted, err := enqueueIfNew(ctx, p, tx, id)
+	if err != nil || !inserted {
+		return err
+	}
+	return q.CheckingGeoSource(ctx, id)
 }
 func EnqueueFetch(ctx context.Context, pool *pgxpool.Pool, tx Tx, id uuid.UUID) error {
 	p, e := geoProducer(pool)
@@ -467,15 +542,20 @@ func EnqueueDue(ctx context.Context, pool *pgxpool.Pool, now time.Time) (int, er
 	if e != nil {
 		return 0, fmt.Errorf("read due geo sources: %w", e)
 	}
+	count := 0
 	for _, id := range ids {
-		if e = enqueue(ctx, p, tx, id); e != nil {
+		inserted, e := enqueueIfNew(ctx, p, tx, id)
+		if e != nil {
 			return 0, e
+		}
+		if inserted {
+			count++
 		}
 	}
 	if e = tx.Commit(ctx); e != nil {
 		return 0, fmt.Errorf("commit geo schedule: %w", e)
 	}
-	return len(ids), nil
+	return count, nil
 }
 func builtins(ctx context.Context, pool *pgxpool.Pool, p *river.Client[pgx.Tx]) error {
 	tx, e := pool.Begin(ctx)
@@ -508,11 +588,20 @@ func builtins(ctx context.Context, pool *pgxpool.Pool, p *river.Client[pgx.Tx]) 
 	}
 	return nil
 }
-func RunWorker(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+func RunWorker(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, onRuleChange func(context.Context, Tx, uuid.UUID) error) error {
 	client := geoClient()
 	defer client.CloseIdleConnections()
+	ruleClient := geoClientFor(CheckRuleURL, allowedRuleIP)
+	defer ruleClient.CloseIdleConnections()
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &fetchWorker{service: &fetchStore{pool: pool, download: func(ctx context.Context, s downloadSpec) fetched { return fetch(ctx, client, s) }}})
+	river.AddWorker(workers, &fetchWorker{service: &fetchStore{
+		pool:         pool,
+		download:     func(ctx context.Context, s downloadSpec) fetched { return fetch(ctx, client, s) },
+		onRuleChange: onRuleChange,
+		downloadRule: func(ctx context.Context, address, kind string) ruleDownload {
+			return fetchRuleSource(ctx, ruleClient, address, kind)
+		},
+	}})
 	p, e := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: "panel", Logger: logger, Workers: workers, Queues: map[string]river.QueueConfig{geoQueue: {MaxWorkers: 1}}})
 	if e != nil {
 		return fmt.Errorf("initialize geo fetch worker: %w", e)

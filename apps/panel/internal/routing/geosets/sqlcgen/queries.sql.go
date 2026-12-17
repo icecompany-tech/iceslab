@@ -86,8 +86,13 @@ func (q *Queries) DropUnusedGeoBlobs(ctx context.Context, hashes []string) error
 }
 
 const dueGeoURLs = `-- name: DueGeoURLs :many
-SELECT id FROM geo_sets WHERE source_type='url' AND (checked_at IS NULL OR
- checked_at + (CASE WHEN status='broken' THEN LEAST(COALESCE(refresh_hours,24),1) ELSE COALESCE(refresh_hours,24) END) * interval '1 hour' <= $1::timestamptz) ORDER BY id
+SELECT id FROM geo_sets
+WHERE (source_type = 'url' OR (source_type = 'rule-url' AND url IS NOT NULL AND url <> ''))
+  AND COALESCE(refresh_hours, 24) > 0
+  AND (checked_at IS NULL OR
+       checked_at + (CASE WHEN status = 'broken' THEN LEAST(COALESCE(refresh_hours, 24), 1)
+                          ELSE COALESCE(refresh_hours, 24) END) * interval '1 hour' <= $1::timestamptz)
+ORDER BY id FOR UPDATE SKIP LOCKED
 `
 
 func (q *Queries) DueGeoURLs(ctx context.Context, atTime time.Time) ([]uuid.UUID, error) {
@@ -289,6 +294,22 @@ func (q *Queries) PatchGeoSource(ctx context.Context, arg PatchGeoSourceParams) 
 		arg.Status,
 		arg.ID,
 	)
+	return err
+}
+
+const recordRuleRefresh = `-- name: RecordRuleRefresh :exec
+UPDATE geo_sets SET rule_entries = COALESCE($1::text[], rule_entries),
+                    rule_revision = rule_revision + 1
+WHERE id = $2
+`
+
+type RecordRuleRefreshParams struct {
+	Entries []string
+	ID      uuid.UUID
+}
+
+func (q *Queries) RecordRuleRefresh(ctx context.Context, arg RecordRuleRefreshParams) error {
+	_, err := q.db.Exec(ctx, recordRuleRefresh, arg.Entries, arg.ID)
 	return err
 }
 

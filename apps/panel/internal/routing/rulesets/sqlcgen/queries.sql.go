@@ -146,19 +146,6 @@ func (q *Queries) ListRuleSets(ctx context.Context) ([]ListRuleSetsRow, error) {
 	return items, nil
 }
 
-const markRuleSetChecking = `-- name: MarkRuleSetChecking :execrows
-UPDATE geo_sets SET status = 'checking', updated_at = now()
-WHERE id = $1 AND rule_name IS NOT NULL
-`
-
-func (q *Queries) MarkRuleSetChecking(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, markRuleSetChecking, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const updateRuleSet = `-- name: UpdateRuleSet :execrows
 UPDATE geo_sets SET rule_name = $1::text, rule_entries = $2, url = $3,
     refresh_hours = $4::int, rule_revision = rule_revision + 1, updated_at = now()

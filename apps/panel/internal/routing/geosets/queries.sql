@@ -61,5 +61,15 @@ VALUES(sqlc.arg(id),sqlc.arg(name),sqlc.arg(kind),'builtin',sqlc.arg(tag),'check
 SELECT id FROM geo_sets WHERE name=sqlc.arg(name) AND source_type='builtin';
 
 -- name: DueGeoURLs :many
-SELECT id FROM geo_sets WHERE source_type='url' AND (checked_at IS NULL OR
- checked_at + (CASE WHEN status='broken' THEN LEAST(COALESCE(refresh_hours,24),1) ELSE COALESCE(refresh_hours,24) END) * interval '1 hour' <= sqlc.arg(at_time)::timestamptz) ORDER BY id;
+SELECT id FROM geo_sets
+WHERE (source_type = 'url' OR (source_type = 'rule-url' AND url IS NOT NULL AND url <> ''))
+  AND COALESCE(refresh_hours, 24) > 0
+  AND (checked_at IS NULL OR
+       checked_at + (CASE WHEN status = 'broken' THEN LEAST(COALESCE(refresh_hours, 24), 1)
+                          ELSE COALESCE(refresh_hours, 24) END) * interval '1 hour' <= sqlc.arg(at_time)::timestamptz)
+ORDER BY id FOR UPDATE SKIP LOCKED;
+
+-- name: RecordRuleRefresh :exec
+UPDATE geo_sets SET rule_entries = COALESCE(sqlc.narg(entries)::text[], rule_entries),
+                    rule_revision = rule_revision + 1
+WHERE id = sqlc.arg(id);

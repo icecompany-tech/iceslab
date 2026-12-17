@@ -24,7 +24,3 @@ WHERE id = @id AND rule_name IS NOT NULL AND rule_revision = @rule_revision;
 
 -- name: DeleteRuleSet :execrows
 DELETE FROM geo_sets WHERE id = @id AND rule_name IS NOT NULL;
-
--- name: MarkRuleSetChecking :execrows
-UPDATE geo_sets SET status = 'checking', updated_at = now()
-WHERE id = @id AND rule_name IS NOT NULL;

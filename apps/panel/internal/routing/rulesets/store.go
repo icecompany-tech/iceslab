@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -69,9 +68,8 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 
 func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, error) {
 	if in.Source == "url" && in.URL != nil {
-		u, err := url.Parse(*in.URL)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return RuleSet{}, fmt.Errorf("expected a public HTTPS list URL")
+		if err := geosets.CheckRuleURL(*in.URL); err != nil {
+			return RuleSet{}, err
 		}
 	}
 	kind := "geosite"
@@ -134,14 +132,10 @@ func (s *Store) Refresh(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 		return RuleSet{}, fmt.Errorf("begin rule set refresh: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	n, err := sqlcgen.New(tx).MarkRuleSetChecking(ctx, id)
-	if err != nil {
-		return RuleSet{}, fmt.Errorf("mark rule set checking: %w", err)
-	}
-	if n == 0 {
-		return RuleSet{}, ErrNotFound
-	}
-	if err = geosets.EnqueueFetch(ctx, s.pool, tx, id); err != nil {
+	if err = geosets.EnqueueRuleFetch(ctx, s.pool, tx, id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RuleSet{}, ErrNotFound
+		}
 		return RuleSet{}, fmt.Errorf("enqueue rule set refresh: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
