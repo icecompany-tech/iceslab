@@ -1,4 +1,5 @@
 import { QRCODEGEN_MIN } from './subscription.page-qrcodegen.js';
+import qrDrawerSource from './qr-drawer.json' with { type: 'json' };
 
 /**
  * Codes drawn in the browser, from data the page already carries.
@@ -48,45 +49,24 @@ export function qrSidePx(side: number, perModule: number, minPx: number, maxPx: 
  * used to emit (`join: true`): a 33x33 code is a thousand rects, and the
  * browser has to lay out every one of them.
  */
-const QR_DRAWER = `
-(function () {
-  var sidePx = ${qrSidePx.toString()};
-  // Named, so the protocols switcher can draw ONE box again after it changed
-  // the link that box carries, without re-encoding every code on the page.
-  function draw(boxes) {
-  if (!boxes.length || typeof qrcodegen === 'undefined') return;
-  for (var i = 0; i < boxes.length; i++) {
-    var box = boxes[i];
-    var text = box.getAttribute('data-qr-text');
-    if (!text) continue;
-    try {
-      var ecc = box.getAttribute('data-qr-ecc') === 'low' ? qrcodegen.QrCode.Ecc.LOW : qrcodegen.QrCode.Ecc.MEDIUM;
-      var qr = qrcodegen.QrCode.encodeText(text, ecc);
-      var parts = [];
-      for (var y = 0; y < qr.size; y++) {
-        for (var x = 0; x < qr.size; x++) {
-          if (qr.getModule(x, y)) parts.push('M' + (x + 1) + ',' + (y + 1) + 'h1v1h-1z');
-        }
-      }
-      var side = qr.size + 2;
-      var px = sidePx(side, ${QR_PX_PER_MODULE}, ${QR_MIN_PX}, ${QR_MAX_PX});
-      var svg =
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + side + ' ' + side + '" ' +
-        'width="' + px + '" height="' + px + '" ' +
-        'shape-rendering="crispEdges" role="img" aria-label="QR"><rect width="' + side +
-        '" height="' + side + '" fill="#fff"/><path d="' + parts.join('') + '" fill="#000"/></svg>';
-      box.innerHTML = svg;
-      box.removeAttribute('data-qr-pending');
-    } catch (e) {
-      // A payload too large for a QR, or an encoder that failed: the fallback
-      // text stays exactly as the server wrote it. Never leave an empty box.
-    }
+function renderQrDrawer(): string {
+  if (
+    qrDrawerSource.perModule !== QR_PX_PER_MODULE ||
+    qrDrawerSource.minPx !== QR_MIN_PX ||
+    qrDrawerSource.maxPx !== QR_MAX_PX
+  ) {
+    throw new Error('QR drawer parameters drifted from qrSidePx defaults');
   }
-  }
-  if (typeof window !== 'undefined') window.iceslabDrawQr = draw;
-  draw(document.querySelectorAll('[data-qr-text]'));
-})();
-`;
+  const drawer = qrDrawerSource.drawerLines.join('\n')
+    .replace('__QR_SIDE_PX_FUNCTION__', qrDrawerSource.sidePxFunction)
+    .replace('__QR_PER_MODULE__', String(QR_PX_PER_MODULE))
+    .replace('__QR_MIN_PX__', String(QR_MIN_PX))
+    .replace('__QR_MAX_PX__', String(QR_MAX_PX));
+  if (drawer.includes('__QR_')) throw new Error('QR drawer template has an unresolved placeholder');
+  return drawer;
+}
+
+const QR_DRAWER = renderQrDrawer();
 
 /** Everything the page needs for its codes: the encoder, then the drawer. */
 export const QR_SCRIPT = `${QRCODEGEN_MIN}\n${QR_DRAWER}`;

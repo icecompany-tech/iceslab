@@ -132,6 +132,20 @@ describe('the inline QR encoder', () => {
     expect(qrSidePx(177 + 2, QR_PX_PER_MODULE, QR_MIN_PX, QR_MAX_PX)).toBe(QR_MAX_PX);
   });
 
+  it('keeps the drawer size rule at floor, ceil, and ceiling boundaries', () => {
+    const cases: [number, number][] = [
+      [-1, QR_MIN_PX],
+      [80, QR_MIN_PX],
+      [80.01, 241],
+      [173, 519],
+      [174, QR_MAX_PX],
+      [1000, QR_MAX_PX],
+    ];
+    for (const [side, expected] of cases) {
+      expect(qrSidePx(side, QR_PX_PER_MODULE, QR_MIN_PX, QR_MAX_PX)).toBe(expected);
+    }
+  });
+
   it('draws in the browser at the size the rule gives, not at a copy of it', () => {
     // The drawer runs qrSidePx's own source; this runs the drawer against a
     // stand-in document and reads the width it wrote.

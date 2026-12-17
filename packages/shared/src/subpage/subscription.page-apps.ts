@@ -19,6 +19,7 @@
  */
 import { CLIENTS, type ClientDef, type ClientId, type PlatformId, type ProtocolName } from '../index.js';
 import type { GlyphKey } from './subscription.page-icons.js';
+import pageCatalog from './page-catalog.json' with { type: 'json' };
 
 export type { PlatformId } from '../index.js';
 
@@ -35,40 +36,13 @@ function fromCatalog(id: ClientId): Pick<AppDef, 'id' | 'name' | 'platforms' | '
  *  (both televisions and the router) were drawn for the layout and carry the
  *  prototype's `pf-` ids. Linux is Ubuntu's mark, which is the one the set has
  *  and the one people recognise. */
-export const PLATFORM_GLYPH: Record<PlatformId, GlyphKey> = {
-  ios: 'AppleIcon',
-  android: 'Android',
-  windows: 'Windows',
-  macos: 'macOS',
-  linux: 'Ubuntu',
-  androidtv: 'pf-androidtv',
-  appletv: 'pf-appletv',
-  router: 'pf-router',
-};
+export const PLATFORM_GLYPH = pageCatalog.platformGlyph as Record<PlatformId, GlyphKey>;
 
-export const PLATFORM_ORDER: PlatformId[] = [
-  'ios',
-  'android',
-  'windows',
-  'macos',
-  'linux',
-  'androidtv',
-  'appletv',
-  'router',
-];
+export const PLATFORM_ORDER = pageCatalog.platformOrder as PlatformId[];
 
 // Display labels. Most are proper nouns (same in both languages); only Router
 // differs, handled in L below via routerLabel.
-export const PLATFORM_LABEL: Record<PlatformId, string> = {
-  ios: 'iOS',
-  android: 'Android',
-  windows: 'Windows',
-  macos: 'macOS',
-  linux: 'Linux',
-  androidtv: 'Android TV',
-  appletv: 'Apple TV',
-  router: '',
-};
+export const PLATFORM_LABEL = pageCatalog.platformLabel as Record<PlatformId, string>;
 
 // ───── Apps ─────
 //
@@ -127,190 +101,12 @@ export interface AppDef {
   site?: string;
 }
 
-export const APPS: AppDef[] = [
-  // Happ and v2RayTun first: these are the clients the operator's own
-  // subscribers are already on, and until now the page offered neither, so the
-  // most common reader of this page was told to copy a link by hand while
-  // every other app got a button.
-  {
-    // Vendor requirements page, checked 2026-09-21: iOS 15+, Android 5+,
-    // Windows 10 (1809)+/11, macOS 13+, Linux, "Android TV 5.0+" and
-    // "Apple TV (tvOS 15+)". Linux was missing here and is theirs.
-    ...fromCatalog('happ'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'happ' },
-    recommended: true,
-  },
-  {
-    // ⚠ Android only, and that is a shrunk list, not the original one.
-    // Checked 2026-09-21: the App Store returns NOTHING for this app - not by
-    // track id (6476628951), not by bundle id, not by name, in us/ru/tj/kz/am/tr.
-    // It is gone from the store, so ios and macos would send a reader to an
-    // empty page. The Windows builds in circulation are not the author's, and
-    // this app is marked recommended, which is a promise we cannot keep for a
-    // stranger's binary. Google Play still serves com.v2raytun.android.
-    // If it comes back, the fix is to put the platforms back on this line.
-    ...fromCatalog('v2raytun'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'v2raytun' },
-    recommended: true,
-  },
-  // Universal subscription clients (xray / shadowsocks / hysteria via the link).
-  {
-    // No androidtv: the TV build request is closed as not planned, and the
-    // remote cannot reach part of the screen (hiddify-app #1246, #969). The apk
-    // installs on a TV, which is not the same as being usable with a remote.
-    ...fromCatalog('hiddify'),
-    protocols: ['amneziawg', 'xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'hiddify' },
-    recommended: true,
-  },
-  {
-    // sing-box.sagernet.org/clients lists the Apple client as
-    // "iOS/macOS/Apple tvOS", so tvOS was simply missing here.
-    ...fromCatalog('singbox'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'singbox' },
-  },
-  {
-    // One of the three clients that actually cover both TV platforms, and the
-    // only one we were missing. Download page, 2026-09-21: iOS, tvOS, Android,
-    // "Android TV Stable Version (armeabi-v7a)", Windows, macOS, Linux.
-    // No deep link is documented, so the honest action is the link.
-    ...fromCatalog('karing'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'manual' },
-    recommended: true,
-  },
-  {
-    // App Store compatibility, 2026-09-21: iPhone, iPad, Mac (M1+), Vision Pro.
-    // No Apple TV, so the appletv that stood here offered tvOS owners an app
-    // they cannot install.
-    ...fromCatalog('streisand'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'streisand' },
-    recommended: true,
-  },
-  {
-    // appletv STAYS. App Store compatibility, 2026-09-21: "Apple TV: Requires
-    // tvOS 17.0 or later", alongside "Mac: Requires macOS 10.15 or later"
-    // (Catalina, so a real Mac build rather than an iOS app on Apple silicon).
-    // Both are the vendor's own claims on the store page.
-    ...fromCatalog('shadowrocket'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'shadowrocket' },
-  },
-  {
-    // No androidtv: the launcher activity carries no LEAN_BACK_LAUNCHER, so the
-    // app does not appear in a TV's app list at all (v2rayNG #1848, unanswered).
-    // That is why a separate Android-TV fork exists.
-    ...fromCatalog('v2rayng'),
-    protocols: ['xray', 'shadowsocks'],
-    action: { kind: 'deeplink', scheme: 'v2rayng' },
-    recommended: true,
-  },
-  {
-    ...fromCatalog('nekobox'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'manual' },
-    advanced: true,
-  },
-  {
-    ...fromCatalog('v2rayn'),
-    protocols: ['xray', 'shadowsocks'],
-    action: { kind: 'manual' },
-    advanced: true,
-  },
-  {
-    // Was Nekoray. That repository was archived by its owner on 2025-03-17 with
-    // "no longer maintained, find alternatives yourself" and names no successor;
-    // Throne (throneproj/Throne) is the community continuation, sing-box core,
-    // Windows/Linux/macOS out of the box. We were pointing readers at an
-    // archive.
-    ...fromCatalog('throne'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'manual' },
-    advanced: true,
-  },
-  {
-    ...fromCatalog('clashVerge'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'clash' },
-    advanced: true,
-  },
-  {
-    ...fromCatalog('flclash'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'deeplink', scheme: 'clash' },
-  },
-  {
-    // INCY (incy-app.com). Cross-platform client; imports our subscription via
-    // its "add server from URL / QR". One-tap import needs its incy://crypt1
-    // deep link (AES-GCM payload from @incy/link-encoder); wire that up once the
-    // package is installed (see deeplinkHref). Until then: import via the link.
-    // incy.app раскладывает по магазинам сама: App Store id6756943388, Google
-    // Play llc.itdev.incy и релизы INCY-DEV/incy-platforms для десктопа и ТВ.
-    // Отдаём одну страницу, а не три ссылки: так читателю не надо выбирать
-    // магазин за свою платформу, и нам не надо следить за тремя адресами.
-    ...fromCatalog('incy'),
-    protocols: ['xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'manual' },
-  },
-  // AmneziaWG-specific.
-  {
-    // No androidtv: their own download page offers Windows, macOS, iOS,
-    // Android and Linux, and nothing for a television (checked 2026-09-21).
-    // Not in the brief's table, same defect as the rows that were: with an
-    // AmneziaWG subscription this was the one app a TV owner was shown.
-    ...fromCatalog('amneziavpn'),
-    protocols: ['amneziawg'],
-    action: { kind: 'awg-vpn' },
-    recommended: true,
-  },
-  {
-    ...fromCatalog('amneziawg'),
-    protocols: ['amneziawg'],
-    action: { kind: 'awg-conf' },
-  },
-  {
-    ...fromCatalog('wgQuick'),
-    protocols: ['amneziawg'],
-    action: { kind: 'download' },
-  },
-  {
-    ...fromCatalog('keenetic'),
-    protocols: ['amneziawg'],
-    action: { kind: 'download' },
-  },
-  {
-    // PassWall (Xray) and HomeProxy (sing-box, "the modern ImmortalWrt proxy
-    // platform") both live here, so the proxy subscription is as applicable on
-    // this box as the AmneziaWG config is, just by hand.
-    ...fromCatalog('openwrt'),
-    protocols: ['amneziawg', 'xray', 'shadowsocks', 'hysteria'],
-    action: { kind: 'manual' },
-  },
-  {
-    // The xray path on Keenetic, which the registry did not have: Entware on a
-    // USB drive, then `opkg install xray` or XKeen ("selective traffic routing
-    // through Xray and Mihomo on Keenetic/Netcraze routers"), config by hand in
-    // /opt/etc/xray. Separate from the Keenetic row above because that one is
-    // the AmneziaWG .conf download and this one is a link to paste.
-    ...fromCatalog('xkeen'),
-    protocols: ['xray', 'shadowsocks'],
-    action: { kind: 'manual' },
-  },
-  {
-    // Shadowsocks only, and one server per key: the app takes an ssconf://
-    // dynamic key, not a subscription (outline-apps
-    // client/web/app/outline_server_repository/config.ts:117-127), so the way
-    // in is the per-node key in the downloads card. Shown only when a node has
-    // a cipher Outline reads: no 2022-blake3 in its SDK.
-    ...fromCatalog('outline'),
-    protocols: ['shadowsocks'],
-    action: { kind: 'outline' },
-  },
-];
+type CatalogAppSelection = Pick<AppDef, 'id' | 'protocols' | 'action' | 'recommended' | 'advanced'>;
+/** Canonical ordered page projection from the neutral catalog. */
+export const APPS: AppDef[] = (pageCatalog.apps as unknown as CatalogAppSelection[]).map(({ id, ...selection }) => ({
+  ...fromCatalog(id),
+  ...selection,
+}));
 
 export const PAGE_APP_OPTIONS = APPS.map(({ id, name, platforms }) => ({ id, name, platforms }));
 
