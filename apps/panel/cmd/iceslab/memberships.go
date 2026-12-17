@@ -14,20 +14,42 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/orphan"
 )
 
-const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all"
+const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all | memberships reconcile-cutover <cutover UUID> <user UUID>..."
 
 type membershipCommand struct {
-	action string
-	user   uuid.UUID
-	squads []uuid.UUID
+	action       string
+	user         uuid.UUID
+	squads       []uuid.UUID
+	cutoverID    uuid.UUID
+	cutoverUsers []uuid.UUID
 }
 
 func parseMembership(args []string) (membershipCommand, error) {
 	var cmd membershipCommand
 	if len(args) == 2 && args[0] == "memberships" && args[1] == "migrate" {
 		cmd.action = "migrate"
+		return cmd, nil
+	}
+	if len(args) >= 2 && args[0] == "memberships" && args[1] == "reconcile-cutover" {
+		if len(args) < 4 || len(args)-3 > orphan.MaxCutoverSubscribers {
+			return cmd, errors.New(membershipUsage)
+		}
+		id, err := uuid.Parse(args[2])
+		if err != nil || id == uuid.Nil {
+			return cmd, errors.New("invalid cutover UUID")
+		}
+		cmd.action = "reconcile-cutover"
+		cmd.cutoverID = id
+		for _, raw := range args[3:] {
+			user, err := uuid.Parse(raw)
+			if err != nil || user == uuid.Nil {
+				return cmd, errors.New("invalid cutover subscriber UUID")
+			}
+			cmd.cutoverUsers = append(cmd.cutoverUsers, user)
+		}
 		return cmd, nil
 	}
 	if len(args) < 4 || args[0] != "memberships" || args[1] != "set" {
@@ -71,6 +93,18 @@ func runMembership(ctx context.Context, args []string, out io.Writer, logger *sl
 	case "migrate":
 		if err := membership.Migrate(ctx, pool, logger); err != nil {
 			return errors.New("membership database migration failed")
+		}
+	case "reconcile-cutover":
+		queue, err := membership.NewQueue(pool, logger)
+		if err != nil {
+			return errors.New("cannot initialize membership queue")
+		}
+		result, err := orphan.ReconcileCutover(ctx, pool, cmd.cutoverID, cmd.cutoverUsers, queue.EnqueueMembership)
+		if err != nil {
+			return errors.New("cutover reconciliation transaction failed")
+		}
+		if err := json.NewEncoder(out).Encode(result); err != nil {
+			return fmt.Errorf("write committed cutover result: %w", err)
 		}
 	case "set":
 		queue, err := membership.NewQueue(pool, logger)

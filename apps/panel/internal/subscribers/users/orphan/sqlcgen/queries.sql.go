@@ -76,3 +76,50 @@ func (q *Queries) ReserveCandidates(ctx context.Context, arg ReserveCandidatesPa
 	}
 	return items, nil
 }
+
+const reserveCutoverCandidates = `-- name: ReserveCutoverCandidates :many
+WITH candidates AS MATERIALIZED (
+ SELECT u.id, sha256(uuid_send(u.id)) AS marker
+ FROM users u
+ WHERE u.id = ANY($1::uuid[])
+ AND u.updated_at < now() - interval '24 hours'
+ AND (u.status IN ('disabled','expired','limited') OR u.deleted_at IS NOT NULL)
+ ORDER BY u.id FOR SHARE OF u
+), inserted AS (
+ INSERT INTO panel.cutover_reconcile_receipts(cutover_id,subscriber_hash)
+ SELECT $2::uuid, c.marker FROM candidates c ORDER BY c.id
+ ON CONFLICT DO NOTHING RETURNING subscriber_hash
+)
+SELECT c.id, (i.subscriber_hash IS NOT NULL)::boolean AS reserved
+FROM candidates c LEFT JOIN inserted i ON i.subscriber_hash = c.marker ORDER BY c.id
+`
+
+type ReserveCutoverCandidatesParams struct {
+	UserIds   []uuid.UUID
+	CutoverID uuid.UUID
+}
+
+type ReserveCutoverCandidatesRow struct {
+	ID       uuid.UUID
+	Reserved bool
+}
+
+func (q *Queries) ReserveCutoverCandidates(ctx context.Context, arg ReserveCutoverCandidatesParams) ([]ReserveCutoverCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, reserveCutoverCandidates, arg.UserIds, arg.CutoverID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReserveCutoverCandidatesRow
+	for rows.Next() {
+		var i ReserveCutoverCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Reserved); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

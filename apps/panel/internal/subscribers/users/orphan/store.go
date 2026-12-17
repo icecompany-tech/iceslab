@@ -1,4 +1,4 @@
-// Package orphan recovers missed membership work for recently removed users.
+// Package orphan recovers missed membership work after access is revoked.
 package orphan
 
 import (

@@ -16,3 +16,19 @@ WITH candidates AS MATERIALIZED (
 )
 SELECT c.id, (i.subscriber_hash IS NOT NULL)::boolean AS reserved
 FROM candidates c LEFT JOIN inserted i ON i.subscriber_hash = c.marker ORDER BY c.id;
+
+-- name: ReserveCutoverCandidates :many
+WITH candidates AS MATERIALIZED (
+ SELECT u.id, sha256(uuid_send(u.id)) AS marker
+ FROM users u
+ WHERE u.id = ANY(sqlc.arg(user_ids)::uuid[])
+ AND u.updated_at < now() - interval '24 hours'
+ AND (u.status IN ('disabled','expired','limited') OR u.deleted_at IS NOT NULL)
+ ORDER BY u.id FOR SHARE OF u
+), inserted AS (
+ INSERT INTO panel.cutover_reconcile_receipts(cutover_id,subscriber_hash)
+ SELECT sqlc.arg(cutover_id)::uuid, c.marker FROM candidates c ORDER BY c.id
+ ON CONFLICT DO NOTHING RETURNING subscriber_hash
+)
+SELECT c.id, (i.subscriber_hash IS NOT NULL)::boolean AS reserved
+FROM candidates c LEFT JOIN inserted i ON i.subscriber_hash = c.marker ORDER BY c.id;
