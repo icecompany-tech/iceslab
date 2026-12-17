@@ -149,7 +149,7 @@ func catalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sq
 			}
 			want := mtu(cfg["mtu"])
 			if m == want {
-				return nil
+				continue
 			}
 			msg := fmt.Sprintf("mieru on node \"%s\" already runs with MTU %g (\"%s\"); a second mieru inbound there must use the same MTU, not %g. One mita process holds one MTU, and the agent would refuse the push.", node, m, r.HeldBy, want)
 			return &Refusal{409, map[string]any{"error": "MIERU_MTU_MISMATCH", "message": msg, "nodeName": node, "mtu": m, "wanted": want, "heldBy": r.HeldBy}}

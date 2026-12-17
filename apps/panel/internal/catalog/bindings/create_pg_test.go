@@ -141,7 +141,7 @@ VALUES($1,$2,'xray','{}'::jsonb)`, profileID, "binding-profile-"+profileID.Strin
 
 	rollbackProfile, rollbackNode := uuid.New(), uuid.New()
 	if _, err := db.Exec(ctx, `INSERT INTO nodes(id,name,address,heartbeat_secret,updated_at)
-VALUES($1,$2,'127.0.0.1',decode('00','hex'),now())`, rollbackNode, "binding-rollback-node-"+rollbackNode.String()[:8]); err != nil {
+VALUES($1,$2,'127.0.0.2',decode('00','hex'),now())`, rollbackNode, "binding-rollback-node-"+rollbackNode.String()[:8]); err != nil {
 		t.Fatal("seed rollback node", err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO profiles(id,name,protocol,config)
