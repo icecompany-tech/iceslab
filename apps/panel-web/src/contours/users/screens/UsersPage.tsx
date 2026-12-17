@@ -9,7 +9,7 @@ import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import { PAGE_SIZES, useListState, type StatusFilter } from '@/contours/users/hooks/useListState'
 import { useBulkAccess, usePanelAddress, useUpdateUser, useUsersList } from '@/contours/users/hooks/useUsers'
-import { COLUMN_VIEW_KEY, COLUMNS, loadColumnView, visibleColumns, type ColumnView } from '@/contours/users/lib/columns'
+import { COLUMN_VIEW_KEY, COLUMNS, DENSITY_KEY, loadColumnView, loadDensity, visibleColumns, type ColumnView } from '@/contours/users/lib/columns'
 import type { BulkReport, User } from '@/contours/users/lib/users'
 import { useAllNodes } from '@/lib/domain/nodes'
 import { useOverview } from '@/lib/domain/overview'
@@ -74,7 +74,8 @@ export default function UsersPage() {
   const bulk = useBulkAccess()
 
   const [view, setViewState] = useState<ColumnView>(loadColumnView)
-  const [density, setDensity] = useState<Density>('normal')
+  const [density, setDensity] = useState<Density>(loadDensity)
+  const [autoPage, setAutoPage] = useState(true)
   const [fullscreen, setFullscreen] = useState(false)
   const [selected, setSelected] = useState<ReadonlyMap<string,string>>(new Map())
   const [openUser, setOpenUser] = useState<User | null>(null)
@@ -87,6 +88,12 @@ export default function UsersPage() {
   const setView = (next: ColumnView) => {
     setViewState(next)
     writeStored(COLUMN_VIEW_KEY, next)
+  }
+
+  const changeDensity = () => {
+    const next = DENSITY_ORDER[(DENSITY_ORDER.indexOf(density) + 1) % DENSITY_ORDER.length] ?? 'normal'
+    setDensity(next)
+    writeStored(DENSITY_KEY, next)
   }
 
   const columns = useMemo(() => visibleColumns(view), [view])
@@ -220,7 +227,7 @@ export default function UsersPage() {
             {sortColumn && ` · ${sortColumn.id === 'username' ? words.sortedByName : words.sortedBy(words.column[sortColumn.id])}`}
           </span>
           <span className={styles.viewTools}>
-            <button type="button" className={styles.viewButton} aria-label={words.density} onClick={() => setDensity(DENSITY_ORDER[(DENSITY_ORDER.indexOf(density) + 1) % DENSITY_ORDER.length] ?? 'normal')}>
+            <button type="button" className={styles.viewButton} aria-label={words.density} onClick={changeDensity}>
               <Icon name="density" size="lg" />
             </button>
             <button type="button" className={styles.viewButton} aria-label={words.fullscreen} aria-pressed={fullscreen} onClick={() => setFullscreen(!fullscreen)}>
@@ -248,7 +255,7 @@ export default function UsersPage() {
           <QueryLoading label={words.loading} />
         ) : (
           <UsersTable
-            layout={{ columns, view, onView: setView, density }}
+            layout={{ columns, view, onView: setView, density, autoRows: autoPage, onAutoRows: (rows) => { if (autoPage) list.setLimitPreserve(rows) } }}
             list={list}
             users={data?.users ?? []}
             context={context}
@@ -271,13 +278,26 @@ export default function UsersPage() {
               align="end"
               trigger={(props) => (
                 <button type="button" className={styles.perPage} aria-label={words.perPage} {...props}>
-                  {words.perPageOption(list.limit)}
+                  {autoPage ? words.perPageAuto : words.perPageOption(list.limit)}
                   <Icon name="chevronDown" size="md" />
                 </button>
               )}
             >
               {(close) => (
                 <div role="menu" aria-label={words.perPage} className={styles.choiceList}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={autoPage}
+                    className={styles.choiceItem}
+                    onClick={() => {
+                      close()
+                      setAutoPage(true)
+                    }}
+                  >
+                    {words.perPageAuto}
+                    {autoPage && <Icon name="check" size="md" />}
+                  </button>
                   {PAGE_SIZES.map((n) => (
                     <button
                       key={n}
@@ -287,6 +307,7 @@ export default function UsersPage() {
                       className={styles.choiceItem}
                       onClick={() => {
                         close()
+                        setAutoPage(false)
                         list.setLimit(n)
                       }}
                     >

@@ -47,7 +47,12 @@ export function useEndpoints(id: string) {
 }
 
 export function useDevices(id: string) {
-  return useQuery({ queryKey: [...USERS_KEY, id, 'devices'], queryFn: () => request(`/api/users/${id}/hwid-devices`, parseDevices).then((r) => r.devices) })
+  return useQuery({
+    queryKey: [...USERS_KEY, id, 'devices'],
+    queryFn: () => request(`/api/users/${id}/hwid-devices`, parseDevices).then((r) => r.devices),
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  })
 }
 
 /** After a write the list, the status chips and the open window read again. */

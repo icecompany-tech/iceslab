@@ -81,6 +81,11 @@ export function useListState() {
       setLimit(next)
       setPage(1)
     },
+    setLimitPreserve: (next: number) => {
+      if (next === limit) return
+      setPage((current) => Math.max(1, Math.floor(((current - 1) * limit) / next) + 1))
+      setLimit(next)
+    },
     params,
   }
 }

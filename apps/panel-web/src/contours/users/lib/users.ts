@@ -1,4 +1,5 @@
 // GET /api/users and the answers about one user.
+import { isOnlineAt } from '@iceslab/shared'
 import { arr, bool, maybe, nullable, num, obj, optional, str } from '@/lib/net/parse'
 
 export const parseUser = obj({
@@ -66,6 +67,13 @@ export const parseBulkReport = obj({
 export type BulkReport = ReturnType<typeof parseBulkReport>
 
 export type UserStatusWord = 'active' | 'expired' | 'limited' | 'disabled' | 'unknown'
+
+export type UserPresence = 'online' | 'offline' | 'never'
+
+export function presenceState(lastOnlineAt: string | null, now: number): UserPresence {
+  if (lastOnlineAt === null) return 'never'
+  return isOnlineAt(lastOnlineAt, now) ? 'online' : 'offline'
+}
 
 export function statusWord(status: string): UserStatusWord {
   return status === 'active' || status === 'expired' || status === 'limited' || status === 'disabled' ? status : 'unknown'

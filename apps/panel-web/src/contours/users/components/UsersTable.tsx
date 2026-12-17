@@ -1,4 +1,3 @@
-import { isOnlineAt } from '@iceslab/shared'
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { ColumnFilterCell } from '@/contours/users/components/ColumnFilterCell'
 import type { DialogKind } from '@/contours/users/components/ActionDialogs'
@@ -6,8 +5,7 @@ import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import type { ListState } from '@/contours/users/hooks/useListState'
 import { widthOf, type ColumnId, type ColumnView, type UserColumn } from '@/contours/users/lib/columns'
-import { statusWord, subscriptionUrl, type User } from '@/contours/users/lib/users'
-import { useNow } from '@/lib/clock'
+import { presenceState, statusWord, subscriptionUrl, type User } from '@/contours/users/lib/users'
 import type { NodeRow } from '@/lib/domain/nodes'
 import type { Squad } from '@/lib/domain/squads'
 import { fmtAge, fmtBytes, fmtDate, fmtDateTime, fmtNumber, fmtPercent } from '@/lib/format'
@@ -18,6 +16,8 @@ import { Icon } from '@/ui/Icon/Icon'
 import { Menu } from '@/ui/Menu/Menu'
 import { Meter } from '@/ui/Meter/Meter'
 import { useToast } from '@/ui/Toast/useToast'
+import { registryColumnDrag } from '@/lib/registry/columns'
+import { useLiveNow } from '@/contours/users/lib/useLiveNow'
 
 export type Density = 'compact' | 'normal' | 'relaxed'
 
@@ -25,7 +25,6 @@ const SOON_DAYS = 7
 /** The users table has no red bar: above 60% amber. The node card keeps 60/85 (DSGN, rows). */
 const AMBER_FROM = 60
 const GiB = 1024 ** 3
-const activityDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' })
 const MIN_WIDTH = 48
 /** The column that takes the window's spare width; the rest keep theirs. */
 const STRETCH: ColumnId = 'username'
@@ -44,7 +43,7 @@ interface RowHandlers {
 }
 
 interface TableProps {
-  layout: { columns: readonly UserColumn[]; view: ColumnView; onView: (next: ColumnView) => void; density: Density }
+  layout: { columns: readonly UserColumn[]; view: ColumnView; onView: (next: ColumnView) => void; density: Density; autoRows: boolean; onAutoRows: (rows: number) => void }
   list: ListState
   users: readonly User[]
   context: TableContext
@@ -80,11 +79,9 @@ function OfflineHint({ text }: { text: string }) {
   </span>
 }
 
-function Cell({ id, user, context }: { id: ColumnId; user: User; context: TableContext }) {
+function Cell({ id, user, context, at }: { id: ColumnId; user: User; context: TableContext; at: number }) {
   const words = useDict(DICT)
   const { locale } = useLocale()
-  const now = useNow()
-  const at = now()
   const dash = <span className={styles.muted}>{words.dash}</span>
   const when = (iso: string | null) => (iso ? fmtDateTime(iso, locale) : dash)
   switch (id) {
@@ -116,9 +113,14 @@ function Cell({ id, user, context }: { id: ColumnId; user: User; context: TableC
         </span>
       )
     }
-    case 'connection':
-      return isOnlineAt(user.lastOnlineAt, at) ? <span className={styles.online}>Online</span>
-        : <OfflineHint text={user.lastOnlineAt ? words.column.lastOnline + ': ' + activityDate.format(new Date(user.lastOnlineAt)) : words.noConnectionData} />
+    case 'connection': {
+      const lastOnlineAt = user.lastOnlineAt
+      if (lastOnlineAt === null) return <span className={styles.muted}>{words.onlineStates.never}</span>
+      const presence = presenceState(lastOnlineAt, at)
+      if (presence === 'never') return <span className={styles.muted}>{words.onlineStates.never}</span>
+      return presence === 'online' ? <span className={styles.online}>Online</span>
+        : <OfflineHint text={`${words.column.lastOnline}: ${fmtDateTime(lastOnlineAt, locale)}`} />
+    }
     case 'expires': {
       if (!user.expireAt) return <span className={styles.muted}>{words.noTerm}</span>
       const left = (Date.parse(user.expireAt) - at) / 1000
@@ -166,7 +168,7 @@ function Cell({ id, user, context }: { id: ColumnId; user: User; context: TableC
     case 'firstConnected':
       return when(user.firstConnectedAt)
     case 'lastOnline':
-      return user.lastOnlineAt ? activityDate.format(new Date(user.lastOnlineAt)) : dash
+      return user.lastOnlineAt ? fmtDateTime(user.lastOnlineAt, locale) : dash
     case 'trafficReset':
       return when(user.lastTrafficResetAt)
     case 'lifetimeUsed':
@@ -211,15 +213,17 @@ function RowActions({ user, context, onDialog, onEnable }: { user: User; context
 }
 
 export function UsersTable({ layout, list, users, context, selection, actions, empty }: TableProps) {
-  const { columns, view, onView, density } = layout
+  const { columns, view, onView, density, autoRows, onAutoRows } = layout
   const { selected, onSelect } = selection
   const { onOpen, onDialog, onEnable } = actions
   const words = useDict(DICT)
+  const at = useLiveNow()
   const table = useRef<HTMLTableElement>(null)
   const pageIds = users.map((u) => u.id)
   const allOn = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
   const someOn = pageIds.some((id) => selected.has(id))
   const [dragging, setDragging] = useState<{ id: ColumnId; width: number } | null>(null)
+  const [draggedColumn, setDraggedColumn] = useState<ColumnId | null>(null)
 
   // Sticky offsets are set on the elements: the page's CSP refuses style attributes.
   useLayoutEffect(() => {
@@ -248,6 +252,31 @@ export function UsersTable({ layout, list, users, context, selection, actions, e
       right += drawn(column.id)
     }
   }, [columns, view, users])
+
+  // Auto mode follows the card's actual scrolling viewport. The table itself
+  // is not used as the observer target: its height grows with its rows and
+  // would make the measurement self-referential.
+  useLayoutEffect(() => {
+    if (!autoRows) return
+    const scroll = table.current?.parentElement
+    if (!scroll) return
+    const update = () => {
+      const available = scroll.getBoundingClientRect().height
+      if (available <= 0) return
+      const header = table.current?.querySelector<HTMLElement>('thead')?.getBoundingClientRect().height || 48
+      const row = table.current?.querySelector<HTMLElement>('tbody tr')?.getBoundingClientRect().height || 44
+      onAutoRows(Math.max(10, Math.min(500, Math.floor((available - header) / row))))
+    }
+    update()
+    window.addEventListener('resize', update)
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', update)
+    const observer = new ResizeObserver(update)
+    observer.observe(scroll)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [autoRows, onAutoRows, columns, view, density, users])
 
   // The expired and limit tint runs across the whole row (DSGN, rows), but every cell is opaque for
   // the pins: each cell draws its own slice of one row-wide gradient, placed by its column's offset.
@@ -290,6 +319,13 @@ export function UsersTable({ layout, list, users, context, selection, actions, e
   }
 
   const pinClass = (id: ColumnId) => (view.pins[id] ? styles.pinned : '')
+  const moveColumn = (source: ColumnId, target: ColumnId) => {
+    if (source === target) return
+    const order = view.order.filter((id) => id !== source)
+    const index = order.indexOf(target)
+    order.splice(index < 0 ? order.length : index, 0, source)
+    onView({ ...view, order })
+  }
   // «Юзер» takes the spare width unless the operator sized it or hid it; then an empty cell before
   // the actions does, and no other column stretches (owner 10.11).
   const stretches = columns.some((c) => c.id === STRETCH) && view.widths[STRETCH] === undefined
@@ -313,15 +349,15 @@ export function UsersTable({ layout, list, users, context, selection, actions, e
             {columns.map((column) => {
               const sorted = list.sort.by === column.sort
               return (
-                <th key={column.id} scope="col" data-col={column.id} className={pinClass(column.id)} aria-sort={sorted ? (list.sort.order === 'asc' ? 'ascending' : 'descending') : undefined}>
+                <th key={column.id} scope="col" data-col={column.id} className={pinClass(column.id)} aria-sort={sorted ? (list.sort.order === 'asc' ? 'ascending' : 'descending') : undefined} {...registryColumnDrag(column.id, draggedColumn, setDraggedColumn, moveColumn)}>
                   <div className={`${styles.headTop} ${sorted ? styles.headSorted : ''}`}>
                     {column.sort ? (
                       <button type="button" className={styles.sortButton} onClick={() => column.sort && list.toggleSort(column.sort)}>
-                        {words.column[column.id]}
+                        <span title={column.id === 'connection' ? words.connectionHint : undefined}>{words.column[column.id]}</span>
                         <Icon name={sorted ? (list.sort.order === 'asc' ? 'sortDown' : 'sortUp') : 'sort'} size="sm" />
                       </button>
                     ) : (
-                      words.column[column.id]
+                      <span title={column.id === 'connection' ? words.connectionHint : undefined}>{words.column[column.id]}</span>
                     )}
                   </div>
                   {column.filter && (
@@ -354,7 +390,7 @@ export function UsersTable({ layout, list, users, context, selection, actions, e
                 </td>
                 {columns.map((column) => (
                   <td key={column.id} data-col={column.id} className={pinClass(column.id)}>
-                    <Cell id={column.id} user={user} context={context} />
+                    <Cell id={column.id} user={user} context={context} at={at} />
                   </td>
                 ))}
                 {!stretches && <td data-col="filler" className={styles.filler} />}

@@ -1,7 +1,7 @@
 // Every column of the list. A filter exists only where GET /api/users narrows by it: a filter
 // the server cannot honour would return the whole list and look like it worked.
 import { readStored } from '@/lib/storage'
-import { arr, obj, record, str, nullable } from '@/lib/net/parse'
+import { arr, obj, record, str, nullable, oneOf } from '@/lib/net/parse'
 
 export type ColumnId =
   | 'username'
@@ -114,6 +114,13 @@ export const DEFAULT_VIEW: ColumnView = {
 }
 
 export const COLUMN_VIEW_KEY = 'iceslab:user-columns:v3'
+export const DENSITY_KEY = 'iceslab:user-density:v1'
+export type UserDensity = 'normal' | 'compact' | 'relaxed'
+export const parseDensity = oneOf(['normal', 'compact', 'relaxed'] as const)
+
+export function loadDensity(): UserDensity {
+  return readStored(DENSITY_KEY, parseDensity) ?? 'normal'
+}
 
 export const parseStoredView = obj({ order: arr(str), hidden: arr(str), pins: record(nullable(str)), widths: record((v) => (typeof v === 'number' ? v : 0)) })
 

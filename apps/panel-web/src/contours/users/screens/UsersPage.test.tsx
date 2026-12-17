@@ -190,6 +190,31 @@ describe('UsersPage', () => {
     expect(handles().at(-1)?.getAttribute('aria-label')).toBe(label)
   })
 
+  it('moves a visible column directly from its table header without a server write', async () => {
+    const store = new Map<string, string>()
+    const s = server()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) })
+    page()
+    await screen.findByText('kate_m')
+    const source = screen.getByRole('columnheader', { name: /Статус/ })
+    const target = screen.getByRole('columnheader', { name: /Нода/ })
+    fireEvent.dragStart(source, { dataTransfer: { effectAllowed: 'move', setData: vi.fn() } })
+    fireEvent.drop(target, { dataTransfer: { effectAllowed: 'move' } })
+    expect(s.sent.filter((request) => request.method === 'PUT')).toEqual([])
+    const saved = JSON.parse(store.get('iceslab:user-columns:v3') ?? '{}') as { order?: string[] }
+    expect(saved.order?.indexOf('status')).toBeLessThan(saved.order?.indexOf('lastNode') ?? -1)
+  })
+
+  it('saves the selected row density separately from column layout', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) })
+    server()
+    page()
+    await screen.findByText('kate_m')
+    await userEvent.click(screen.getByRole('button', { name: 'Плотность строк' }))
+    expect(JSON.parse(store.get('iceslab:user-density:v1') ?? 'null')).toBe('compact')
+  })
+
   it('shows both active creation dates again when the filters reopen', async () => {
     server()
     page()

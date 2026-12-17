@@ -1,17 +1,17 @@
 // The blocks of the user window that read their own data: each loads, fails and stays empty
 // on its own, its neighbours keep working (F-K1).
 import { HWID_DEVICE_RETENTION_DAYS } from '@iceslab/shared'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import { useDelivery, useDevices, useEndpoints, useResetDevices, useUpdateUser } from '@/contours/users/hooks/useUsers'
 import { withProtocol, type User, type UserEndpoint } from '@/contours/users/lib/users'
-import { useNow } from '@/lib/clock'
 import { nodeHealth } from '@/lib/domain/overview'
 import type { NodeRow } from '@/lib/domain/nodes'
 import { narrowingFact, type Squad } from '@/lib/domain/squads'
 import { fmtDate, fmtDuration } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
+import { useLiveNow } from '@/contours/users/lib/useLiveNow'
 import { failureText } from '@/lib/net/messages'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
@@ -40,15 +40,23 @@ function useCopy() {
 export function DevicesBlock({ user }: { user: User }) {
   const words = useDict(DICT)
   const { locale } = useLocale()
-  const now = useNow()
+  const at = useLiveNow()
   const toast = useToast()
   const devices = useDevices(user.id)
+  const refetchDevices = devices.refetch
   const reset = useResetDevices(user.id)
   const [find, setFind] = useState('')
   const [asking, setAsking] = useState(false)
   const all = [...(devices.data ?? [])].sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
   const needle = find.trim().toLowerCase()
   const shown = needle === '' ? all : all.filter((d) => d.hwid.toLowerCase().includes(needle) || (d.label ?? '').toLowerCase().includes(needle))
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void refetchDevices()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [refetchDevices])
   const resetIds = (ids: readonly string[]) => {
     reset.mutate(ids, {
       onSuccess: ({ done, failed }) => {
@@ -90,7 +98,7 @@ export function DevicesBlock({ user }: { user: User }) {
                 <tr>
                   <th scope="col">{words.deviceColumn}</th>
                   <th scope="col">{words.deviceFirst}</th>
-                  <th scope="col">{words.deviceLast}</th>
+                  <th scope="col" title={words.deviceLastHint}>{words.deviceLast}</th>
                   <th scope="col" aria-label={words.deviceReset} />
                 </tr>
               </thead>
@@ -99,7 +107,7 @@ export function DevicesBlock({ user }: { user: User }) {
                   <tr key={device.id}>
                     <td className={device.label ? '' : styles.mono}>{device.label ?? `${device.hwid.slice(0, 12)}...`}</td>
                     <td className={styles.muted}>{fmtDate(device.firstSeenAt, locale)}</td>
-                    <td className={styles.muted}>{words.ago(fmtDuration((now() - Date.parse(device.lastSeenAt)) / 1000, locale))}</td>
+                    <td className={styles.muted}>{words.ago(fmtDuration((at - Date.parse(device.lastSeenAt)) / 1000, locale))}</td>
                     <td>
                       <button type="button" className={styles.textButton} disabled={reset.isPending} onClick={() => resetIds([device.id])}>
                         {words.deviceReset}
