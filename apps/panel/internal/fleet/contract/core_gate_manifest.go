@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:generate node --experimental-strip-types generate_core_gate.mjs
+//go:generate go run ./cmd/generate-core-gate
 //go:embed core_gate_manifest.json
 var coreGateManifest []byte
 

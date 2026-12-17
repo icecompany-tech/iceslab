@@ -7,4 +7,5 @@ const components = CORE_COMPONENTS.map(name => {
     version:r.version, tag:r.tag, commit:r.commit, hashes:Object.fromEntries(Object.entries(r.assets ?? {}).map(([arch, asset])=>[arch,asset.sha256]))
   }))};
 });
-writeFileSync(new URL('core_gate_manifest.json', import.meta.url), JSON.stringify({scripts:ENGINE_BOOTSTRAP,components},null,2)+'\n');
+const output = process.env.CORE_GATE_OUTPUT ?? new URL('core_gate_manifest.json', import.meta.url);
+writeFileSync(output, JSON.stringify({scripts:ENGINE_BOOTSTRAP,components},null,2)+'\n');

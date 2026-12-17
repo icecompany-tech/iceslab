@@ -16,7 +16,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/names"
 )
 
-//go:generate node --experimental-strip-types generate.mjs
+//go:generate go run ./cmd/generate
 //go:embed builtins.json
 var builtinData []byte
 
