@@ -103,6 +103,10 @@ func (d hostDependencies) EnqueueBindingDeleted(ctx context.Context, tx pgx.Tx, 
 type hostCreator interface {
 	Create(context.Context, hostinput.Create) (hostcreate.Host, error)
 }
+type bulkHostCreator interface {
+	BulkPreview(context.Context, []hostcreate.BulkInput, hostcreate.BulkRange) (hostcreate.BulkPlan, error)
+	BulkCreate(context.Context, []hostcreate.BulkInput, hostcreate.BulkRange, string) ([]hostcreate.BulkResult, error)
+}
 type hostCreateReply struct{ Body hostcreate.Host }
 
 func registerCreateHost(api huma.API, w hostCreator) {
@@ -144,6 +148,9 @@ func registerCreateHost(api huma.API, w hostCreator) {
 	})
 	path := api.OpenAPI().Paths["/api/hosts"]
 	path.Post = documentNodeWrite(path.Post, hostCreateRequestBody())
+	if bulk, ok := w.(bulkHostCreator); ok {
+		registerBulkHosts(api, bulk)
+	}
 }
 
 func registerDeleteHost(api huma.API, w *hostcreate.Writer) {

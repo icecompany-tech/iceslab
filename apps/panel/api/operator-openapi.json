@@ -126,6 +126,24 @@
         },
         "type": "object"
       },
+      "BulkCreateReplyBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogHostcreateBulkResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CatalogBindingsBinding": {
         "additionalProperties": false,
         "properties": {
@@ -333,6 +351,129 @@
           }
         },
         "required": [
+          "port"
+        ],
+        "type": "object"
+      },
+      "CatalogHostcreateBulkConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "code"
+        ],
+        "type": "object"
+      },
+      "CatalogHostcreateBulkPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogHostcreateBulkConflict"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogHostcreateBulkPlanItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "planHash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "planHash",
+          "items",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "CatalogHostcreateBulkPlanItem": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "profileId": {
+            "type": "string"
+          },
+          "transport": {
+            "type": "string"
+          },
+          "willCreateBinding": {
+            "type": "boolean"
+          },
+          "willCreateHost": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "index",
+          "profileId",
+          "nodeId",
+          "bindingId",
+          "port",
+          "transport",
+          "willCreateBinding",
+          "willCreateHost"
+        ],
+        "type": "object"
+      },
+      "CatalogHostcreateBulkResult": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "type": "string"
+          },
+          "hostId": {
+            "type": "string"
+          },
+          "index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "hostId",
+          "bindingId",
           "port"
         ],
         "type": "object"
@@ -11490,6 +11631,472 @@
           }
         },
         "summary": "Create a host for an existing or new binding",
+        "tags": [
+          "hosts"
+        ]
+      }
+    },
+    "/api/hosts/bulk": {
+      "post": {
+        "operationId": "createBulkHosts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "bindingId"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "profileId",
+                            "nodeId"
+                          ]
+                        }
+                      ],
+                      "properties": {
+                        "addressOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "allowInsecure": {
+                          "type": "boolean"
+                        },
+                        "alpn": {
+                          "items": {
+                            "maxLength": 16,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 8,
+                          "type": "array"
+                        },
+                        "bindingId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "disableForFormats": {
+                          "items": {
+                            "enum": [
+                              "plain",
+                              "raw",
+                              "json",
+                              "clash",
+                              "mihomo",
+                              "stash",
+                              "clash-legacy",
+                              "singbox",
+                              "wgconf",
+                              "amneziavpn",
+                              "xrayjson",
+                              "xrayjson-array",
+                              "xkeen",
+                              "outline",
+                              "surge",
+                              "quantumultx",
+                              "loon"
+                            ],
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "fingerprintOverride": {
+                          "enum": [
+                            "chrome",
+                            "firefox",
+                            "safari",
+                            "ios",
+                            "android",
+                            "edge",
+                            "random",
+                            null
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hostHeaderOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isHidden": {
+                          "type": "boolean"
+                        },
+                        "nodeId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "pathOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "portOverride": {
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "priority": {
+                          "maximum": 1000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "profileId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "remark": {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "securityLayer": {
+                          "enum": [
+                            "default",
+                            "tls",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "serverDescription": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sniOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "planHash": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "type": "string"
+                  },
+                  "portRange": {
+                    "properties": {
+                      "end": {
+                        "maximum": 65535,
+                        "minimum": 1024,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 65535,
+                        "minimum": 1024,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "items",
+                  "planHash"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkCreateReplyBody"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create hosts in one transaction",
+        "tags": [
+          "hosts"
+        ]
+      }
+    },
+    "/api/hosts/bulk/preview": {
+      "post": {
+        "operationId": "previewBulkHosts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "items": {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "bindingId"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "profileId",
+                            "nodeId"
+                          ]
+                        }
+                      ],
+                      "properties": {
+                        "addressOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "allowInsecure": {
+                          "type": "boolean"
+                        },
+                        "alpn": {
+                          "items": {
+                            "maxLength": 16,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 8,
+                          "type": "array"
+                        },
+                        "bindingId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "disableForFormats": {
+                          "items": {
+                            "enum": [
+                              "plain",
+                              "raw",
+                              "json",
+                              "clash",
+                              "mihomo",
+                              "stash",
+                              "clash-legacy",
+                              "singbox",
+                              "wgconf",
+                              "amneziavpn",
+                              "xrayjson",
+                              "xrayjson-array",
+                              "xkeen",
+                              "outline",
+                              "surge",
+                              "quantumultx",
+                              "loon"
+                            ],
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "fingerprintOverride": {
+                          "enum": [
+                            "chrome",
+                            "firefox",
+                            "safari",
+                            "ios",
+                            "android",
+                            "edge",
+                            "random",
+                            null
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "hostHeaderOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isHidden": {
+                          "type": "boolean"
+                        },
+                        "nodeId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "pathOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "portOverride": {
+                          "maximum": 65535,
+                          "minimum": 1,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "priority": {
+                          "maximum": 1000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "profileId": {
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "type": "string"
+                        },
+                        "remark": {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "securityLayer": {
+                          "enum": [
+                            "default",
+                            "tls",
+                            "none"
+                          ],
+                          "type": "string"
+                        },
+                        "serverDescription": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sniOverride": {
+                          "maxLength": 253,
+                          "minLength": 1,
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "portRange": {
+                    "properties": {
+                      "end": {
+                        "maximum": 65535,
+                        "minimum": 1024,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "maximum": 65535,
+                        "minimum": 1024,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "items"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogHostcreateBulkPlan"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview bulk host creation",
         "tags": [
           "hosts"
         ]

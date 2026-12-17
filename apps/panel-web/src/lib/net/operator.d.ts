@@ -914,6 +914,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hosts/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create hosts in one transaction */
+        post: operations["createBulkHosts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hosts/bulk/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview bulk host creation */
+        post: operations["previewBulkHosts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/hosts/reorder": {
         parameters: {
             query?: never;
@@ -2684,6 +2718,9 @@ export interface components {
             /** Format: int64 */
             requested?: number;
         };
+        BulkCreateReplyBody: {
+            items: components["schemas"]["CatalogHostcreateBulkResult"][] | null;
+        };
         CatalogBindingsBinding: {
             createdAt: string;
             enabled: boolean;
@@ -2728,6 +2765,37 @@ export interface components {
         };
         CatalogBindingsPortBody: {
             /** Format: int32 */
+            port: number;
+        };
+        CatalogHostcreateBulkConflict: {
+            code: string;
+            /** Format: int64 */
+            index: number;
+            message?: string;
+        };
+        CatalogHostcreateBulkPlan: {
+            conflicts: components["schemas"]["CatalogHostcreateBulkConflict"][] | null;
+            items: components["schemas"]["CatalogHostcreateBulkPlanItem"][] | null;
+            planHash: string;
+        };
+        CatalogHostcreateBulkPlanItem: {
+            bindingId: string | null;
+            /** Format: int64 */
+            index: number;
+            nodeId: string;
+            /** Format: int64 */
+            port: number;
+            profileId: string;
+            transport: string;
+            willCreateBinding: boolean;
+            willCreateHost: boolean;
+        };
+        CatalogHostcreateBulkResult: {
+            bindingId: string;
+            hostId: string;
+            /** Format: int64 */
+            index: number;
+            /** Format: int64 */
             port: number;
         };
         CatalogHostcreateHiding: {
@@ -6818,6 +6886,135 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogHostcreateHost"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    createBulkHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    items: ({
+                        addressOverride?: string | null;
+                        allowInsecure?: boolean;
+                        alpn?: string[];
+                        /** Format: uuid */
+                        bindingId?: string;
+                        disableForFormats?: ("plain" | "raw" | "json" | "clash" | "mihomo" | "stash" | "clash-legacy" | "singbox" | "wgconf" | "amneziavpn" | "xrayjson" | "xrayjson-array" | "xkeen" | "outline" | "surge" | "quantumultx" | "loon")[];
+                        enabled?: boolean;
+                        /** @enum {string|null} */
+                        fingerprintOverride?: "chrome" | "firefox" | "safari" | "ios" | "android" | "edge" | "random" | null;
+                        hostHeaderOverride?: string | null;
+                        isHidden?: boolean;
+                        /** Format: uuid */
+                        nodeId?: string;
+                        pathOverride?: string | null;
+                        port?: number;
+                        portOverride?: number | null;
+                        priority?: number;
+                        /** Format: uuid */
+                        profileId?: string;
+                        remark?: string;
+                        /** @enum {string} */
+                        securityLayer?: "default" | "tls" | "none";
+                        serverDescription?: string | null;
+                        sniOverride?: string | null;
+                    } | unknown | unknown)[];
+                    planHash: string;
+                    portRange?: {
+                        end?: number;
+                        start?: number;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkCreateReplyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    previewBulkHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    items: ({
+                        addressOverride?: string | null;
+                        allowInsecure?: boolean;
+                        alpn?: string[];
+                        /** Format: uuid */
+                        bindingId?: string;
+                        disableForFormats?: ("plain" | "raw" | "json" | "clash" | "mihomo" | "stash" | "clash-legacy" | "singbox" | "wgconf" | "amneziavpn" | "xrayjson" | "xrayjson-array" | "xkeen" | "outline" | "surge" | "quantumultx" | "loon")[];
+                        enabled?: boolean;
+                        /** @enum {string|null} */
+                        fingerprintOverride?: "chrome" | "firefox" | "safari" | "ios" | "android" | "edge" | "random" | null;
+                        hostHeaderOverride?: string | null;
+                        isHidden?: boolean;
+                        /** Format: uuid */
+                        nodeId?: string;
+                        pathOverride?: string | null;
+                        port?: number;
+                        portOverride?: number | null;
+                        priority?: number;
+                        /** Format: uuid */
+                        profileId?: string;
+                        remark?: string;
+                        /** @enum {string} */
+                        securityLayer?: "default" | "tls" | "none";
+                        serverDescription?: string | null;
+                        sniOverride?: string | null;
+                    } | unknown | unknown)[];
+                    portRange?: {
+                        end?: number;
+                        start?: number;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogHostcreateBulkPlan"];
                 };
             };
             /** @description Error */
