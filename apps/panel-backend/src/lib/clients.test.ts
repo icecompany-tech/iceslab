@@ -9,6 +9,7 @@ import {
 import { compileRule } from '../modules/srr/srr.service.js';
 import { testLinearRule } from '../modules/srr/linear-regex.js';
 import { APPS } from '@iceslab/shared/subpage/subscription.page-apps';
+import headCatalog from './testdata/catalog-head.json' with { type: 'json' };
 
 /**
  * The client catalog against the strings the apps really send.
@@ -70,6 +71,14 @@ describe('the catalog keeps its own rules', () => {
 });
 
 describe('the subscription page reads the catalog', () => {
+  it('keeps the neutral snapshot byte-for-byte equivalent to the independent HEAD fixture', () => {
+    expect(JSON.stringify(CLIENTS)).toBe(JSON.stringify(headCatalog.clients));
+  });
+
+  it('keeps the neutral app projection byte-for-byte equivalent to the independent HEAD fixture', () => {
+    expect(JSON.stringify(APPS)).toBe(JSON.stringify(headCatalog.apps));
+  });
+
   it('names every app the way the catalog does', () => {
     const catalogNames = new Set(entries.map(([, c]) => c.name));
     for (const app of APPS) expect(catalogNames, app.name).toContain(app.name);
