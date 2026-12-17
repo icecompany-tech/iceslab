@@ -1,0 +1,631 @@
+#!/usr/bin/env bash
+# Scenario test for deploy-go using local Docker, git and health simulators.
+set -Eeuo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+DEPLOY="$SCRIPT_DIR/deploy-go.sh"
+source "$SCRIPT_DIR/go-route.sh"
+[[ $EUID == 0 ]] || { printf 'SKIP: deploy-go scenarios require root\n'; exit 0; }
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/iceslab-go-deploy-scenarios.XXXXXXXX")
+cleanup() { local status=$?; trap - EXIT INT TERM; rm -rf -- "$tmp"; exit "$status"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+mock_bin="$tmp/bin"
+mkdir -p "$mock_bin"
+
+cat >"$mock_bin/git" <<'MOCK_GIT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf 'git|%s\n' "$*" >>"$MOCK_GIT_LOG"
+if [[ ${1:-} == clone ]]; then
+  [[ ${MOCK_SCENARIO:-} != clone-fail ]] || exit 37
+  mkdir -p "${@: -1}"; touch "${@: -1}/.mock-target"; exit 0
+fi
+[[ ${1:-} == -C ]] || exit 2
+root=$2; shift 2
+case "${1:-}" in
+  remote) printf '%s\n' 'https://github.com/icecompany-tech/iceslab.git' ;;
+  branch) printf '%s\n' blackhole ;;
+  status|fetch|merge-base) ;;
+  rev-parse)
+    if [[ ${MOCK_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
+      n=0; [[ -f "$MOCK_LEGACY_SHA_COUNT" ]] && n=$(<"$MOCK_LEGACY_SHA_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_LEGACY_SHA_COUNT"
+      if (( n >= 2 )); then printf '%s\n' "$MOCK_LATE_LEGACY_SHA"; else printf '%s\n' "$MOCK_SOURCE_SHA"; fi
+    elif [[ "$*" == *FETCH_HEAD* || "$root" == */next || -f "$root/.mock-target" ]]; then printf '%s\n' "$MOCK_TARGET_SHA"; else printf '%s\n' "$MOCK_SOURCE_SHA"; fi
+    ;;
+  *) exit 2 ;;
+esac
+MOCK_GIT
+chmod 700 "$mock_bin/git"
+
+cat >"$mock_bin/mv" <<'MOCK_MV'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+destination=${@: -1}
+if [[ ${MOCK_SCENARIO:-} == publish-fail && ${1:-} == -T && $destination == "$MOCK_GO_BASE/installed" ]]; then
+  exit 39
+fi
+source_file=${3:-}
+if [[ ${1:-} == -T && $destination == "$MOCK_GO_BASE/installed" && -f "$source_file" ]]; then
+  value=$(<"$source_file")
+  if [[ ${MOCK_SCENARIO:-} == term-during-stop-restore-fail && $value == "$MOCK_SOURCE_SHA" ]]; then
+    exit 40
+  fi
+  if [[ ${MOCK_SCENARIO:-} == final-publish-fail && $value == "$MOCK_TARGET_SHA" ]]; then
+    exit 41
+  fi
+  /bin/mv "$@"
+  if [[ ( ${MOCK_SCENARIO:-} == term-after-pending || ${MOCK_SCENARIO:-} == recovery-late-inventory || ${MOCK_SCENARIO:-} == recovery-unhealthy || ${MOCK_SCENARIO:-} == recovery-stale-river || ${MOCK_SCENARIO:-} == recovery-frontend-503 || ${MOCK_SCENARIO:-} == recovery-no-health-frontend-workers || ${MOCK_SCENARIO:-} == recovery-api-no-health ) && $value == iceslab-update-pending:* ]]; then
+    kill -TERM "$PPID"
+    sleep 1
+    exit 143
+  fi
+  if [[ ${MOCK_SCENARIO:-} == term-after-final-sha && $value == "$MOCK_TARGET_SHA" ]]; then
+    kill -TERM "$PPID"
+    sleep 1
+    exit 143
+  fi
+  exit 0
+fi
+exec /bin/mv "$@"
+MOCK_MV
+chmod 700 "$mock_bin/mv"
+
+cat >"$mock_bin/curl" <<'MOCK_CURL'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+n=0; [[ -f "$MOCK_HEALTH_COUNT" ]] && n=$(<"$MOCK_HEALTH_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_HEALTH_COUNT"
+url=${@: -1}
+if [[ ${MOCK_SCENARIO:-} == recovery-frontend-503 && $url == */ ]]; then printf '503\n'
+elif [[ ( ${MOCK_SCENARIO:-} == health-fail || ${MOCK_SCENARIO:-} == recovery-unhealthy ) && $n -ge 2 ]]; then printf '503\n'
+else printf '200\n'; fi
+MOCK_CURL
+chmod 700 "$mock_bin/curl"
+
+cat >"$mock_bin/python3" <<'MOCK_PYTHON'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cat >/dev/null
+printf '0 0\n'
+MOCK_PYTHON
+chmod 700 "$mock_bin/python3"
+
+cat >"$mock_bin/docker" <<'MOCK_DOCKER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+log() { printf '%s\n' "$*" >>"$MOCK_ACTIONS"; }
+id_for() {
+  local service=$1 phase=$2 slot
+  case "$service" in api) slot=1;; sub) slot=2;; frontend) slot=3;; postgres) slot=4;; redis) slot=5;; memberships) slot=6;; scheduler) slot=7;; geo) slot=8;; notifications) slot=9;; *) slot=0;; esac
+  [[ $phase == old ]] && printf '111111111111111%s' "$slot" || printf '222222222222222%s' "$slot"
+}
+service_for_id() {
+  case "${1: -1}" in
+    1) printf '%s\n' api;; 2) printf '%s\n' sub;; 3) printf '%s\n' frontend;;
+    4) printf '%s\n' postgres;; 5) printf '%s\n' redis;; 6) printf '%s\n' memberships;;
+    7) printf '%s\n' scheduler;; 8) printf '%s\n' geo;; 9) printf '%s\n' notifications;;
+    *) return 1;;
+  esac
+}
+running_has() { grep -q -- "^$1|" "$MOCK_RUNNING_IDS"; }
+running_remove() {
+  local service=$1 line
+  local next=${MOCK_RUNNING_IDS}.next
+  : >"$next"
+  while IFS= read -r line; do
+    [[ "$line" == "$service|"* ]] || printf '%s\n' "$line" >>"$next"
+  done <"$MOCK_RUNNING_IDS"
+  mv -f -- "$next" "$MOCK_RUNNING_IDS"
+}
+running_add() {
+  local service=$1 phase=${2:-old}
+  running_remove "$service"
+  printf '%s|%s\n' "$service" "$(id_for "$service" "$phase")" >>"$MOCK_RUNNING_IDS"
+}
+if [[ ${1:-} == start ]]; then
+  log "docker|start|$*"
+  shift
+  for container in "$@"; do
+    service=$(service_for_id "$container") || exit 46
+    [[ "$service" != postgres && "$service" != redis ]] || exit 46
+    if [[ ${MOCK_SCENARIO:-} == partial-recovery || ${MOCK_SCENARIO:-} == partial-recovery-stop-fail ]] && [[ "$service" == scheduler ]]; then
+      running_add "$service" old
+      exit 45
+    fi
+    if [[ ${MOCK_SCENARIO:-} == inspect-after-start-fail && "$service" == scheduler ]]; then
+      running_add "$service" old
+      : >"$MOCK_START_SIDE_EFFECT"
+      exit 45
+    fi
+    running_add "$service" old
+  done
+  exit 0
+fi
+if [[ ${1:-} == stop ]]; then
+  log "docker|stop|$*"
+  shift
+  for container in "$@"; do
+    service=$(service_for_id "$container") || exit 46
+    [[ ${MOCK_SCENARIO:-} != partial-recovery-stop-fail || "$service" != memberships ]] || exit 47
+    running_remove "$service"
+  done
+  exit 0
+fi
+if [[ ${1:-} == inspect ]]; then
+  template=${3:-}; id="${@: -1}"
+  if [[ ${MOCK_SCENARIO:-} == replacement-after-stop && -f "$MOCK_REPLACED" && "$id" == *7 ]]; then exit 1; fi
+  if [[ ${MOCK_SCENARIO:-} == inspect-after-start-fail && -f "$MOCK_START_SIDE_EFFECT" && "$id" == *7 && $template == *'.State.Status'* ]]; then exit 46; fi
+  if [[ $template == *'project.working_dir'* ]]; then printf '%s\n' "$MOCK_GO_BASE/src"; exit 0; fi
+  if [[ $template == *'com.docker.compose.project"'* ]]; then printf '%s\n' "$MOCK_GO_PROJECT"; exit 0; fi
+  if [[ $template == *'com.docker.compose.service'* ]]; then service_for_id "$id"; exit; fi
+  if [[ $template == *'RestartCount'* && $template == *'join .Config.Cmd'* ]]; then
+    printf 'true 0 worker %s\n' "$(service_for_id "$id")"
+    exit 0
+  fi
+  if [[ $template == *'join .Config.Cmd'* ]]; then
+    printf 'true worker %s\n' "$(service_for_id "$id")"
+    exit 0
+  fi
+  if [[ $template == *'.State.Running'* && $template == *'.State.Health.Status'* ]]; then
+    service=$(service_for_id "$id") || exit 46
+    health=none
+    if [[ ${MOCK_SCENARIO:-} == recovery-api-no-health ]]; then
+      health=none
+    elif [[ $service == api || $service == sub ]]; then
+      health=healthy
+    fi
+    [[ ${MOCK_SCENARIO:-} != recovery-unhealthy || $service != api ]] || health=unhealthy
+    printf 'true %s\n' "$health"
+    exit 0
+  fi
+  if [[ $template == *'.State.Running'* ]]; then printf 'true 0 worker %s\n' "$(service_for_id "$id")"; exit; fi
+  if [[ $template == *'.State.Status'* ]]; then
+    if running_has "$(service_for_id "$id")"; then printf '%s\n' running; else printf '%s\n' exited; fi
+    exit
+  fi
+  exit 2
+fi
+[[ ${1:-} == compose ]] || exit 2
+shift; op=''
+for arg in "$@"; do
+  case "$arg" in
+    config|ps|build|stop|exec|down|up|start|pull) op=$arg; break ;;
+    *) : ;;
+  esac
+done || true
+log "compose|$op|$*"
+case "$op" in
+  config|start|pull) exit 0 ;;
+  build)
+    [[ ${MOCK_SCENARIO:-} != build-fail ]] || exit 38
+    exit 0
+    ;;
+  ps)
+    service="${@: -1}"
+    if [[ ${MOCK_SCENARIO:-} == legacy-live && ( $service == backend || $service == migrate ) ]]; then printf 'legacy-live\n'
+    elif [[ ${MOCK_SCENARIO:-} == legacy-migrate-race && "$*" == *"$MOCK_LEGACY_ROOT"* ]]; then
+      n=0; [[ -f "$MOCK_LEGACY_CHECK_COUNT" ]] && n=$(<"$MOCK_LEGACY_CHECK_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_LEGACY_CHECK_COUNT"
+      if (( n >= 2 )); then printf 'legacy-migrate-live\n'; fi
+    elif [[ $service == migrate && -f "$MOCK_FIRST_STOP_DONE" && ${MOCK_SCENARIO:-} == recovery-migrate-active-before-start ]]; then printf 'recovery-migrate-live\n'
+    elif [[ $service == migrate && -f "$MOCK_FIRST_STOP_DONE" && ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-before-start ]]; then exit 49
+    elif [[ $service == migrate && -f "$MOCK_FIRST_STOP_DONE" && ( ${MOCK_SCENARIO:-} == recovery-migrate-active-after-start || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-after-start || ${MOCK_SCENARIO:-} == recovery-migrate-active-after-worker || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-after-worker ) ]]; then
+      n=0; [[ -f "$MOCK_RECOVERY_MIGRATE_CHECK_COUNT" ]] && n=$(<"$MOCK_RECOVERY_MIGRATE_CHECK_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_RECOVERY_MIGRATE_CHECK_COUNT"
+      if (( n >= 2 )); then
+        if [[ ${MOCK_SCENARIO:-} == recovery-migrate-active-after-start || ${MOCK_SCENARIO:-} == recovery-migrate-active-after-worker ]]; then printf 'recovery-migrate-live\n'; else exit 49; fi
+      fi
+    elif [[ ${MOCK_SCENARIO:-} == go-migrate-live && $service == migrate ]]; then printf 'go-migrate-live\n'
+    elif [[ ${MOCK_SCENARIO:-} == go-live ]]; then printf 'go-live\n'
+    elif [[ ${MOCK_SCENARIO:-} == writers-stopped ]]; then :
+    elif [[ ${MOCK_SCENARIO:-} == ambiguous-inventory && $service == api ]]; then printf 'one\ntwo\n'
+    elif [[ ${MOCK_SCENARIO:-} == missing-worker && $service == scheduler ]]; then :
+    elif [[ $service == migrate ]]; then :
+    else
+      if [[ ${MOCK_SCENARIO:-} == recovery-late-inventory && "$*" == *' api sub frontend postgres redis memberships scheduler geo notifications' ]]; then
+        n=0; [[ -f "$MOCK_INVENTORY_CHECK_COUNT" ]] && n=$(<"$MOCK_INVENTORY_CHECK_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_INVENTORY_CHECK_COUNT"
+        if (( n >= 2 )); then running_remove scheduler; fi
+      fi
+      if [[ ${MOCK_SCENARIO:-} == post-start-inventory-loss && "$*" == *' api sub frontend postgres redis memberships scheduler geo notifications' && ! -e "$MOCK_INVENTORY_LOSS" ]]; then
+        all_running=1
+        for candidate in api sub frontend postgres redis memberships scheduler geo notifications; do
+          running_has "$candidate" || all_running=0
+        done
+        if (( all_running )); then
+          running_remove scheduler
+          : >"$MOCK_INVENTORY_LOSS"
+          log 'exit-after-successful-starts scheduler'
+        fi
+      fi
+      for candidate in api sub frontend postgres redis memberships scheduler geo notifications; do
+        [[ " $* " == *" $candidate "* ]] || continue
+        if running_has "$candidate"; then
+          while IFS='|' read -r running_service running_id; do
+            [[ $running_service == "$candidate" ]] && printf '%s\n' "$running_id"
+          done <"$MOCK_RUNNING_IDS"
+        fi
+      done
+    fi
+    exit 0
+    ;;
+  exec)
+    command_line="$*"
+    if [[ $command_line == *'sub wget'* ]]; then printf '{"journalPending":0,"journalDropped":0}\n'
+    elif [[ $command_line == *pg_dump* ]]; then
+      if [[ ${MOCK_SCENARIO:-} == signal-during-backup ]]; then
+        printf 'partial-pg-dump\n'
+        kill -TERM "$PPID"
+        sleep 1
+        exit 143
+      fi
+      if [[ ${MOCK_SCENARIO:-} == backup-fail || ${MOCK_SCENARIO:-} == replacement-after-stop || ${MOCK_SCENARIO:-} == post-start-inventory-loss || ${MOCK_SCENARIO:-} == partial-recovery || ${MOCK_SCENARIO:-} == partial-recovery-stop-fail || ${MOCK_SCENARIO:-} == inspect-after-start-fail || ${MOCK_SCENARIO:-} == term-during-stop || ${MOCK_SCENARIO:-} == term-during-stop-restore-fail || ${MOCK_SCENARIO:-} == term-during-stop-mixed || ${MOCK_SCENARIO:-} == term-during-stop-mixed-db-delay ]]; then printf 'partial-pg-dump\n'; exit 31; fi
+      printf 'verified-pg-dump\n'
+    elif [[ $command_line == *updated_at* ]]; then
+      role=all; threshold=existing
+      if [[ $command_line == *"'inbound_sync','memberships','memberships_entry_roster'"* ]]; then role=memberships
+      elif [[ $command_line == *"'geo_sets'"* ]]; then role=geo
+      elif [[ $command_line == *"'notifications'"* ]]; then role=notifications
+      elif [[ $command_line == *"'scheduler','scheduler_node_health','scheduler_node_metrics'"* ]]; then role=scheduler
+      fi
+      [[ $command_line == *to_timestamp* ]] && threshold=restarted
+      printf '%s|%s\n' "$role" "$threshold" >>"$MOCK_RIVER_QUERIES"
+      if [[ ${MOCK_SCENARIO:-} == recovery-stale-river ]]; then printf 'f\n'; else printf 't\n'; fi
+    elif [[ $command_line == *'SELECT 1'* ]]; then
+      n=0; [[ -f "$MOCK_DB_READY_COUNT" ]] && n=$(<"$MOCK_DB_READY_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_DB_READY_COUNT"
+      if [[ ${MOCK_SCENARIO:-} == term-during-stop-mixed-db-delay && $n -lt 2 ]]; then printf '0\n'; else printf '1\n'; fi
+    elif [[ $command_line == *statement_timestamp* ]]; then printf '1000\n'
+    elif [[ $command_line == *'count(*)'* ]]; then printf 't\n'
+    elif [[ $command_line == *redis-cli* ]]; then printf 'verified-redis-rdb\n'; fi
+    ;;
+  stop)
+    : >"$MOCK_FIRST_STOP_DONE"
+    for service in frontend sub scheduler geo memberships notifications api; do
+      [[ " $* " == *" $service "* ]] || continue
+      running_remove "$service"
+      if [[ ( ${MOCK_SCENARIO:-} == term-during-stop || ${MOCK_SCENARIO:-} == term-during-stop-restore-fail || ${MOCK_SCENARIO:-} == term-during-stop-mixed || ${MOCK_SCENARIO:-} == term-during-stop-mixed-db-delay || ${MOCK_SCENARIO:-} == recovery-migrate-active-before-start || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-before-start || ${MOCK_SCENARIO:-} == recovery-migrate-active-after-start || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-after-start || ${MOCK_SCENARIO:-} == recovery-migrate-active-after-worker || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-after-worker ) && $service == frontend ]]; then
+        if [[ ${MOCK_SCENARIO:-} == term-during-stop-mixed || ${MOCK_SCENARIO:-} == term-during-stop-mixed-db-delay || ${MOCK_SCENARIO:-} == recovery-migrate-active-after-worker || ${MOCK_SCENARIO:-} == recovery-migrate-inventory-error-after-worker ]]; then running_remove memberships; fi
+        kill -TERM "$PPID"
+        sleep 1
+        exit 143
+      fi
+    done
+    if [[ ${MOCK_SCENARIO:-} == replacement-after-stop ]]; then
+      : >"$MOCK_REPLACED"
+    fi
+    ;;
+  down)
+    [[ ${MOCK_SCENARIO:-} == dc-down-fail ]] && exit 44
+    : >"$MOCK_RUNNING_IDS"
+    printf '%s\n' down >"$MOCK_STATE"
+    ;;
+  up)
+    for service in api sub frontend postgres redis memberships scheduler geo notifications; do running_add "$service" new; done
+    printf '%s\n' new >"$MOCK_STATE"
+    ;;
+  *) exit 2 ;;
+esac
+MOCK_DOCKER
+chmod 700 "$mock_bin/docker"
+
+source_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+target_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+project=iceslab-go-scenario
+
+setup_case() {
+  case_root="$tmp/$1"; base="$case_root/go"; mkdir -p "$base/src" "$case_root/no-legacy"
+  printf '%s\n' "$source_sha" >"$base/installed"; printf 'GO_HTTP_PORT=3181\n' >"$base/go.env"
+  : >"$case_root/actions"; : >"$case_root/git.log"; : >"$case_root/health.count"; : >"$case_root/river-queries"; printf '%s\n' old >"$case_root/state"
+  {
+    printf '%s\n' 'api|1111111111111111' 'sub|1111111111111112' 'frontend|1111111111111113'
+    printf '%s\n' 'postgres|1111111111111114' 'redis|1111111111111115' 'memberships|1111111111111116'
+    printf '%s\n' 'scheduler|1111111111111117' 'geo|1111111111111118' 'notifications|1111111111111119'
+  } >"$case_root/running"
+  export GO_PROJECT=$project GO_INSTALL_ROOT=$base ICESLAB_DIR="$case_root/no-legacy" ICESLAB_CUTOVER_LOCK="$case_root/cutover.lock" ICESLAB_RECOVERY_READY_TIMEOUT=2
+  export MOCK_ACTIONS="$case_root/actions" MOCK_GIT_LOG="$case_root/git.log" MOCK_HEALTH_COUNT="$case_root/health.count" MOCK_RIVER_QUERIES="$case_root/river-queries" MOCK_DB_READY_COUNT="$case_root/db-ready.count" MOCK_INVENTORY_CHECK_COUNT="$case_root/inventory-check.count" MOCK_RECOVERY_MIGRATE_CHECK_COUNT="$case_root/recovery-migrate-check.count" MOCK_FIRST_STOP_DONE="$case_root/first-stop-done" MOCK_STATE="$case_root/state" MOCK_REPLACED="$case_root/replaced" MOCK_INVENTORY_LOSS="$case_root/inventory-loss" MOCK_START_SIDE_EFFECT="$case_root/start-side-effect" MOCK_RUNNING_IDS="$case_root/running" MOCK_GO_PROJECT=$project
+  unset GO_LEGACY_CUTOVER_GUARD MOCK_LEGACY_ROOT MOCK_LEGACY_CHECK_COUNT MOCK_LEGACY_SHA_COUNT MOCK_LATE_LEGACY_SHA
+  export MOCK_GO_BASE="$base" MOCK_SOURCE_SHA=$source_sha MOCK_TARGET_SHA=$target_sha MOCK_SCENARIO=$1 PATH="$mock_bin:$PATH"
+}
+run_deploy() {
+  set +e
+  bash "$DEPLOY" >"$case_root/output" 2>&1
+  case_status=$?
+  set -e
+}
+recovery_dir() { find "$base/rollback" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null || true; }
+has_action() { local wanted=$1 line; while IFS= read -r line; do [[ "$line" == "$wanted"* ]] && return 0; done <"$MOCK_ACTIONS"; return 1; }
+has_action_text() { local wanted=$1 text=$2 line; while IFS= read -r line; do [[ "$line" == "$wanted"* && "$line" == *"$text"* ]] && return 0; done <"$MOCK_ACTIONS"; return 1; }
+assert_no_action() { if has_action "$1"; then printf 'FAIL unexpected action: %s\n' "$1" >&2; return 1; fi; }
+assert_no_action_text() { if has_action_text "$1" "$2"; then printf 'FAIL unexpected action text: %s %s\n' "$1" "$2" >&2; return 1; fi; }
+action_count() { local wanted=$1 line count=0; while IFS= read -r line; do [[ "$line" == "$wanted"* ]] && count=$((count + 1)); done <"$MOCK_ACTIONS"; printf '%s\n' "$count"; }
+action_line() { local wanted=$1 text=$2 line count=0; while IFS= read -r line; do count=$((count + 1)); if [[ "$line" == "$wanted"* ]] && [[ "$line" == *"$text"* ]]; then printf '%s\n' "$count"; return 0; fi; done <"$MOCK_ACTIONS"; return 1; }
+has_river_query() { if grep -q -- "^$1|$2$" "$MOCK_RIVER_QUERIES"; then return 0; fi; printf 'FAIL missing River mock query: %s|%s\n' "$1" "$2" >&2; cat "$MOCK_RIVER_QUERIES" >&2; return 1; }
+has_field() { local file=$1 wanted=$2 line; while IFS= read -r line; do [[ "$line" == "$wanted" ]] && return 0; done <"$file"; return 1; }
+assert_old_helper_blocked() {
+  local value=$(<"$base/installed")
+  [[ -n "$value" && "$value" != "$source_sha" ]]
+}
+assert_pending_stamp() {
+  local value=$(<"$base/installed")
+  [[ -n "$value" && "$value" != "$source_sha" && "$value" != "$target_sha" && ! "$value" =~ ^[0-9a-f]{40}$ ]]
+}
+assert_old_helper_allowed() { [[ $(<"$base/installed") == "$source_sha" ]]; }
+assert_status() {
+  if [[ $case_status != "$1" ]]; then
+    printf 'FAIL %s: expected %s got %s\n' "$2" "$1" "$case_status" >&2
+    cat "$case_root/output" >&2
+    printf '%s\n' '--- mock actions ---' >&2
+    cat "$MOCK_ACTIONS" >&2
+    printf '%s\n' '--- mock git ---' >&2
+    cat "$MOCK_GIT_LOG" >&2
+    return 1
+  fi
+}
+
+setup_case success; run_deploy; assert_status 0 success
+saved=$(recovery_dir); [[ -n "$saved" && -d "$saved/src" && -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]]
+[[ $(<"$base/installed") == "$target_sha" ]]; has_action 'compose|build|'; has_action 'compose|down|'; has_action 'compose|up|'
+assert_no_action 'compose|start|'; assert_old_helper_blocked
+
+setup_case term-after-pending; run_deploy; assert_status 143 term-after-pending
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && $(<"$base/installed") == "$source_sha" ]]
+has_field "$saved/pre-migration-failure" 'phase=before-first-stop'
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-unhealthy; run_deploy; assert_status 143 recovery-unhealthy
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=readiness-failed'; has_field "$saved/rollback-required" 'inventory=complete'
+assert_pending_stamp; assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-no-health-frontend-workers; run_deploy; assert_status 143 recovery-no-health-frontend-workers
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && ! -e "$saved/rollback-required" ]]
+assert_old_helper_allowed; assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-api-no-health; run_deploy; assert_status 143 recovery-api-no-health
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=readiness-failed'; assert_pending_stamp
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-stale-river; run_deploy; assert_status 143 recovery-stale-river
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=readiness-failed'; assert_pending_stamp
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-frontend-503; run_deploy; assert_status 143 recovery-frontend-503
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=readiness-failed'; assert_pending_stamp
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case term-after-final-sha; run_deploy; assert_status 143 term-after-final-sha
+saved=$(recovery_dir); [[ -n "$saved" && -d "$saved/src" && ! -e "$saved/failed" && ! -e "$saved/rollback-required" ]]
+[[ $(<"$base/installed") == "$target_sha" && -d "$base/src" && $(action_count 'compose|down|') == 1 ]]
+
+setup_case term-during-stop; run_deploy; assert_status 143 term-during-stop
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" ]]
+[[ $(<"$base/installed") == "$source_sha" ]]
+has_action_text 'docker|start|' '1111111111111113'; assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+
+setup_case recovery-migrate-active-before-start; run_deploy; assert_status 143 recovery-migrate-active-before-start
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-active'; has_field "$saved/rollback-required" 'compensation=not-attempted'; assert_pending_stamp
+assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+printf 'PASS recovery-migrate-active-before-start\n'
+
+setup_case recovery-migrate-inventory-error-before-start; run_deploy; assert_status 143 recovery-migrate-inventory-error-before-start
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-inventory-error'; has_field "$saved/rollback-required" 'compensation=not-attempted'; assert_pending_stamp
+assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+printf 'PASS recovery-migrate-inventory-error-before-start\n'
+
+setup_case recovery-migrate-active-after-start; run_deploy; assert_status 143 recovery-migrate-active-after-start
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-active'; assert_pending_stamp
+has_action_text 'docker|start|' '1111111111111113'; has_action_text 'docker|stop|' '1111111111111113'
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action 'compose|up|'
+printf 'PASS recovery-migrate-active-after-start\n'
+
+setup_case recovery-migrate-inventory-error-after-start; run_deploy; assert_status 143 recovery-migrate-inventory-error-after-start
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-inventory-error'; assert_pending_stamp
+has_action_text 'docker|start|' '1111111111111113'; has_action_text 'docker|stop|' '1111111111111113'
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action 'compose|up|'
+printf 'PASS recovery-migrate-inventory-error-after-start\n'
+
+setup_case recovery-migrate-active-after-worker; run_deploy; assert_status 143 recovery-migrate-active-after-worker
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-active'; has_field "$saved/rollback-required" 'compensation=verified-preexisting-only'; assert_pending_stamp
+has_action_text 'docker|start|' '1111111111111113'; has_action_text 'docker|start|' '1111111111111116'
+has_action_text 'docker|stop|' '1111111111111113'; has_action_text 'docker|stop|' '1111111111111116'
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action 'compose|up|'
+before_retry=$(action_count ''); run_deploy; assert_status 1 recovery-migrate-active-after-worker-retry
+[[ $(action_count '') == "$before_retry" ]]
+[[ "$(<"$case_root/output")" == *'unfinished Go recovery'* ]]
+printf 'PASS recovery-migrate-active-after-worker\n'
+
+setup_case recovery-migrate-inventory-error-after-worker; run_deploy; assert_status 143 recovery-migrate-inventory-error-after-worker
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=go-migrate-inventory-error'; has_field "$saved/rollback-required" 'compensation=verified-preexisting-only'; assert_pending_stamp
+has_action_text 'docker|start|' '1111111111111113'; has_action_text 'docker|start|' '1111111111111116'
+has_action_text 'docker|stop|' '1111111111111113'; has_action_text 'docker|stop|' '1111111111111116'
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action 'compose|up|'
+before_retry=$(action_count ''); run_deploy; assert_status 1 recovery-migrate-inventory-error-after-worker-retry
+[[ $(action_count '') == "$before_retry" ]]
+[[ "$(<"$case_root/output")" == *'unfinished Go recovery'* ]]
+printf 'PASS recovery-migrate-inventory-error-after-worker\n'
+
+setup_case term-during-stop-mixed; run_deploy; assert_status 143 term-during-stop-mixed
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" ]]
+[[ $(<"$base/installed") == "$source_sha" ]]
+has_action_text 'docker|start|' '1111111111111113'; has_action_text 'docker|start|' '1111111111111116'
+frontend_start_line=$(action_line 'docker|start|' '1111111111111113')
+memberships_start_line=$(action_line 'docker|start|' '1111111111111116')
+marker_line=$(action_line '' 'statement_timestamp')
+[[ -n "$frontend_start_line" && -n "$memberships_start_line" && -n "$marker_line" ]]
+[[ $frontend_start_line -lt $memberships_start_line && $marker_line -lt $memberships_start_line ]]
+has_river_query memberships restarted; has_river_query scheduler existing; has_river_query geo existing; has_river_query notifications existing
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+
+setup_case term-during-stop-mixed-db-delay; run_deploy; assert_status 143 term-during-stop-mixed-db-delay
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" ]]
+[[ $(<"$base/installed") == "$source_sha" ]]
+has_action_text '' 'sh SELECT 1'; has_action_text 'docker|start|' '1111111111111116'
+
+setup_case recovery-late-inventory; run_deploy; assert_status 143 recovery-late-inventory
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=late-inventory-failed'; has_field "$saved/rollback-required" 'inventory=incomplete'
+assert_pending_stamp; assert_no_action 'compose|up|'; assert_no_action 'compose|start|'
+
+setup_case term-during-stop-restore-fail; run_deploy; assert_status 143 term-during-stop-restore-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=installed-restore-failed'; has_field "$saved/rollback-required" 'inventory=complete'; has_field "$saved/rollback-required" 'compensation=stamp-restore-failed'
+assert_pending_stamp; assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+
+setup_case clone-fail; run_deploy; assert_status 37 clone-fail
+[[ $(<"$base/installed") == "$source_sha" ]]
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+export MOCK_SCENARIO=retry-after-clone-fail
+run_deploy; assert_status 0 retry-after-clone-fail
+[[ $(<"$base/installed") == "$target_sha" ]]; has_action 'compose|down|'; has_action 'compose|up|'
+
+setup_case build-fail; run_deploy; assert_status 38 build-fail
+[[ $(<"$base/installed") == "$source_sha" ]]
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+export MOCK_SCENARIO=retry-after-build-fail
+run_deploy; assert_status 0 retry-after-build-fail
+[[ $(<"$base/installed") == "$target_sha" ]]; has_action 'compose|down|'; has_action 'compose|up|'
+
+setup_case publish-fail; run_deploy; assert_status 1 publish-fail
+[[ $(<"$base/installed") == "$source_sha" ]]
+assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
+
+setup_case final-publish-fail; run_deploy; assert_status 1 final-publish-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" && -d "$saved/failed" && -d "$base/src" ]]
+has_field "$saved/rollback-required" 'phase=publishing'; assert_pending_stamp; [[ $(action_count 'compose|down|') == 2 ]]
+
+setup_case legacy-migrate-race
+legacy_root="$case_root/legacy"; mkdir -p "$legacy_root/apps/panel-backend"
+touch "$legacy_root/.env.production" "$legacy_root/docker-compose.prod.yml"
+printf 'verified-cutover-backup\n' >"$case_root/cutover.backup"
+cutover_backup_sha=$(sha256sum "$case_root/cutover.backup" | awk '{print $1}')
+{
+  printf '%s\n' direction=legacy-to-go project="$project" source-sha="$source_sha" target-sha="$target_sha"
+  printf 'backup-path=%s\n' "$case_root/cutover.backup"
+  printf 'backup-sha256=%s\n' "$cutover_backup_sha"
+  printf '%s\n' schema-verified backup-verified writers-stopped go-writers-authorized
+} >"$case_root/cutover.gate"
+export ICESLAB_DIR="$legacy_root" GO_LEGACY_CUTOVER_GUARD="$case_root/cutover.gate"
+export MOCK_LEGACY_ROOT="$legacy_root" MOCK_LEGACY_CHECK_COUNT="$case_root/legacy-check.count"
+run_deploy; assert_status 1 legacy-migrate-race
+saved=$(recovery_dir)
+[[ -n "$saved" && -f "$saved/rollback-required" && -d "$base/src" ]]
+assert_pending_stamp
+[[ -f "$case_root/cutover.gate" && "$(<"$case_root/output")" == *'legacy writers or migrate became active before Go writer start'* ]]
+assert_no_action 'compose|up|'
+
+setup_case legacy-sha-race
+legacy_root="$case_root/legacy"; mkdir -p "$legacy_root/apps/panel-backend"
+touch "$legacy_root/.env.production" "$legacy_root/docker-compose.prod.yml"
+printf 'verified-cutover-backup\n' >"$case_root/cutover.backup"
+cutover_backup_sha=$(sha256sum "$case_root/cutover.backup" | awk '{print $1}')
+{
+  printf '%s\n' direction=legacy-to-go project="$project" source-sha="$source_sha" target-sha="$target_sha"
+  printf 'backup-path=%s\n' "$case_root/cutover.backup"
+  printf 'backup-sha256=%s\n' "$cutover_backup_sha"
+  printf '%s\n' schema-verified backup-verified writers-stopped go-writers-authorized
+} >"$case_root/cutover.gate"
+export ICESLAB_DIR="$legacy_root" GO_LEGACY_CUTOVER_GUARD="$case_root/cutover.gate"
+export MOCK_LEGACY_ROOT="$legacy_root" MOCK_LEGACY_SHA_COUNT="$case_root/legacy-sha.count"
+export MOCK_LATE_LEGACY_SHA=cccccccccccccccccccccccccccccccccccccccc
+run_deploy; assert_status 1 legacy-sha-race
+saved=$(recovery_dir)
+[[ -n "$saved" && -f "$saved/rollback-required" && -f "$case_root/cutover.gate" ]]
+[[ "$(<"$case_root/output")" == *'legacy-to-Go gate changed before Go writer start'* ]]
+assert_no_action 'compose|up|'
+
+setup_case go-migrate-live; run_deploy; assert_status 1 go-migrate-live
+[[ "$(<"$case_root/output")" == *'Go migrate is active; refusing update and backup'* && ! -e "$base/rollback" ]]
+assert_no_action 'compose|stop|'; assert_no_action 'compose|exec|'; assert_no_action 'compose|up|'
+
+setup_case backup-fail; run_deploy; assert_status 31 backup-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/postgres.dump.partial" ]]
+has_field "$saved/pre-migration-failure" 'backup-status=not-verified'; [[ ! -e "$saved/rollback-required" && $(<"$base/installed") == "$source_sha" ]]
+assert_old_helper_allowed
+for old_id in 1111111111111111 1111111111111112 1111111111111113 1111111111111116 1111111111111117 1111111111111118 1111111111111119; do has_action_text 'docker|start|' "$old_id"; done
+assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|start|' 'migrate'; assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+
+setup_case signal-during-backup; run_deploy; assert_status 143 signal-during-backup
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && ! -e "$saved/rollback-required" ]]
+has_field "$saved/pre-migration-failure" 'backup-status=not-verified'; assert_old_helper_allowed
+assert_no_action 'compose|up|'; assert_no_action 'compose|start|'
+
+setup_case replacement-after-stop; run_deploy; assert_status 31 replacement-after-stop
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=preflight-failed'; assert_no_action 'docker|start|'; assert_no_action 'docker|stop|'; assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+assert_pending_stamp
+
+setup_case post-start-inventory-loss; run_deploy; assert_status 31 post-start-inventory-loss
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=post-start-inventory-failed'; has_field "$saved/rollback-required" 'inventory=incomplete'; has_field "$saved/rollback-required" 'compensation=verified-preexisting-only'
+assert_pending_stamp
+for started_id in 1111111111111111 1111111111111112 1111111111111113 1111111111111116 1111111111111117 1111111111111118 1111111111111119; do has_action_text 'docker|start|' "$started_id"; done
+for stopped_id in 1111111111111111 1111111111111112 1111111111111113 1111111111111116 1111111111111118 1111111111111119; do has_action_text 'docker|stop|' "$stopped_id"; done
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action_text 'docker|stop|' '1111111111111117'
+
+setup_case inspect-after-start-fail; run_deploy; assert_status 31 inspect-after-start-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=start-failed'; has_field "$saved/rollback-required" 'compensation=inventory-incomplete'
+assert_pending_stamp; has_action_text 'docker|start|' '1111111111111117'; assert_no_action_text 'docker|stop|' '1111111111111117'
+
+setup_case partial-recovery; run_deploy; assert_status 31 partial-recovery
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/pre-migration-failure" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=start-failed'; has_field "$saved/rollback-required" 'inventory=incomplete'; has_field "$saved/rollback-required" 'compensation=verified-preexisting-only'
+assert_pending_stamp
+for started_id in 1111111111111111 1111111111111112 1111111111111113 1111111111111116 1111111111111117; do has_action_text 'docker|start|' "$started_id"; has_action_text 'docker|stop|' "$started_id"; done
+has_action_text 'docker|start|' '1111111111111117'; assert_no_action_text 'docker|start|' '1111111111111114'; assert_no_action_text 'docker|start|' '1111111111111115'
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'; assert_no_action 'compose|start|'; assert_no_action 'compose|up|'
+
+setup_case partial-recovery-stop-fail; run_deploy; assert_status 31 partial-recovery-stop-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" ]]
+has_field "$saved/rollback-required" 'reason=start-failed'; has_field "$saved/rollback-required" 'compensation=stop-failed'
+[[ "$(<"$case_root/output")" == *'compensation could not stop every container started by this attempt'* ]]
+assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text 'docker|stop|' '1111111111111115'
+assert_pending_stamp
+
+setup_case health-fail; run_deploy; assert_status 1 health-fail
+saved=$(recovery_dir)
+if [[ -z "$saved" || ! -f "$saved/rollback-required" || ! -d "$saved/failed" || ! -d "$base/src" ]]; then
+  printf 'FAIL health-fail files under %s\n' "$base" >&2
+  find "$base" -maxdepth 4 -print >&2
+  cat "$case_root/output" >&2
+  return 1 2>/dev/null || exit 1
+fi
+has_field "$saved/rollback-required" 'phase=attempted'; assert_pending_stamp; [[ $(action_count 'compose|down|') -ge 2 ]]
+
+setup_case dc-down-fail; run_deploy; assert_status 44 dc-down-fail
+saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" && ! -e "$saved/src" ]]
+has_field "$saved/rollback-required" 'phase=attempted'; assert_pending_stamp; [[ $(action_count 'compose|down|') -ge 1 ]]
+
+setup_case recovery; mkdir -p "$base/rollback/pending"; touch "$base/rollback/pending/rollback-required"; run_deploy; assert_status 1 recovery
+[[ ! -s "$MOCK_ACTIONS" && "$(<"$case_root/output")" == *'unfinished Go recovery'* ]]
+
+setup_case ambiguous-inventory; run_deploy; assert_status 1 ambiguous-inventory
+[[ "$(<"$case_root/output")" == *'ambiguous or missing running service inventory: api'* && ! -e "$base/rollback" ]]
+
+setup_case missing-worker; run_deploy; assert_status 1 missing-worker
+[[ "$(<"$case_root/output")" == *'ambiguous or missing running service inventory: scheduler'* && ! -e "$base/rollback" ]]
+assert_no_action 'compose|stop|'; assert_no_action 'compose|start|'; assert_no_action 'docker|start|'
+
+writer_root="$tmp/writers"; go_writer_root="$writer_root/go"; legacy_writer_root="$writer_root/legacy"
+mkdir -p "$go_writer_root/src" "$legacy_writer_root/apps/panel-backend"
+touch "$go_writer_root/go.env" "$go_writer_root/src/docker-compose.go.yml" "$legacy_writer_root/.env.production" "$legacy_writer_root/docker-compose.prod.yml"
+MOCK_GO_BASE="$go_writer_root" MOCK_SCENARIO=writers-stopped go_writers_stopped "$go_writer_root" "$project"
+if (MOCK_GO_BASE="$go_writer_root" MOCK_SCENARIO=go-live go_writers_stopped "$go_writer_root" "$project"); then exit 1; fi
+MOCK_GO_BASE="$go_writer_root" MOCK_SCENARIO=writers-stopped legacy_writers_stopped "$legacy_writer_root"
+if (MOCK_GO_BASE="$go_writer_root" MOCK_SCENARIO=legacy-live legacy_writers_stopped "$legacy_writer_root"); then exit 1; fi
+
+printf 'PASS Go deploy scenarios: upgrade, TERM before stop/partial stop/after final SHA, SHA-restore and inspect uncertainty guards, pre-cutover clone/build/publish failures and retry, active migrate refusal, stale legacy SHA refusal, backup failure, replacement preflight, post-start inventory compensation, start-effect error compensation, health failure, dc down failure, recovery repeat, exact IDs, missing worker, both writer directions\n'

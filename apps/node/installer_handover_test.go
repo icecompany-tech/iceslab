@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -46,6 +48,11 @@ type handoverRun struct {
 	err        error
 }
 
+const (
+	handoverRefSHA     = "1111111111111111111111111111111111111111"
+	nodeHandoverRefSHA = "2222222222222222222222222222222222222222"
+)
+
 // runHandover calls handover_to_ref of the installer at path with ref and
 // repo, the arguments `--a "b c"`, ICESLAB_REF_SHA set and "hello" on stdin.
 // curlExit and body are what the stand-in curl does.
@@ -71,9 +78,14 @@ func runHandover(t *testing.T, path, ref, repo, scriptPath string, curlExit int,
 		handoverSection(t, path) + "\n" +
 		"handover_to_ref '" + ref + "' '" + repo + "' " + scriptPath + " \"$@\"\necho continued\n"
 	cmd := exec.Command(bash, "-c", prog, "installer", "--a", "b c")
+	installerSHA := sha256.Sum256([]byte(body))
 	cmd.Env = []string{
 		"PATH=" + bin + ":/usr/bin:/bin", "TMPDIR=" + dir, "CALLS=" + calls, "SERVED=" + served,
-		"CURL_EXIT=" + strconv.Itoa(curlExit), "ICESLAB_REF_SHA=abc123", "ICESLAB_NODE_REF_SHA=def456",
+		"CURL_EXIT=" + strconv.Itoa(curlExit), "ICESLAB_REF_SHA=" + handoverRefSHA,
+		"ICESLAB_NODE_REF_SHA=" + nodeHandoverRefSHA,
+	}
+	if filepath.Base(path) == "install-iceslab.sh" {
+		cmd.Env = append(cmd.Env, "ICESLAB_HANDOVER_SCRIPT_SHA256="+hex.EncodeToString(installerSHA[:]))
 	}
 	if extraEnv != "" {
 		cmd.Env = append(cmd.Env, extraEnv)
@@ -84,8 +96,14 @@ func runHandover(t *testing.T, path, ref, repo, scriptPath string, curlExit int,
 	return handoverRun{out: string(out), calls: string(c), err: err}
 }
 
-// The installer served by the stand-in: says what it was given.
+// The installer served by the stand-in: says what it was given. The comments
+// are the safety-contract markers required by the latest panel handover guard.
 const otherInstaller = "#!/usr/bin/env bash\n" +
+	"# go_route_inventory_root\n" +
+	"# legacy_writers_stopped\n" +
+	"# go_writers_stopped\n" +
+	"# legacy_rollback_gate_valid\n" +
+	"# go_route_consume_gate\n" +
 	"read -r line\n" +
 	"echo \"handed marker=$ICESLAB_HANDOVER args=$1|$2 sha=$ICESLAB_REF_SHA/$ICESLAB_NODE_REF_SHA stdin=$line\"\n"
 
@@ -109,7 +127,7 @@ func TestTheInstallerHandsOverToTheRefItIsAskedFor(t *testing.T) {
 			for _, want := range []string{
 				"log: Handing over to the installer of " + ref + " (" + wantURL + ")",
 				// The same arguments, the marker, the SHA pins and the terminal.
-				"handed marker=" + ref + " args=--a|b c sha=abc123/def456 stdin=hello",
+				"handed marker=" + ref + " args=--a|b c sha=" + handoverRefSHA + "/" + nodeHandoverRefSHA + " stdin=hello",
 			} {
 				if !strings.Contains(r.out, want) {
 					t.Errorf("%s %s: the output lacks %q:\n%s", name, ref, want, r.out)
@@ -162,6 +180,15 @@ func TestAnInstallerThatCannotBeFetchedStopsTheInstall(t *testing.T) {
 			}
 		}
 	}
+	// The latest panel installer verifies the fetched bytes before exec. Keep
+	// the unsafe-installer refusal covered separately from the shared fetch
+	// refusal cases; the node installer has the same handover entry contract but
+	// does not carry this panel cutover guard.
+	unsafe := "#!/usr/bin/env bash\nread -r line\necho unsafe\n"
+	r := runHandover(t, installers["install-iceslab.sh"], "v0.2.1", repo, "scripts/install-iceslab.sh", 0, unsafe, "")
+	if r.err == nil || !strings.Contains(r.out, "lacks the cutover safety contract") {
+		t.Errorf("panel unsafe installer was accepted:\n%s", r.out)
+	}
 	// A fork's URL in either spelling names the same repository.
 	for _, spelt := range []string{"https://github.com/me/fork", "https://github.com/me/fork.git", "https://github.com/me/fork/"} {
 		r := runHandover(t, installers["install-iceslab.sh"], "v0.2.1", spelt, "scripts/install-iceslab.sh", 0, otherInstaller, "")
@@ -176,12 +203,14 @@ func TestAnInstallerThatCannotBeFetchedStopsTheInstall(t *testing.T) {
 // such as +dev left out), so a bump that forgets it fails here and not on
 // every operator's install, where a stale one would hand over on each run.
 func TestBothInstallersCarryTheSameHandoverAndTheReleaseVersion(t *testing.T) {
-	a := handoverSection(t, installers["install-iceslab.sh"])
-	b := handoverSection(t, installers["install-iceslab-node.sh"])
-	fnA := a[strings.Index(a, "\nhandover_to_ref() {"):]
-	fnB := b[strings.Index(b, "\nhandover_to_ref() {"):]
-	if fnA != fnB {
-		t.Error("handover_to_ref differs between the two installers")
+	for name, path := range installers {
+		fn := handoverFunction(t, path)
+		assertCommonHandoverContract(t, name, fn)
+		if name == "install-iceslab.sh" {
+			assertPanelHandoverGuards(t, fn)
+		} else {
+			assertNodeHandoverGuards(t, fn)
+		}
 	}
 	refA, refB := scriptRef(t, installers["install-iceslab.sh"]), scriptRef(t, installers["install-iceslab-node.sh"])
 	if refA != refB {
@@ -200,6 +229,61 @@ func TestBothInstallersCarryTheSameHandoverAndTheReleaseVersion(t *testing.T) {
 		if refA != release {
 			t.Errorf("ICESLAB_SCRIPT_REF is %s, %s says %s (RELEASING §4b: bump both)", refA, pkg, release)
 		}
+	}
+}
+
+func handoverFunction(t *testing.T, path string) string {
+	t.Helper()
+	section := handoverSection(t, path)
+	start := strings.Index(section, "\nhandover_to_ref() {")
+	if start == -1 {
+		t.Fatalf("%s: no handover_to_ref function", path)
+	}
+	return section[start:]
+}
+
+func assertCommonHandoverContract(t *testing.T, name, fn string) {
+	t.Helper()
+	for _, want := range []string{
+		`[[ -n "${ICESLAB_HANDOVER:-}" || "$ref" == "$ICESLAB_SCRIPT_REF" ]] && return 0`,
+		`owner_name="${repo%/}"`,
+		`owner_name="${owner_name%.git}"`,
+		`https://raw.githubusercontent.com/`,
+		`tmp="$(mktemp`,
+		`curl -fsSL --proto '=https' --retry 3 -o "$tmp" "$url"`,
+		`head -c 2 "$tmp"`,
+		`export ICESLAB_HANDOVER="$ref"`,
+		`exec bash "$tmp" "$@"`,
+	} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("%s: common handover contract lacks %q", name, want)
+		}
+	}
+}
+
+func assertPanelHandoverGuards(t *testing.T, fn string) {
+	t.Helper()
+	for _, want := range []string{
+		`expected_sha=${ICESLAB_REF_SHA:-}`,
+		`expected_script_sha=${ICESLAB_HANDOVER_SCRIPT_SHA256:-}`,
+		`command -v sha256sum`,
+		`actual_script_sha=$(sha256sum`,
+		`go_route_inventory_root`,
+		`legacy_writers_stopped`,
+		`go_writers_stopped`,
+		`legacy_rollback_gate_valid`,
+		`go_route_consume_gate`,
+	} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("panel handover guard lacks %q", want)
+		}
+	}
+}
+
+func assertNodeHandoverGuards(t *testing.T, fn string) {
+	t.Helper()
+	if !strings.Contains(fn, `url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${ref}/${path}"`) {
+		t.Error("node handover guard no longer validates the GitHub owner/repository URL")
 	}
 }
 
