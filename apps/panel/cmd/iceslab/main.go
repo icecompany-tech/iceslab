@@ -93,7 +93,7 @@ func run(args []string) error {
 		}
 	}
 	if !renderSub && (len(args) != 1 || args[0] != "sub") {
-		return fmt.Errorf("usage: iceslab api [migrate [directory] | first-admin username | openapi [path]] | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
+		return fmt.Errorf("usage: iceslab api [migrate [directory] | migrate-public [directory] | verify-public [directory] | first-admin username | openapi [path]] | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
 	}
 	cfg, err := settings.SubFromEnv(os.LookupEnv)
 	if err != nil {

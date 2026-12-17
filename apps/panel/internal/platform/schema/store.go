@@ -1,6 +1,5 @@
-// Package schema runs the Go side's migrations: its own Postgres schema `panel`
-// and one version table per module (01-target.md, rule 4; decision 30.10). The
-// schema `public` stays with Prisma until its last reader has moved.
+// Package schema runs Go's private migrations and the canonical public SQL
+// history. Public migration receipts remain compatible with Prisma.
 package schema
 
 import (
@@ -108,6 +107,57 @@ func providerFor(db *sql.DB, module string, fsys fs.FS) (*goose.Provider, error)
 // explicitly selected development database. Each migration and its Prisma-format
 // receipt commit together; a fresh process resumes at the first missing receipt.
 func BootstrapStand(ctx context.Context, dsn string, src fs.FS, logger *slog.Logger) error {
+	return withPublicMigrationLock(ctx, dsn, src, func(conn *sql.Conn, files []standMigration) error {
+		if err := migratePublic(ctx, conn, files); err != nil {
+			return err
+		}
+		if err := Up(ctx, dsn); err != nil {
+			return fmt.Errorf("initialize Go schema: %w", err)
+		}
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return errors.New("invalid stand database configuration")
+		}
+		defer pool.Close()
+		if err := UpMemberships(ctx, pool, logger); err != nil {
+			return fmt.Errorf("initialize workers: %w", err)
+		}
+		return bootstrapScheduler(ctx, pool, logger)
+	})
+}
+
+// MigratePublic applies the canonical public SQL without starting the API or
+// initializing the private worker schemas.
+func MigratePublic(ctx context.Context, dsn string, src fs.FS) error {
+	return withPublicMigrationLock(ctx, dsn, src, func(conn *sql.Conn, files []standMigration) error {
+		return migratePublic(ctx, conn, files)
+	})
+}
+
+// VerifyPublic checks the canonical bundle and the complete active receipt
+// history in a read-only transaction. It fails if migrations are pending.
+// Receipts attest to history; they do not establish the live schema's DDL.
+func VerifyPublic(ctx context.Context, dsn string, src fs.FS) (int, error) {
+	var applied int
+	err := withPublicMigrationLock(ctx, dsn, src, func(conn *sql.Conn, files []standMigration) error {
+		tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return fmt.Errorf("begin public history verification: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		applied, _, err = readPublicHistory(ctx, tx, files)
+		if err != nil {
+			return err
+		}
+		if applied != len(files) {
+			return fmt.Errorf("public migrations pending: %d applied of %d; next is %s", applied, len(files), files[applied].name)
+		}
+		return nil
+	})
+	return applied, err
+}
+
+func withPublicMigrationLock(ctx context.Context, dsn string, src fs.FS, run func(*sql.Conn, []standMigration) error) error {
 	files, err := standPublicFiles(src)
 	if err != nil {
 		return err
@@ -122,14 +172,17 @@ func BootstrapStand(ctx context.Context, dsn string, src fs.FS, logger *slog.Log
 		return errors.New("cannot connect to stand database")
 	}
 	defer func() { _ = conn.Close() }()
-	// Prisma Migrate uses the same PostgreSQL session advisory lock. Keep this
-	// dedicated connection until both the public and private schemas are ready.
+	// Prisma Migrate uses the same PostgreSQL session advisory lock.
 	if _, err = conn.ExecContext(ctx, "SELECT pg_advisory_lock(72707369)"); err != nil {
 		return fmt.Errorf("lock stand migrations: %w", err)
 	}
 	if _, err = conn.ExecContext(ctx, "SET search_path TO public"); err != nil {
 		return fmt.Errorf("select public schema: %w", err)
 	}
+	return run(conn, files)
+}
+
+func migratePublic(ctx context.Context, conn *sql.Conn, files []standMigration) error {
 	next, err := standHistory(ctx, conn, files)
 	if err != nil {
 		return err
@@ -139,66 +192,13 @@ func BootstrapStand(ctx context.Context, dsn string, src fs.FS, logger *slog.Log
 			return fmt.Errorf("public migration %s: %w", file.name, err)
 		}
 	}
-	if err := Up(ctx, dsn); err != nil {
-		return fmt.Errorf("initialize Go schema: %w", err)
-	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return errors.New("invalid stand database configuration")
-	}
-	defer pool.Close()
-	if err := UpMemberships(ctx, pool, logger); err != nil {
-		return fmt.Errorf("initialize workers: %w", err)
-	}
-	return bootstrapScheduler(ctx, pool, logger)
+	return nil
 }
 
 func standHistory(ctx context.Context, conn *sql.Conn, files []standMigration) (int, error) {
-	var exists bool
-	if err := conn.QueryRowContext(ctx, "SELECT to_regclass('public._prisma_migrations') IS NOT NULL").Scan(&exists); err != nil {
-		return 0, fmt.Errorf("locate migration history: %w", err)
-	}
-	seen := make(map[string]string)
-	if exists {
-		rows, err := conn.QueryContext(ctx, "SELECT migration_name,checksum,finished_at IS NOT NULL FROM public._prisma_migrations WHERE rolled_back_at IS NULL")
-		if err != nil {
-			return 0, fmt.Errorf("read migration history: %w", err)
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var name, sum string
-			var finished bool
-			if err := rows.Scan(&name, &sum, &finished); err != nil {
-				return 0, fmt.Errorf("scan migration history: %w", err)
-			}
-			if _, duplicate := seen[name]; !finished || duplicate {
-				return 0, errors.New("stand has an unresolved or duplicate migration")
-			}
-			seen[name] = sum
-		}
-		if err := rows.Err(); err != nil {
-			return 0, fmt.Errorf("read migration history: %w", err)
-		}
-	}
-	if len(seen) > len(files) {
-		return 0, errors.New("stand migration history exceeds the selected migration set")
-	}
-	for _, f := range files[:len(seen)] {
-		sum, ok := seen[f.name]
-		if !ok || !f.matchesChecksum(sum) {
-			return 0, fmt.Errorf("stand history mismatch at %s", f.name)
-		}
-	}
-	if len(seen) == 0 {
-		var populated bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname <> '_prisma_migrations' AND relkind IN ('r','p','v','m','S','f','c'))
-			OR EXISTS(SELECT FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typtype IN ('e','d','r'))
-			OR EXISTS(SELECT FROM pg_proc WHERE pronamespace = 'public'::regnamespace)`).Scan(&populated); err != nil {
-			return 0, fmt.Errorf("inspect public schema: %w", err)
-		}
-		if populated {
-			return 0, errors.New("public stand schema is populated without a committed migration history")
-		}
+	next, exists, err := readPublicHistory(ctx, conn, files)
+	if err != nil {
+		return 0, err
 	}
 	if !exists {
 		_, err := conn.ExecContext(ctx, `CREATE TABLE public._prisma_migrations (
@@ -210,7 +210,74 @@ func standHistory(ctx context.Context, conn *sql.Conn, files []standMigration) (
 			return 0, fmt.Errorf("create migration history: %w", err)
 		}
 	}
-	return len(seen), nil
+	return next, nil
+}
+
+type publicHistoryReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readPublicHistory(ctx context.Context, conn publicHistoryReader, files []standMigration) (int, bool, error) {
+	var exists bool
+	if err := conn.QueryRowContext(ctx, "SELECT to_regclass('public._prisma_migrations') IS NOT NULL").Scan(&exists); err != nil {
+		return 0, false, fmt.Errorf("locate migration history: %w", err)
+	}
+	var applied int
+	if exists {
+		// Prisma may record a manually resolved migration after later receipts.
+		// Audit timestamps do not define the order of the canonical SQL.
+		rows, err := conn.QueryContext(ctx, `SELECT migration_name,checksum,finished_at IS NOT NULL
+			FROM public._prisma_migrations WHERE rolled_back_at IS NULL
+			ORDER BY migration_name COLLATE "C"`)
+		if err != nil {
+			return 0, true, fmt.Errorf("read migration history: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var name, sum string
+			var finished bool
+			if err := rows.Scan(&name, &sum, &finished); err != nil {
+				return 0, true, fmt.Errorf("scan migration history: %w", err)
+			}
+			if err := checkPublicReceipt(files, applied, name, sum, finished); err != nil {
+				return 0, true, err
+			}
+			applied++
+		}
+		if err := rows.Err(); err != nil {
+			return 0, true, fmt.Errorf("read migration history: %w", err)
+		}
+	}
+	if applied == 0 {
+		var populated bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname <> '_prisma_migrations' AND relkind IN ('r','p','v','m','S','f','c'))
+			OR EXISTS(SELECT FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typtype IN ('e','d','r'))
+			OR EXISTS(SELECT FROM pg_proc WHERE pronamespace = 'public'::regnamespace)`).Scan(&populated); err != nil {
+			return 0, exists, fmt.Errorf("inspect public schema: %w", err)
+		}
+		if populated {
+			return 0, exists, errors.New("public stand schema is populated without a committed migration history")
+		}
+	}
+	return applied, exists, nil
+}
+
+func checkPublicReceipt(files []standMigration, index int, name, checksum string, finished bool) error {
+	if index == len(files) {
+		return errors.New("public migration history exceeds the selected migration set")
+	}
+	expected := files[index]
+	if name != expected.name {
+		return fmt.Errorf("public migration history does not match canonical prefix at %s", expected.name)
+	}
+	if !finished {
+		return fmt.Errorf("public migration %s has an unresolved receipt", expected.name)
+	}
+	if !expected.matchesChecksum(checksum) {
+		return fmt.Errorf("public migration %s checksum mismatch", expected.name)
+	}
+	return nil
 }
 
 func applyStandMigration(ctx context.Context, conn *sql.Conn, file standMigration) error {

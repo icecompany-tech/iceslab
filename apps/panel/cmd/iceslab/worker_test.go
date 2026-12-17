@@ -40,7 +40,7 @@ func TestNativeCommandsFailClosed(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://127.0.0.1:1/legacy")
 	t.Setenv("API_TS_BACKEND", "invalid")
 	for _, command := range []string{
-		"api", "api-stand", "api migrate", "worker memberships", "worker scheduler",
+		"api", "api-stand", "api migrate", "api migrate-public", "api verify-public", "worker memberships", "worker scheduler",
 		"worker geo", "worker notifications", "api-stand worker scheduler",
 		"api-stand worker geo", "user-update-stand worker notifications",
 	} {
@@ -48,7 +48,7 @@ func TestNativeCommandsFailClosed(t *testing.T) {
 			t.Fatalf("%s did not reject an empty native database before startup", command)
 		}
 	}
-	for _, command := range []string{"worker", "worker unknown", "worker geo extra", "api typo"} {
+	for _, command := range []string{"worker", "worker unknown", "worker geo extra", "api typo", "api verify-public dir extra", "api migrate-public dir extra"} {
 		if err := run(strings.Fields(command)); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Fatalf("unexpected command accepted: %s", command)
 		}
