@@ -26,6 +26,7 @@ type User = {
   firstConnectedAt: string | null;
   lastOnlineAt: string | null;
   lastConnectedNodeId: string | null;
+  lastConnectedNodeName: string | null;
 };
 type Registry = { total: number; users: User[] };
 
@@ -79,6 +80,55 @@ async function onlineNow() {
   expect(res.statusCode, res.body).toBe(200);
   return res.json<{ users: { onlineNow: number } }>().users.onlineNow;
 }
+
+it('keeps seen users out of nodeId=none after node deletion and sorts never last', async () => {
+  const softNode = await createNode('synthetic-soft-node');
+  const hardNode = await createNode('synthetic-hard-node');
+  const liveNode = await createNode('synthetic-live-node');
+  const seenSoft = await createUser('seen-soft');
+  const seenHard = await createUser('seen-hard');
+  const seenLive = await createUser('seen-live');
+  const neverMissing = await createUser('never-missing');
+  const neverNull = await createUser('never-null');
+  const nodeWithoutTime = await createUser('node-no-time');
+  const deleted = await createUser('deleted-never');
+  const observed = Date.parse('2026-11-27T11:00:00Z');
+  for (const [i, { user, node }] of [
+    { user: seenSoft, node: softNode }, { user: seenHard, node: hardNode }, { user: seenLive, node: liveNode },
+  ].entries()) {
+    const activity = { lastConnectedNodeId: node.id, onlineAt: new Date(observed - i * 60_000) };
+    await prisma.userTraffic.upsert({ where: { userId: user.id }, create: { userId: user.id, ...activity }, update: activity });
+  }
+  await prisma.userTraffic.deleteMany({ where: { userId: neverMissing.id } });
+  await prisma.userTraffic.upsert({ where: { userId: neverNull.id }, create: { userId: neverNull.id }, update: {} });
+  const partialActivity = { lastConnectedNodeId: liveNode.id, onlineAt: null };
+  await prisma.userTraffic.upsert({
+    where: { userId: nodeWithoutTime.id }, create: { userId: nodeWithoutTime.id, ...partialActivity }, update: partialActivity,
+  });
+  await prisma.user.update({ where: { id: deleted.id }, data: { deletedAt: new Date(observed) } });
+  await prisma.node.update({ where: { id: softNode.id }, data: { deletedAt: new Date(observed) } });
+  await prisma.node.delete({ where: { id: hardNode.id } });
+
+  for (const [query, total] of [['nodeId=none', 2], ['online=never', 3], ['nodeId=none&online=never', 2]] as const) {
+    const first = await registry(`?${query}&sort=username&limit=1&page=1`);
+    const second = await registry(`?${query}&sort=username&limit=1&page=2`);
+    expect([first.total, second.total]).toEqual([total, total]);
+    expect(first.users.map(({ id }) => id)).toEqual([neverMissing.id]);
+    expect(second.users.map(({ id }) => id)).toEqual([neverNull.id]);
+  }
+  const third = await registry('?online=never&sort=username&limit=1&page=3');
+  expect(third.total).toBe(3);
+  expect(third.users.map(({ id }) => id)).toEqual([nodeWithoutTime.id]);
+  const partial = await registry(`?nodeId=${liveNode.id}&online=never`);
+  expect(partial.total).toBe(1);
+  expect(partial.users).toMatchObject([{ id: nodeWithoutTime.id, lastConnectedNodeId: liveNode.id, lastOnlineAt: null }]);
+  const sorted = await registry('?sort=lastOnline&order=desc');
+  expect(sorted.total).toBe(6);
+  expect(sorted.users.slice(0, 3).map(({ id }) => id)).toEqual([seenSoft.id, seenHard.id, seenLive.id]);
+  expect(sorted.users[0]).toMatchObject({ lastConnectedNodeId: softNode.id, lastConnectedNodeName: null });
+  expect(sorted.users[1]).toMatchObject({ lastConnectedNodeId: null, lastOnlineAt: new Date(observed - 60_000).toISOString() });
+  expect(sorted.users[2]).toMatchObject({ lastConnectedNodeId: liveNode.id, lastConnectedNodeName: liveNode.name });
+});
 
 const response = (...ids: string[]) => ({
   users: ids.map((userId) => ({ userId, bytesIn: 9, bytesOut: 1 })),

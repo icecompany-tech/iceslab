@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { ONLINE_WINDOW_MS } from '@iceslab/shared';
 import Fastify from 'fastify';
 import { enforceScopes } from '../auth/scope.hook.js';
 import { NodeTransport } from '../nodes/nodes.transport.js';
@@ -47,14 +48,18 @@ async function storeDays(first: number, last: number, directions: boolean, zero 
   });
 }
 
-async function overview(): Promise<DashboardOverview['traffic']> {
+async function readOverview(): Promise<DashboardOverview> {
   const response = await app.inject({
     method: 'GET',
     url: '/api/dashboard/overview',
     headers: { authorization: `Bearer ${token}` },
   });
   expect(response.statusCode, response.body).toBe(200);
-  return response.json<DashboardOverview>().traffic;
+  return response.json<DashboardOverview>();
+}
+
+async function overview(): Promise<DashboardOverview['traffic']> {
+  return (await readOverview()).traffic;
 }
 
 beforeAll(async () => {
@@ -96,6 +101,37 @@ afterAll(async () => {
   if (tokenId) await prisma.apiToken.deleteMany({ where: { id: tokenId } });
   await prisma.node.deleteMany({ where: { id: nodeId } });
   await prisma.$disconnect();
+});
+
+it('counts never-connected users without traffic rows in GET /api/dashboard/overview', async () => {
+  const cutoff = Date.parse(NOW) - ONLINE_WINDOW_MS;
+  const fixtures = [
+    { name: 'missing' },
+    { name: 'never', onlineAt: null },
+    { name: 'offline', onlineAt: new Date(TODAY - 1) },
+    { name: 'boundary', onlineAt: new Date(cutoff) },
+    { name: 'online', onlineAt: new Date(cutoff + 1) },
+    { name: 'deleted-missing', deletedAt: new Date(NOW) },
+    { name: 'deleted-never', onlineAt: null, deletedAt: new Date(NOW) },
+    { name: 'deleted-online', onlineAt: new Date(NOW), deletedAt: new Date(NOW) },
+  ].map((fixture) => ({ ...fixture, id: randomUUID() }));
+
+  try {
+    await prisma.user.createMany({ data: fixtures.map(({ id, name, deletedAt }) => ({
+      id, shortId: id.slice(0, 16), username: `presence-${name}`, deletedAt,
+      subscriptionToken: id, hysteriaPassword: 'fixture', amneziawgPrivateKey: 'fixture',
+      amneziawgPublicKey: 'fixture', naivePassword: 'fixture', xrayUuid: id,
+    })) });
+    await prisma.userTraffic.createMany({ data: fixtures.flatMap(({ id, onlineAt }) =>
+      onlineAt === undefined ? [] : [{ userId: id, onlineAt }],
+    ) });
+
+    expect((await readOverview()).users).toEqual({
+      total: 5, byStatus: { active: 5 }, onlineNow: 1, onlineToday: 2, onlineThisWeek: 3, neverOnline: 2,
+    });
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: fixtures.map(({ id }) => id) } } });
+  }
 });
 
 describe('GET /api/dashboard/overview completed UTC traffic', () => {

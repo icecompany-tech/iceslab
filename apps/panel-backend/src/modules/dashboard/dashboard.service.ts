@@ -223,8 +223,8 @@ async function userMetrics(): Promise<DashboardOverview['users']> {
       prisma.userTraffic.count({
         where: { user: { deletedAt: null }, onlineAt: { gte: weekCutoff } },
       }),
-      prisma.userTraffic.count({
-        where: { user: { deletedAt: null }, onlineAt: null },
+      prisma.user.count({
+        where: { deletedAt: null, OR: [{ traffic: { is: null } }, { traffic: { onlineAt: null } }] },
       }),
       prisma.user.count({ where: { deletedAt: null } }),
     ]);

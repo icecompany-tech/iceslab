@@ -13,12 +13,15 @@ export type UserWithTraffic = User & {
  *
  * The node behind `lastConnectedNodeId` is joined here rather than looked up by
  * the caller: the list hands back up to 500 rows and the column shows a name,
- * so resolving ids client-side would be a second request per page. Only id and
- * name are selected, a node row carries keys and hardening flags that have no
- * business in a user DTO.
+ * so resolving ids client-side would be a second request per page. The deletion
+ * marker allows the DTO to suppress a soft-deleted node's name.
  */
+export const USER_TRAFFIC_INCLUDE = {
+  lastConnectedNode: { select: { id: true, name: true, deletedAt: true } },
+} satisfies Prisma.UserTrafficInclude;
+
 const USER_INCLUDE = {
-  traffic: { include: { lastConnectedNode: { select: { id: true, name: true } } } },
+  traffic: { include: USER_TRAFFIC_INCLUDE },
   groupMembers: { select: { groupId: true } },
 } satisfies Prisma.UserInclude;
 
@@ -91,7 +94,7 @@ function orderClause(
     case 'lifetimeTraffic':
       return { traffic: { lifetimeTrafficBytes: order } };
     case 'lastOnline':
-      return { traffic: { onlineAt: order } };
+      return { traffic: { onlineAt: { sort: order, nulls: 'last' } } };
     case 'firstConnected':
       return { traffic: { firstConnectedAt: order } };
     case 'expireAt':
@@ -241,7 +244,7 @@ export async function list(params: ListParams): Promise<{
   }
 
   if (params.nodeId === NODE_FILTER_NONE) {
-    and.push({ OR: [{ traffic: { is: null } }, { traffic: { lastConnectedNodeId: null } }] });
+    and.push({ OR: [{ traffic: { is: null } }, { traffic: { lastConnectedNodeId: null, onlineAt: null } }] });
   } else if (params.nodeId) {
     and.push({ traffic: { lastConnectedNodeId: params.nodeId } });
   }
