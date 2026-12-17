@@ -21,9 +21,57 @@
 set -euo pipefail
 
 ops_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+source "$ops_dir/go-route.sh"
 if [[ $ops_dir =~ ^/opt/(iceslab-go(-[a-z0-9]+)*)/src/scripts/ops$ ]]; then
     export GO_PROJECT=${BASH_REMATCH[1]}
     exec bash "$ops_dir/deploy-go.sh" "$@"
+fi
+
+project=${GO_PROJECT:-iceslab-go}
+go_root="${GO_INSTALL_ROOT:-/opt/$project}"
+legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree.\n' >&2; exit 3; }
+cutover_lock=$(go_route_lock_path)
+exec 8>"$cutover_lock"
+flock -n 8 || { printf 'iceslab: another Iceslab cutover is running.\n' >&2; exit 3; }
+route_state=$(go_route_state "$go_root" "$legacy_root")
+if [[ "$route_state" == legacy ]]; then
+    go_route_require_legacy_compatibility "$go_root" "$legacy_root" "$route_state" || exit 3
+fi
+if [[ "$route_state" == go ]]; then
+    printf 'iceslab: direct legacy deploy entrypoint is blocked while Go is installed.\n' >&2
+    printf 'Use scripts/iceslab.sh deploy or deploy-go for the Go path.\n' >&2
+    exit 3
+fi
+if [[ "$route_state" == legacy && ${ICESLAB_LEGACY_DEPLOY:-0} != 1 ]]; then
+    printf 'iceslab: legacy installation detected at %s; refusing implicit legacy deploy.\n' "$legacy_root" >&2
+    printf 'Use scripts/iceslab.sh legacy-deploy only for an approved rollback after schema/backup/writer checks.\n' >&2
+    exit 3
+fi
+legacy_gate=''
+legacy_source_sha=''
+go_target_sha=''
+if [[ "$route_state" == legacy && ${ICESLAB_LEGACY_DEPLOY:-0} == 1 ]] &&
+    { go_install_present "$go_root" || go_install_partial "$go_root"; }; then
+    go_recovery_pending "$go_root" && { printf 'iceslab: unfinished Go recovery is pending; complete the explicit recovery path first.\n' >&2; exit 3; }
+    go_route_cwd_matches "$legacy_root" || { printf 'iceslab: legacy root does not match the current compose working directory.\n' >&2; exit 3; }
+    legacy_compose_root "$legacy_root" || { printf 'iceslab: legacy compose root is incomplete.\n' >&2; exit 3; }
+    legacy_writers_stopped "$legacy_root" || { printf 'iceslab: legacy writers are not stopped for rollback.\n' >&2; exit 3; }
+    go_writers_stopped "$go_root" "$project" || { printf 'iceslab: Go writers are not stopped or cannot be inventoried for rollback.\n' >&2; exit 3; }
+    legacy_gate=${LEGACY_ROLLBACK_GUARD:-}
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || { printf 'iceslab: legacy source SHA is not verifiable.\n' >&2; exit 3; }
+    go_target_sha=$(cat "$go_root/installed" 2>/dev/null || true)
+    legacy_rollback_gate_valid "$legacy_gate" "$project" "$legacy_source_sha" "$go_target_sha" || {
+        printf 'iceslab: Go/partial-Go and legacy installations coexist; rollback requires a fresh go-to-legacy gate.\n' >&2
+        exit 3
+    }
+fi
+if [[ "$route_state" == clean ]]; then
+    printf 'iceslab: no completed Go installation found; use scripts/install-go.sh.\n' >&2
+    exit 2
+fi
+if [[ "$route_state" == go-incomplete ]]; then
+    printf 'iceslab: incomplete Go installation at %s; refusing legacy deploy.\n' "$go_root" >&2
+    exit 3
 fi
 
 LIB_PREFIX="deploy"
@@ -113,12 +161,39 @@ else
     reexec_if_updated "$DEPLOY_SELF_SUM" "$DEPLOY_SELF" "$@"
 fi
 
+# Consume the one-shot rollback capability only after the possible source
+# re-exec. Otherwise the first copy could spend it and hand the new copy a
+# stale/missing capability before any writer is launched.
+if [[ -n "$legacy_gate" ]]; then
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || {
+        printf 'iceslab: legacy source SHA is not verifiable after sync/reexec.\n' >&2
+        exit 3
+    }
+    legacy_writers_stopped "$legacy_root" || {
+        printf 'iceslab: legacy writers or migrate became active before legacy writer start.\n' >&2
+        exit 3
+    }
+    legacy_rollback_gate_valid "$legacy_gate" "$project" "$legacy_source_sha" "$go_target_sha" || {
+        printf 'iceslab: rollback gate no longer matches the post-sync source SHA.\n' >&2
+        exit 3
+    }
+    go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || {
+        printf 'iceslab: reverse route changed before rollback-gate consumption; no legacy writers started.\n' >&2
+        exit 3
+    }
+    go_route_consume_gate "$legacy_gate" legacy_rollback_gate_valid "$project" "$legacy_source_sha" "$go_target_sha" || {
+        printf 'iceslab: rollback gate could not be consumed; no legacy writers started.\n' >&2
+        exit 3
+    }
+fi
+
 # ───── Step 2: rebuild (BEFORE migrate) ─────
 # Build first. The migrate one-shot below runs the same iceslab-backend:latest
 # image, so the migration files baked into it must already be the new ones.
 # If migrate ran first against the previous image, a deploy that adds a
 # migration would skip it and the fresh backend would boot on an un-migrated
 # DB. So: build, then migrate.
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 if [[ $NO_CACHE -eq 1 ]]; then
     step 2 "rebuild backend + frontend (--no-cache)"
     # retry: the build pulls base images + npm/prisma engine over the network,
@@ -138,6 +213,7 @@ step 3 "prisma migrate deploy"
 # makes postgres:5432 unresolvable. Starting postgres first and using
 # `up --abort-on-container-exit` for the one-shot migrate sidesteps that.
 # Runs the image built in step 2, so new migrations are present.
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 "${DC[@]}" up -d postgres
 # Wait for postgres to accept connections before the one-shot migrate; a cold
 # start otherwise races and migrate fails with a confusing "connection refused".
@@ -146,6 +222,10 @@ for _i in $(seq 1 30); do
     if [[ $_i -eq 30 ]]; then log_warn "postgres not ready after 30s; running migrate anyway"; fi
     sleep 1
 done
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || {
+    printf 'iceslab: reverse route changed while waiting for postgres; no migrate or legacy writers started.\n' >&2
+    exit 3
+}
 # migrate runs ONCE (no retry): success = migrations applied; a non-zero here is
 # a real migration/SQL error (shown inline above), not a transient blip.
 "${DC[@]}" up --abort-on-container-exit --exit-code-from migrate migrate
@@ -154,6 +234,7 @@ step_done
 
 # ───── Step 4: restart all services ─────
 step 4 "restart all services"
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 "${DC[@]}" up -d --build
 step_done
 

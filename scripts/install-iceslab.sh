@@ -23,6 +23,8 @@
 #   ICESLAB_REF        Branch/tag/sha (default v0.3.1, pinned for alpha)
 #   ICESLAB_REF_SHA    Optional commit SHA to verify after checkout. Defeats
 #                      upstream tag re-pointing. Recommended for prod.
+#   ICESLAB_HANDOVER_SCRIPT_SHA256  Required SHA-256 of a non-default installer
+#                      before control is handed to that legacy version.
 #   FRONTEND_PORT        Host port the SPA listens on (default 8080)
 #   CORS_ORIGIN          Allowed origin for the API (default http://<vps-ip>:<FRONTEND_PORT>)
 #   PANEL_DOMAIN         If set (e.g. panel.example.com), install + configure Caddy
@@ -31,6 +33,52 @@
 #                        otherwise Let's Encrypt HTTP-01 challenge will fail.
 
 set -euo pipefail
+
+# The Go installer is the default clean-install path. This large script is
+# retained as an explicit legacy fallback for rollback/maintenance only; it
+# must not be selected accidentally on a fresh host.
+if [[ ${ICESLAB_LEGACY_INSTALL:-0} != 1 ]]; then
+  script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  if [[ -r "$script_dir/install-go.sh" ]]; then
+    exec bash "$script_dir/install-go.sh" "$@"
+  fi
+  printf 'iceslab: legacy installer is disabled by default. Run scripts/install-go.sh from the checked-out release.\n' >&2
+  printf 'For an approved legacy rollback only, set ICESLAB_LEGACY_INSTALL=1 explicitly.\n' >&2
+  exit 2
+fi
+
+# Even the explicit legacy fallback is refused on a clean host or a Go-only
+# host. If both stacks exist, it needs the opposite-direction one-shot rollback
+# gate and the common cutover lock before this script can create writers.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+legacy_gate_pending=0
+if [[ -r "$script_dir/ops/go-route.sh" ]]; then
+  source "$script_dir/ops/go-route.sh"
+  legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree.\n' >&2; exit 3; }
+  go_root="${GO_INSTALL_ROOT:-/opt/${GO_PROJECT:-iceslab-go}}"
+  cutover_lock=$(go_route_lock_path)
+  exec 8>"$cutover_lock"
+  flock -n 8 || { printf 'iceslab: another Iceslab cutover is running.\n' >&2; exit 3; }
+  route_state=$(go_route_state "$go_root" "$legacy_root")
+  if [[ "$route_state" == legacy ]]; then
+    go_route_require_legacy_compatibility "$go_root" "$legacy_root" "$route_state" || exit 3
+  fi
+  [[ "$route_state" == legacy ]] || { printf 'iceslab: explicit legacy install requires a detected legacy inventory.\n' >&2; exit 3; }
+  go_route_cwd_matches "$legacy_root" || { printf 'iceslab: legacy root does not match the current compose working directory.\n' >&2; exit 3; }
+  legacy_compose_root "$legacy_root" || { printf 'iceslab: legacy compose root is incomplete.\n' >&2; exit 3; }
+  if go_install_present "$go_root" || go_install_partial "$go_root"; then
+    go_recovery_pending "$go_root" && { printf 'iceslab: unfinished Go recovery is pending; complete the explicit recovery path first.\n' >&2; exit 3; }
+    legacy_writers_stopped "$legacy_root" || { printf 'iceslab: legacy writers are not stopped for rollback.\n' >&2; exit 3; }
+    go_writers_stopped "$go_root" "${GO_PROJECT:-iceslab-go}" || { printf 'iceslab: Go writers are not stopped or cannot be inventoried for rollback.\n' >&2; exit 3; }
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || { printf 'iceslab: legacy source SHA is not verifiable.\n' >&2; exit 3; }
+    go_target_sha=$(cat "$go_root/installed" 2>/dev/null || true)
+    legacy_rollback_gate_valid "${LEGACY_ROLLBACK_GUARD:-}" "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate is not bound to this project, source/target SHA or backup.\n' >&2; exit 3; }
+    legacy_gate_pending=1
+  fi
+else
+  printf 'iceslab: explicit legacy install requires the checked-out router and inventory guard.\n' >&2
+  exit 3
+fi
 
 log()  { printf '\033[1;34m[iceslab]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
@@ -164,7 +212,7 @@ ICESLAB_SCRIPT_REF="v0.3.1"
 # keeps every descriptor. A copy that cannot be fetched stops the install
 # here, in words: running this version over that tree is what this prevents.
 handover_to_ref() {
-  local ref="$1" repo="$2" path="$3" owner_name url tmp
+  local ref="$1" repo="$2" path="$3" owner_name github_repo url tmp expected_sha expected_script_sha actual_script_sha required
   shift 3
   [[ -n "${ICESLAB_HANDOVER:-}" || "$ref" == "$ICESLAB_SCRIPT_REF" ]] && return 0
   owner_name="${repo%/}"
@@ -172,7 +220,15 @@ handover_to_ref() {
   if [[ ! "$owner_name" =~ ^https://github\.com/([^/]+/[^/]+)$ ]]; then
     fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref from $repo, which is not a GitHub repository it can fetch $path from. Run $path from $ref of that repository, or set ICESLAB_HANDOVER=off to run this one over it."
   fi
-  url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${ref}/${path}"
+  expected_sha=${ICESLAB_REF_SHA:-}
+  [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    fail "ICESLAB_REF_SHA must pin the handover ref to a full commit SHA before legacy control is transferred."
+  expected_script_sha=${ICESLAB_HANDOVER_SCRIPT_SHA256:-}
+  [[ "$expected_script_sha" =~ ^[0-9a-f]{64}$ ]] ||
+    fail "ICESLAB_HANDOVER_SCRIPT_SHA256 must pin the handover installer bytes before legacy control is transferred."
+  command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required to verify the handover installer before legacy control is transferred"
+  github_repo=${owner_name#https://github.com/}
+  url="https://raw.githubusercontent.com/${github_repo}/${ref}/${path}"
   tmp="$(mktemp "${TMPDIR:-/tmp}/iceslab-installer.XXXXXX")" || fail "cannot create a temp file for the $ref installer"
   if ! curl -fsSL --proto '=https' --retry 3 -o "$tmp" "$url"; then
     rm -f "$tmp"
@@ -182,6 +238,17 @@ handover_to_ref() {
     rm -f "$tmp"
     fail "$url is not an installer script. Nothing was changed."
   fi
+  actual_script_sha=$(sha256sum -- "$tmp" | awk '{print $1}')
+  if [[ "$actual_script_sha" != "$expected_script_sha" ]]; then
+    rm -f "$tmp"
+    fail "$url does not match ICESLAB_HANDOVER_SCRIPT_SHA256; legacy control was not transferred"
+  fi
+  for required in go_route_inventory_root legacy_writers_stopped go_writers_stopped legacy_rollback_gate_valid go_route_consume_gate; do
+    if ! grep -Fq "$required" "$tmp"; then
+      rm -f "$tmp"
+      fail "handover ref $ref lacks the cutover safety contract ($required); legacy control was not transferred"
+    fi
+  done
   log "Handing over to the installer of $ref ($url)"
   export ICESLAB_HANDOVER="$ref"
   exec bash "$tmp" "$@"
@@ -677,6 +744,25 @@ COMPOSE_PARALLEL_LIMIT=1 DOCKER_BUILDKIT=1 \
   docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" build --progress=plain
 
 step "Database migrations"
+if [[ "$legacy_gate_pending" == 1 ]]; then
+  # Consume the one-shot rollback authorization only after any ref handover
+  # and checkout have completed, immediately before the first legacy writer.
+  # The SHA and inventory are deliberately re-read here: an early validation
+  # must not authorize a different checkout later in this process.
+  legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree after checkout.\n' >&2; exit 3; }
+  go_route_cwd_matches "$legacy_root" || { printf 'iceslab: legacy root changed after checkout.\n' >&2; exit 3; }
+  legacy_compose_root "$legacy_root" || { printf 'iceslab: canonical legacy compose root is incomplete after checkout.\n' >&2; exit 3; }
+  go_root="${GO_INSTALL_ROOT:-/opt/${GO_PROJECT:-iceslab-go}}"
+  go_writers_stopped "$go_root" "${GO_PROJECT:-iceslab-go}" || { printf 'iceslab: Go writers became active or cannot be inventoried before legacy migration.\n' >&2; exit 3; }
+  legacy_source_sha=$(go_route_git_sha "$legacy_root") || { printf 'iceslab: legacy source SHA is not verifiable after checkout.\n' >&2; exit 3; }
+  go_target_sha=$(cat "$go_root/installed" 2>/dev/null || true)
+  legacy_writers_stopped "$legacy_root" || { printf 'iceslab: legacy writers are not stopped before rollback migration.\n' >&2; exit 3; }
+  legacy_rollback_gate_valid "${LEGACY_ROLLBACK_GUARD:-}" "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate changed or is not bound to this checkout.\n' >&2; exit 3; }
+  go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || { printf 'iceslab: reverse route changed before rollback-gate consumption; no legacy writers started.\n' >&2; exit 3; }
+  go_route_consume_gate "${LEGACY_ROLLBACK_GUARD:-}" legacy_rollback_gate_valid "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate could not be consumed.\n' >&2; exit 3; }
+  legacy_gate_pending=0
+fi
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" run --rm migrate
 
 step "Launch stack + health check"
@@ -690,6 +776,7 @@ step "Launch stack + health check"
 # Backend first, and the frontend, the only published port, after the first admin
 # exists: a panel with no admin must never be reachable, or whoever gets there
 # first owns it.
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 if ! docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d backend; then
   printf '\n\033[1;31mThe stack did not come up. The backend says:\033[0m\n' >&2
   docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 backend >&2 || true

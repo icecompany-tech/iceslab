@@ -13,10 +13,28 @@ esac
 [[ $# == 0 && $EUID == 0 ]] || die 'run as root with no extra arguments'
 project=${GO_PROJECT:-iceslab-go}
 [[ $project =~ ^iceslab-go(-[a-z0-9]+)*$ ]] || die 'invalid project'
+go_cutover_guard=${GO_LEGACY_CUTOVER_GUARD:-}
+install_root=${GO_INSTALL_ROOT:-}
 for key in ${!GO_@} ${!COMPOSE_@}; do unset "$key"; done
 ops=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-base=/opt/$project
+base=${install_root:-/opt/$project}
+[[ "$base" = /* && "$base" != / && "$base" != *$'\n'* ]] || die 'invalid Go installation root'
 [[ ! -L $base && ! -L $base/src && -f $base/installed && -f $base/go.env ]] || die 'no completed Go installation'
+source "$ops/go-route.sh"
+legacy_root=$(go_route_inventory_root) || die 'ICESLAB_DIR and ICESLAB_LEGACY_DIR must name the same legacy root'
+cutover_lock=$(go_route_lock_path)
+exec 8>"$cutover_lock"
+flock -n 8 || die 'another Iceslab cutover is running'
+go_recovery_pending "$base" && die 'unfinished Go recovery is pending; complete the explicit recovery path before retrying'
+cutover_gate=''
+legacy_source_sha=''
+if legacy_install_present "$legacy_root"; then
+    legacy_compose_root "$legacy_root" || die 'legacy inventory has no complete compose root'
+    legacy_writers_stopped "$legacy_root" || die 'legacy writers are still running or cannot be inventoried'
+    cutover_gate=$go_cutover_guard
+    [[ -n "$cutover_gate" && -f "$cutover_gate" ]] || die 'legacy installation detected; no automatic Go cutover gate'
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || die 'legacy inventory has no verifiable source SHA'
+fi
 cd "$base"
 exec 9>install.lock
 flock -n 9 || die 'another installation is running'
@@ -41,22 +59,64 @@ for f in storage.yml edge.yml; do
     if [[ -f $f ]]; then extra+=(-f "$base/$f"); fi
 done
 dc() { docker compose -p "$project" --env-file go.env -f src/docker-compose.go.yml "${extra[@]}" "$@"; }
+write_installed_value() {
+    local value=$1 tmp
+    tmp=$(mktemp "$base/.installed.XXXXXXXX") || return 1
+    if ! printf '%s\n' "$value" >"$tmp" || ! chmod 600 "$tmp" || ! mv -T -- "$tmp" "$base/installed"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+go_migrate_stopped() {
+    local running
+    if ! running=$(dc ps -q --status running migrate); then
+        die 'cannot inventory the Go migrate service before backup'
+    fi
+    [[ -z "$running" ]] || die 'Go migrate is active; refusing update and backup'
+}
+recovery_migrate_stopped() {
+    local running
+    if ! running=$(dc ps -q --status running migrate 2>/dev/null); then
+        recovery_migrate_reason=inventory-error
+        return 1
+    fi
+    if [[ -n "$running" ]]; then
+        recovery_migrate_reason=active
+        return 1
+    fi
+    recovery_migrate_reason=stopped
+}
 health() {
     [[ $(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health") == 200 ]]
 }
+recovery_ready_timeout=${ICESLAB_RECOVERY_READY_TIMEOUT:-90}
+[[ $recovery_ready_timeout =~ ^[1-9][0-9]*$ ]] || die 'invalid recovery readiness timeout'
 source "$ops/go-workers.sh"
 dc config --quiet
 health || die 'current API unhealthy'
-for service in api sub frontend postgres redis memberships scheduler geo notifications; do
+old_running_services=(api sub frontend postgres redis memberships scheduler geo notifications)
+declare -A old_running_ids=()
+old_running_containers=()
+for service in "${old_running_services[@]}"; do
     id=$(dc ps -q --status running "$service")
-    [[ -n $id && $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") == "$base/src" ]] || die "unexpected service: $service"
+    [[ -n $id && "$id" != *$'\n'* ]] || die "ambiguous or missing running service inventory: $service"
+    [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") == "$base/src" ]] || die "unexpected service: $service"
+    for previous_id in "${old_running_containers[@]}"; do
+        [[ "$previous_id" != "$id" ]] || die "ambiguous duplicate container inventory: $service"
+    done
+    old_running_ids[$service]=$id
+    old_running_containers+=("$id")
     case "$service" in
         memberships|scheduler|geo|notifications) old_worker_ids[$service]=$id ;;
     esac
 done
+go_migrate_stopped
 git -C src fetch --no-tags origin "$ref"
 target=$(git -C src rev-parse --verify 'FETCH_HEAD^{commit}')
 [[ -z ${ICESLAB_REF_SHA:-} || $target == "$ICESLAB_REF_SHA" ]] || die 'unexpected target SHA'
+if [[ -n "$cutover_gate" ]]; then
+    go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$target" || die 'legacy-to-go gate is not bound to this source/target SHA or verified backup'
+fi
 git -C src merge-base --is-ancestor "$old" "$target" || die 'not a fast-forward'
 mkdir -p rollback
 saved=$(mktemp -d "$base/rollback/$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
@@ -82,39 +142,353 @@ fi
 stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
 stage build "${build[@]}" frontend
 
+declare -a recovery_start_ids=()
+declare -a recovery_started_ids=()
+declare -A recovery_preexisting_ids=()
+declare -A recovery_expected_ids=()
+declare -A recovery_actual_ids=()
+recovery_river_marker=''
+
+recovery_preflight() {
+    local service id project_label working_dir compose_service state
+    declare -A seen_ids=()
+    recovery_start_ids=()
+    recovery_started_ids=()
+    recovery_preexisting_ids=()
+    recovery_expected_ids=()
+    recovery_actual_ids=()
+    recovery_restarted_worker_roles=()
+    recovery_existing_worker_roles=()
+    [[ ${#old_running_services[@]} -eq 9 && ${#old_running_ids[@]} -eq 9 ]] || return 1
+    for service in "${old_running_services[@]}"; do
+        id=${old_running_ids[$service]:-}
+        [[ -n $id && -z ${seen_ids[$id]+x} ]] || return 1
+        seen_ids[$id]=1
+        recovery_expected_ids[$id]=$service
+        project_label=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id" 2>/dev/null) || return 1
+        [[ $project_label == "$project" ]] || return 1
+        working_dir=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id" 2>/dev/null) || return 1
+        [[ $working_dir == "$base/src" ]] || return 1
+        compose_service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || return 1
+        [[ $compose_service == "$service" ]] || return 1
+        state=$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null) || return 1
+        case $state in
+            running)
+                recovery_preexisting_ids[$id]=$service
+                case $service in
+                    memberships|scheduler|geo|notifications) recovery_existing_worker_roles+=("$service") ;;
+                esac
+                ;;
+            exited)
+                recovery_start_ids+=("$id")
+                case $service in
+                    memberships|scheduler|geo|notifications) recovery_restarted_worker_roles+=("$service") ;;
+                esac
+                ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+recovery_inventory() {
+    local running id
+    recovery_actual_ids=()
+    running=$(dc ps -q --status running "${old_running_services[@]}" 2>/dev/null) || return 1
+    while IFS= read -r id; do
+        [[ -n $id ]] || continue
+        recovery_actual_ids[$id]=1
+    done <<<"$running"
+}
+
+recovery_complete_inventory() {
+    local id
+    recovery_inventory || return 1
+    [[ ${#recovery_actual_ids[@]} -eq ${#old_running_services[@]} ]] || return 1
+    for id in "${old_running_containers[@]}"; do
+        [[ -n ${recovery_actual_ids[$id]+x} ]] || return 1
+    done
+    for id in "${!recovery_actual_ids[@]}"; do
+        [[ -n ${recovery_expected_ids[$id]+x} ]] || return 1
+    done
+}
+
+recovery_http_ready() {
+    local path=$1 status
+    status=$(curl --noproxy '*' -sS --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" 2>/dev/null) || return 1
+    [[ $status == 200 ]]
+}
+
+recovery_services_ready() {
+    local deadline=$((SECONDS + recovery_ready_timeout)) service id inspection running health_status ready
+    while (( SECONDS < deadline )); do
+        ready=1
+        for service in api sub frontend memberships scheduler geo notifications; do
+            id=$(dc ps -q --status running "$service" 2>/dev/null) || { ready=0; break; }
+            [[ "$id" == "${old_running_ids[$service]:-}" ]] || { ready=0; break; }
+            inspection=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null) || { ready=0; break; }
+            read -r running health_status <<<"$inspection"
+            [[ $running == true ]] || { ready=0; break; }
+            case $service in
+                api|sub) [[ $health_status == healthy ]] || { ready=0; break; } ;;
+            esac
+        done
+        if (( ready )) && recovery_worker_processes_ready \
+            && recovery_http_ready /health && recovery_http_ready / \
+            && river_recovery_queues_ready; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+recovery_preexisting_inventory() {
+    local id
+    recovery_inventory || return 1
+    [[ ${#recovery_actual_ids[@]} -eq ${#recovery_preexisting_ids[@]} ]] || return 1
+    for id in "${!recovery_actual_ids[@]}"; do
+        [[ -n ${recovery_preexisting_ids[$id]+x} ]] || return 1
+    done
+    for id in "${!recovery_preexisting_ids[@]}"; do
+        [[ -n ${recovery_actual_ids[$id]+x} ]] || return 1
+    done
+}
+
+write_recovery_blocked_marker() {
+    local reason=$1 inventory=$2 compensation=${3:-not-attempted}
+    cat >"$saved/rollback-required" <<EOF
+project=$project
+from-sha=$target
+target-sha=$old
+phase=pre-migration-recovery
+backup-status=not-verified
+recovery=manual-container-inventory
+reason=$reason
+inventory=$inventory
+compensation=$compensation
+EOF
+    chmod 600 "$saved/rollback-required"
+}
+
+stop_recovery_started() {
+    local id state failed=0
+    for id in "${recovery_started_ids[@]}"; do
+        state=$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null) || { failed=1; continue; }
+        if [[ $state == running ]]; then
+            docker stop "$id" >/dev/null 2>&1 || failed=1
+        elif [[ $state != exited ]]; then
+            failed=1
+        fi
+    done
+    return "$failed"
+}
+
+recovery_start_one() {
+    local id=$1
+    if docker start "$id" >/dev/null 2>&1; then
+        recovery_started_ids+=("$id")
+        return 0
+    fi
+    if [[ $(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null || true) == running ]]; then
+        recovery_started_ids+=("$id")
+    fi
+    return 1
+}
+
+recovery_start_nonworkers() {
+    local id service
+    for id in "${recovery_start_ids[@]}"; do
+        service=${recovery_expected_ids[$id]:-}
+        case $service in
+            memberships|scheduler|geo|notifications) continue ;;
+        esac
+        recovery_start_one "$id" || return 1
+    done
+}
+
+recovery_start_workers() {
+    local id service
+    for id in "${recovery_start_ids[@]}"; do
+        service=${recovery_expected_ids[$id]:-}
+        case $service in
+            memberships|scheduler|geo|notifications) recovery_start_one "$id" || return 1 ;;
+        esac
+    done
+}
+
 rollback() {
-    local rc=$?
+    local rc=${1:-$?}
     trap - EXIT INT TERM
-    echo "Restoring previous application. Backup directory: $saved" >&2
+    set +e
+    echo "Restoring previous application files only. Recovery directory: $saved" >&2
+    mkdir -p "$saved"
+    # Write the marker before attempting docker down or file moves. A failed
+    # compose shutdown must never erase the only recovery instructions.
+    cat >"$saved/rollback-required" <<EOF
+project=$project
+from-sha=$target
+target-sha=$old
+phase=$migration_phase
+recovery=restore-verified-backup-on-separate-volumes
+postgres-backup=$saved/postgres.dump
+redis-backup=$saved/redis.rdb
+EOF
+    chmod 600 "$saved/rollback-required"
     if [[ -d "$saved/src" ]]; then
         if [[ -d src ]]; then
-            dc down --timeout 30
-            mv -T src "$saved/failed"
+            dc down --timeout 30 || echo 'compose down failed; shared volumes remain unrecovered' >&2
+            mv -T src "$saved/failed" || echo 'could not preserve failed checkout' >&2
         fi
-        mv -T "$saved/src" src
-        cp "$saved/go.env" go.env
-        cp "$saved/installed" installed
+        mv -T "$saved/src" src || echo 'could not restore previous checkout' >&2
+        cp "$saved/go.env" go.env || true
     fi
-    # A failed backup can leave the original containers stopped but reusable.
-    # Require fresh queue registration even if Compose reuses their IDs.
-    dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
-    dc stop memberships scheduler geo notifications
-    old_worker_ids=()
-    mark_worker_launch || die 'cannot read rollback worker launch time'
-    dc up -d --no-build --pull never --wait --wait-timeout 180
-    health || die 'previous API failed health check'
-    workers_ready || die 'previous Go workers failed to register after rollback'
+    # Never start old writers on a schema that may already contain the new
+    # ledger. A compatible rollback must restore the checked backup on separate
+    # target volumes; this trap leaves current volumes stopped and evidence intact.
+    echo "Rollback not started on shared volumes; restore the verified backups on separate volumes." >&2
     exit "$rc"
 }
-resume_frontend() {
-    local rc=$?
+pre_migration_failure() {
+    local rc=$? recovery_failed=0 inventory_status compensation_status
     trap - EXIT INT TERM
-    dc start frontend
+    set +e
+    mkdir -p "$saved"
+    for partial in "$saved/postgres.dump" "$saved/redis.rdb"; do
+        if [[ -f "$partial" ]]; then mv -f -- "$partial" "$partial.partial" || true; fi
+    done
+    cat >"$saved/pre-migration-failure" <<EOF
+project=$project
+source-sha=$old
+target-sha=$target
+phase=$migration_phase
+backup-status=not-verified
+EOF
+    chmod 600 "$saved/pre-migration-failure"
+    # The old checkout and old compose files are still active at this point.
+    # Revalidate every saved ID before starting anything. PostgreSQL and Redis
+    # may still be running because the backup failure happens before they are
+    # stopped; never stop or restart those already-running containers.
+    if ! recovery_preflight; then
+        write_recovery_blocked_marker 'preflight-failed' 'not-verified'
+        echo 'pre-migration recovery blocked: saved container inventory changed or is incomplete' >&2
+        exit "$rc"
+    fi
+    # A migrate container may have appeared after the first stop. Never use
+    # die here: recovery must leave its marker and must not start old writers
+    # while the schema owner is active or its inventory is unknowable.
+    if ! recovery_migrate_stopped; then
+        write_recovery_blocked_marker "go-migrate-$recovery_migrate_reason" 'incomplete' 'not-attempted'
+        echo "pre-migration recovery blocked: Go migrate is $recovery_migrate_reason" >&2
+        exit "$rc"
+    fi
+    # Start non-workers first.  Once PostgreSQL is available, take the River
+    # marker before starting any worker that was previously stopped.  Existing
+    # workers are checked separately and must not be made to report inside the
+    # 90-second recovery timeout.
+    if ! recovery_start_nonworkers; then
+        recovery_failed=1
+    elif ! wait_for_recovery_database; then
+        recovery_failed=1
+    elif ! mark_worker_launch; then
+        recovery_failed=1
+    else
+        recovery_river_marker=$river_marker
+        recovery_start_workers || recovery_failed=1
+    fi
+    if (( recovery_failed )); then
+        if stop_recovery_started; then
+            if recovery_preexisting_inventory; then
+                compensation_status=verified-preexisting-only
+            else
+                compensation_status=inventory-incomplete
+            fi
+        else
+            compensation_status=stop-failed
+            echo 'pre-migration recovery blocked: compensation could not stop every container started by this attempt' >&2
+        fi
+        inventory_status=incomplete
+        write_recovery_blocked_marker 'start-failed' "$inventory_status" "$compensation_status"
+        echo 'pre-migration recovery blocked: failed to restore the complete saved container inventory' >&2
+        exit "$rc"
+    fi
+    if ! recovery_complete_inventory; then
+        if stop_recovery_started; then
+            if recovery_preexisting_inventory; then
+                compensation_status=verified-preexisting-only
+            else
+                compensation_status=inventory-incomplete
+            fi
+        else
+            compensation_status=stop-failed
+            echo 'pre-migration recovery blocked: compensation could not stop every container started by this attempt' >&2
+        fi
+        write_recovery_blocked_marker 'post-start-inventory-failed' 'incomplete' "$compensation_status"
+        echo 'pre-migration recovery blocked: post-start inventory is incomplete' >&2
+    elif ! recovery_services_ready; then
+        if stop_recovery_started; then
+            if recovery_preexisting_inventory; then
+                compensation_status=verified-preexisting-only
+            else
+                compensation_status=inventory-incomplete
+            fi
+        else
+            compensation_status=stop-failed
+            echo 'pre-migration recovery blocked: compensation could not stop services after readiness failure' >&2
+        fi
+        if recovery_complete_inventory; then
+            inventory_status=complete
+        else
+            inventory_status=incomplete
+        fi
+        write_recovery_blocked_marker 'readiness-failed' "$inventory_status" "$compensation_status"
+        echo 'pre-migration recovery blocked: restored API, subscription, frontend or worker services are not ready' >&2
+    elif ! recovery_complete_inventory; then
+        if stop_recovery_started; then
+            if recovery_preexisting_inventory; then
+                compensation_status=verified-preexisting-only
+            else
+                compensation_status=inventory-incomplete
+            fi
+        else
+            compensation_status=stop-failed
+            echo 'pre-migration recovery blocked: compensation could not stop services after late inventory failure' >&2
+        fi
+        write_recovery_blocked_marker 'late-inventory-failed' 'incomplete' "$compensation_status"
+        echo 'pre-migration recovery blocked: final container inventory changed before SHA restore' >&2
+    elif ! recovery_migrate_stopped; then
+        if stop_recovery_started; then
+            if recovery_preexisting_inventory; then
+                compensation_status=verified-preexisting-only
+            else
+                compensation_status=inventory-incomplete
+            fi
+        else
+            compensation_status=stop-failed
+            echo 'pre-migration recovery blocked: compensation could not stop every container started by this attempt' >&2
+        fi
+        if recovery_complete_inventory; then
+            inventory_status=complete
+        else
+            inventory_status=incomplete
+        fi
+        write_recovery_blocked_marker "go-migrate-$recovery_migrate_reason" "$inventory_status" "$compensation_status"
+        echo "pre-migration recovery blocked: Go migrate is $recovery_migrate_reason before SHA restore" >&2
+    elif ! write_installed_value "$(<"$saved/installed")"; then
+        write_recovery_blocked_marker 'installed-restore-failed' 'complete' 'stamp-restore-failed'
+        echo 'pre-migration recovery blocked: could not restore the previous installed SHA' >&2
+    fi
     exit "$rc"
 }
-trap resume_frontend EXIT
+installed_pending="iceslab-update-pending:$project:$(date -u +%Y%m%dT%H%M%SZ)"
+migration_phase=before-first-stop
+trap pre_migration_failure EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if ! write_installed_value "$installed_pending"; then
+    trap - EXIT INT TERM
+    die 'cannot atomically mark the installation as updating'
+fi
+migration_phase=pre-migration
 # Stop new downloads first. Keep the publisher and journal receiver reachable.
 dc stop frontend
 deadline=$((SECONDS + 90))
@@ -133,22 +507,48 @@ print(pending, dropped)')
     sleep 1
 done
 echo 'Subscription journal drained'
-trap rollback EXIT
 dc stop sub scheduler geo memberships notifications api
+go_migrate_stopped
 dc exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' >"$saved/postgres.dump"
 dc exec -T postgres pg_restore -l <"$saved/postgres.dump" >/dev/null
 dc exec -T redis sh -ec 'p=$(mktemp); trap "rm -f -- $p" EXIT; redis-cli --rdb "$p" >/dev/null; redis-check-rdb "$p" >/dev/null; cat "$p"' >"$saved/redis.rdb"
 [[ -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]] || die 'empty database backup'
+migration_phase=attempted
+trap rollback EXIT
 dc down --timeout 30
 mv -T src "$saved/src"
 mv -T "$saved/next" src
 mv -T "$saved/next.env" go.env
+[[ $(git -C src rev-parse HEAD) == "$target" ]] || die 'staged checkout SHA changed before writer start'
+if [[ -n "$cutover_gate" ]]; then
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || die 'legacy source SHA is not verifiable before Go writer start'
+    legacy_writers_stopped "$legacy_root" || die 'legacy writers or migrate became active before Go writer start'
+    go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$target" || die 'legacy-to-Go gate changed before Go writer start'
+fi
+if [[ -n "$cutover_gate" ]]; then
+    go_route_consume_gate "$cutover_gate" go_cutover_gate_valid "$project" "$legacy_source_sha" "$target" || die 'legacy-to-go gate could not be consumed; no new Go writers started'
+fi
 dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
 mark_worker_launch || die 'cannot read worker launch time'
 dc up -d --no-build --pull never --wait --wait-timeout 180
 health || die 'new API failed health check'
 workers_ready || die 'new Go workers did not pass process and River freshness checks'
-printf '%s\n' "$target" >"$saved/next.sha"
-mv -T "$saved/next.sha" installed
+
+finalize_publish() {
+    local rc=$?
+    trap - EXIT INT TERM
+    if [[ -f installed && $(<installed) == "$target" ]]; then
+        # The new checkout has already passed health and worker readiness. A
+        # TERM in the tiny publication window must not restore old src over a
+        # matching final SHA.
+        exit "$rc"
+    fi
+    rollback "$rc"
+}
+migration_phase=publishing
+trap finalize_publish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+write_installed_value "$target" || die 'could not publish the completed installed SHA'
 trap - EXIT INT TERM
 echo "Healthy: $target. Previous checkout and private backups: $saved"
