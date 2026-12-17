@@ -399,6 +399,7 @@ sql:
     schema:
       - db/public.sql
       - internal/platform/schema/migrations/subscribers/00001_traffic_reset_windows.sql
+      - internal/platform/schema/migrations/subscribers/00003_traffic_calendar_reset_times.sql
     queries: internal/subscribers/users/resetwindow/queries.sql
     gen:
       go:
@@ -443,6 +444,7 @@ sql:
     schema:
       - db/public.sql
       - internal/platform/schema/migrations/subscribers/00002_orphan_reconcile_receipts.sql
+      - internal/platform/schema/migrations/subscribers/00004_cutover_reconcile_receipts.sql
     queries: internal/subscribers/users/orphan/queries.sql
     gen:
       go:
