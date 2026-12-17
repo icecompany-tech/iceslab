@@ -549,7 +549,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
    * card the same way.
    */
   let req: ApplyInboundsRequest;
-  let built: ApplyInboundsRequest | null = null;
+  let built: ApplyInboundsRequest;
   let inbounds: InboundDto[] = [];
   // A-275: the agent's ADAPTER_FAILED, held until the roster has gone out.
   let partial: NodeRequestError | null = null;
@@ -647,7 +647,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     }
     // Applied in full: the drawing the node now has, as a sha. A partial push
     // (A-275) goes to the catch and records nothing, so the check asks again.
-    if (built) await recordPushed(nodeId, built).catch(() => null);
+    await recordPushed(nodeId, built).catch(() => null);
   } catch (err) {
     const detail =
       err instanceof NodeRequestError
