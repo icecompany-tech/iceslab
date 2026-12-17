@@ -333,3 +333,57 @@ export async function reorderHosts(hostIds: string[]): Promise<{ hosts: Host[] }
   });
   return data;
 }
+
+/** Atomic bulk host creation. Preview never reserves ports; apply must use the
+ * plan hash returned by the same input snapshot. */
+export interface BulkHostPortRange {
+  start?: number;
+  end?: number;
+}
+
+export interface BulkHostPlanItem {
+  index: number;
+  profileId: string;
+  nodeId: string;
+  bindingId: string | null;
+  port: number;
+  transport: string;
+  willCreateBinding: boolean;
+  willCreateHost: boolean;
+}
+
+export interface BulkHostConflict {
+  index: number;
+  code: string;
+  message?: string;
+}
+
+export interface BulkHostPlan {
+  planHash: string;
+  items: BulkHostPlanItem[];
+  conflicts: BulkHostConflict[];
+}
+
+export interface BulkHostResult {
+  index: number;
+  hostId: string;
+  bindingId: string;
+  port: number;
+}
+
+export async function previewBulkHosts(items: CreateHostInput[], portRange?: BulkHostPortRange): Promise<BulkHostPlan> {
+  const { data } = await api.post<BulkHostPlan>('/api/hosts/bulk/preview', {
+    items,
+    ...(portRange ? { portRange } : {}),
+  });
+  return data;
+}
+
+export async function createBulkHosts(items: CreateHostInput[], planHash: string, portRange?: BulkHostPortRange): Promise<{ items: BulkHostResult[] }> {
+  const { data } = await api.post<{ items: BulkHostResult[] }>('/api/hosts/bulk', {
+    items,
+    planHash,
+    ...(portRange ? { portRange } : {}),
+  });
+  return data;
+}

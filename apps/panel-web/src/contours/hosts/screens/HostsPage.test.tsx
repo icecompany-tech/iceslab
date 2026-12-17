@@ -161,4 +161,51 @@ describe('HostsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Плотность строк' }))
     expect(JSON.parse(storage.get('iceslab:host-columns:v1') ?? '{}')).toMatchObject({ hidden: ['address'], density: 'compact' })
   })
+
+  it('previews bulk hosts, shows assigned ports, and applies the exact plan once', async () => {
+    const s = server({
+      'POST /api/hosts/bulk/preview': { body: { planHash: 'plan-1', items: [{ index: 0, profileId: 'p1', nodeId: 'n1', bindingId: null, port: 10000, transport: 'tcp', willCreateBinding: true, willCreateHost: true }], conflicts: [] } },
+      'POST /api/hosts/bulk': { body: { items: [{ index: 0, hostId: 'h-new', bindingId: 'b-new', port: 10000 }] } },
+    })
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    await userEvent.click(screen.getByRole('button', { name: 'Массовое создание' }))
+    const dialog = await screen.findByRole('dialog')
+    const selects = within(dialog).getAllByRole('combobox')
+    await userEvent.selectOptions(selects[0]!, 'p1')
+    await userEvent.selectOptions(selects[1]!, 'n1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Проверить доступность' }))
+    await within(dialog).findByText(/Назначено портов: 1/)
+    expect(s.writes()[0]?.body).toMatchObject({ items: [{ profileId: 'p1', nodeId: 'n1' }], portRange: { start: 10000, end: 59999 } })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Создать хосты' }))
+    await within(dialog).findByText('Создано хостов: 1')
+    expect(s.writes()[1]?.body).toMatchObject({ planHash: 'plan-1', items: [{ profileId: 'p1', nodeId: 'n1' }] })
+    expect(s.writes()).toHaveLength(2)
+  })
+
+  it('does not retry apply after a changed plan', async () => {
+    const s = server({
+      'POST /api/hosts/bulk/preview': { body: { planHash: 'stale-plan', items: [{ index: 0, profileId: 'p1', nodeId: 'n1', bindingId: null, port: 10000, transport: 'tcp', willCreateBinding: true, willCreateHost: true }], conflicts: [] } },
+      'POST /api/hosts/bulk': { status: 409, body: { code: 'BULK_PLAN_CHANGED', error: 'BULK_PLAN_CHANGED', message: 'Bulk plan is no longer current' } },
+    })
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    await userEvent.click(screen.getByRole('button', { name: 'Массовое создание' }))
+    const dialog = await screen.findByRole('dialog')
+    const selects = within(dialog).getAllByRole('combobox')
+    await userEvent.selectOptions(selects[0]!, 'p1')
+    await userEvent.selectOptions(selects[1]!, 'n1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Проверить доступность' }))
+    await within(dialog).findByText(/Назначено портов: 1/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Создать хосты' }))
+    await within(dialog).findByText('Данные изменились. Запустите проверку ещё раз.')
+    expect(s.writes()).toHaveLength(2)
+  })
+
+  it('disables bulk creation when there are no profile or node choices', async () => {
+    server({ 'GET /api/profiles': { body: { profiles: [] } } })
+    renderApp(<HostsPage />, { route: '/hosts' })
+    await screen.findByText('Direct')
+    expect((screen.getByRole('button', { name: 'Массовое создание' }) as HTMLButtonElement).disabled).toBe(true)
+  })
 })

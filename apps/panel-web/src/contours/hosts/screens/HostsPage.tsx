@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { HostToolbarIcon } from '@/contours/hosts/components/HostToolbarIcon'
 import { HostColumnsPanel } from '@/contours/hosts/components/HostColumnsPanel'
+import { BulkHostDialog } from '@/contours/hosts/components/BulkHostDialog'
 import { FreshnessCell } from '@/contours/hosts/components/FreshnessCell'
 import styles from '@/contours/hosts/components/hosts.module.css'
 import { DICT } from '@/contours/hosts/dict'
@@ -55,6 +56,7 @@ export default function HostsPage() {
   const [dragged, setDragged] = useState<string | null>(null)
   const [draggedColumn, setDraggedColumn] = useState<HostColumnId | null>(null)
   const [columnView, setColumnView] = useState<HostColumnView>(loadHostColumnView)
+  const [bulkOpen, setBulkOpen] = useState(false)
 
   const [pageIndex, setPageIndex] = useState(0)
   const grid = useRef<HTMLDivElement>(null)
@@ -213,6 +215,7 @@ export default function HostsPage() {
             <Icon name="plus" />
             {words.createShort}
           </Link>
+          <Button onClick={() => setBulkOpen(true)} disabled={profiles.isPending || nodes.isPending || profiles.isError || nodes.isError || profiles.data?.profiles.length === 0 || nodes.data?.nodes.length === 0}>{words.bulkCreate}</Button>
         </div>
       </div>
       {all.length > REORDER_LIMIT && <p className={styles.note}>{words.reorderLimit(REORDER_LIMIT)}</p>}
@@ -307,6 +310,7 @@ export default function HostsPage() {
         </div>
       )}
       {hasCards && pager}
+      {bulkOpen && <BulkHostDialog profiles={profiles.data?.profiles ?? []} nodes={nodes.data?.nodes ?? []} onClose={() => setBulkOpen(false)} />}
     </div>
   )
 }

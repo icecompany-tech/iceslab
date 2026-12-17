@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getProfileFormats } from '@/lib/old/formats'
-import { createHost, deleteHost, getHostFreshness, reorderHosts, updateHost, type CreateHostInput, type UpdateHostInput } from '@/lib/old/hosts'
+import { createBulkHosts, createHost, deleteHost, getHostFreshness, previewBulkHosts, reorderHosts, updateHost, type BulkHostPlan, type BulkHostPortRange, type CreateHostInput, type UpdateHostInput } from '@/lib/old/hosts'
 import { listAllNodes } from '@/lib/old/nodes'
 import { checkNodePort } from '@/lib/net/portCheck'
 import { getProfileHostFields, listProfiles } from '@/lib/old/profiles'
@@ -26,6 +26,9 @@ export const useFreshness = (id: string, enabled: boolean) => useQuery({ queryKe
 
 export function usePortCheck(nodeId: string | null, port: number | '', transport: Transport, exceptBindingId: string | undefined, enabled: boolean) {
   return useQuery({
+    // Every mutable choice is part of the key. React Query therefore keeps a
+    // late answer for the old node/port in its old cache entry; HostFormPage
+    // also ignores data while the current key is fetching.
     queryKey: ['port-check', nodeId, port, transport, exceptBindingId],
     queryFn: () => checkNodePort(nodeId ?? '', { port: Number(port), transport, exceptBindingId }),
     enabled: enabled && nodeId !== null && port !== '',
@@ -60,6 +63,20 @@ export function useReorderHosts() {
   const refresh = useRefresh()
   return useMutation({ mutationFn: (ids: string[]) => reorderHosts(ids), onSettled: refresh })
 }
+
+export function usePreviewBulkHosts() {
+  return useMutation({ mutationFn: ({ items, portRange }: { items: CreateHostInput[]; portRange?: BulkHostPortRange }) => previewBulkHosts(items, portRange) })
+}
+
+export function useCreateBulkHosts() {
+  const refresh = useRefresh()
+  return useMutation({
+    mutationFn: ({ items, planHash, portRange }: { items: CreateHostInput[]; planHash: string; portRange?: BulkHostPortRange }) => createBulkHosts(items, planHash, portRange),
+    onSuccess: refresh,
+  })
+}
+
+export type { BulkHostPlan }
 
 export interface GrantFailure {
   id: string

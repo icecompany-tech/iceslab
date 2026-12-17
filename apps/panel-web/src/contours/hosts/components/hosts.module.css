@@ -258,6 +258,22 @@
   font-size: var(--text-xs);
 }
 
+.bulkGrid { display: grid; gap: var(--spacing-4); }
+.bulkRow { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 1fr) 120px minmax(140px, 1fr) auto; gap: var(--spacing-2); align-items: end; }
+.bulkRow label, .bulkRange label { display: grid; gap: var(--spacing-1); color: var(--color-text-secondary); font-size: var(--text-xs); }
+.bulkRow input, .bulkRow select, .bulkRange input { min-width: 0; height: var(--size-field); padding-inline: var(--spacing-2); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.bulkRange { display: flex; flex-wrap: wrap; gap: var(--spacing-3); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); padding: var(--spacing-3); }
+.bulkRange legend { padding-inline: var(--spacing-1); color: var(--color-text-secondary); font-size: var(--text-xs); }
+.bulkPlan { display: grid; gap: var(--spacing-1); padding: var(--spacing-3); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); overflow-wrap: anywhere; }
+.bulkConflict, .bulkResult { color: var(--color-danger); }
+.bulkResult { margin: 0; color: var(--color-accent); }
+.bulkActions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--spacing-2); }
+
+@container (max-width: 720px) {
+  .bulkRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bulkRow > button { grid-column: 2; }
+}
+
 .list[data-missing] {
   border-radius: var(--radius-md);
   outline: var(--border-hairline) solid var(--color-accent-edge);
