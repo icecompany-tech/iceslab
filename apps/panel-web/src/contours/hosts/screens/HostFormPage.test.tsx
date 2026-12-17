@@ -84,6 +84,41 @@ describe('HostFormPage', () => {
     await screen.findByText('Поля профиля не загрузились', {}, { timeout: 8000 })
   })
 
+  it('shows unknown compatibility without blocking a node which has not reported its core', async () => {
+    server()
+    page('/hosts/new?profileId=p1&nodeId=n1')
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    expect((await screen.findAllByText(/Совместимость неизвестна: нода de-01 ещё не сообщила о ядре xray/)).length).toBeGreaterThan(0)
+    expect((screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'New' } })
+    fireEvent.change(screen.getByLabelText('Порт на ноде'), { target: { value: '8443' } })
+    await screen.findByText('Порт свободен')
+    expect((screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('blocks a node whose reported profile core is not installed', async () => {
+    server({
+      'GET /api/nodes': { body: { nodes: [{ id: 'n1', name: 'de-01', address: '91.1.1.1:1337', status: 'online', countryCode: 'DE', cores: { observedAt: '2026-12-15T00:00:00Z', cores: [{ name: 'xray', engine: 'xray', installed: false }] } }], total: 1 } },
+    })
+    page('/hosts/new?profileId=p1&nodeId=n1')
+    await userEvent.click(await screen.findByRole('button', { name: /Нода и порт/ }))
+    expect((await screen.findAllByText(/Нода de-01: ядро xray не установлено/)).length).toBeGreaterThan(0)
+    expect((screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows the server refusal when compatibility changed after the form was opened', async () => {
+    server({
+      'POST /api/hosts': { status: 409, body: { error: 'PROFILE_DOES_NOT_RUN_ON_NODE', nodeName: 'de-01', neededEngine: 'xray', reportedEngines: [], canWait: false } },
+    })
+    page('/hosts/new?profileId=p1&nodeId=n1')
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'New' } })
+    await userEvent.click(screen.getByRole('button', { name: /Нода и порт/ }))
+    fireEvent.change(screen.getByLabelText('Порт на ноде'), { target: { value: '8443' } })
+    await screen.findByText('Порт свободен')
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await screen.findByText(/Нода de-01: нет ядра xray, профиль на ней не заработает/)
+  })
+
   it('an untouched form sends nothing, a change only itself', async () => {
     const s = server({ 'PUT /api/hosts/h1': { body: host } })
     page()

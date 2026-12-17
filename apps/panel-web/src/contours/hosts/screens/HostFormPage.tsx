@@ -9,6 +9,7 @@ import { Icon } from '@/ui/Icon/Icon'
 import { draftOfHost, draftProblems, emptyDraft, hostCreateFields, hostUpdateBody, type HostDraft } from '@/contours/hosts/lib/hostForm'
 import { hostPortPlan } from '@/contours/hosts/lib/hostPortPlan'
 import { nodePortClaims } from '@/contours/hosts/lib/portClaims'
+import { hostCompatibility, type HostCompatibility } from '@/contours/hosts/lib/hostCompatibility'
 import { engineLabel } from '@/lib/domain/engines'
 import { nodeHealth } from '@/lib/domain/overview'
 import { ALL_SQUAD_ID, grantHostBody, lastHostCheck, squadReach } from '@/lib/domain/squads'
@@ -17,7 +18,6 @@ import { useNow } from '@/lib/clock'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { hostPortPayload, profileNotOnNode, type Host, type HostPortMove } from '@/lib/old/hosts'
-import { nodeCoreBlocks, nodeCoreFit } from '@/lib/old/nodeCoreFit'
 import { portRefusalOf, type PortOwner } from '@/lib/net/portCheck'
 import { profileTransport } from '@/lib/old/profileTransport'
 import { sniMismatch } from '@/lib/old/profiles'
@@ -37,6 +37,21 @@ import { useToast } from '@/ui/Toast/useToast'
 
 const ALPN = ['h2', 'http/1.1', 'h3'] as const
 const FINGERPRINTS = ['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random', 'randomized']
+
+type CompatibilityWords = Pick<typeof DICT.ru, 'compatibilityUnknown' | 'compatibilityMissing' | 'compatibilityRefused'>
+
+function compatibilityMessage(value: HostCompatibility, nodeName: string, words: CompatibilityWords): string | null {
+  if (value.kind === 'unknown') {
+    return value.reason === 'not-reported' && value.fit
+      ? words.compatibilityUnknown(nodeName, engineLabel(value.fit.engine))
+      : null
+  }
+  if (value.kind === 'incompatible') {
+    if (value.fit.kind === 'missing') return words.compatibilityMissing(nodeName, engineLabel(value.fit.engine))
+    return words.compatibilityRefused(nodeName, engineLabel(value.fit.engine), value.fit.line.reported, value.fit.reason)
+  }
+  return null
+}
 
 const asPort = (text: string): number | '' => {
   const port = Number(text)
@@ -144,7 +159,10 @@ function HostForm({ host }: { host: Host | null }) {
   const portChanged = host && binding ? hostPortPayload({ listenPort: binding.port, clientPort: storedClient }, { port, clientPort }, portMove) : {}
   const changed = Object.keys(body).length > 0 || Object.keys(portChanged).length > 0
   const invalid = problems.remark || problems.address !== null || problems.description || portInvalid || clientPortInvalid || portBusy || (sniExpected !== null && !sniExpected.includes(draft.sni.trim()))
-  const compatibleNode = node && profile && !nodeCoreBlocks(nodeCoreFit(node, profile.effectiveEngine))
+  const selectedCompatibility = hostCompatibility(node, profile?.effectiveEngine)
+  // A reported refusal blocks creation; an absent or silent report is only
+  // unknown and remains saveable because the server is the final authority.
+  const compatibleNode = profile !== undefined && node !== undefined && selectedCompatibility.kind !== 'incompatible'
   const ready = isNew ? compatibleNode && port !== '' && !invalid : changed && !invalid
 
   const fail = (err: unknown) => {
@@ -223,11 +241,12 @@ function HostForm({ host }: { host: Host | null }) {
 
   const nodeRows = (fleet.data?.nodes ?? [])
     .map((n) => {
-      const fit = profile ? nodeCoreFit(n, profile.effectiveEngine) : null
-      const blocked = fit !== null && nodeCoreBlocks(fit)
+      const compatibility = profile ? hostCompatibility(n, profile.effectiveEngine) : null
+      const blocked = compatibility?.kind === 'incompatible'
       const taken = claims.get(n.id)
       const down = nodeHealth(n.status) === 'problem'
-      const reason = !profile ? null : blocked ? words.fitBlocked : port === '' ? words.portUnset : taken ? words.portTaken(taken.label, taken.host) : words.portFree(port)
+      const compatibilityReason = compatibility ? compatibilityMessage(compatibility, n.name, words) : null
+      const reason = !profile ? null : compatibilityReason ?? (port === '' ? words.portUnset : taken ? words.portTaken(taken.label, taken.host) : words.portFree(port))
       return { node: n, blocked, taken: taken !== undefined, down, reason }
     })
     .filter((r) => (!onlyFree || (!r.blocked && !r.taken)) && `${r.node.name} ${r.node.address}`.toLowerCase().includes(nodeFind.trim().toLowerCase()))
@@ -318,6 +337,11 @@ function HostForm({ host }: { host: Host | null }) {
               </Field>
             </div>
             {planText && <p className={styles.note}>{planText}</p>}
+            {profile && node && selectedCompatibility.kind !== 'compatible' && (
+              <p className={selectedCompatibility.kind === 'incompatible' ? styles.danger : styles.amber} role="status">
+                {compatibilityMessage(selectedCompatibility, node.name, words)}
+              </p>
+            )}
             {portMoved && (
               <>
                 <RadioRow name="portMove" title={words.portMoveHost} checked={portMove === 'host'} onSelect={() => { setPortOwners(null); setPortMove('host') }} />
