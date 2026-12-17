@@ -15,8 +15,8 @@ func TestStandBundleMatchesCommittedPublicMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 114 {
-		t.Fatalf("expected 114 public migrations, got %d", len(files))
+	if len(files) != 115 {
+		t.Fatalf("expected 115 public migrations, got %d", len(files))
 	}
 	windows := fstest.MapFS{}
 	for _, migration := range files {

@@ -12,7 +12,7 @@ import (
 // The stand bootstrap is bound to the public schema shipped with this executable.
 // Hash each ordered directory name, NUL, and its 32-byte digest of LF-normalized SQL.
 // This also catches missing intermediate migration directories on an empty database.
-const standPublicDigest = "64b77a4a0a03805ccc83d5f057365acbc1a2828ac08185a49195c0bd5fe47636"
+const standPublicDigest = "43d896011990141afb07979aae2f67d1751abd01b84827950b59930e59926684"
 
 type standMigration struct {
 	name          string

@@ -870,7 +870,7 @@ jobs:
             psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "
               SELECT md5(string_agg(to_jsonb(m)::text, '' ORDER BY migration_name))
               FROM public._prisma_migrations m
-              HAVING count(*) = 114 AND count(DISTINCT migration_name) = 114
+              HAVING count(*) = 115 AND count(DISTINCT migration_name) = 115
                 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)"
           }
           check_replay() (
