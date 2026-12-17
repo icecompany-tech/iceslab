@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 
@@ -89,19 +90,47 @@ def recover(project, root):
     return started
 
 
-if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[2]
-    base = root.parent
-    if root.name != "src" or not re.fullmatch(r"/opt/iceslab-go(-[a-z0-9]+)*", str(base)):
-        raise SystemExit("recovery: expected an installed Go panel")
+def check_pending_recovery(base):
+    rollback = base / "rollback"
+    try:
+        try:
+            mode = rollback.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(mode):
+            raise NotADirectoryError(rollback)
+        # Match go_recovery_pending: regular files at rollback/<attempt>/rollback-required.
+        for attempt in rollback.iterdir():
+            if not stat.S_ISDIR(attempt.lstat().st_mode):
+                continue
+            try:
+                mode = (attempt / "rollback-required").lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(mode):
+                raise SystemExit("recovery: unfinished Go recovery is pending")
+    except OSError:
+        raise SystemExit("recovery: cannot check for pending Go recovery") from None
+
+
+def recover_installation(root):
     import fcntl
 
+    base = root.parent
     with (base / "install.lock").open("r") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("recovery: installation or update in progress") from None
+        check_pending_recovery(base)
         revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
         if revision != (base / "installed").read_text().strip():
             raise SystemExit("recovery: installation incomplete")
-        recover(base.name, root)
+        return recover(base.name, root)
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[2]
+    if root.name != "src" or not re.fullmatch(r"/opt/iceslab-go(-[a-z0-9]+)*", str(root.parent)):
+        raise SystemExit("recovery: expected an installed Go panel")
+    recover_installation(root)
