@@ -1,4 +1,4 @@
-// Code generated from templates.defaults.ts; DO NOT EDIT.
+// Code generated from Go template defaults; DO NOT EDIT.
 package templates
 
 func defaults() []Template {

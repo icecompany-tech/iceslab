@@ -1,7 +1,7 @@
 // Package templates reads the operator's subscription template catalog and history.
 package templates
 
-//go:generate node ../../../../../packages/shared/node_modules/tsx/dist/cli.mjs generate-defaults.ts
+//go:generate go run ./cmd/generate-defaults
 
 type Check struct {
 	OK *bool `json:"ok"`
