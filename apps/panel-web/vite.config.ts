@@ -86,7 +86,7 @@ export default defineConfig(({ mode }) => ({
           includeDependenciesRecursively: false,
           groups: [
             // Recipe defaults read the version catalog during module initialization.
-            { name: 'core-catalog-data', test: /\/packages\/shared\/(?:src|dist)\/core-(?:versions|install-recipes)\.[jt]s$/ },
+            { name: 'core-catalog-data', test: /\/packages\/shared\/(?:src|dist)\/core-(?:versions(?:\.catalog)?|install-recipes)\.(?:[jt]s|json)$/ },
             // Share the basic form controls without pulling the searchable country picker into login.
             { name: 'form-controls', test: /\/ui\/(?:Field|Button|Banner|Command|Icon)\/|\/ui\/Select\/Select\./ },
             { name: 'query', test: /\/node_modules\/@tanstack\// },
