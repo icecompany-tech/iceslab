@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
+	hostsqlc "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostinput"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +22,9 @@ type fixture struct {
 	pref   string
 	hidden *Hiding
 	fail   string
+	// beforeInsert runs after the initial socket lookup, before the writer's
+	// INSERT. It can model a binding arriving after that lookup.
+	beforeInsert func(context.Context, pgx.Tx) error
 }
 
 func (f *fixture) NodeName(ctx context.Context, tx pgx.Tx, id uuid.UUID) (string, bool, error) {
@@ -37,9 +41,18 @@ func (f *fixture) CheckCore(context.Context, pgx.Tx, uuid.UUID, CoreProfile) err
 	}
 	return nil
 }
-func (f *fixture) CheckNewBinding(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile, int32, string) error {
+func (f *fixture) CheckExistingBinding(ctx context.Context, tx pgx.Tx, id uuid.UUID, _ string, p CoreProfile) error {
+	if f.fail == "existing" {
+		return &Refusal{409, map[string]any{"error": "test-existing"}}
+	}
+	return f.CheckCore(ctx, tx, id, p)
+}
+func (f *fixture) CheckNewBinding(ctx context.Context, tx pgx.Tx, _ uuid.UUID, _ string, _ CoreProfile, _ int32, _ string) error {
 	if f.fail == "new" {
 		return &Refusal{409, map[string]any{"error": "test-new"}}
+	}
+	if f.beforeInsert != nil {
+		return f.beforeInsert(ctx, tx)
 	}
 	return nil
 }
@@ -146,6 +159,10 @@ func TestCreateReadReuseAndRollback(t *testing.T) {
 	if _, e = f.db.Exec(t.Context(), "update profile_node_bindings set public_port=8443 where id=$1", h.BindingID); e != nil {
 		t.Fatal(e)
 	}
+	f.fail = "existing"
+	_, e = f.create(t, p, 443, map[string]any{"portOverride": 8443})
+	refusal(t, e, "test-existing")
+	f.counts(t, 1, 1, 1)
 	f.fail = "new"
 	h2, e := f.create(t, p, 443, map[string]any{"portOverride": 8443})
 	if e != nil || h2.BindingID != h.BindingID || h2.ID == h.ID || h2.PortOverride != nil {
@@ -154,6 +171,7 @@ func TestCreateReadReuseAndRollback(t *testing.T) {
 	f.fail = "core"
 	_, e = f.create(t, p, 443, nil)
 	refusal(t, e, "test-core")
+	f.fail = ""
 	h3, e := f.create(t, uuid.New(), 1, map[string]any{"bindingId": h.BindingID, "nodeId": uuid.New(), "portOverride": 443})
 	if e != nil || h3.BindingID != h.BindingID || h3.PortOverride == nil || *h3.PortOverride != 443 {
 		t.Fatal("explicit binding priority", e)
@@ -182,6 +200,131 @@ func TestCreateReadReuseAndRollback(t *testing.T) {
 	r := refusal(t, e, "NOT_FOUND")
 	if r.Error() != "Binding "+absent+" not found" {
 		t.Fatal("lost original id")
+	}
+}
+
+func TestSingletonReuseMieruMTUWithPostgresProjection(t *testing.T) {
+	f := setup(t)
+	p := f.profile(t, "mieru", nil, nil, `{"mtu":1420}`)
+	peer := f.profile(t, "mieru", nil, nil, `{"mtu":1420}`)
+	original, err := f.create(t, p, 15500, nil)
+	if err != nil {
+		t.Fatal("create first Mieru binding", err)
+	}
+	other, err := f.create(t, peer, 15501, nil)
+	if err != nil {
+		t.Fatal("create matching Mieru binding", err)
+	}
+	forms := []struct {
+		name string
+		opts map[string]any
+	}{
+		{"bindingId", map[string]any{"bindingId": original.BindingID}},
+		{"profileId/nodeId/port", nil},
+	}
+	for _, form := range forms {
+		t.Run(form.name+"_matching", func(t *testing.T) {
+			h, err := f.create(t, p, 15500, form.opts)
+			if err != nil || h.BindingID != original.BindingID || h.ID == original.ID {
+				t.Fatalf("matching profile MTU must reuse its binding: %v", err)
+			}
+		})
+	}
+	f.counts(t, 2, 4, 4)
+
+	if _, err := f.db.Exec(t.Context(), `UPDATE profile_node_bindings SET overrides='{"mtu":1421}' WHERE id=$1`, other.BindingID); err != nil {
+		t.Fatal("set conflicting peer MTU", err)
+	}
+	for _, form := range forms {
+		t.Run(form.name+"_conflicting", func(t *testing.T) {
+			_, err := f.create(t, p, 15500, form.opts)
+			r := refusal(t, err, "MIERU_MTU_MISMATCH")
+			if r.Status != 409 || r.Body["wanted"] != float64(1420) || r.Body["mtu"] != float64(1421) {
+				t.Fatal("wrong Mieru refusal status or MTU")
+			}
+			f.counts(t, 2, 4, 4)
+		})
+	}
+
+	if _, err := f.db.Exec(t.Context(), `UPDATE profile_node_bindings SET overrides='{"mtu":1421}' WHERE id=$1`, original.BindingID); err != nil {
+		t.Fatal("set matching own MTU", err)
+	}
+	for _, form := range forms {
+		t.Run(form.name+"_matching_overrides", func(t *testing.T) {
+			if h, err := f.create(t, p, 15500, form.opts); err != nil || h.BindingID != original.BindingID {
+				t.Fatalf("matching explicit MTU overrides must reuse the binding: %v", err)
+			}
+		})
+	}
+	f.counts(t, 2, 6, 6)
+}
+
+func TestSingletonReuseChecksLateBindingWinner(t *testing.T) {
+	f := setup(t)
+	p := f.profile(t, "xray", nil, nil, `{}`)
+	h, err := f.create(t, p, 15510, nil)
+	if err != nil {
+		t.Fatal("create source binding", err)
+	}
+	lateWinner := false
+	f.beforeInsert = func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE profile_node_bindings SET port=15511 WHERE id=$1", h.BindingID)
+		lateWinner = err == nil
+		return err
+	}
+	f.fail = "existing"
+	_, err = f.create(t, p, 15511, nil)
+	if !lateWinner {
+		t.Fatal("fixture did not reach late binding lookup")
+	}
+	if r := refusal(t, err, "test-existing"); r.Status != 409 {
+		t.Fatal("late binding winner must be refused with 409")
+	}
+	f.counts(t, 1, 1, 1)
+	var port int
+	if err := f.db.QueryRow(t.Context(), "SELECT port FROM profile_node_bindings WHERE id=$1", h.BindingID).Scan(&port); err != nil || port != 15510 {
+		t.Fatal("late winner fixture move was not rolled back")
+	}
+	f.fail = ""
+	reused, err := f.create(t, p, 15511, nil)
+	if err != nil || reused.BindingID != h.BindingID {
+		t.Fatalf("compatible late winner must be reused: %v", err)
+	}
+	f.counts(t, 1, 2, 2)
+}
+
+func TestReuseMieruUsesOwnOverridesButExcludesOnlyOwnBinding(t *testing.T) {
+	own := uuid.New()
+	other := uuid.New()
+	profile := hostsqlc.HostProfileRow{Protocol: "mieru", Config: []byte(`{"mtu":1400}`)}
+	held := []hostsqlc.OccupiedAdaptersRow{{
+		BindingID: own, Protocol: "mieru", Config: []byte(`{"mtu":1400}`), Overrides: []byte(`{"mtu":1401}`), HeldBy: "own",
+	}}
+	filtered := held[:0]
+	for _, row := range held {
+		if row.BindingID == own {
+			merged, err := mergeBindingConfig(profile.Config, row.Overrides)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile.Config = merged
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	if err := catalogGates("node", uuid.New(), profile, filtered); err != nil {
+		t.Fatalf("own Mieru override should not self-conflict: %v", err)
+	}
+	filtered = append(filtered, hostsqlc.OccupiedAdaptersRow{
+		BindingID: other, Protocol: "mieru", Config: []byte(`{"mtu":1400}`), Overrides: []byte(`{"hasMtu":true,"mtu":1400}`), HeldBy: "other",
+	})
+	if err := catalogGates("node", uuid.New(), profile, filtered); err == nil {
+		t.Fatal("different Mieru adapter with another effective MTU was accepted")
+	} else {
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Body["error"] != "MIERU_MTU_MISMATCH" {
+			t.Fatalf("wrong Mieru refusal: %v", err)
+		}
 	}
 }
 

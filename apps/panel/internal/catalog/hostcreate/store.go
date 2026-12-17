@@ -23,24 +23,29 @@ import (
 type Dependencies interface {
 	NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool, error)
 	CheckCore(context.Context, pgx.Tx, uuid.UUID, CoreProfile) error
+	CheckExistingBinding(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile) error
 	CheckNewBinding(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile, int32, string) error
 	HiddenByNode(context.Context, pgx.Tx, uuid.UUID) (*Hiding, error)
 	EnqueueInboundSync(context.Context, pgx.Tx, uuid.UUID) error
+}
+
+type previewDependencies interface {
+	CheckNewBindingPreview(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile, int32, string) error
 }
 type Writer struct {
 	pool *pgxpool.Pool
 	deps Dependencies
 }
 
-func NewWriter(pool *pgxpool.Pool, deps Dependencies) *Writer { return &Writer{pool, deps} }
+func NewWriter(pool *pgxpool.Pool, deps Dependencies) *Writer { return &Writer{pool: pool, deps: deps} }
 
 type plan struct {
-	id, node uuid.UUID
-	port     int32
-	public   *int32
-	protocol string
-	engine   *string
-	cfg      config
+	id, profile, node uuid.UUID
+	port              int32
+	public            *int32
+	protocol          string
+	engine            *string
+	cfg               config
 }
 
 func parsed(s *string) (uuid.UUID, error) {
@@ -52,7 +57,15 @@ func parsed(s *string) (uuid.UUID, error) {
 	return uuid.Nil, errors.New("invalid host reference")
 }
 
-func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (plan, error) {
+type bindingResolution uint8
+
+const (
+	resolveSingle bindingResolution = iota
+	resolvePlan
+	resolveNew
+)
+
+func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create, mode bindingResolution) (plan, error) {
 	var b plan
 	q := sqlcgen.New(tx)
 	if in.BindingID != nil {
@@ -67,10 +80,12 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 		if err != nil {
 			return b, fmt.Errorf("read existing binding scope: %w", err)
 		}
-		if _, err = q.HostProfile(ctx, scope.ProfileID); err != nil {
+		profile, err := q.HostProfile(ctx, scope.ProfileID)
+		if err != nil {
 			return b, fmt.Errorf("lock existing binding profile: %w", err)
 		}
-		if _, err = q.LockHostScopeNode(ctx, scope.NodeID); err != nil {
+		nodeName, err := q.LockHostScopeNode(ctx, scope.NodeID)
+		if err != nil {
 			return b, fmt.Errorf("lock existing binding node: %w", err)
 		}
 		row, err := q.HostBinding(ctx, id)
@@ -80,11 +95,14 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 		if err != nil {
 			return b, errors.New("read host binding failed")
 		}
+		if err := w.checkBindingReuse(ctx, tx, q, scope.ProfileID, row.NodeID, row.ID, nodeName, profile, mode); err != nil {
+			return b, err
+		}
 		cfg, err := readConfig(row.Config)
 		if err != nil {
 			return b, err
 		}
-		return plan{row.ID, row.NodeID, row.Port, row.PublicPort, row.Protocol, row.Engine, cfg}, nil
+		return plan{row.ID, scope.ProfileID, row.NodeID, row.Port, row.PublicPort, row.Protocol, row.Engine, cfg}, nil
 	}
 	pid, err := parsed(in.ProfileID)
 	if err != nil {
@@ -111,28 +129,24 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 	if !found {
 		return b, missing("Node", *in.NodeID)
 	}
+	b.profile = pid
 	b.port = int32(*in.Port)
 	b.protocol, b.engine = p.Protocol, p.Engine
 	b.cfg, err = readConfig(p.Config)
 	if err != nil {
 		return b, err
 	}
-	core := CoreProfile{Protocol: p.Protocol, Engine: p.Engine}
-	if p.AwgProtocol != nil {
-		v := int(*p.AwgProtocol)
-		core.AWGProtocol = &v
-	}
+	core := hostCoreProfile(p)
 	args := sqlcgen.BindingAtPortParams{ProfileID: pid, NodeID: b.node, Port: b.port}
-	existing, err := q.BindingAtPort(ctx, args)
-	if err == nil {
-		b.id, b.public = existing.ID, existing.PublicPort
-		if err = w.deps.CheckCore(ctx, tx, b.node, core); err != nil {
-			return b, fmt.Errorf("host binding core: %w", err)
+	if mode == resolveSingle {
+		existing, err := q.BindingAtPort(ctx, args)
+		if err == nil {
+			b.id, b.public = existing.ID, existing.PublicPort
+			return b, w.checkBindingReuse(ctx, tx, q, pid, b.node, b.id, node, p, mode)
 		}
-		return b, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return b, errors.New("read profile port failed")
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return b, fmt.Errorf("read profile port: %w", err)
+		}
 	}
 	tr := transport(p.Protocol, b.cfg.Network)
 	socket := sqlcgen.BindingSocketOwnerParams{NodeID: b.node, Port: b.port, Transport: tr}
@@ -141,9 +155,17 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 		return b, socketConflict(b.port, tr, node, owner)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return b, errors.New("read socket owner failed")
+		return b, fmt.Errorf("read socket owner: %w", err)
 	}
-	if err = w.deps.CheckNewBinding(ctx, tx, b.node, node, core, b.port, tr); err != nil {
+	checkNew := w.deps.CheckNewBinding
+	if mode == resolvePlan {
+		if preview, ok := w.deps.(previewDependencies); ok {
+			checkNew = preview.CheckNewBindingPreview
+		} else {
+			return b, errors.New("bulk binding preview is not configured")
+		}
+	}
+	if err = checkNew(ctx, tx, b.node, node, core, b.port, tr); err != nil {
 		return b, fmt.Errorf("new host binding refused: %w", err)
 	}
 	held, err := q.OccupiedAdapters(ctx, sqlcgen.OccupiedAdaptersParams{NodeID: b.node, Protocol: p.Protocol})
@@ -153,16 +175,28 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 	if err = catalogGates(node, pid, p, held); err != nil {
 		return b, err
 	}
-	if err = checkSNI(b.protocol, b.engine, b.cfg, in.SNIOverride, in.SecurityLayer); err != nil {
+	if err := checkSNI(b.protocol, b.engine, b.cfg, in.SNIOverride, in.SecurityLayer); err != nil {
 		return b, err
 	}
+	if mode == resolvePlan {
+		return b, nil
+	}
 	b.id, err = q.InsertHostBinding(ctx, sqlcgen.InsertHostBindingParams{ProfileID: pid, NodeID: b.node, Port: b.port, Transport: tr})
+	if mode == resolveNew {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return b, bulkPlanChanged()
+		}
+		if err != nil {
+			return b, fmt.Errorf("insert planned host binding: %w", err)
+		}
+		return b, nil
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A writer outside this service may have claimed the socket since preflight.
 		winner, e := q.BindingAtPort(ctx, args)
 		if e == nil {
 			b.id, b.public = winner.ID, winner.PublicPort
-			return b, nil
+			return b, w.checkBindingReuse(ctx, tx, q, pid, b.node, b.id, node, p, mode)
 		}
 		if errors.Is(e, pgx.ErrNoRows) {
 			if name, e := q.BindingSocketOwner(ctx, socket); e == nil {
@@ -176,6 +210,89 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create) (p
 	return b, nil
 }
 
+func hostCoreProfile(profile sqlcgen.HostProfileRow) CoreProfile {
+	core := CoreProfile{Protocol: profile.Protocol, Engine: profile.Engine}
+	if profile.AwgProtocol != nil {
+		core.AWGProtocol = new(int(*profile.AwgProtocol))
+	}
+	return core
+}
+
+func (w *Writer) checkBindingReuse(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, profileID, nodeID, bindingID uuid.UUID, nodeName string, profile sqlcgen.HostProfileRow, mode bindingResolution) error {
+	if err := w.deps.CheckExistingBinding(ctx, tx, nodeID, nodeName, hostCoreProfile(profile)); err != nil {
+		return fmt.Errorf("existing host binding refused: %w", err)
+	}
+	held, err := q.OccupiedAdapters(ctx, sqlcgen.OccupiedAdaptersParams{NodeID: nodeID, Protocol: profile.Protocol})
+	if err != nil {
+		return fmt.Errorf("read occupied adapters: %w", err)
+	}
+	peers := held[:0]
+	for _, occupied := range held {
+		if occupied.BindingID != bindingID {
+			peers = append(peers, occupied)
+			continue
+		}
+		overrides := occupied.Overrides
+		if mode == resolveSingle {
+			overrides, err = projectedMTUOverride(overrides)
+			if err != nil {
+				return err
+			}
+		}
+		if len(overrides) != 0 {
+			profile.Config, err = mergeBindingConfig(profile.Config, overrides)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return catalogGates(nodeName, profileID, profile, peers)
+}
+
+// OccupiedAdapters always projects "mtu", even when the source key is absent.
+// The presence flag distinguishes an inherited MTU from an explicit override.
+func projectedMTUOverride(raw []byte) ([]byte, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var projection struct {
+		HasMTU bool            `json:"hasMtu"`
+		MTU    json.RawMessage `json:"mtu"`
+	}
+	if err := json.Unmarshal(raw, &projection); err != nil {
+		return nil, fmt.Errorf("read binding MTU projection: %w", err)
+	}
+	if !projection.HasMTU {
+		return nil, nil
+	}
+	override, err := json.Marshal(struct {
+		MTU json.RawMessage `json:"mtu"`
+	}{MTU: projection.MTU})
+	if err != nil {
+		return nil, fmt.Errorf("encode binding MTU override: %w", err)
+	}
+	return override, nil
+}
+
+func mergeBindingConfig(base, overrides []byte) ([]byte, error) {
+	var cfg, over map[string]any
+	if err := json.Unmarshal(base, &cfg); err != nil || cfg == nil {
+		return nil, errors.New("invalid stored profile configuration")
+	}
+	if len(overrides) == 0 || string(overrides) == "null" {
+		return base, nil
+	}
+	if err := json.Unmarshal(overrides, &over); err != nil || over == nil {
+		return nil, errors.New("invalid binding overrides")
+	}
+	maps.Copy(cfg, over)
+	merged, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode merged binding config: %w", err)
+	}
+	return merged, nil
+}
+
 func (w *Writer) Create(ctx context.Context, in hostinput.Create) (Host, error) {
 	var zero Host
 	if w == nil || w.deps == nil || w.pool == nil {
@@ -186,11 +303,30 @@ func (w *Writer) Create(ctx context.Context, in hostinput.Create) (Host, error) 
 		return zero, errors.New("begin host creation failed")
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	b, err := w.resolve(ctx, tx, in)
+	h, err := w.createTx(ctx, tx, in)
 	if err != nil {
 		return zero, err
 	}
-	if err = checkSNI(b.protocol, b.engine, b.cfg, in.SNIOverride, in.SecurityLayer); err != nil {
+	if err = tx.Commit(ctx); err != nil {
+		return zero, errors.New("commit host creation failed")
+	}
+	return h, nil
+}
+
+// createTx performs one host creation in the caller's transaction. Bulk writes
+// use this same path so bindings, hosts, and queue rows commit atomically.
+func (w *Writer) createTx(ctx context.Context, tx pgx.Tx, in hostinput.Create) (Host, error) {
+	var zero Host
+	b, err := w.resolve(ctx, tx, in, resolveSingle)
+	if err != nil {
+		return zero, err
+	}
+	return w.insertTx(ctx, tx, in, b)
+}
+
+func (w *Writer) insertTx(ctx context.Context, tx pgx.Tx, in hostinput.Create, b plan) (Host, error) {
+	var zero Host
+	if err := checkSNI(b.protocol, b.engine, b.cfg, in.SNIOverride, in.SecurityLayer); err != nil {
 		return zero, err
 	}
 	port := b.port
@@ -224,9 +360,6 @@ func (w *Writer) Create(ctx context.Context, in hostinput.Create) (Host, error) 
 	}
 	if err = w.deps.EnqueueInboundSync(ctx, tx, b.node); err != nil {
 		return zero, errors.New("enqueue host inbound sync failed")
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return zero, errors.New("commit host creation failed")
 	}
 	return Host{ID: h.ID, BindingID: b.id, Remark: in.Remark, Priority: in.Priority, Enabled: in.Enabled, AddressOverride: in.AddressOverride, PortOverride: po, SNIOverride: in.SNIOverride, HostHeaderOverride: in.HostHeaderOverride, PathOverride: in.PathOverride, FingerprintOverride: in.FingerprintOverride, ALPN: alpn, AllowInsecure: in.AllowInsecure, SecurityLayer: in.SecurityLayer, DisableForFormats: formats, ServerDescription: in.ServerDescription, IsHidden: in.IsHidden, CreatedAt: httpjson.ISO(h.CreatedAt), UpdatedAt: httpjson.ISO(h.UpdatedAt), HiddenByCascade: hidden}, nil
 }

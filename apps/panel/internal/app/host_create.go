@@ -36,6 +36,15 @@ func (hostDependencies) CheckCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, 
 	}
 	return nil
 }
+func (d hostDependencies) CheckExistingBinding(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string, p hostcreate.CoreProfile) error {
+	if err := d.CheckCore(ctx, tx, id, p); err != nil {
+		return err
+	}
+	if err := fleet.CheckRenderableCore(ctx, tx, id, p.Protocol, p.Engine); err != nil {
+		return fmt.Errorf("check node render engine for %s: %w", name, err)
+	}
+	return nil
+}
 func (d hostDependencies) CheckNewBinding(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string, p hostcreate.CoreProfile, port int32, transport string) error {
 	if e := d.CheckHostMovePort(ctx, tx, id, name, port, transport); e != nil {
 		return e
@@ -51,6 +60,22 @@ func (d hostDependencies) CheckNewBinding(ctx context.Context, tx pgx.Tx, id uui
 	}
 	if p.Protocol == "hysteria" && (p.Engine == nil || *p.Engine == "" || *p.Engine == "hysteria" || *p.Engine == "singbox") {
 		return ensureHysteriaTLS(ctx, tx, id)
+	}
+	return nil
+}
+
+// CheckNewBindingPreview performs the read-only portion of the new-binding
+// gate. Geometry/TLS ensure helpers intentionally stay on the apply path:
+// preview must not mutate node metadata while it plans ports.
+func (d hostDependencies) CheckNewBindingPreview(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string, p hostcreate.CoreProfile, port int32, transport string) error {
+	if err := d.CheckHostMovePort(ctx, tx, id, name, port, transport); err != nil {
+		return err
+	}
+	if err := d.CheckCore(ctx, tx, id, p); err != nil {
+		return err
+	}
+	if err := fleet.CheckRenderableCore(ctx, tx, id, p.Protocol, p.Engine); err != nil {
+		return fmt.Errorf("check node render engine: %w", err)
 	}
 	return nil
 }
