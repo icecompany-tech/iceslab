@@ -6,8 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	whatwg "github.com/nlnwa/whatwg-url/url"
+	"regexp"
 	"strings"
+
+	whatwg "github.com/nlnwa/whatwg-url/url"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 // RangeError is the cross-field Hysteria issue at config.Field.
@@ -38,6 +42,9 @@ func prepare(protocol string, raw json.RawMessage) (map[string]any, error) {
 			c[key] = base64.StdEncoding.EncodeToString(buf)
 		}
 	case "xray":
+		if err := prepareReality(c); err != nil {
+			return nil, err
+		}
 		for field, networks := range map[string]string{"path": "ws httpupgrade xhttp", "host": "ws httpupgrade xhttp", "xhttpMode": "xhttp", "xhttpPaddingBytes": "xhttp", "serviceName": "grpc", "grpcMultiMode": "grpc"} {
 			network, _ := c["network"].(string)
 			if !member(networks, network) {
@@ -62,6 +69,54 @@ func prepare(protocol string, raw json.RawMessage) (map[string]any, error) {
 		}
 	}
 	return c, nil
+}
+
+const generatedRealityShortIDCount = 6
+
+var realityShortID = regexp.MustCompile(`^[0-9a-fA-F]{0,16}$`)
+
+func prepareReality(c map[string]any) error {
+	if c["security"] != "reality" {
+		return nil
+	}
+	privateKey, _ := c["realityPrivateKey"].(string)
+	publicKey, _ := c["realityPublicKey"].(string)
+	privateEmpty := strings.TrimSpace(privateKey) == ""
+	publicEmpty := strings.TrimSpace(publicKey) == ""
+	switch {
+	case privateEmpty && publicEmpty:
+		privateKey, publicKey, err := kernel.GenerateX25519KeyPair(base64.RawURLEncoding)
+		if err != nil {
+			return errors.New("REALITY key generation failed")
+		}
+		c["realityPrivateKey"], c["realityPublicKey"] = privateKey, publicKey
+	case privateEmpty || publicEmpty:
+		return &RangeError{
+			Field:   "realityPrivateKey",
+			Message: "REALITY private and public keys must be provided together",
+		}
+	}
+
+	ids, ok := c["realityShortIds"].([]any)
+	if !ok || len(ids) == 0 {
+		ids = make([]any, generatedRealityShortIDCount)
+		for i := range ids {
+			ids[i] = kernel.NewRealityShortID()
+		}
+		c["realityShortIds"] = ids
+		return nil
+	}
+	for i, value := range ids {
+		s, ok := value.(string)
+		if !ok || !realityShortID.MatchString(s) {
+			continue
+		}
+		if s == "" {
+			ids[i] = kernel.NewRealityShortID()
+		}
+	}
+	c["realityShortIds"] = ids
+	return nil
 }
 
 func member(list, key string) bool {

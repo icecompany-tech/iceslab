@@ -1,17 +1,21 @@
 package profilecreate
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profileinput"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -76,7 +80,7 @@ func TestAllFamilies(t *testing.T) {
 	w := NewWriter(pool, effects)
 	ctx := context.Background()
 	for _, tc := range []struct{ family, config, keep, drop string }{
-		{"xray", `{"network":"ws","path":"/ws","serviceName":"stale","tcpUserTimeout":null,"realityPrivateKey":"synthetic"}`, "path", "realityPrivateKey"},
+		{"xray", `{"network":"ws","path":"/ws","serviceName":"stale","tcpUserTimeout":null}`, "path", "realityPrivateKey"},
 		{"hysteria", `{"hostname":"test.invalid","portHoppingStart":2048,"portHoppingEnd":2050,"obfsPassword":"synthetic"}`, "hostname", "obfsPassword"},
 		{"amneziawg", `{"subnet":"10.0.0.0/24","obfuscation":{"jc":2},"serverPrivateKey":"synthetic","serverPublicKey":"fixture"}`, "subnet", "serverPrivateKey"},
 		{"naive", `{"hostname":"test.invalid","tlsEmail":"n@test.invalid"}`, "hostname", "unknown"},
@@ -99,6 +103,11 @@ func TestAllFamilies(t *testing.T) {
 			}
 			if tc.family == "xray" {
 				body["engine"] = "xray"
+				privateKey, publicKey, err := kernel.GenerateX25519KeyPair(base64.RawURLEncoding)
+				if err != nil {
+					t.Fatal("generate synthetic REALITY key pair")
+				}
+				cfg["realityPrivateKey"], cfg["realityPublicKey"] = privateKey, publicKey
 			}
 			encoded, err := json.Marshal(body)
 			if err != nil {
@@ -226,6 +235,138 @@ func TestHistoryAndNormalization(t *testing.T) {
 	}
 	if _, err := prepare("xray", []byte(strings.Repeat("!", 2))); err == nil {
 		t.Fatal("invalid config")
+	}
+}
+
+func TestPrepareRealityGeneratesPairAndShortIDs(t *testing.T) {
+	cfg, err := prepare("xray", []byte(`{"security":"reality","realityPrivateKey":"","realityPublicKey":"","realityShortIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, _ := cfg["realityPrivateKey"].(string)
+	publicKey, _ := cfg["realityPublicKey"].(string)
+	if privateKey == "" || publicKey == "" || privateKey == publicKey {
+		t.Fatal("missing generated REALITY pair")
+	}
+	for _, key := range []string{privateKey, publicKey} {
+		decoded, err := base64.RawURLEncoding.DecodeString(key)
+		if err != nil || len(decoded) != 32 {
+			t.Fatalf("invalid generated REALITY key")
+		}
+	}
+	ids, ok := cfg["realityShortIds"].([]any)
+	if !ok || len(ids) != 6 {
+		t.Fatalf("generated short IDs: %#v", cfg["realityShortIds"])
+	}
+	for _, value := range ids {
+		id, ok := value.(string)
+		if !ok || !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) {
+			t.Fatalf("invalid generated short ID")
+		}
+	}
+}
+
+func TestPrepareRealityGeneratedPairMatchesX25519(t *testing.T) {
+	cfg, err := prepare("xray", []byte(`{"security":"reality"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, _ := cfg["realityPrivateKey"].(string)
+	publicKey, _ := cfg["realityPublicKey"].(string)
+	privateBytes, err := base64.RawURLEncoding.DecodeString(privateKey)
+	if err != nil {
+		t.Fatal("generated private key is not base64url")
+	}
+	publicBytes, err := base64.RawURLEncoding.DecodeString(publicKey)
+	if err != nil {
+		t.Fatal("generated public key is not base64url")
+	}
+	private, err := ecdh.X25519().NewPrivateKey(privateBytes)
+	if err != nil {
+		t.Fatal("generated private key is not X25519")
+	}
+	if !bytes.Equal(private.PublicKey().Bytes(), publicBytes) {
+		t.Fatal("generated REALITY public key does not match private key")
+	}
+}
+
+func TestPrepareRealityPreservesPairAndFillsMissingShortIDs(t *testing.T) {
+	cfg, err := prepare("xray", []byte(`{"security":"reality","realityPrivateKey":"fixture-private","realityPublicKey":"fixture-public","realityShortIds":["abcd","","ef"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["realityPrivateKey"] != "fixture-private" || cfg["realityPublicKey"] != "fixture-public" {
+		t.Fatal("explicit REALITY pair changed")
+	}
+	ids := cfg["realityShortIds"].([]any)
+	if ids[0] != "abcd" || ids[2] != "ef" {
+		t.Fatal("explicit short ID changed")
+	}
+	if ids[1] == "" {
+		t.Fatal("missing short ID was not filled")
+	}
+}
+
+func TestPrepareRealityTreatsWhitespaceAsMissingForSingbox(t *testing.T) {
+	body := []byte(`{"name":"fixture","protocol":"xray","engine":"singbox","config":{"subprotocol":"vless","security":"reality","network":"raw","realityServerNames":["edge.invalid"],"realityPrivateKey":" ","realityPublicKey":"\t","realityShortIds":[""]}}`)
+	in, err := profileinput.Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(in.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := prepare(in.Protocol, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, _ := cfg["realityPrivateKey"].(string)
+	publicKey, _ := cfg["realityPublicKey"].(string)
+	if privateKey == "" || publicKey == "" || privateKey == " " || publicKey == "\t" {
+		t.Fatal("whitespace REALITY keys were not replaced")
+	}
+	ids := cfg["realityShortIds"].([]any)
+	if len(ids) != 1 || ids[0] == "" {
+		t.Fatal("sing-box short ID was not filled")
+	}
+}
+
+func TestPrepareRealityRejectsIncompletePair(t *testing.T) {
+	for _, raw := range []string{
+		`{"security":"reality","realityPrivateKey":"fixture-private","realityPublicKey":""}`,
+		`{"security":"reality","realityPrivateKey":"","realityPublicKey":"fixture-public"}`,
+		`{"security":"reality","realityPrivateKey":"fixture-private","realityPublicKey":" \t"}`,
+	} {
+		_, err := prepare("xray", []byte(raw))
+		var pair *RangeError
+		if !errors.As(err, &pair) || pair.Field != "realityPrivateKey" || !strings.Contains(pair.Message, "provided together") {
+			t.Fatalf("unexpected incomplete-pair error: %v", err)
+		}
+		if strings.Contains(err.Error(), "fixture-private") {
+			t.Fatal("private key leaked in refusal")
+		}
+	}
+}
+
+func TestPrepareRealityRejectsInvalidShortIDBeforeWrite(t *testing.T) {
+	_, err := profileinput.Parse([]byte(`{"name":"fixture","protocol":"xray","config":{"security":"reality","realityShortIds":["not-hex"]}}`))
+	var invalid *profileinput.ValidationError
+	if !errors.As(err, &invalid) || len(invalid.Issues) == 0 {
+		t.Fatal("invalid short ID was accepted")
+	}
+}
+
+func TestPrepareNonRealityDoesNotGenerateKeys(t *testing.T) {
+	cfg, err := prepare("xray", []byte(`{"security":"tls","realityPrivateKey":"","realityPublicKey":"","realityShortIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["realityPrivateKey"] != "" || cfg["realityPublicKey"] != "" {
+		t.Fatal("non-REALITY profile received generated keys")
+	}
+	if ids, ok := cfg["realityShortIds"].([]any); !ok || len(ids) != 0 {
+		t.Fatal("non-REALITY profile received short IDs")
 	}
 }
 
