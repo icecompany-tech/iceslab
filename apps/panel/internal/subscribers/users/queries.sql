@@ -85,7 +85,7 @@ WHERE u.deleted_at IS NULL
   AND (sqlc.narg(online_since)::timestamptz IS NULL OR t.online_at > sqlc.narg(online_since)::timestamptz)
   AND (sqlc.narg(offline_before)::timestamptz IS NULL OR t.online_at <= sqlc.narg(offline_before)::timestamptz)
   AND (NOT sqlc.arg(never_online)::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
-  AND (NOT sqlc.arg(no_node)::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND (NOT sqlc.arg(no_node)::boolean OR (t.last_connected_node_id IS NULL AND t.online_at IS NULL))
   AND (sqlc.narg(node_id)::uuid IS NULL OR t.last_connected_node_id = sqlc.narg(node_id)::uuid)
   AND (sqlc.narg(used_over)::bigint IS NULL OR t.used_traffic_bytes >= sqlc.narg(used_over)::bigint)
   AND (sqlc.narg(used_under)::bigint IS NULL OR t.used_traffic_bytes <= sqlc.narg(used_under)::bigint)
@@ -115,7 +115,7 @@ ORDER BY CASE WHEN @sort_key::text = 'username' AND @sort_dir::text = 'asc' THEN
          CASE WHEN @sort_key::text = 'lifetimeTraffic' AND @sort_dir::text = 'asc' THEN t.lifetime_traffic_bytes END ASC,
          CASE WHEN @sort_key::text = 'lifetimeTraffic' AND @sort_dir::text = 'desc' THEN t.lifetime_traffic_bytes END DESC,
          CASE WHEN @sort_key::text = 'lastOnline' AND @sort_dir::text = 'asc' THEN t.online_at END ASC,
-         CASE WHEN @sort_key::text = 'lastOnline' AND @sort_dir::text = 'desc' THEN t.online_at END DESC,
+         CASE WHEN @sort_key::text = 'lastOnline' AND @sort_dir::text = 'desc' THEN t.online_at END DESC NULLS LAST,
          CASE WHEN @sort_key::text = 'firstConnected' AND @sort_dir::text = 'asc' THEN t.first_connected_at END ASC,
          CASE WHEN @sort_key::text = 'firstConnected' AND @sort_dir::text = 'desc' THEN t.first_connected_at END DESC,
          u.id ASC
@@ -142,7 +142,7 @@ WHERE u.deleted_at IS NULL
   AND (sqlc.narg(online_since)::timestamptz IS NULL OR t.online_at > sqlc.narg(online_since)::timestamptz)
   AND (sqlc.narg(offline_before)::timestamptz IS NULL OR t.online_at <= sqlc.narg(offline_before)::timestamptz)
   AND (NOT sqlc.arg(never_online)::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
-  AND (NOT sqlc.arg(no_node)::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND (NOT sqlc.arg(no_node)::boolean OR (t.last_connected_node_id IS NULL AND t.online_at IS NULL))
   AND (sqlc.narg(node_id)::uuid IS NULL OR t.last_connected_node_id = sqlc.narg(node_id)::uuid)
   AND (sqlc.narg(used_over)::bigint IS NULL OR t.used_traffic_bytes >= sqlc.narg(used_over)::bigint)
   AND (sqlc.narg(used_under)::bigint IS NULL OR t.used_traffic_bytes <= sqlc.narg(used_under)::bigint)

@@ -768,7 +768,7 @@ WHERE u.deleted_at IS NULL
   AND ($9::timestamptz IS NULL OR t.online_at > $9::timestamptz)
   AND ($10::timestamptz IS NULL OR t.online_at <= $10::timestamptz)
   AND (NOT $11::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
-  AND (NOT $12::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND (NOT $12::boolean OR (t.last_connected_node_id IS NULL AND t.online_at IS NULL))
   AND ($13::uuid IS NULL OR t.last_connected_node_id = $13::uuid)
   AND ($14::bigint IS NULL OR t.used_traffic_bytes >= $14::bigint)
   AND ($15::bigint IS NULL OR t.used_traffic_bytes <= $15::bigint)
@@ -903,7 +903,7 @@ WHERE u.deleted_at IS NULL
   AND ($9::timestamptz IS NULL OR t.online_at > $9::timestamptz)
   AND ($10::timestamptz IS NULL OR t.online_at <= $10::timestamptz)
   AND (NOT $11::boolean OR t.user_id IS NULL OR t.online_at IS NULL)
-  AND (NOT $12::boolean OR t.user_id IS NULL OR t.last_connected_node_id IS NULL)
+  AND (NOT $12::boolean OR (t.last_connected_node_id IS NULL AND t.online_at IS NULL))
   AND ($13::uuid IS NULL OR t.last_connected_node_id = $13::uuid)
   AND ($14::bigint IS NULL OR t.used_traffic_bytes >= $14::bigint)
   AND ($15::bigint IS NULL OR t.used_traffic_bytes <= $15::bigint)
@@ -933,7 +933,7 @@ ORDER BY CASE WHEN $28::text = 'username' AND $29::text = 'asc' THEN u.username 
          CASE WHEN $28::text = 'lifetimeTraffic' AND $29::text = 'asc' THEN t.lifetime_traffic_bytes END ASC,
          CASE WHEN $28::text = 'lifetimeTraffic' AND $29::text = 'desc' THEN t.lifetime_traffic_bytes END DESC,
          CASE WHEN $28::text = 'lastOnline' AND $29::text = 'asc' THEN t.online_at END ASC,
-         CASE WHEN $28::text = 'lastOnline' AND $29::text = 'desc' THEN t.online_at END DESC,
+         CASE WHEN $28::text = 'lastOnline' AND $29::text = 'desc' THEN t.online_at END DESC NULLS LAST,
          CASE WHEN $28::text = 'firstConnected' AND $29::text = 'asc' THEN t.first_connected_at END ASC,
          CASE WHEN $28::text = 'firstConnected' AND $29::text = 'desc' THEN t.first_connected_at END DESC,
          u.id ASC

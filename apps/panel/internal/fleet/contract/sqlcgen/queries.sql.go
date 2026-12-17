@@ -1006,16 +1006,21 @@ func (q *Queries) NodeLinkStamps(ctx context.Context, ids []uuid.UUID) ([]NodeLi
 const nodeNames = `-- name: NodeNames :many
 SELECT id, name
 FROM nodes
-WHERE id = ANY($1::uuid[])
+WHERE id = ANY($1::uuid[]) AND ($2::boolean OR deleted_at IS NULL)
 `
+
+type NodeNamesParams struct {
+	Ids            []uuid.UUID
+	IncludeDeleted bool
+}
 
 type NodeNamesRow struct {
 	ID   uuid.UUID
 	Name string
 }
 
-func (q *Queries) NodeNames(ctx context.Context, ids []uuid.UUID) ([]NodeNamesRow, error) {
-	rows, err := q.db.Query(ctx, nodeNames, ids)
+func (q *Queries) NodeNames(ctx context.Context, arg NodeNamesParams) ([]NodeNamesRow, error) {
+	rows, err := q.db.Query(ctx, nodeNames, arg.Ids, arg.IncludeDeleted)
 	if err != nil {
 		return nil, err
 	}

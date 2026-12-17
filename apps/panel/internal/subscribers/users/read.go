@@ -175,6 +175,13 @@ type nodeNames interface {
 	Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
+// NodeNamesFunc supplies display names for a user's last connected node.
+type NodeNamesFunc func(context.Context, []uuid.UUID) (map[uuid.UUID]string, error)
+
+func (lookup NodeNamesFunc) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return lookup(ctx, ids)
+}
+
 type presence interface {
 	LiveNodes(ctx context.Context) ([]fleet.LiveNode, error)
 	Lingering(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]fleet.Lingering, error)

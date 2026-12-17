@@ -891,7 +891,7 @@ func userEditResult(ctx context.Context, tx pgx.Tx, s *DBStore, userID uuid.UUID
 	}
 	var names map[uuid.UUID]string
 	if traffic != nil && traffic.LastNodeID != nil {
-		names, err = fleet.NewNodes(tx).Names(ctx, []uuid.UUID{*traffic.LastNodeID})
+		names, err = fleet.NewNodes(tx).UndeletedNames(ctx, []uuid.UUID{*traffic.LastNodeID})
 		if err != nil {
 			return User{}, fmt.Errorf("read user last node name: %w", err)
 		}

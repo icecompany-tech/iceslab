@@ -71,7 +71,7 @@ func operatorRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, a
 	routingpresets.Register(secured, routingpresets.New(routingpresets.NewDBStore(pool)))
 	registerTopologyReads(secured, pool)
 	squads.Register(secured, squads.New(squads.NewDBStore(pool), pools))
-	roster := users.New(users.NewDBStore(pool), nodes, fleet.NewPresence(pool, rdb), metering.NewTraffic(pool), metering.NewUsage(pool), clock)
+	roster := users.New(users.NewDBStore(pool), users.NodeNamesFunc(nodes.UndeletedNames), fleet.NewPresence(pool, rdb), metering.NewTraffic(pool), metering.NewUsage(pool), clock)
 	users.Register(secured, roster)
 	users.RegisterLookups(authenticatedReads(lookups, caller), roster)
 	viewusers.Register(secured, viewusers.New(subscribers.NewPresets(pool), routing.NewPresets(pool), appsettings.New(pool), delivery.NewRequests(pool)))

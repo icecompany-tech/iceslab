@@ -34,7 +34,12 @@ type CoreInstallTarget struct {
 // Names gives the name of each node asked about, deleted ones too: a cascade still
 // names the hop it stood on.
 func (n *Nodes) Names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
-	return n.store.names(ctx, ids)
+	return n.store.names(ctx, ids, true)
+}
+
+// UndeletedNames supplies display names for node references in the Users API.
+func (n *Nodes) UndeletedNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	return n.store.names(ctx, ids, false)
 }
 
 // Facts are what a node said about itself. Engines is nil when the panel does not

@@ -100,8 +100,8 @@ func (s *Regions) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (s *store) names(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
-	rows, err := s.queries.NodeNames(ctx, ids)
+func (s *store) names(ctx context.Context, ids []uuid.UUID, includeDeleted bool) (map[uuid.UUID]string, error) {
+	rows, err := s.queries.NodeNames(ctx, sqlcgen.NodeNamesParams{Ids: ids, IncludeDeleted: includeDeleted})
 	if err != nil {
 		return nil, fmt.Errorf("node names: %w", err)
 	}

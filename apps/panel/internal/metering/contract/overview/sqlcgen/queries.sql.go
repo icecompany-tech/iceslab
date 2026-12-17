@@ -164,11 +164,12 @@ func (q *Queries) MinuteSlots(ctx context.Context, arg MinuteSlotsParams) ([]Min
 }
 
 const online = `-- name: Online :one
-SELECT count(*) FILTER (WHERE online_at > $1::timestamptz) AS online_now,
-       count(*) FILTER (WHERE online_at >= $2::timestamptz) AS online_today,
-       count(*) FILTER (WHERE online_at >= $3::timestamptz) AS online_this_week,
-       count(*) FILTER (WHERE online_at IS NULL) AS never_online
-FROM user_traffic WHERE NOT (user_id = ANY($4::uuid[]))
+SELECT count(*) FILTER (WHERE t.online_at > $1::timestamptz) AS online_now,
+       count(*) FILTER (WHERE t.online_at >= $2::timestamptz) AS online_today,
+       count(*) FILTER (WHERE t.online_at >= $3::timestamptz) AS online_this_week,
+       count(*) FILTER (WHERE t.online_at IS NULL) AS never_online
+FROM users u LEFT JOIN user_traffic t ON t.user_id = u.id
+WHERE NOT (u.id = ANY($4::uuid[]))
 `
 
 type OnlineParams struct {

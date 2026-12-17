@@ -26,7 +26,7 @@ DELETE FROM regions WHERE id = @id RETURNING id;
 -- name: NodeNames :many
 SELECT id, name
 FROM nodes
-WHERE id = ANY(@ids::uuid[]);
+WHERE id = ANY(@ids::uuid[]) AND (@include_deleted::boolean OR deleted_at IS NULL);
 
 -- name: NodeFacts :many
 SELECT id, (deleted_at IS NOT NULL)::boolean AS deleted, cores
