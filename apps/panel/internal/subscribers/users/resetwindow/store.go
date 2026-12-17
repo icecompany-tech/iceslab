@@ -98,10 +98,9 @@ func batch(ctx context.Context, tx pgx.Tx, clock kernel.Clock, strategy string, 
 	count := 0
 	var cutoff *time.Time
 	if strategy == "rolling" {
-		at := win.Slot.Add(-30 * 24 * time.Hour)
-		cutoff = &at
+		rollingCutoff := win.Slot.Add(-30 * 24 * time.Hour)
+		cutoff = &rollingCutoff
 	}
-	at := clock.Now().UTC().Truncate(time.Millisecond)
 	for _, id := range ids {
 		if err := contract.LockMembership(ctx, tx, id); err != nil {
 			return 0, false, fmt.Errorf("serialize scheduled reset: %w", err)
@@ -113,12 +112,43 @@ func batch(ctx context.Context, tx pgx.Tx, clock kernel.Clock, strategy string, 
 		if err != nil {
 			return 0, false, fmt.Errorf("lock reset subscriber: %w", err)
 		}
-		used, eligible, err := metering.ResetScheduledUsage(ctx, tx, id, at, cutoff)
+		// Recheck after acquiring the user lock shared by resets and metering.
+		at := clock.Now().UTC().Truncate(time.Millisecond)
+		resetAt := win.Slot
+		if cutoff == nil {
+			// Legacy and manual resets can satisfy a calendar slot. A Go
+			// calendar reset records its slot here so late catch-up cannot
+			// accidentally satisfy a subsequent window.
+			applied, err := q.CalendarResetAlreadyApplied(ctx, sqlcgen.CalendarResetAlreadyAppliedParams{UserID: id, Slot: win.Slot})
+			if err != nil {
+				return 0, false, fmt.Errorf("read calendar reset watermark: %w", err)
+			}
+			if applied {
+				continue
+			}
+		} else {
+			recent, err := q.RecentlyAppliedCalendarReset(ctx, sqlcgen.RecentlyAppliedCalendarResetParams{UserID: id, Cutoff: *cutoff})
+			if err != nil {
+				return 0, false, fmt.Errorf("read calendar reset time: %w", err)
+			}
+			if recent {
+				continue
+			}
+			resetAt = at
+		}
+		used, eligible, err := metering.ResetScheduledUsage(ctx, tx, id, resetAt, cutoff)
 		if err != nil {
 			return 0, false, fmt.Errorf("apply scheduled usage reset: %w", err)
 		}
 		if !eligible {
 			continue
+		}
+		if cutoff == nil {
+			// Rolling also needs the execution time, which can be later than
+			// the calendar slot recorded in the public traffic row.
+			if err := q.RecordCalendarReset(ctx, sqlcgen.RecordCalendarResetParams{UserID: id, AppliedAt: at}); err != nil {
+				return 0, false, fmt.Errorf("record calendar reset time: %w", err)
+			}
 		}
 		resumed := false
 		if u.Status == "limited" {
@@ -137,6 +167,13 @@ func batch(ctx context.Context, tx pgx.Tx, clock kernel.Clock, strategy string, 
 		win.LastUserID = &ids[len(ids)-1]
 	}
 	done := len(ids) < batchSize
+	if done && cutoff != nil {
+		// Completed rolling windows reject older slots. Later slots only
+		// move the cutoff forward, so older execution times can be dropped.
+		if err := q.PruneCalendarResetTimes(ctx, *cutoff); err != nil {
+			return 0, false, fmt.Errorf("prune calendar reset times: %w", err)
+		}
+	}
 	if err := q.SaveWindow(ctx, sqlcgen.SaveWindowParams{Strategy: strategy, Slot: win.Slot, LastID: win.LastUserID, Complete: done}); err != nil {
 		return 0, false, fmt.Errorf("save reset window: %w", err)
 	}

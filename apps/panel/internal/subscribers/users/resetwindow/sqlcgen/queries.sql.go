@@ -30,11 +30,33 @@ func (q *Queries) BeginWindow(ctx context.Context, arg BeginWindowParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const calendarResetAlreadyApplied = `-- name: CalendarResetAlreadyApplied :one
+SELECT EXISTS (SELECT 1 FROM user_traffic
+ WHERE user_id = $1::uuid AND last_traffic_reset_at >= $2::timestamptz)
+`
+
+type CalendarResetAlreadyAppliedParams struct {
+	UserID uuid.UUID
+	Slot   time.Time
+}
+
+func (q *Queries) CalendarResetAlreadyApplied(ctx context.Context, arg CalendarResetAlreadyAppliedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, calendarResetAlreadyApplied, arg.UserID, arg.Slot)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const candidates = `-- name: Candidates :many
 SELECT u.id FROM users u
 WHERE u.traffic_limit_strategy = $1 AND u.deleted_at IS NULL AND u.created_at <= $2::timestamptz
- AND (u.traffic_limit_strategy <> 'rolling' OR NOT EXISTS (SELECT 1 FROM user_traffic t WHERE t.user_id=u.id
-   AND t.last_traffic_reset_at >= $2::timestamptz - interval '720 hours'))
+ AND (u.traffic_limit_strategy <> 'rolling' OR NOT EXISTS (
+   SELECT 1 FROM user_traffic t WHERE t.user_id=u.id
+     AND t.last_traffic_reset_at >= $2::timestamptz - interval '720 hours'
+   UNION ALL
+   SELECT 1 FROM panel.traffic_calendar_reset_times r WHERE r.user_hash=sha256(uuid_send(u.id))
+     AND r.applied_at >= $2::timestamptz - interval '720 hours'
+ ))
  AND ($3::uuid IS NULL OR u.id > $3::uuid)
 ORDER BY u.id LIMIT $4::int
 `
@@ -93,6 +115,19 @@ func (q *Queries) LockCandidate(ctx context.Context, arg LockCandidateParams) (L
 	return i, err
 }
 
+const pruneCalendarResetTimes = `-- name: PruneCalendarResetTimes :exec
+DELETE FROM panel.traffic_calendar_reset_times
+WHERE user_hash IN (
+ SELECT user_hash FROM panel.traffic_calendar_reset_times
+ WHERE applied_at < $1::timestamptz FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) PruneCalendarResetTimes(ctx context.Context, cutoff time.Time) error {
+	_, err := q.db.Exec(ctx, pruneCalendarResetTimes, cutoff)
+	return err
+}
+
 const readWindow = `-- name: ReadWindow :one
 SELECT slot,last_user_id,completed FROM panel.traffic_reset_windows
 WHERE strategy = $1::text FOR UPDATE
@@ -109,6 +144,39 @@ func (q *Queries) ReadWindow(ctx context.Context, strategy string) (ReadWindowRo
 	var i ReadWindowRow
 	err := row.Scan(&i.Slot, &i.LastUserID, &i.Completed)
 	return i, err
+}
+
+const recentlyAppliedCalendarReset = `-- name: RecentlyAppliedCalendarReset :one
+SELECT EXISTS (SELECT 1 FROM panel.traffic_calendar_reset_times
+ WHERE user_hash = sha256(uuid_send($1::uuid)) AND applied_at >= $2::timestamptz)
+`
+
+type RecentlyAppliedCalendarResetParams struct {
+	UserID uuid.UUID
+	Cutoff time.Time
+}
+
+func (q *Queries) RecentlyAppliedCalendarReset(ctx context.Context, arg RecentlyAppliedCalendarResetParams) (bool, error) {
+	row := q.db.QueryRow(ctx, recentlyAppliedCalendarReset, arg.UserID, arg.Cutoff)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const recordCalendarReset = `-- name: RecordCalendarReset :exec
+INSERT INTO panel.traffic_calendar_reset_times AS previous (user_hash, applied_at)
+VALUES (sha256(uuid_send($1::uuid)), $2::timestamptz)
+ON CONFLICT (user_hash) DO UPDATE SET applied_at = GREATEST(previous.applied_at, EXCLUDED.applied_at)
+`
+
+type RecordCalendarResetParams struct {
+	UserID    uuid.UUID
+	AppliedAt time.Time
+}
+
+func (q *Queries) RecordCalendarReset(ctx context.Context, arg RecordCalendarResetParams) error {
+	_, err := q.db.Exec(ctx, recordCalendarReset, arg.UserID, arg.AppliedAt)
+	return err
 }
 
 const resumeLimited = `-- name: ResumeLimited :execrows
