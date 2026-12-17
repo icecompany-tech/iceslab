@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'flock %s\n' "$*" >>"${GO94_LOG:?}"
+exit 0

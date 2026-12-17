@@ -4,6 +4,7 @@
 # `/bin/bash^M: bad interpreter`.
 
 *.sh        text eol=lf
+scripts/ops/go*-test/bin/* text eol=lf
 *.service   text eol=lf
 *.envsh     text eol=lf
 *.bash      text eol=lf
@@ -60,3 +61,5 @@ apps/panel/internal/delivery/subpage/assets/*  text eol=lf
 *.zip       binary
 *.tar       binary
 *.gz        binary
+apps/panel/internal/fleet/nodecreate/builtins.json text eol=lf
+apps/panel/internal/fleet/contract/core_gate_manifest.json text eol=lf
