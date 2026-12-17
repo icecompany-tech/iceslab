@@ -46,7 +46,7 @@ func TestNativeProfileTestConnectApprovedBinding(t *testing.T) {
 			if r["ok"] != want || r["endpoint"] != endpoint || r["port"] != float64(port) || r["bindingId"] != binding.String() || r["hostId"] != host.String() || r["probe"] != "tcp" || !strings.Contains(note, "UDP") {
 				t.Fatal("unexpected binding result")
 			}
-			if !want && r["error"] != "probe failed" {
+			if !want && r["error"] != "endpoint not approved" {
 				t.Fatal("unexpected public failure")
 			}
 		}

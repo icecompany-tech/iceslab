@@ -12,6 +12,9 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +146,23 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 		}
 		return res.StatusCode, res.Header, string(value)
 	}
+	previewEffects := func() previewEffectSnapshot {
+		t.Helper()
+		var snapshot previewEffectSnapshot
+		err := pool.QueryRow(t.Context(), `
+			SELECT
+				COALESCE((SELECT md5(string_agg(concat_ws('|', id::text, name, protocol, coalesce(engine, ''), enabled::text, updated_at::text, link_changed_at::text, md5(config::text)), '#' ORDER BY id::text)) FROM profiles), ''),
+				COALESCE((SELECT md5(string_agg(concat_ws('|', profile_id::text, revision::text, kind, coalesce(actor_type, ''), coalesce(source, ''), coalesce(restored_from::text, ''), protected_version::text, created_at::text, md5(document::text)), '#' ORDER BY profile_id::text, revision)) FROM profile_revisions), ''),
+				COALESCE((SELECT md5(string_agg(concat_ws('|', group_id::text, profile_id::text, created_at::text), '#' ORDER BY group_id::text, profile_id::text)) FROM group_profiles), ''),
+				COALESCE((SELECT md5(string_agg(concat_ws('|', id::text, kind, queue, state::text, attempt::text, max_attempts::text, scheduled_at::text, coalesce(finalized_at::text, ''), args::text), '#' ORDER BY id)) FROM panel.river_job), '')
+			`).Scan(
+			&snapshot.profiles, &snapshot.revisions, &snapshot.links, &snapshot.jobs)
+		if err != nil {
+			t.Fatalf("read preview effect counts: %v", err)
+		}
+		snapshot.tickets, snapshot.ticketCount = previewTicketDigest(t, store)
+		return snapshot
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		if status, _, _ := call(public, "GET", "/-/live", "", ""); status == 200 {
@@ -161,14 +181,37 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 	const previewPath = "/api/settings/subscription/preview-url"
 	for _, tc := range []struct {
 		method, bearer, body string
-		want                 int
+		want, ticketDelta    int
 	}{
-		{"GET", "", "", 401}, {"POST", "", `{}`, 401},
-		{"GET", reader, "", 200}, {"POST", reader, `{}`, 403},
-		{"GET", writer, "", 403}, {"POST", writer, `{}`, 200},
-		{"GET", monitor, "", 403}, {"GET", selected, "", 403},
+		{"GET", "", "", 401, 0}, {"POST", "", `{}`, 401, 0},
+		{"GET", reader, "", 200, 1}, {"POST", reader, `{}`, 403, 0},
+		{"GET", writer, "", 403, 0}, {"POST", writer, `{}`, 200, 1},
+		{"GET", monitor, "", 403, 0}, {"GET", selected, "", 403, 0},
 	} {
-		status, _, _ := call(public, tc.method, previewPath, tc.bearer, tc.body)
+		before := previewEffects()
+		beforeTicketKeys := previewTicketKeys(store)
+		status, headers, reply := call(public, tc.method, previewPath, tc.bearer, tc.body)
+		after := previewEffects()
+		if tc.want == 401 || tc.want == 403 {
+			if before != after {
+				t.Errorf("%s preview refusal changed persistent rows or ticket state", tc.method)
+			}
+		} else {
+			var ticket struct {
+				URL              string `json:"url"`
+				ExpiresInSeconds int    `json:"expiresInSeconds"`
+			}
+			validTicket := json.Unmarshal([]byte(reply), &ticket) == nil && ticket.URL != "" && ticket.ExpiresInSeconds == previewTicketExpiresInSeconds
+			if !samePreviewSQL(before, after) {
+				t.Errorf("%s preview issue changed persistent SQL state", tc.method)
+			}
+			if after.ticketCount != before.ticketCount+tc.ticketDelta || !previewTicketIssuedForURL(store, beforeTicketKeys, ticket.URL) {
+				validTicket = false
+			}
+			if !validTicket || headers.Get("Cache-Control") != "no-store" {
+				t.Errorf("%s preview returned invalid ticket or cache headers", tc.method)
+			}
+		}
 		if status != tc.want {
 			t.Errorf("%s preview with tested scope: HTTP %d, want %d", tc.method, status, tc.want)
 		}
@@ -196,6 +239,10 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 	if err != nil || link.Scheme+"://"+link.Host != origin || link.RawQuery != "lang=en" {
 		t.Fatal("native preview used the wrong panel origin")
 	}
+	ticketKey, ok := previewTicketKeyFromURL(ticket.URL)
+	if !ok || store.TTL(ticketKey) != previewTicketExpiresInSeconds*time.Second {
+		t.Fatal("admin preview ticket did not receive the expected TTL")
+	}
 	status, headers, html := call(public, "GET", link.RequestURI(), "", "")
 	if status != 200 || headers.Get("Cache-Control") != "no-store" || headers.Get("Referrer-Policy") != "no-referrer" ||
 		headers.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(html, "Draft text for loopback") ||
@@ -213,9 +260,79 @@ func TestNativeSubscriptionPreviewScopes(t *testing.T) {
 		t.Fatalf("legacy core-file URL did not fail closed: HTTP %d", status)
 	}
 	assertNativeHeartbeat(t, pool, public, origin, store)
-	store.FastForward(900 * time.Second)
+	store.FastForward(899 * time.Second)
+	status, headers, _ = call(public, "GET", link.RequestURI(), "", "")
+	if status != 200 || headers.Get("Cache-Control") != "no-store" || headers.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("preview ticket expired before the 900-second boundary")
+	}
+	store.FastForward(1 * time.Second)
 	status, headers, _ = call(public, "GET", link.RequestURI(), "", "")
 	if status != 404 || headers.Get("Cache-Control") != "no-store" || headers.Get("Referrer-Policy") != "no-referrer" {
-		t.Fatalf("expired native ticket replied HTTP %d", status)
+		t.Fatal("preview ticket remained usable at the 900-second boundary")
 	}
+}
+
+type previewEffectSnapshot struct {
+	profiles, revisions, links, jobs string
+	tickets                          string
+	ticketCount                      int
+}
+
+const (
+	previewTicketPrefix           = "sub:preview:"
+	previewTicketExpiresInSeconds = 900
+)
+
+func previewTicketKeys(store *miniredis.Miniredis) []string {
+	keys := store.Keys()
+	keys = slices.DeleteFunc(keys, func(key string) bool { return !strings.HasPrefix(key, previewTicketPrefix) })
+	sort.Strings(keys)
+	return keys
+}
+
+func previewTicketDigest(t *testing.T, store *miniredis.Miniredis) (string, int) {
+	t.Helper()
+	hash := sha256.New()
+	keys := previewTicketKeys(store)
+	for _, key := range keys {
+		value, err := store.Get(key)
+		if err != nil {
+			t.Fatal("read preview ticket state")
+		}
+		_, _ = io.WriteString(hash, key)
+		_, _ = hash.Write([]byte{0})
+		_, _ = io.WriteString(hash, value)
+		_, _ = hash.Write([]byte{0})
+		_, _ = io.WriteString(hash, store.TTL(key).String())
+		_, _ = hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil)), len(keys)
+}
+
+func samePreviewSQL(before, after previewEffectSnapshot) bool {
+	return before.profiles == after.profiles && before.revisions == after.revisions && before.links == after.links && before.jobs == after.jobs
+}
+
+func previewTicketIssuedForURL(store *miniredis.Miniredis, before []string, rawURL string) bool {
+	key, ok := previewTicketKeyFromURL(rawURL)
+	if !ok {
+		return false
+	}
+	if slices.Contains(before, key) || !slices.Contains(previewTicketKeys(store), key) {
+		return false
+	}
+	value, err := store.Get(key)
+	return err == nil && json.Valid([]byte(value)) && store.TTL(key) == previewTicketExpiresInSeconds*time.Second
+}
+
+func previewTicketKeyFromURL(rawURL string) (string, bool) {
+	link, err := url.Parse(rawURL)
+	if err != nil || link.Path == "" {
+		return "", false
+	}
+	token := path.Base(link.Path)
+	if token == "." || token == "/" {
+		return "", false
+	}
+	return previewTicketPrefix + token, true
 }
