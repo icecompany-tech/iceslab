@@ -1,13 +1,11 @@
 package linkmaterial
 
 import (
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -15,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 const (
@@ -90,17 +90,15 @@ func NewRealityReceiver() (Reality, error) {
 
 // NewShortID issues the short ID for a single leg on a REALITY listener.
 func NewShortID() string {
-	var raw [8]byte
-	_, _ = rand.Read(raw[:])
-	return hex.EncodeToString(raw[:])
+	return kernel.NewRealityShortID()
 }
 
 func x25519Pair(encoding *base64.Encoding) (TunnelEnd, error) {
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	privateKey, publicKey, err := kernel.GenerateX25519KeyPair(encoding)
 	if err != nil {
 		return TunnelEnd{}, fmt.Errorf("issue X25519 pair: %w", err)
 	}
-	return TunnelEnd{PrivateKey: encoding.EncodeToString(key.Bytes()), PublicKey: encoding.EncodeToString(key.PublicKey().Bytes())}, nil
+	return TunnelEnd{PrivateKey: privateKey, PublicKey: publicKey}, nil
 }
 
 func randomString(n int, encoding *base64.Encoding) string {
