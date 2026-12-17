@@ -15,3 +15,5 @@
 **/.env.*
 **/node_modules
 **/*.log
+**/*.[Kk][Ee][Yy]
+**/*.[Pp][Ee][Mm]
