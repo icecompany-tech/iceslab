@@ -203,6 +203,12 @@ const ru = {
       details: 'HTTP CONNECT на ядре xray, вход по логину и паролю юзера. Только Telegram Desktop, ссылки для добавления нет. Без обфускации. Порт 3128 предлагается при установке на ноду.',
       notes: ['Порт задаётся при установке на ноду, по умолчанию 3128'],
     },
+    'telegram-web-tproxy-websocket': {
+      name: 'WEB (tproxy-server, WebSocket)',
+      description: 'WebSocket-переносчик, свой домен',
+      details: 'Ссылка t.me/webproxy для Telegram Web: Caddy на 443, затем tproxy-server, затем MTProxy. WebSocket-переносчик проходит через CDN. Домен не заполняется: это ваш домен с A-записью на ноду. Панель пока не умеет сохранять профиль WEB.',
+      notes: ['Введите свой домен и сгенерируйте ключ: рецепт их не задаёт'],
+    },
   } as Record<string, RecipeCard>,
 }
 

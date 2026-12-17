@@ -180,6 +180,8 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     return selected ? forTile(selected, base) : settleXrayFields(base)
   })
   const [values, setValues] = useState<FormValues>(initial)
+  const valuesRef = useRef(values)
+  useEffect(() => { valuesRef.current = values }, [values])
   const hysteria = isNativeHysteria(values)
   const canConsole = hysteria || supportsConsole(values)
   const tile = tileOf(values)
@@ -252,7 +254,10 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const [destError, setDestError] = useState<string | null>(null)
   const [keyAsk, setKeyAsk] = useState<KeyAsk>(null)
   const [deleting, setDeleting] = useState(false)
+  const [preparing, setPreparing] = useState(false)
+  const submitBusy = useRef(false)
   const keypair = useKeypair()
+  const keypairTask = useRef<Promise<{ privateKey: string; publicKey: string }> | null>(null)
   const gate = useGenerateGate(profile?.id ?? null)
   const create = useCreateProfile()
   const update = useUpdateProfile(profile?.id ?? '')
@@ -271,15 +276,22 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     if ('xrayDest' in next || 'xraySecurity' in next) setDestError(null)
   }
 
+  const trackKeypair = (protocol: 'xray' | 'amneziawg') => {
+    const task = keypair.mutateAsync(protocol)
+    keypairTask.current = task
+    void task.then(
+      () => { if (keypairTask.current === task) keypairTask.current = null },
+      () => { if (keypairTask.current === task) keypairTask.current = null },
+    )
+    return task
+  }
+
   const runKeys = () => {
     const protocol = values.protocol === 'amneziawg' ? 'amneziawg' : 'xray'
-    keypair.mutate(protocol, {
-      onSuccess: (pair) => {
+    void trackKeypair(protocol).then((pair) => {
         patch(protocol === 'amneziawg' ? { awgServerPriv: pair.privateKey, awgServerPub: pair.publicKey } : { xrayPrivateKey: pair.privateKey, xrayPublicKey: pair.publicKey })
         toast.show(words.keysGenerated)
-      },
-      onError: (err) => toast.show(failureText(err, locale), 'failed'),
-    })
+      }).catch((err: unknown) => toast.show(failureText(err, locale), 'failed'))
   }
 
   /**
@@ -294,10 +306,10 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     const keysFailed = (err: unknown) => toast.show(recipeWords.keysFailed(failureText(err, locale)), 'partial')
     if (recipe.protocol === 'xray' && !isPlainSubprotocol(String(apply.xraySubprotocol ?? values.xraySubprotocol))) {
       if (!values.xrayShortIds.trim()) patch({ xrayShortIds: randomShortIds() })
-      if (!values.xrayPrivateKey) keypair.mutate('xray', { onSuccess: (pair) => patch({ xrayPrivateKey: pair.privateKey, xrayPublicKey: pair.publicKey }), onError: keysFailed })
+      if (!values.xrayPrivateKey) void trackKeypair('xray').then((pair) => patch({ xrayPrivateKey: pair.privateKey, xrayPublicKey: pair.publicKey })).catch(keysFailed)
     }
     if (recipe.protocol === 'amneziawg' && !values.awgServerPriv) {
-      keypair.mutate('amneziawg', { onSuccess: (pair) => patch({ awgServerPriv: pair.privateKey, awgServerPub: pair.publicKey }), onError: keysFailed })
+      void trackKeypair('amneziawg').then((pair) => patch({ awgServerPriv: pair.privateKey, awgServerPub: pair.publicKey })).catch(keysFailed)
     }
   }
 
@@ -331,7 +343,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const dirty = Boolean(example && exampleText !== exampleInitial) || manualChange ||
     (profile ? Object.keys(body ?? {}).length > 0 : JSON.stringify(values) !== JSON.stringify(initial))
   const changed = !profile || dirty
-  const saving = create.isPending || update.isPending || check.isPending
+  const saving = create.isPending || update.isPending || check.isPending || keypair.isPending || preparing
   async function syncRestoredProfile() {
     if (!reload) return
     setRestoreSync('pending')
@@ -404,41 +416,93 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   }
 
   const submit = () => {
-    if (locked || revisions.preview || (draft !== null && editorError?.rejectedEdit)) return
-    const parsed = canConsole ? readDraft() : { raw: null, values }
-    if (!parsed) return
-    const next = parsed.values
-    if (problems.name) { setNameVisited(true); return }
-    if (draft !== null && Object.keys(formProblems(next)).length) {
-      setEditorError({ line: 1, column: 1, reason: words.invalidCombination })
-      return
-    }
-    if (!inConsole && blocked) return
-    setRefusal(null)
-    const extra = example && (showingExample || exampleText !== exampleInitial)
-      ? { reviewDocument: { key: exampleKey, text: exampleText } }
-      : reviewConsole && supportsConsole(values) ? { reviewInbound: parsed.raw }
-      : reviewConsole && isObject(storedInbound) ? { reviewInbound: null } : {}
-    const revisionSource: RevisionSource = inConsole ? 'console' : 'form'
-    const onError = (err: unknown) => setRefusal(failureText(err, locale))
-    if (profile) {
-      update.mutate({ ...updateBody(initial, next, profile), ...extra, revisionSource }, {
-        onSuccess: (saved) => {
-          const savedValues = { ...next, description: saved.description ?? '' }
-          setInitial(savedValues)
-          setValues(savedValues)
-          if (hysteria && draft !== null) setDraft(printHysteria(next))
-          if (parsed.raw) {
-            setConsoleState({ base: fromForm(next), raw: parsed.raw })
-            if (draft !== null) setDraft(printInbound(parsed.raw))
+    if (locked || revisions.preview || (draft !== null && editorError?.rejectedEdit) || submitBusy.current) return
+    submitBusy.current = true
+    void (async () => {
+      try {
+        const parsed = canConsole ? readDraft() : { raw: null, values }
+        if (!parsed) return
+        let next = parsed.values
+        const pendingKeypair = keypairTask.current
+        if (pendingKeypair) {
+          setPreparing(true)
+          try {
+            await pendingKeypair
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+            next = valuesRef.current
+          } catch (err) {
+            setRefusal(`${words.raw.generateFailed}: ${failureText(err, locale)}`)
+            return
+          } finally {
+            setPreparing(false)
           }
-          void afterSave(saved, next)
-        },
-        onError,
-      })
-    } else {
-      create.mutate({ ...createBody(next), ...extra, revisionSource }, { onSuccess: (saved) => void afterSave(saved, next), onError })
-    }
+        }
+        if (problems.name) { setNameVisited(true); return }
+        if (draft !== null && Object.keys(formProblems(next)).length) {
+          setEditorError({ line: 1, column: 1, reason: words.invalidCombination })
+          return
+        }
+        if (!inConsole && blocked) return
+        setRefusal(null)
+
+        // New REALITY profiles need valid key material before the first write. A
+        // partial pair is operator input, not permission to replace one half.
+        if (!profile && !inConsole && next.protocol === 'xray' && next.xraySecurity === 'reality' && !isPlainSubprotocol(next.xraySubprotocol)) {
+          const privateKey = next.xrayPrivateKey.trim()
+          const publicKey = next.xrayPublicKey.trim()
+          if (Boolean(privateKey) !== Boolean(publicKey)) {
+            setRefusal(words.realityPairIncomplete)
+            return
+          }
+          if (!privateKey || !next.xrayShortIds.trim()) {
+            setPreparing(true)
+            try {
+              const shortIds = next.xrayShortIds.trim() || randomShortIds()
+              if (!privateKey) {
+                const pair = await trackKeypair('xray')
+                next = { ...next, xrayPrivateKey: pair.privateKey, xrayPublicKey: pair.publicKey, xrayShortIds: shortIds }
+              } else if (!next.xrayShortIds.trim()) {
+                next = { ...next, xrayShortIds: shortIds }
+              }
+            } catch (err) {
+              setRefusal(`${words.raw.generateFailed}: ${failureText(err, locale)}`)
+              return
+            } finally {
+              setPreparing(false)
+            }
+            setValues(next)
+          }
+        }
+
+        const extra = example && (showingExample || exampleText !== exampleInitial)
+          ? { reviewDocument: { key: exampleKey, text: exampleText } }
+          : reviewConsole && supportsConsole(values) ? { reviewInbound: parsed.raw }
+          : reviewConsole && isObject(storedInbound) ? { reviewInbound: null } : {}
+        const revisionSource: RevisionSource = inConsole ? 'console' : 'form'
+        const onError = (err: unknown) => setRefusal(failureText(err, locale))
+        try {
+          if (profile) {
+            const saved = await update.mutateAsync({ ...updateBody(initial, next, profile), ...extra, revisionSource })
+            const savedValues = { ...next, description: saved.description ?? '' }
+            setInitial(savedValues)
+            setValues(savedValues)
+            if (hysteria && draft !== null) setDraft(printHysteria(next))
+            if (parsed.raw) {
+              setConsoleState({ base: fromForm(next), raw: parsed.raw })
+              if (draft !== null) setDraft(printInbound(parsed.raw))
+            }
+            await afterSave(saved, next)
+          } else {
+            const saved = await create.mutateAsync({ ...createBody(next), ...extra, revisionSource })
+            await afterSave(saved, next)
+          }
+        } catch (err) {
+          onError(err)
+        }
+      } finally {
+        submitBusy.current = false
+      }
+    })()
   }
 
   const opensNew = (target: Tile) => isEdit && (target.protocol !== profile.protocol || isPlainSubprotocol(target.subprotocol))
@@ -497,7 +561,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     if (isEdit || hysteria || draft === null) return
     const parsed = readDraft()
     if (!parsed?.raw) return
-    const pair = await keypair.mutateAsync('xray')
+    const pair = await trackKeypair('xray')
     const next = { ...parsed.values, xrayPrivateKey: pair.privateKey, xrayPublicKey: pair.publicKey,
       xrayShortIds: parsed.values.xrayShortIds || randomShortIds() }
     updateInConsole(next, rebase(fromForm(parsed.values), fromForm(next), parsed.raw))
@@ -533,7 +597,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const formActions = (
     <>
       <Button size={isEdit ? 'sm' : 'md'} onClick={() => guardedLeave(() => void navigate('/profiles'))}>{words.cancel}</Button>
-      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || (inConsole ? Boolean(problems.name || editorError?.rejectedEdit) : blocked)} loading={create.isPending || update.isPending || check.isPending} onClick={submit}>
+      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || (inConsole ? Boolean(problems.name || editorError?.rejectedEdit) : blocked)} loading={saving} onClick={submit}>
         {isEdit ? words.save : words.create}
       </Button>
     </>

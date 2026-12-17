@@ -358,11 +358,64 @@ describe('ProfileFormPage', () => {
     const engineStep = await screen.findByRole('button', { name: /Ядро/ })
     await userEvent.click(engineStep)
     await userEvent.click(await screen.findByRole('radio', { name: /sing-box/i }))
-    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    const create = screen.getByRole('button', { name: 'Создать' })
+    fireEvent.click(create)
+    fireEvent.click(create)
     await waitFor(() => expect(s.writes().some((w) => w.method === 'POST' && w.path === '/api/profiles')).toBe(true))
+    expect(s.writes().filter((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toHaveLength(1)
     const body = s.writes().find((w) => w.method === 'POST' && w.path === '/api/profiles')?.body as { engine?: string | null; config?: { subprotocol?: string } }
     expect(body.engine).toBe('singbox')
     expect(body.config?.subprotocol).toBe('vless')
+  })
+
+  it('new REALITY form generates one pair and a short ID before the single save', async () => {
+    const s = server({ 'POST /api/profiles': { status: 201, body: { ...xray, id: 'new-reality', name: 'new-reality' } } })
+    page('/profiles/new')
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'new-reality' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles')).toBe(true))
+    expect(s.writes().filter((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toHaveLength(1)
+    expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(1)
+    const body = s.writes().find((w) => w.path === '/api/profiles')?.body as { config: { realityPrivateKey: string; realityPublicKey: string; realityShortIds: string[] } }
+    expect(body.config).toMatchObject({ realityPrivateKey: 'new-priv', realityPublicKey: 'new-pub' })
+    expect(body.config.realityShortIds).toHaveLength(6)
+    expect(body.config.realityShortIds.every((id) => /^[0-9a-f]{16}$/.test(id))).toBe(true)
+  })
+
+  it('new REALITY preserves a manually entered pair and only fills a missing short ID', async () => {
+    const s = server({ 'POST /api/profiles': { status: 201, body: { ...xray, id: 'manual-reality', name: 'manual-reality' } } })
+    page('/profiles/new')
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'manual-reality' } })
+    await userEvent.click(await screen.findByRole('button', { name: /Защита/ }))
+    fireEvent.change(screen.getByLabelText('Приватный ключ'), { target: { value: 'manual-private' } })
+    fireEvent.change(screen.getByLabelText('Публичный ключ'), { target: { value: 'manual-public' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles')).toBe(true))
+    expect(s.writes().some((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toBe(false)
+    const body = s.writes().find((w) => w.path === '/api/profiles')?.body as { config: { realityPrivateKey: string; realityPublicKey: string; realityShortIds: string[] } }
+    expect(body.config).toMatchObject({ realityPrivateKey: 'manual-private', realityPublicKey: 'manual-public' })
+    expect(body.config.realityShortIds).toHaveLength(6)
+  })
+
+  it('new REALITY refuses a partial pair without replacing it or saving', async () => {
+    const s = server()
+    page('/profiles/new')
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'partial-reality' } })
+    await userEvent.click(await screen.findByRole('button', { name: /Защита/ }))
+    fireEvent.change(screen.getByLabelText('Приватный ключ'), { target: { value: 'manual-private' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await screen.findByText(/Укажите оба ключа REALITY/)
+    expect(s.writes()).toEqual([])
+  })
+
+  it('does not save when the automatic REALITY pair generation fails', async () => {
+    const s = server({ 'POST /api/profiles/generate-keypair?protocol=xray': { status: 503, body: {} } })
+    page('/profiles/new')
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'failed-reality' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
+    await screen.findByText(/Не удалось сгенерировать ключи/)
+    expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(0)
+    expect(s.writes().filter((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toHaveLength(1)
   })
 
   const wire = (over: object = {}) => ({ schemaVersion: 2, id: 'xray-reality-xhttp', engine: 'native', protocol: 'xray', subprotocol: 'vless', emoji: 'x', name: 'EN name', description: 'EN desc', details: 'EN details', dpiResistance: 4, speed: 3, apply: { xrayNetwork: 'xhttp', xrayFlow: '' }, region: 'GLOBAL', verified: true, sourceId: 'default', sourceName: 'official', ...over })
@@ -439,6 +492,63 @@ describe('ProfileFormPage', () => {
       expect(post.config.network).toBe('xhttp')
       expect(post.config.realityPrivateKey).toBe('new-priv')
       expect(post.config.realityShortIds.length).toBeGreaterThan(0)
+    })
+
+    it('recipe generation is reused when Save is clicked immediately', async () => {
+      const s = server({ ...registry([wire()]), 'POST /api/profiles': { status: 201, body: { ...xray, id: 'p10', name: 'quick-recipe' } } })
+      const originalFetch = globalThis.fetch
+      let release!: () => void
+      let keypairStarted = false
+      const keypairGate = new Promise<void>((resolve) => { release = resolve })
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://panel.test')
+        if (url.pathname === '/api/profiles/generate-keypair') {
+          keypairStarted = true
+          await keypairGate
+        }
+        return originalFetch(input, init)
+      }))
+      page('/profiles/new')
+      fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'quick-recipe' } })
+      fireEvent.click(await screen.findByRole('button', { name: /REALITY \+ xhttp/ }))
+      const create = screen.getByRole('button', { name: 'Создать' })
+      fireEvent.click(create)
+      await waitFor(() => expect(keypairStarted).toBe(true))
+      expect(s.writes().filter((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toHaveLength(0)
+      expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(0)
+      expect((create as HTMLButtonElement).disabled).toBe(true)
+      release()
+      await waitFor(() => expect((create as HTMLButtonElement).disabled).toBe(false))
+      fireEvent.click(create)
+      await waitFor(() => expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(1))
+      expect(s.writes().filter((w) => w.path.startsWith('/api/profiles/generate-keypair'))).toHaveLength(1)
+      const post = s.writes().find((w) => w.path === '/api/profiles')?.body as { config: { network: string; realityPrivateKey: string } }
+      expect(post.config).toMatchObject({ network: 'xhttp', realityPrivateKey: 'new-priv' })
+    })
+
+    it('keeps submitBusy until the profile mutation finishes', async () => {
+      const s = server({ 'POST /api/profiles': { status: 201, body: { ...xray, id: 'p11', name: 'slow-save' } } })
+      const originalFetch = globalThis.fetch
+      let release!: () => void
+      let saveResponseStarted = false
+      const saveGate = new Promise<void>((resolve) => { release = resolve })
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+        const response = await originalFetch(input, init)
+        const url = new URL(input, 'http://panel.test')
+        if (url.pathname === '/api/profiles' && (init?.method ?? 'GET') === 'POST') {
+          saveResponseStarted = true
+          await saveGate
+        }
+        return response
+      }))
+      page('/profiles/new')
+      fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'slow-save' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Создать' }))
+      await waitFor(() => expect(saveResponseStarted).toBe(true))
+      fireEvent.click(screen.getByRole('button', { name: 'Создать' }))
+      expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(1)
+      release()
+      await waitFor(() => expect(s.writes().filter((w) => w.path === '/api/profiles')).toHaveLength(1))
     })
 
     it('the registry is down and has no snapshot: said apart from "none for this protocol"', async () => {
