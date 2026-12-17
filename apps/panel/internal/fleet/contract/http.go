@@ -1042,6 +1042,12 @@ func (t *UserTransport) CoreInstallation(ctx context.Context, nodeID, jobID uuid
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == http.StatusNotFound {
+			body, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+			if readErr == nil && len(body) <= 1<<20 && coreInstallationFailureCode(body) == "INSTALL_NOT_FOUND" {
+				return CoreInstallation{}, fmt.Errorf("%w (HTTP 404)", ErrCoreInstallationNotFound)
+			}
+		}
 		return CoreInstallation{}, fmt.Errorf("core installation status HTTP %d", res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -1055,6 +1061,18 @@ func (t *UserTransport) CoreInstallation(ctx context.Context, nodeID, jobID uuid
 	return out, nil
 }
 
+func coreInstallationFailureCode(body []byte) string {
+	var failure struct {
+		Error string `json:"error"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&failure) != nil || dec.Decode(new(any)) != io.EOF {
+		return ""
+	}
+	return failure.Error
+}
+
 func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobID uuid.UUID, in SubmitCoreInstallationInput) (CoreInstallation, error) {
 	res, err := t.requestAgent(ctx, nodeID, http.MethodPut, "/core-installations/"+jobID.String(), in)
 	if err != nil {
@@ -1062,6 +1080,9 @@ func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobI
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed {
+			return CoreInstallation{}, fmt.Errorf("%w (HTTP %d)", ErrAgentUnsupported, res.StatusCode)
+		}
 		return CoreInstallation{}, fmt.Errorf("submit core installation HTTP %d", res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -1069,7 +1090,7 @@ func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobI
 		return CoreInstallation{}, ErrAgentUnconfirmed
 	}
 	var out CoreInstallation
-	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() {
+	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() || out.Engine == "" || out.Status == "" {
 		return CoreInstallation{}, ErrAgentUnconfirmed
 	}
 	return out, nil

@@ -173,7 +173,24 @@ func newStandRoutes(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, wri
 			if record, ok, e := coreStore.Get(ctx, nodeID, result.ID); e == nil && ok {
 				result.CreatedAt, result.UpdatedAt = record.CreatedAt, record.UpdatedAt
 			}
-			_, _ = coreinstall.DispatchBinary(ctx, pool, agent, result)
+			dispatched, dispatchErr := coreinstall.DispatchBinary(ctx, pool, agent, result)
+			expectedVersion := result.ExpectedVersion
+			if expectedVersion == "" {
+				expectedVersion = expectedCoreVersion(result.Ticket)
+			}
+			operation := coreinstall.Operation{ID: result.ID.String(), Engine: result.Engine, Status: result.Status, ExpiresAt: result.ExpiresAt, ExpectedVersion: expectedVersion}
+			var patch *coreinstall.Patch
+			now := time.Now().UTC()
+			if dispatchErr != nil {
+				patch = coreinstall.DispatchFailure(operation, dispatchErr, now)
+			} else {
+				patch = coreinstall.Reconcile(operation, coreinstall.Node{}, coreinstall.Observation{ID: dispatched.ID, Engine: dispatched.Engine, Status: dispatched.Status, Version: dispatched.Version, ToolsVersion: dispatched.ToolsVersion, Code: dispatched.Code}, false, now)
+			}
+			if patch != nil {
+				if _, applyErr := coreStore.Apply(ctx, result.ID, result.Status, false, patch); applyErr != nil {
+					return coreinstall.BinaryCreateResult{}, fmt.Errorf("record core installation dispatch: %w", applyErr)
+				}
+			}
 			return result, nil
 		})
 		corereleases.RegisterRecipeSelections(operations, pool)

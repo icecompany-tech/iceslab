@@ -55,17 +55,39 @@ func Reconcile(op Operation, node Node, obs Observation, dispatch bool, now time
 		return nil
 	}
 	if obs.MissingCode == "transport" {
+		// A transport failure cannot prove that the agent did not accept a
+		// request. A running operation is never expired or interrupted by it.
+		if op.Status == Queued && !op.ExpiresAt.IsZero() && !now.Before(op.ExpiresAt) {
+			if op.Accepted {
+				return terminalPatchState(Interrupted, true, false, "INSTALL_STATUS_LOST")
+			}
+			return terminalPatchState(Failed, false, false, "INSTALL_TICKET_EXPIRED")
+		}
 		return patchReachableCode(false, "NODE_UNREACHABLE")
 	}
 	if obs.Missing {
+		if obs.MissingCode == "INSTALLER_UNAVAILABLE" {
+			if op.Status == Queued {
+				return terminalPatchState(Failed, op.Accepted, true, "INSTALLER_UNAVAILABLE")
+			}
+			return patchReachableCode(true, "INSTALLER_UNAVAILABLE")
+		}
 		if obs.MissingCode != "INSTALL_NOT_FOUND" {
 			return patchReachableCode(true, "INSTALLER_UNAVAILABLE")
 		}
-		if op.Accepted {
+		// A confirmed running process wins over a stale/late 404. Do not
+		// manufacture an interruption from an observation that contradicts it.
+		if op.Status == Running {
+			if op.Code == "INSTALL_STATUS_LOST" {
+				return terminalPatch(Interrupted, true, "INSTALL_STATUS_LOST")
+			}
+			return patchReachableCode(true, "INSTALL_STATUS_LOST")
+		}
+		if op.Accepted && !op.ExpiresAt.IsZero() && !now.Before(op.ExpiresAt) {
 			return terminalPatch(Interrupted, true, "INSTALL_STATUS_LOST")
 		}
-		if !now.Before(op.ExpiresAt) {
-			return terminalPatch(Failed, true, "INSTALL_TICKET_EXPIRED")
+		if !op.Accepted && !op.ExpiresAt.IsZero() && !now.Before(op.ExpiresAt) {
+			return terminalPatchState(Failed, false, true, "INSTALL_TICKET_EXPIRED")
 		}
 		if node.Disabled {
 			return terminalPatch(Failed, true, "NODE_DISABLED")
@@ -83,8 +105,13 @@ func Reconcile(op Operation, node Node, obs Observation, dispatch bool, now time
 	if op.Status == Running && obs.Status == Queued {
 		return nil
 	}
+	switch obs.Status {
+	case Queued, Running, Succeeded, Failed, Interrupted:
+	default:
+		return patchReachableCode(true, "INSTALL_STATUS_UNKNOWN")
+	}
 	if obs.Status == Succeeded {
-		if trimVersion(obs.Version) != trimVersion(op.ExpectedVersion) ||
+		if op.ExpectedVersion == "" || trimVersion(obs.Version) != trimVersion(op.ExpectedVersion) ||
 			(op.ExpectedToolsVersion != "" && trimVersion(obs.ToolsVersion) != trimVersion(op.ExpectedToolsVersion)) {
 			return terminalPatch(Failed, true, "VERSION_NOT_CONFIRMED")
 		}
@@ -113,6 +140,14 @@ func safeCode(v string) string {
 func patchReachableCode(reachable bool, code string) *Patch {
 	return &Patch{Reachable: boolean(reachable), Code: str(code)}
 }
+
+func patchAcceptedCode(reachable bool, code string) *Patch {
+	return &Patch{Accepted: boolean(true), Reachable: boolean(reachable), Code: str(code)}
+}
 func terminalPatch(status string, reachable bool, code string) *Patch {
-	return &Patch{Status: str(status), Accepted: boolean(true), Reachable: boolean(reachable), Code: str(code)}
+	return terminalPatchState(status, true, reachable, code)
+}
+
+func terminalPatchState(status string, accepted, reachable bool, code string) *Patch {
+	return &Patch{Status: str(status), Accepted: boolean(accepted), Reachable: boolean(reachable), Code: str(code)}
 }

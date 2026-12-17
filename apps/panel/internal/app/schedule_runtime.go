@@ -39,6 +39,14 @@ type standScheduleRuntime struct {
 	state     map[uuid.UUID]*statspoll.State
 	statsGate chan struct{}
 	coreInst  *coreinstall.Store
+	now       func() time.Time
+}
+
+func reconcileCoreInstall(op coreinstall.Operation, node coreinstall.Node, obs coreinstall.Observation, dispatchErr error, now time.Time) *coreinstall.Patch {
+	if dispatchErr != nil {
+		return coreinstall.DispatchFailure(op, dispatchErr, now)
+	}
+	return coreinstall.Reconcile(op, node, obs, true, now)
 }
 
 // RunStandScheduler serves only the explicit scheduler role on the stand.
@@ -243,22 +251,38 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 		if err != nil {
 			return fmt.Errorf("invalid core installation id: %w", err)
 		}
-		op := coreinstall.Operation{ID: row.ID, Engine: row.Engine, Status: row.Status, Accepted: row.Accepted, ExpiresAt: row.ExpiresAt, ExpectedVersion: expectedCoreVersion(row.Ticket)}
+		op := coreinstall.Operation{ID: row.ID, Engine: row.Engine, Status: row.Status, Code: row.Code, Accepted: row.Accepted, ExpiresAt: row.ExpiresAt, ExpectedVersion: expectedCoreVersion(row.Ticket)}
+		now := time.Now().UTC()
+		if r.now != nil {
+			now = r.now().UTC()
+		}
 		obs, callErr := transport.CoreInstallation(ctx, row.NodeID, jobID)
-		if callErr != nil && row.Status == coreinstall.Queued && strings.Contains(callErr.Error(), "HTTP 404") {
-			_, dispatchErr := coreinstall.DispatchBinary(ctx, r.pool, transport, coreinstall.BinaryCreateResult{ID: jobID, NodeID: row.NodeID, Ticket: row.Ticket})
+		var patch *coreinstall.Patch
+		var dispatchAck *fleet.CoreInstallation
+		if callErr != nil && row.Status == coreinstall.Queued && !row.Accepted && row.NodeStatus != "disabled" && errors.Is(callErr, fleet.ErrCoreInstallationNotFound) && (row.ExpiresAt.IsZero() || now.Before(row.ExpiresAt)) {
+			ack, dispatchErr := coreinstall.DispatchBinary(ctx, r.pool, transport, coreinstall.BinaryCreateResult{ID: jobID, NodeID: row.NodeID, Ticket: row.Ticket})
 			if dispatchErr == nil {
+				// DispatchBinary validates the acknowledgement envelope. Persist
+				// only that actual ACK with the same status/accepted CAS fence.
+				dispatchAck = &ack
+			} else {
 				callErr = nil
-				obs = fleet.CoreInstallation{ID: row.ID, Engine: row.Engine, Status: coreinstall.Queued}
+				patch = reconcileCoreInstall(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, coreinstall.Observation{}, dispatchErr, now)
 			}
 		}
-		observation := coreinstall.Observation{}
-		if callErr != nil {
-			observation.MissingCode = "transport"
-		} else {
-			observation = coreinstall.Observation{ID: obs.ID, Engine: obs.Engine, Status: obs.Status, Version: obs.Version, ToolsVersion: obs.ToolsVersion, Code: obs.Code}
+		if patch == nil {
+			observation := coreinstall.Observation{}
+			if dispatchAck != nil {
+				observation = coreinstall.Observation{ID: dispatchAck.ID, Engine: dispatchAck.Engine, Status: dispatchAck.Status, Version: dispatchAck.Version, ToolsVersion: dispatchAck.ToolsVersion, Code: dispatchAck.Code}
+			} else if errors.Is(callErr, fleet.ErrCoreInstallationNotFound) {
+				observation = coreinstall.Observation{Missing: true, MissingCode: "INSTALL_NOT_FOUND"}
+			} else if callErr != nil {
+				observation.MissingCode = "transport"
+			} else {
+				observation = coreinstall.Observation{ID: obs.ID, Engine: obs.Engine, Status: obs.Status, Version: obs.Version, ToolsVersion: obs.ToolsVersion, Code: obs.Code}
+			}
+			patch = reconcileCoreInstall(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, nil, now)
 		}
-		patch := coreinstall.Reconcile(op, coreinstall.Node{Disabled: row.NodeStatus == "disabled"}, observation, true, time.Now().UTC())
 		_, err = r.coreInst.Apply(ctx, jobID, row.Status, row.Accepted, patch)
 		if err != nil {
 			return fmt.Errorf("apply core installation reconciliation: %w", err)

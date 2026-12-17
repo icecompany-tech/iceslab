@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -43,4 +44,28 @@ func DispatchBinary(ctx context.Context, db sqlcgen.DBTX, dispatcher Installatio
 		return fleet.CoreInstallation{}, fmt.Errorf("submit core installation: %w", err)
 	}
 	return out, nil
+}
+
+// DispatchFailure converts a post-commit submit error into a conservative
+// state patch. An unavailable target means no request was sent and is safe to
+// retry. An unconfirmed response may have been accepted by the agent, so it
+// marks the row accepted and prevents a parallel duplicate installation.
+func DispatchFailure(op Operation, err error, now time.Time) *Patch {
+	if op.Status != Queued || op.Accepted || err == nil {
+		return nil
+	}
+	expired := !op.ExpiresAt.IsZero() && !now.Before(op.ExpiresAt)
+	if errors.Is(err, fleet.ErrAgentUnavailable) {
+		if expired {
+			return terminalPatchState(Failed, false, false, "INSTALL_TICKET_EXPIRED")
+		}
+		return patchReachableCode(false, "NODE_UNREACHABLE")
+	}
+	if errors.Is(err, fleet.ErrAgentUnsupported) {
+		return terminalPatch(Failed, true, "INSTALLER_UNAVAILABLE")
+	}
+	if expired {
+		return terminalPatch(Interrupted, true, "INSTALL_STATUS_LOST")
+	}
+	return patchAcceptedCode(false, "INSTALL_UNCONFIRMED")
 }
