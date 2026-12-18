@@ -300,6 +300,16 @@ SELECT COALESCE((SELECT value FROM app_settings WHERE key = 'subscriptionEntryPo
 
 -- name: SubscriptionCascadePlans :many
 SELECT c.id, c.name, c.auto_profile,
+       (EXISTS (SELECT 1 FROM cascade_directions d
+                WHERE d.cascade_id = c.id AND d.link_params->>'underlay' = 'gre')
+        OR EXISTS (SELECT 1 FROM cascade_positions p
+                   WHERE p.cascade_id = c.id AND p.link_params->>'underlay' = 'gre'
+                     AND (EXISTS (SELECT 1 FROM cascade_positions next_p
+                                  WHERE next_p.cascade_id = c.id AND next_p.position > p.position)
+                          OR EXISTS (SELECT 1 FROM cascade_directions d
+                                     JOIN cascade_direction_nodes dn ON dn.direction_id = d.id
+                                     WHERE d.cascade_id = c.id
+                                       AND COALESCE(d.link_params->>'underlay', '') = ''))))::boolean AS gre,
        (CASE WHEN EXISTS (SELECT 1 FROM cascade_directions d WHERE d.cascade_id = c.id) THEN 'directions'
              WHEN c.mode = 'balancer' THEN 'balancer' ELSE 'chain' END)::text AS shape
 FROM cascades c WHERE c.enabled ORDER BY c.id;

@@ -169,6 +169,38 @@ func TestPublishedCascadeTopologyUsesLiveOwnerAndPublicExitMetadata(t *testing.T
 	}
 }
 
+func TestGRESnapshotMarksTopologyAndOmitsLatePolicyGrant(t *testing.T) {
+	ctx, tx, exec := projectionTables(t)
+	cascade, position, direction, exitNode, policy, squad := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	exec(`INSERT INTO cascades(id,name,mode,enabled,auto_profile,created_at)
+		VALUES ($1,'GRE','chain',true,false,'2026-01-01')`, cascade)
+	exec(`INSERT INTO cascade_positions(id,cascade_id,position,entry_protocol,link_params)
+		VALUES ($1,$2,0,'xray','{"underlay":"gre"}')`, position, cascade)
+	exec(`INSERT INTO nodes(id,name,address,country_code,status) VALUES ($1,'GRE exit','exit.example','DE','online')`, exitNode)
+	exec(`INSERT INTO cascade_directions(id,cascade_id,tag,link_params) VALUES ($1,$2,1,NULL)`, direction, cascade)
+	exec(`INSERT INTO cascade_direction_nodes(direction_id,node_id) VALUES ($1,$2)`, direction, exitNode)
+	hosts := []snapshot.DirectHost{{Kind: "cascade-vless", CascadeID: cascade.String()}}
+	rows, err := snapshot.ReadCascadeRecords(ctx, tx, hosts)
+	if err != nil || len(rows) != 2 || !rows[0].Gre || rows[1].Type != "exit" {
+		t.Fatalf("GRE topology was not projected: rows=%+v err=%v", rows, err)
+	}
+
+	exec(`INSERT INTO route_policies(id,name,ordinal,direct_domains,block_domains,updated_at)
+		VALUES ($1,'Late filter',2,'{}','{"geosite:ads"}',now())`, policy)
+	exec(`INSERT INTO group_route_policies(group_id,policy_id) VALUES ($1,$2)`, squad, policy)
+	rows, err = snapshot.ReadCascadeRecords(ctx, tx, hosts)
+	if err != nil || len(rows) != 2 || rows[0].Type != "plan" || !rows[0].Gre || rows[1].Type != "exit" {
+		t.Fatalf("late policy grant leaked into a pure GRE subscription snapshot: rows=%+v err=%v", rows, err)
+	}
+	for _, underlay := range []string{"direct", "awg"} {
+		exec(`UPDATE cascade_directions SET link_params=$1::jsonb WHERE id=$2`, `{"underlay":"`+underlay+`"}`, direction)
+		rows, err = snapshot.ReadCascadeRecords(ctx, tx, hosts)
+		if err != nil || len(rows) != 3 || rows[0].Gre || rows[2].Type != "policy" {
+			t.Fatalf("%s override changed policy projection incorrectly: rows=%+v err=%v", underlay, rows, err)
+		}
+	}
+}
+
 func TestTopNProjectionUsesRegionWithoutChangingTheCountryLabel(t *testing.T) {
 	ctx, tx, exec := projectionTables(t)
 	region, node, profile, binding, host := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()

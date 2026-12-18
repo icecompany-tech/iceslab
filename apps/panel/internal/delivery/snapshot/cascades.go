@@ -20,6 +20,7 @@ type CascadeRecord struct {
 	Shape     string `json:"shape,omitempty"`
 	Tag       int    `json:"tag,omitempty"`
 	Auto      bool   `json:"auto,omitempty"`
+	Gre       bool   `json:"gre,omitempty"`
 }
 
 func (r CascadeRecord) valid() bool {
@@ -60,13 +61,15 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 		return nil, fmt.Errorf("load cascade plans: %w", err)
 	}
 	names := make(map[string]string)
+	allGRE := true
 	for _, p := range plans {
 		id := pgconv.UUID(p.ID)
 		if !referenced[id] {
 			continue
 		}
 		names[id] = p.Name
-		out = append(out, CascadeRecord{Type: "plan", CascadeID: id, Name: p.Name, Shape: p.Shape, Auto: p.AutoProfile})
+		allGRE = allGRE && p.Gre
+		out = append(out, CascadeRecord{Type: "plan", CascadeID: id, Name: p.Name, Shape: p.Shape, Auto: p.AutoProfile, Gre: p.Gre})
 	}
 	if len(names) != len(referenced) {
 		return nil, fmt.Errorf("cascade entry without active plan")
@@ -101,6 +104,13 @@ func ReadCascadeRecords(ctx context.Context, db sqlcgen.DBTX, hosts []DirectHost
 			kind = "off"
 		}
 		out = append(out, CascadeRecord{Type: kind, CascadeID: id, SquadID: pgconv.UUID(a.GroupID), ExitKey: a.ExitKey})
+	}
+	// The v1 reader does not know the GRE marker and would otherwise turn a
+	// late global policy grant into a GRE policy tag. When this snapshot has
+	// no non-GRE cascade, omit the global grant records at the source; the
+	// plain GRE routes remain represented by the plan/access records above.
+	if allGRE {
+		return out, nil
 	}
 	policies, err := q.SubscriptionRoutePolicies(ctx)
 	if err != nil {

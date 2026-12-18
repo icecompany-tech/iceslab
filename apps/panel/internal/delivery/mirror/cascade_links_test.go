@@ -100,6 +100,63 @@ func TestPublishedCascadePoolACLAndWithdrawal(t *testing.T) {
 	check("raw")
 }
 
+func TestGRELatePolicyGrantKeepsOnlyPlainCascadeRoutes(t *testing.T) {
+	s := cascadeFixture()
+	s.CascadeRecords[0].Gre = true
+	s.CascadeRecords = s.CascadeRecords[:4]
+	m := mirror.New(kernel.FixedClock(at))
+	if err := m.Apply("gre-without-policy", s, nil); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := m.DirectBody(testToken, "raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "0203") || strings.Contains(plain, "Filter") || !strings.Contains(plain, "0003") {
+		t.Fatalf("unexpected GRE routes before late policy grant: %q", plain)
+	}
+
+	// A later snapshot may contain a newly granted route policy for the same
+	// squad. It must not turn the native GRE cascade into a tagged route.
+	s.CascadeRecords = append(s.CascadeRecords, snapshot.CascadeRecord{Type: "policy", SquadID: "one", Tag: 2, Name: "Filter"})
+	if err := m.Apply("gre-with-late-policy", s, nil); err != nil {
+		t.Fatal(err)
+	}
+	late, err := m.DirectBody(testToken, "raw")
+	if err != nil || late != plain {
+		t.Fatalf("late GRE policy grant changed plain routes: before=%q after=%q err=%v", plain, late, err)
+	}
+}
+
+func TestGRELatePolicyGrantForRestrictedSecondSquadKeepsItsPlainExit(t *testing.T) {
+	s := cascadeFixture()
+	s.Users[0].SquadIDs = []string{"two"}
+	s.Squads[0].HostGrant.HostIDs = nil
+	s.Squads[1].HostGrant.HostIDs = []string{"a"}
+	s.CascadeRecords = []snapshot.CascadeRecord{
+		{Type: "plan", CascadeID: "c", Shape: "directions", Name: "Transit", Gre: true},
+		{Type: "exit", CascadeID: "c", ExitKey: "de", Tag: 1, Name: "DE"},
+		{Type: "exit", CascadeID: "c", ExitKey: "se", Tag: 3, Name: "SE"},
+		{Type: "allow", CascadeID: "c", SquadID: "two", ExitKey: "de"},
+	}
+	m := mirror.New(kernel.FixedClock(at))
+	if err := m.Apply("gre-second-squad", s, nil); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := m.DirectBody(testToken, "raw")
+	if err != nil || !strings.Contains(plain, "0001") || strings.Contains(plain, "0003") {
+		t.Fatalf("second squad did not receive only its allowed plain GRE exit: %q err=%v", plain, err)
+	}
+	s.CascadeRecords = append(s.CascadeRecords, snapshot.CascadeRecord{Type: "policy", SquadID: "two", Tag: 2, Name: "Filter"})
+	if err := m.Apply("gre-second-squad-late-policy", s, nil); err != nil {
+		t.Fatal(err)
+	}
+	late, err := m.DirectBody(testToken, "raw")
+	if err != nil || late != plain || strings.Contains(late, "0201") {
+		t.Fatalf("late grant created a policy-tagged or changed GRE exit: before=%q after=%q err=%v", plain, late, err)
+	}
+}
+
 func TestCascadeCompositeKeyMatchesFastifyMap(t *testing.T) {
 	s := cascadeFixture()
 	s.CascadeRecords = s.CascadeRecords[:2]

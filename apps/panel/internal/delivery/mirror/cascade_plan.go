@@ -20,7 +20,7 @@ type squadAccess struct {
 }
 type cascadePlan struct {
 	name, shape string
-	auto        bool
+	auto, gre   bool
 	exits       []planExit
 	access      map[string]*squadAccess
 }
@@ -50,7 +50,7 @@ func indexCascades(rows []snapshot.CascadeRecord, hosts []snapshot.DirectHost) (
 		if _, exists := idx.plans[row.CascadeID]; exists {
 			return nil, fmt.Errorf("duplicate cascade plan")
 		}
-		idx.plans[row.CascadeID] = &cascadePlan{name: row.Name, shape: row.Shape, auto: row.Auto, access: map[string]*squadAccess{}}
+		idx.plans[row.CascadeID] = &cascadePlan{name: row.Name, shape: row.Shape, auto: row.Auto, gre: row.Gre, access: map[string]*squadAccess{}}
 	}
 	for _, r := range rows {
 		if r.Type == "policy" {
@@ -132,6 +132,9 @@ func (idx *cascadeIndex) variants(planID string, reach []string) ([]*routeVarian
 		return nil, nil
 	}
 	policies := func(exits []planExit) []routeVariant {
+		if p.gre {
+			return nil
+		}
 		seen := make(map[int]bool)
 		var result []routeVariant
 		for _, squad := range speaking {
@@ -156,7 +159,7 @@ func (idx *cascadeIndex) variants(planID string, reach []string) ([]*routeVarian
 		}
 		return result
 	}
-	if p.shape == "chain" && len(policies(nil)) == 0 {
+	if p.shape == "chain" && !p.gre && len(policies(nil)) == 0 {
 		return nil, nil
 	}
 	var out []*routeVariant
