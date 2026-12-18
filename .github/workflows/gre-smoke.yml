@@ -12,6 +12,11 @@ on:
       - apps/node/internal/chain/gre*.go
       - apps/node/internal/server/gre*.go
       - apps/node/internal/grewire/**
+      - apps/panel/internal/topology/cascades/gre*.go
+      - apps/panel/internal/provisioning/render/chain.go
+      - apps/panel/internal/provisioning/contract/gre*.go
+      - apps/panel/internal/app/gre_worker.go
+      - packages/contract/gre*.go
 
 permissions:
   contents: read
