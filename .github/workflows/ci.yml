@@ -973,7 +973,13 @@ jobs:
       - name: Verify Go command routing and deploy scenarios
         run: |
           set -euo pipefail
-          bash scripts/ops/test-go-command-routing.sh | tee "$RUNNER_TEMP/go-command-routing.log"
+          if ! sudo -n true 2>/dev/null; then
+            echo 'passwordless sudo is required for the root-only installer and deploy fixtures' >&2
+            exit 1
+          fi
+          # The routing fixture exercises both installers and changes TLS key
+          # ownership. Keep the mock installer offline in its own network namespace.
+          sudo -n unshare --net bash scripts/ops/test-go-command-routing.sh | tee "$RUNNER_TEMP/go-command-routing.log"
           grep -F -- 'PASS Go/legacy command routing' "$RUNNER_TEMP/go-command-routing.log"
           bash scripts/ops/test-go91-reverse-race.sh | tee "$RUNNER_TEMP/go91-reverse-race.log"
           grep -Fxc -- 'PASS Go91 exact-lock-recheck and pre-start guards' "$RUNNER_TEMP/go91-reverse-race.log" | grep -Fx 1
@@ -985,10 +991,6 @@ jobs:
               exit 1
             fi
           done
-          if ! sudo -n true 2>/dev/null; then
-            echo 'passwordless sudo is required for the root-only deploy fixture' >&2
-            exit 1
-          fi
           sudo -n bash scripts/ops/test-go-deploy-scenarios.sh | tee "$RUNNER_TEMP/go-deploy-scenarios.log"
           grep -F -- 'PASS Go deploy scenarios:' "$RUNNER_TEMP/go-deploy-scenarios.log"
           if grep -E -- '\bSKIP:' "$RUNNER_TEMP/go-deploy-scenarios.log"; then
