@@ -128,6 +128,7 @@ type PollInstaller struct {
 }
 type PollHealth struct {
 	GRETunnelV1       bool           `json:"greTunnelV1,omitempty"`
+	GREApplyV1        bool           `json:"greApplyV1,omitempty"`
 	GeoRestorePending bool           `json:"geoRestorePending,omitempty"`
 	Status            string         `json:"status"`
 	Reason            string         `json:"reason,omitempty"`
@@ -273,12 +274,13 @@ func (p PollHealth) inventory() ([]byte, error) {
 	// Fleet stores inventory independently of instantaneous running state and the restart tally.
 	type inventory struct {
 		GRETunnelV1 bool             `json:"greTunnelV1,omitempty"`
+		GREApplyV1  bool             `json:"greApplyV1,omitempty"`
 		Arch        string           `json:"arch,omitempty"`
 		ChainEngine string           `json:"chainEngine,omitempty"`
 		Installer   *PollInstaller   `json:"coreInstallations,omitempty"`
 		Cores       []map[string]any `json:"cores"`
 	}
-	i := inventory{GRETunnelV1: p.GRETunnelV1, Cores: make([]map[string]any, 0, len(p.Cores))}
+	i := inventory{GRETunnelV1: p.GRETunnelV1, GREApplyV1: p.GRETunnelV1 && p.GREApplyV1, Cores: make([]map[string]any, 0, len(p.Cores))}
 	if slices.Contains([]string{"amd64", "arm64", "armv7"}, p.Arch) {
 		i.Arch = p.Arch
 	}

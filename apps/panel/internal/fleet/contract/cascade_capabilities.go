@@ -19,6 +19,7 @@ type CascadeCapability struct {
 	XrayVersion  string
 	AWGMissing   bool
 	GRETunnelV1  bool
+	GREApplyV1   bool
 }
 
 // CascadeCapabilities should be read through the transaction that locked the
@@ -45,6 +46,7 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 	}
 	var report struct {
 		GRETunnelV1 bool   `json:"greTunnelV1"`
+		GREApplyV1  bool   `json:"greApplyV1"`
 		ChainEngine string `json:"chainEngine"`
 		Cores       []struct {
 			Name      string  `json:"name"`
@@ -58,6 +60,7 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 	}
 	f.ChainEngine = report.ChainEngine
 	f.GRETunnelV1 = report.GRETunnelV1
+	f.GREApplyV1 = report.GRETunnelV1 && report.GREApplyV1
 	var xrayKnown, hasAWG, hasUsableAWG bool
 	for _, core := range report.Cores {
 		if !xrayKnown && ((core.Engine != nil && *core.Engine == "xray") || (core.Engine == nil && core.Name == "xray")) {
@@ -70,4 +73,9 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 	}
 	f.AWGMissing = hasAWG && !hasUsableAWG
 	return f
+}
+
+// ParseCascadeCapability decodes the same capability facts used by topology.
+func ParseCascadeCapability(cores []byte) CascadeCapability {
+	return cascadeCapability("", cores, nil)
 }
