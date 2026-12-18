@@ -23,7 +23,9 @@ func TestGREP1SubscriptionDoesNotLeakInternalAddresses(t *testing.T) {
 	for _, nodeCount := range []int{2, 3, 5} {
 		t.Run(fmt.Sprintf("%dnodes", nodeCount), func(t *testing.T) {
 			const token = "synthetic-gre-r1-subscription-token"
+			const deniedToken = "synthetic-gre-r1-subscription-denied-token"
 			const squadID = "gre-r1-squad"
+			const deniedSquadID = "gre-r1-denied-squad"
 			const internal = "gre-r1-internal-10.23.0.1"
 			now := time.Date(2026, time.December, 18, 0, 0, 0, 0, time.UTC)
 			hosts := make([]snapshot.DirectHost, nodeCount)
@@ -50,12 +52,18 @@ func TestGREP1SubscriptionDoesNotLeakInternalAddresses(t *testing.T) {
 				TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(token))),
 				Credentials: contract.Credentials{XrayUUID: "20000000-0000-4000-8000-000000000001"},
 			}
+			deniedUser := contract.UserRecord{
+				ID: "gre-r1-denied-user", Username: "synthetic-denied", Status: "active", SquadIDs: []string{deniedSquadID},
+				TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(deniedToken))),
+				Credentials: contract.Credentials{XrayUUID: "20000000-0000-4000-8000-000000000002"},
+			}
 			s := snapshot.Snapshot{
 				Format: snapshot.FormatVersion, BuiltAt: now,
-				Users: []contract.UserRecord{user},
-				Squads: []contract.SquadRecord{{ID: squadID, HostGrant: &contract.SquadHostGrant{
-					ProfileIDs: []string{"gre-r1-profile"}, HostIDs: hostIDs(hosts),
-				}}},
+				Users: []contract.UserRecord{user, deniedUser},
+				Squads: []contract.SquadRecord{
+					{ID: squadID, HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"gre-r1-profile"}, HostIDs: hostIDs(hosts)}},
+					{ID: deniedSquadID, HostGrant: &contract.SquadHostGrant{ProfileIDs: []string{"gre-r1-profile"}, HostIDs: nil}},
+				},
 				DirectHosts: hosts,
 				DirectSettings: &snapshot.DirectSettings{Full: &snapshot.FullSettings{
 					ClientFormats: true, RoutingPreset: "proxy-all",
@@ -85,6 +93,18 @@ func TestGREP1SubscriptionDoesNotLeakInternalAddresses(t *testing.T) {
 				if !strings.Contains(text, hosts[i].Link.Host) {
 					t.Fatalf("subscription omitted public host %q", hosts[i].Link.Host)
 				}
+			}
+			deniedBody, err := m.DirectBody(deniedToken, "raw")
+			if err != nil {
+				t.Fatalf("denied squad subscription issuance: %v", err)
+			}
+			for i := range hosts {
+				if strings.Contains(string(deniedBody), hosts[i].Link.Host) {
+					t.Fatalf("denied squad received host %q", hosts[i].Link.Host)
+				}
+			}
+			if len(deniedBody) != 0 {
+				t.Fatalf("denied squad received non-empty subscription body: %q", deniedBody)
 			}
 		})
 	}
