@@ -143,6 +143,9 @@ func coresWithNeededBy(stored []byte, counts map[string]int) any {
 	if json.Unmarshal(stored, &cores) != nil || cores == nil {
 		return nil
 	}
+	// A node report can only advertise its own capability. The panel
+	// withholds greApplyV1 until it can coordinate both ends of an apply.
+	delete(cores, "greApplyV1")
 	rows, _ := cores["cores"].([]any)
 	for _, row := range rows {
 		c, ok := row.(map[string]any)

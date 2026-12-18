@@ -18,6 +18,7 @@ type CascadeCapability struct {
 	ChainRunning bool
 	XrayVersion  string
 	AWGMissing   bool
+	GRETunnelV1  bool
 }
 
 // CascadeCapabilities should be read through the transaction that locked the
@@ -43,6 +44,7 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 		f.ChainKnown, f.ChainRunning = true, chain.Running
 	}
 	var report struct {
+		GRETunnelV1 bool   `json:"greTunnelV1"`
 		ChainEngine string `json:"chainEngine"`
 		Cores       []struct {
 			Name      string  `json:"name"`
@@ -55,6 +57,7 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 		return f
 	}
 	f.ChainEngine = report.ChainEngine
+	f.GRETunnelV1 = report.GRETunnelV1
 	var xrayKnown, hasAWG, hasUsableAWG bool
 	for _, core := range report.Cores {
 		if !xrayKnown && ((core.Engine != nil && *core.Engine == "xray") || (core.Engine == nil && core.Name == "xray")) {

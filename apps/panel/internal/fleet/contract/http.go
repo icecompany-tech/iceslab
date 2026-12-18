@@ -1175,3 +1175,59 @@ func (t *UserTransport) PollTorrentObservations(ctx context.Context, nodeID uuid
 	}
 	return out, res.TLS.PeerCertificates[0].NotAfter, nil
 }
+
+// SendGRECommand uses the registered mTLS identity for precisely node.
+// It verifies the echo before returning it to the persisted pair barrier.
+func (t *UserTransport) SendGRECommand(ctx context.Context, node uuid.UUID, command wire.GRECommand, deadline time.Time) (wire.GREACK, error) {
+	var ack wire.GREACK
+	if node == uuid.Nil || node != command.NodeID || deadline.IsZero() {
+		return ack, ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	reply, err := t.exchange(ctx, node, http.MethodPost, wire.GREControlPath, command)
+	if err != nil {
+		return ack, err
+	}
+	keys := []string{"linkId", "revision", "attemptId", "nodeId", "peerNodeId", "generation", "peerGeneration", "phase"}
+	if command.Command != wire.GRERemove {
+		keys = append(keys, "expiresAt")
+	}
+	if _, ok := agentFields(reply.body, true, keys...); !ok || json.Unmarshal(reply.body, &ack) != nil || ack.GREIdentity != command.GREIdentity {
+		return wire.GREACK{}, ErrAgentUnconfirmed
+	}
+	return ack, nil
+}
+
+// ReadGREGeneration checks the generation of the registered mTLS endpoint.
+func (t *UserTransport) ReadGREGeneration(ctx context.Context, node uuid.UUID) (wire.GREGeneration, error) {
+	var g wire.GREGeneration
+	reply, err := t.exchange(ctx, node, http.MethodGet, wire.GREGenerationPath, nil)
+	if err != nil {
+		return g, err
+	}
+	if _, ok := agentFields(reply.body, true, "nodeId", "generation"); !ok ||
+		json.Unmarshal(reply.body, &g) != nil || g.NodeID != node || g.Generation == uuid.Nil {
+		return wire.GREGeneration{}, ErrAgentUnconfirmed
+	}
+	return g, nil
+}
+
+// AdmitGREIntent installs the frozen local intent. The request is safe to
+// retry with the same identity, material and lease cap.
+func (t *UserTransport) AdmitGREIntent(ctx context.Context, node uuid.UUID, intent wire.GREAdmittedIntent, deadline time.Time) error {
+	if node == uuid.Nil || intent.NodeID != node || deadline.IsZero() {
+		return ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, wire.GREIntentPath, intent)
+	if err != nil {
+		return fmt.Errorf("send GRE intent: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("%w: GRE intent HTTP %d", ErrAgentUnconfirmed, resp.StatusCode)
+	}
+	return nil
+}
