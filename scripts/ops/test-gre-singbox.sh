@@ -115,14 +115,20 @@ ping_outer "$NETNS_B" "$OUTER_A"
 
 server_psk=$(python3 - <<'PY'
 import base64, secrets
-print(base64.b64encode(secrets.token_bytes(16)).decode())
+print(base64.b64encode(secrets.token_bytes(32)).decode())
 PY
 )
 user_psk=$(python3 - "$USER_ID" <<'PY'
 import base64, hashlib, sys
-print(base64.b64encode(hashlib.sha256((sys.argv[1] + ':ss').encode()).digest()[:16]).decode())
+print(base64.b64encode(hashlib.sha256((sys.argv[1] + ':ss').encode()).digest()[:32]).decode())
 PY
 )
+python3 - "$server_psk" "$user_psk" <<'PY'
+import base64, sys
+server, user = (base64.b64decode(value, validate=True) for value in sys.argv[1:])
+if len(server) != 32 or len(user) != 32 or server == user:
+    raise SystemExit("SS2022 keys must be distinct 32-byte values")
+PY
 
 cat >"$server_config" <<EOF
 {
@@ -132,7 +138,7 @@ cat >"$server_config" <<EOF
     "tag": "gre-ss-in",
     "listen": "$INNER_B",
     "listen_port": $SS_PORT,
-    "method": "2022-blake3-aes-128-gcm",
+    "method": "2022-blake3-aes-256-gcm",
     "password": "$server_psk",
     "users": [{"name": "gre-r1-smoke-user", "password": "$user_psk"}]
   }],
@@ -158,7 +164,7 @@ cat >"$client_config" <<EOF
     "tag": "gre-ss-out",
     "server": "$INNER_B",
     "server_port": $SS_PORT,
-    "method": "2022-blake3-aes-128-gcm",
+    "method": "2022-blake3-aes-256-gcm",
     "password": "$server_psk:$user_psk",
     "bind_interface": "$GRE_DEV"
   }],
