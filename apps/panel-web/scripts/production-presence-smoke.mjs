@@ -175,7 +175,16 @@ async function newPage(browser, origin, hidden = false) {
     const body = await page.locator('body').innerText().catch(() => '')
     throw new Error(`${error.message}; body=${body.slice(0, 240)}; api=${JSON.stringify(state.requests.slice(-6))}`)
   }
+  // The sprite is fetched lazily by <use href>.  Wait for the initial document
+  // to settle before a reload/close can turn that request into a false
+  // requestfailed event. HTTP errors remain recorded and are still asserted.
+  await page.waitForLoadState('networkidle')
   return { context, page, failures, httpErrors }
+}
+async function reloadUsersPage(page) {
+  await page.reload()
+  await page.getByText('presence_user', { exact: true }).waitFor()
+  await page.waitForLoadState('networkidle')
 }
 function assertNoErrors(failures, httpErrors) {
   assert.deepEqual(failures, [])
@@ -245,8 +254,8 @@ try {
       const initial = count('/api/users')
       await page.getByText('Online', { exact: true }).waitFor()
       await page.clock.setSystemTime(new Date(BASE_NOW + 93_000))
-      await page.reload(); await page.getByText('presence_user', { exact: true }).waitFor()
-      await page.reload(); await page.getByText('presence_user', { exact: true }).waitFor()
+      await reloadUsersPage(page)
+      await reloadUsersPage(page)
       assert.ok(count('/api/users') >= initial + 2)
       await page.locator('td[data-col="connection"]').filter({ hasText: 'Offline' }).first().waitFor()
       assert.equal(state.traffic, false)
@@ -257,7 +266,7 @@ try {
     resetScenario(); const { context, page, failures, httpErrors } = await newPage(browser, origin)
     try {
       await page.clock.setSystemTime(new Date(BASE_NOW + 20_000))
-      await page.reload(); await page.getByText('presence_user', { exact: true }).waitFor()
+      await reloadUsersPage(page)
       await page.locator('td[data-col="connection"]').filter({ hasText: 'Offline' }).first().waitFor()
       await openCard(page)
       assert.ok(count('/api/users/presence-user/hwid-devices') > 0)
@@ -265,7 +274,7 @@ try {
       await page.locator('td[data-col="connection"]').filter({ hasText: 'Offline' }).first().waitFor()
       state.traffic = true
       await page.clock.setSystemTime(new Date(BASE_NOW + 113_000))
-      await page.reload(); await page.getByText('presence_user', { exact: true }).waitFor()
+      await reloadUsersPage(page)
       await page.getByText('Online', { exact: true }).waitFor()
       assertNoErrors(failures, httpErrors)
     } finally { await context.close() }

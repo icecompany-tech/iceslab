@@ -10,6 +10,8 @@ test('presence smoke is portable and requires a complete six-scenario run', () =
   assert.match(script, /results\.length !== 7/)
   assert.match(script, /HTTP 500 on optional API/)
   assert.match(script, /PASS 6\/6 \$\{browserName/)
+  assert.match(script, /waitForLoadState\('networkidle'\)/)
+  assert.match(script, /async function reloadUsersPage\(page\)/)
   assert.doesNotMatch(script, /C:\\\\Users\\\\|iceslab-blackhole\\\\apps\\\\panel-web/)
   assert.doesNotMatch(script, /request\.url\(\)\s*\+|console\.log\([^\n]*request\.url/)
   for (const name of [
