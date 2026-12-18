@@ -459,6 +459,10 @@ func (m *GREManager) cleanup(ctx context.Context, state greState) error {
 // Prepare persists the desired revision before the first kernel operation. A
 // repeated revision resumes partial work or recreates resources lost on reboot.
 func (m *GREManager) Prepare(ctx context.Context, revision uint64, spec GRESpec) (GREPath, error) {
+	return m.prepare(ctx, revision, spec, nil)
+}
+
+func (m *GREManager) prepare(ctx context.Context, revision uint64, spec GRESpec, fence *GREKernelGate) (GREPath, error) {
 	unlock, err := m.lock()
 	if err != nil {
 		return GREPath{}, err
@@ -521,10 +525,15 @@ func (m *GREManager) Prepare(ctx context.Context, revision uint64, spec GRESpec)
 			return GREPath{}, err
 		}
 	}
+	path := GREPath{Interface: m.name(), Table: m.table(), Local: spec.InnerLocal, Peer: spec.InnerPeer, MTU: spec.MTU}
+	if fence != nil {
+		if err := fence.prepareLocked(ctx, state, path); err != nil {
+			return GREPath{}, err
+		}
+	}
 	if err := m.ensurePolicies(ctx, state, policy); err != nil {
 		return GREPath{}, err
 	}
-	path := GREPath{Interface: m.name(), Table: m.table(), Local: spec.InnerLocal, Peer: spec.InnerPeer, MTU: spec.MTU}
 	if link.Name != "" && m.prepared(v, link, spec, underlay) {
 		return path, nil
 	}

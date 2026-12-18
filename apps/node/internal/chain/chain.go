@@ -304,6 +304,9 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 	if block == nil {
 		return m.stop("no chain block in this push")
 	}
+	if len(block.GRETunnels) != 0 {
+		return fmt.Errorf("GRE chain drawing requires a verified activation path")
+	}
 	if block.Engine != Engine {
 		// Refused, not attempted. See Engine above.
 		return m.fail(fmt.Errorf(

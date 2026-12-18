@@ -38,10 +38,9 @@ type GREProof struct {
 	ExpiresAt                                time.Time
 }
 
-// GREGate owns a leg selector. Its implementation must bind the socket to the
-// supplied interface and fail closed no later than deadline, including after
-// agent loss. A partial selection must also be safe to block. This interface is
-// internal until the chain runtime implements that contract.
+// GREGate authorizes one GRE leg until deadline, including after agent loss.
+// An external chain drawing must independently bind to the verified inner
+// interface and address. A partial selection must be safe to block.
 type GREGate interface {
 	SelectGRE(ctx context.Context, path GREPath, deadline time.Time) error
 	BlockGRE(ctx context.Context) error
@@ -81,6 +80,9 @@ func NewGRECoordinator(manager *GREManager, gate GREGate) (*GRECoordinator, erro
 func NewGRECoordinatorForGeneration(manager *GREManager, gate GREGate, generation uuid.UUID) (*GRECoordinator, error) {
 	if manager == nil || gate == nil || generation == uuid.Nil {
 		return nil, fmt.Errorf("%w: missing GRE manager, gate or generation", ErrGREInvalid)
+	}
+	if fence, ok := gate.(*GREKernelGate); ok && fence.manager != manager {
+		return nil, ErrGREConflict
 	}
 	return &GRECoordinator{manager: manager, gate: gate, generation: generation, now: time.Now}, nil
 }
@@ -136,7 +138,8 @@ func (c *GRECoordinator) Prepare(ctx context.Context, attempt GREAttempt) error 
 		c.preparedTo, c.selectedTo = time.Time{}, time.Time{}
 	}
 	c.attempt, c.prepared = attempt, false
-	if _, err := c.manager.Prepare(ctx, attempt.Revision, attempt.Spec); err != nil {
+	fence, _ := c.gate.(*GREKernelGate)
+	if _, err := c.manager.prepare(ctx, attempt.Revision, attempt.Spec, fence); err != nil {
 		return err
 	}
 	if c.preparedTo.IsZero() {
