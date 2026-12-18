@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/exec"
@@ -141,11 +142,136 @@ func TestGREProofSingBoxNamespace(t *testing.T) {
 	if !throughGRE || !time.Now().Before(deadline) || !probe(direct, unrelated) {
 		t.Fatal("expected GRE flow and the unrelated outer flow before expiry")
 	}
+	startGREProofRenewalPeer(t, ctx)
+	stream := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(socks)}}
+	t.Cleanup(stream.CloseIdleConnections)
+	var held net.Conn
+	readStream := func(reuse bool) {
+		t.Helper()
+		observation := make(chan httptrace.GotConnInfo, 2)
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			select {
+			case observation <- info:
+			default:
+			}
+		}}
+		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, "http://172.23.197.2:39092/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := stream.Do(req)
+		if err != nil {
+			t.Fatal("established GRE stream failed across renewal")
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(res.Body, 32))
+		if len(observation) != 1 {
+			t.Fatal("renewal retried the request on a different TCP connection")
+		}
+		info := <-observation
+		if err != nil || res.StatusCode != http.StatusOK || string(body) != "synthetic-gre-stream" || reuse && (!info.Reused || info.Conn != held) {
+			t.Fatal("renewal did not preserve the authenticated TCP stream")
+		}
+		held = info.Conn
+	}
+	readStream(false)
+	newID := id
+	newID.Revision, newID.AttemptID = "2", uuid.New()
+	newMaterial := material
+	newMaterial.Revision = newID.Revision
+	newMirror := mirrored
+	newMirror.Revision = newID.Revision
+	newDeadline := deadline.Add(7 * time.Second)
+	newIntent := wire.GREAdmittedIntent{GREIdentity: newID, Material: newMaterial, ValidUntil: newDeadline,
+		Predecessor: &wire.GREPredecessor{Revision: id.Revision, AttemptID: id.AttemptID}}
+	registration := proof
+	registration.Intents = []wire.GREIntentProof{{Intent: newIntent}}
+	call(http.MethodPost, wire.GREProofPath, greSmokeJSON(t, registration), http.StatusNoContent)
+	call(http.MethodPost, wire.GREIntentPath, greSmokeJSON(t, newIntent), http.StatusNoContent)
+	newPeer := func(phase wire.GREPhase) wire.GREACK {
+		return wire.GREACK{GREIdentity: greOtherEnd(newID), Phase: phase, ExpiresAt: &newDeadline}
+	}
+	for i, command := range []wire.GREPhase{wire.GREPrepare, wire.GREProbe, wire.GREActivate} {
+		if i > 0 {
+			evidence := proof
+			evidence.Peers = []wire.GREPeerProof{{Target: newID, ACK: newPeer([]wire.GREPhase{wire.GREPrepared, wire.GREProbed}[i-1]), Material: newMirror}}
+			call(http.MethodPost, wire.GREProofPath, greSmokeJSON(t, evidence), http.StatusNoContent)
+		}
+		call(http.MethodPost, wire.GREControlPath, greSmokeJSON(t, wire.GRECommand{GREIdentity: newID, Command: command}), http.StatusOK)
+		readStream(true)
+	}
+	call(http.MethodPost, wire.GREControlPath, greSmokeJSON(t, wire.GRECommand{GREIdentity: id, Command: wire.GREActivate}), http.StatusConflict)
+	call(http.MethodPost, "/applyInbounds", valid, http.StatusConflict)
+	request.Chain.GRETunnels = []dto.ChainGRETunnel{dto.ChainGRETunnel(newMaterial)}
+	newBody := greSmokeJSON(t, request)
+	newDigest := sha256.Sum256(newBody)
+	evidence := proof
+	evidence.Drawing = &wire.GREDrawingProof{SHA256: hex.EncodeToString(newDigest[:]), ValidUntil: newDeadline,
+		Links: []wire.GREDrawingLinkProof{{Target: newID, Peer: newPeer(wire.GREActivated)}}}
+	call(http.MethodPost, wire.GREProofPath, greSmokeJSON(t, evidence), http.StatusNoContent)
+	call(http.MethodPost, "/applyInbounds", newBody, http.StatusOK)
 	time.Sleep(time.Until(deadline.Add(100 * time.Millisecond)))
-	if probe(viaGRE, destination) || !probe(direct, unrelated) {
+	readStream(true)
+	time.Sleep(time.Until(newDeadline.Add(100 * time.Millisecond)))
+	if probe(stream, "http://172.23.197.2:39092/") || probe(viaGRE, destination) || !probe(direct, unrelated) {
 		t.Fatal("lease expiry must block GRE while preserving the unrelated outer flow")
 	}
-	call(http.MethodPost, "/applyInbounds", valid, http.StatusConflict)
+	call(http.MethodPost, "/applyInbounds", newBody, http.StatusConflict)
+}
+
+func startGREProofRenewalPeer(t *testing.T, ctx context.Context) {
+	t.Helper()
+	self, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	peer := exec.CommandContext(ctx, "ip", "netns", "exec", "gp-b", os.Args[0], "-test.run=^TestGREProofRenewalEchoPeer$")
+	peer.Env = append(os.Environ(), "ICESLAB_GRE_RENEWAL_ECHO_DIR="+filepath.Dir(ready), "ICESLAB_GRE_RENEWAL_NODE_NS="+self)
+	if err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- peer.Wait() }()
+	t.Cleanup(func() {
+		_ = peer.Process.Kill()
+		<-done
+	})
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
+		if _, err := os.Stat(ready); err == nil {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("synthetic keepalive peer did not start in its isolated namespace")
+}
+
+func TestGREProofRenewalEchoPeer(t *testing.T) {
+	dir := os.Getenv("ICESLAB_GRE_RENEWAL_ECHO_DIR")
+	if dir == "" || os.Getenv("ICESLAB_GRE_PROOF_SS2022_NS_TEST") != "1" {
+		t.Skip("isolated GRE smoke helper")
+	}
+	self, err := os.Readlink("/proc/self/ns/net")
+	init, initErr := os.Readlink("/proc/1/ns/net")
+	source := os.Getenv("ICESLAB_GRE_RENEWAL_NODE_NS")
+	parent := os.Getenv("ICESLAB_GRE_PARENT_NS")
+	validNS := regexp.MustCompile(`^net:\[[1-9][0-9]*\]$`)
+	if err != nil || initErr != nil || !validNS.MatchString(source) || !validNS.MatchString(parent) ||
+		!validNS.MatchString(self) || source == self || self == init || parent == self || source == parent || source == init {
+		t.Fatal("refusing to start the peer outside its isolated namespace")
+	}
+	l, err := net.Listen("tcp4", "172.23.197.2:39092")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := os.WriteFile(filepath.Join(dir, "ready"), []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{ReadHeaderTimeout: time.Second, IdleTimeout: 35 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "synthetic-gre-stream")
+	})}
+	_ = server.Serve(l)
 }
 
 func greSmokeJSON(t *testing.T, value any) []byte {
