@@ -62,7 +62,7 @@ func TestGREProofSingBoxNamespace(t *testing.T) {
 	}
 	call := greProofNamespaceClient(t, ctx, s, ca, agentCert, panelCert)
 	var health dto.HealthcheckResponse
-	if err := json.Unmarshal(call(http.MethodGet, "/healthz", nil, http.StatusOK), &health); err != nil || !health.GRETunnelV1 || !health.GREApplyV1 {
+	if err := json.Unmarshal(call(http.MethodGet, "/healthz", nil, http.StatusOK), &health); err != nil || !health.GRETunnelV1 || !health.GREApplyV1 || !health.GRERenewalV1 {
 		t.Fatal("startup did not advertise both verified GRE capabilities")
 	}
 

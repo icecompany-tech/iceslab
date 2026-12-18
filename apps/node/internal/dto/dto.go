@@ -837,6 +837,7 @@ type CoreInstallations struct {
 type HealthcheckResponse struct {
 	GRETunnelV1       bool               `json:"greTunnelV1,omitempty"`
 	GREApplyV1        bool               `json:"greApplyV1,omitempty"`
+	GRERenewalV1      bool               `json:"greRenewalV1,omitempty"`
 	CoreInstallations *CoreInstallations `json:"coreInstallations,omitempty"`
 	Status            string             `json:"status"`
 	Cores             []CoreStatus       `json:"cores"`

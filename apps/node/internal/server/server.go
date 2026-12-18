@@ -826,6 +826,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
 		GRETunnelV1:       greReady,
 		GREApplyV1:        greReady,
+		GRERenewalV1:      greReady,
 		CoreInstallations: installations,
 		Status:            status,
 		Cores:             cores,
