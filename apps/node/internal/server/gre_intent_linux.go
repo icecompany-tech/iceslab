@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
-	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
 // resolveGRE must authorize the exact allocation before returning a link

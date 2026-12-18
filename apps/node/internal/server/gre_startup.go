@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
 // GREStartup is supplied by trusted process assembly. It has no runtime HTTP

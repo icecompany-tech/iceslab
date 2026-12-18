@@ -19,7 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/payload"
-	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
 type greStartupAuthority struct {

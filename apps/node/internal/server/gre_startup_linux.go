@@ -11,7 +11,7 @@ import (
 	"syscall"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
-	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
 func (s *Server) configureGREStartup(cfg GREStartup) error {
