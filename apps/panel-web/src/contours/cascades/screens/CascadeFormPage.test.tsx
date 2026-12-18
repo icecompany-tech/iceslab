@@ -120,7 +120,7 @@ describe('CascadeFormPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
     const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
     expect(gre.disabled).toBe(true)
-    expect(gre.title).toMatch(/greTunnelV1.*MTU/i)
+    expect(gre.title).toMatch(/Shadowsocks 2022/i)
     expect(screen.getByText(/GRE сам по себе не шифрует трафик/)).toBeTruthy()
     expect((screen.getByRole('radio', { name: 'напрямую' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('radio', { name: 'внутри AmneziaWG' }) as HTMLButtonElement).disabled).toBe(false)
@@ -128,13 +128,43 @@ describe('CascadeFormPage', () => {
 
   it('enables GRE when the server admits both ends, while MTU stays explicit', async () => {
     const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
-    server({ 'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } } })
+    server({
+      'GET /api/cascades': { body: { cascades: [cascade({ positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'shadowsocks', linkParams: null }] })], fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'] } },
+      'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } },
+    })
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    await userEvent.selectOptions(screen.getAllByLabelText('Связь')[0]!, 'shadowsocks')
+    expect((screen.getAllByLabelText('Связь')[0] as HTMLSelectElement).value).toBe('shadowsocks')
     const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
     expect(gre.disabled).toBe(false)
     expect(gre.title).toBe('')
     expect(screen.getByText(/MTU IPv4 GRE: 1400/)).toBeTruthy()
+  })
+
+  it('blocks GRE for a pair inside a larger cascade graph', async () => {
+    const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
+    server({
+      'GET /api/cascades': {
+        body: {
+          cascades: [cascade({
+            positions: [
+              { position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'shadowsocks', linkParams: null },
+              { position: 1, nodeIds: ['n2'], entryProtocol: null, linkProtocol: 'shadowsocks', linkParams: null },
+            ],
+            directions: [{ id: 'd1', tag: 1, countryCode: 'FI', nodeIds: ['n3'], outboundId: null, linkProtocol: null, linkParams: null, linkPort: 24001 }],
+          })],
+          fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'],
+        },
+      },
+      'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores }), node('n3', 'fi-01', { cores })], total: 3 } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    const gre = screen.getAllByRole('radio', { name: 'через GRE' }) as HTMLButtonElement[]
+    expect(gre.length).toBeGreaterThan(1)
+    expect(gre.every((button) => button.disabled)).toBe(true)
+    expect(gre[0]?.title).toMatch(/одной позиции.*одного направления/i)
   })
 
   it('new cascade sends GRE and the edited MTU when both capability flags are present', async () => {
@@ -151,6 +181,8 @@ describe('CascadeFormPage', () => {
     await pickCountry(0, 'SE')
     fireEvent.change(screen.getByLabelText('Нода'), { target: { value: 'n2' } })
     await userEvent.click(screen.getByRole('button', { name: /Связь между нодами/ }))
+    await userEvent.selectOptions(screen.getAllByLabelText('Связь')[0]!, 'shadowsocks')
+    expect((screen.getAllByLabelText('Связь')[0] as HTMLSelectElement).value).toBe('shadowsocks')
     const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
     expect(gre.disabled).toBe(false)
     await userEvent.click(gre)
@@ -166,7 +198,7 @@ describe('CascadeFormPage', () => {
 
   it('round-trips a stored GRE leg and edits only its explicit MTU', async () => {
     const stored = cascade({
-      positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'vless', linkParams: { underlay: 'gre', greMtu: 1410 } }],
+      positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'shadowsocks', linkParams: { underlay: 'gre', greMtu: 1410 } }],
       directions: [{ id: 'd1', tag: 1, countryCode: 'SE', nodeIds: ['n2'], outboundId: null, linkProtocol: null, linkParams: null, linkPort: 24000 }],
     })
     const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }

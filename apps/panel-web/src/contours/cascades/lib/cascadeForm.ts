@@ -1072,6 +1072,7 @@ export interface LegUnderlay {
 export interface GreAvailability {
   state: 'unsupported' | 'available';
   nodeNames: string[];
+  reason: 'protocol' | 'pair' | 'scope' | 'capability' | null;
 }
 
 /**
@@ -1083,6 +1084,8 @@ export interface GreAvailability {
 export function greAvailability(
   nodeIds: readonly string[],
   nodeById: ReadonlyMap<string, Node>,
+  linkProtocol?: string | null,
+  scope: { positionCount?: number; directionCount?: number; hasOutbound?: boolean } = {},
 ): GreAvailability {
   const ids = [...new Set(nodeIds.filter(Boolean))];
   const nodeNames = ids.flatMap((id) => {
@@ -1093,8 +1096,13 @@ export function greAvailability(
     const cores = nodeById.get(id)?.cores;
     return cores?.greTunnelV1 === true && cores.greApplyV1 === true;
   };
-  if (ids.length === 0 || !ids.every(supportsApply)) return { state: 'unsupported', nodeNames };
-  return { state: 'available', nodeNames };
+  if (ids.length !== 2) return { state: 'unsupported', nodeNames, reason: 'pair' };
+  if (linkProtocol !== 'shadowsocks') return { state: 'unsupported', nodeNames, reason: 'protocol' };
+  if (scope.positionCount !== 1 || scope.directionCount !== 1 || scope.hasOutbound === true) {
+    return { state: 'unsupported', nodeNames, reason: 'scope' };
+  }
+  if (!ids.every(supportsApply)) return { state: 'unsupported', nodeNames, reason: 'capability' };
+  return { state: 'available', nodeNames, reason: null };
 }
 
 /**

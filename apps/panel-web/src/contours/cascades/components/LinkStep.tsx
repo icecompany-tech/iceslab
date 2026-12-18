@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import styles from '@/contours/cascades/components/cascades.module.css'
 import { DICT } from '@/contours/cascades/dict'
 import type { CascadeForm } from '@/contours/cascades/hooks/useCascadeForm'
-import { directionVia, isOneLegCascade, legCellNotes, legFacts, legParamFacts, legPortNotes, legUnderlay, LEG_PORT_BASE, withGreMtu, withUnderlay, type CellGap, type LegUnderlay, type LinkPortConflict, type UnderlayChoice } from '@/contours/cascades/lib/cascadeForm'
+import { directionVia, greAvailability, isOneLegCascade, legCellNotes, legFacts, legParamFacts, legPortNotes, legUnderlay, LEG_PORT_BASE, withGreMtu, withUnderlay, type CellGap, type LegUnderlay, type LinkPortConflict, type UnderlayChoice } from '@/contours/cascades/lib/cascadeForm'
 import { useDict } from '@/lib/i18n'
 import type { LinkCell, LinkCongestion, NativeLinkParams, NativeLinkUnderlay } from '@/lib/old/cascades'
 import { DEFAULT_LINK_UNDERLAY } from '@/lib/old/cascades'
@@ -19,7 +19,7 @@ function UnderlayRow({ underlay }: { underlay: LegUnderlay }) {
   const named = (u: NativeLinkUnderlay) => (u === 'awg' ? words.underlayAwg : u === 'gre' ? words.underlayGre : words.underlayDirect)
   const reason = facts.missing[0] ? words.underlayMissing(facts.missing[0].name) : undefined
   const greEnabled = greAvailability.state === 'available'
-  const greReason = greEnabled ? undefined : words.underlayGreUnavailable(greAvailability.nodeNames.join(', '))
+  const greReason = greEnabled ? undefined : words.underlayGreUnavailable(greAvailability.nodeNames.join(', '), greAvailability.reason ?? 'capability')
   const onChoice = (value: UnderlayChoice | 'gre') => {
     if (value !== 'gre' || greEnabled) onChange(value)
   }
@@ -123,6 +123,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
   const underlayRefused = form.refusal?.kind === 'underlay' ? form.refusal.names : []
   const nodeMap = new Map(form.nodeById)
   const last = pools[pools.length - 1]
+  const greScope = { positionCount: pools.length, directionCount: directions.length, hasOutbound: directions.some((d) => Boolean(d.outboundId)) }
   const names = (ids: readonly string[], fallback: string) => ids.filter(Boolean).map((id) => form.nodeName(id)).join(', ') || fallback
   return (
     <>
@@ -131,6 +132,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
         // The last position's leg is the default of every direction without its own.
         const receivers = next?.nodeIds ?? directions.flatMap((d) => d.nodeIds)
         const facts = legFacts(pool.linkProtocol, i, linkCellEngines)
+        const greState = greAvailability([...pool.nodeIds, ...receivers], nodeMap, pool.linkProtocol, greScope)
         return (
           <LegRow
             key={pool.key}
@@ -140,7 +142,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
               cell: pool.linkProtocol,
               params: pool.linkParams ?? null,
               ...(next ? {} : { caption: words.legToDirections }),
-              ...(oneLeg ? {} : { underlay: legUnderlay([...pool.nodeIds, ...receivers], form.nodeById, pool.linkParams?.underlay, undefined, underlayRefused, (u) => form.setPool(i, { linkParams: withUnderlay(pool.linkParams, u), linkTouched: true }), 'position', undefined, pool.linkParams?.greMtu, (value) => form.setPool(i, { linkParams: withGreMtu(pool.linkParams, value), linkTouched: true })) }),
+              ...(oneLeg ? {} : { underlay: legUnderlay([...pool.nodeIds, ...receivers], form.nodeById, pool.linkParams?.underlay, undefined, underlayRefused, (u) => form.setPool(i, { linkParams: withUnderlay(pool.linkParams, u), linkTouched: true }), 'position', greState, pool.linkParams?.greMtu, (value) => form.setPool(i, { linkParams: withGreMtu(pool.linkParams, value), linkTouched: true })) }),
               gaps: legCellNotes(next?.nodeIds ?? [], pool.linkProtocol, nodeMap, nodeCarriesCell, cellRefusals),
               ports: legPortNotes(next?.nodeIds ?? [], LEG_PORT_BASE + i, nodeMap, portConflicts),
               onCell: (value) => form.setPool(i, { linkProtocol: value }),
@@ -151,7 +153,8 @@ export function LinkStep({ form }: { form: CascadeForm }) {
       })}
       {directions.map((d, i) => {
         if (directionVia(d) !== 'pool') return null
-        const cell = d.linkProtocol ?? null
+        const cell = d.linkProtocol ?? last?.linkProtocol ?? null
+        const greState = greAvailability([...(last?.nodeIds ?? []), ...d.nodeIds], nodeMap, cell, greScope)
         return (
           <LegRow
             key={d.key}
@@ -162,7 +165,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
               params: d.linkParams ?? null,
               placeholder: words.legFromEntry,
               ...(form.legCellKnown ? {} : { locked: true, caption: words.legNotReported }),
-              underlay: legUnderlay([...(last?.nodeIds ?? []), ...d.nodeIds], form.nodeById, d.linkParams?.underlay, last?.linkParams?.underlay ?? DEFAULT_LINK_UNDERLAY, underlayRefused, (u) => form.setDirection(i, { linkParams: withUnderlay(d.linkParams, u), linkTouched: true }), oneLeg ? 'one-leg' : 'direction', undefined, d.linkParams?.greMtu ?? last?.linkParams?.greMtu, (value) => form.setDirection(i, { linkParams: withGreMtu(d.linkParams, value), linkTouched: true })),
+              underlay: legUnderlay([...(last?.nodeIds ?? []), ...d.nodeIds], form.nodeById, d.linkParams?.underlay, last?.linkParams?.underlay ?? DEFAULT_LINK_UNDERLAY, underlayRefused, (u) => form.setDirection(i, { linkParams: withUnderlay(d.linkParams, u), linkTouched: true }), oneLeg ? 'one-leg' : 'direction', greState, d.linkParams?.greMtu ?? last?.linkParams?.greMtu, (value) => form.setDirection(i, { linkParams: withGreMtu(d.linkParams, value), linkTouched: true })),
               gaps: legCellNotes(d.nodeIds, d.linkProtocol, nodeMap, nodeCarriesCell, cellRefusals),
               ports: legPortNotes(d.nodeIds, d.linkPort, nodeMap, portConflicts),
               onCell: (value) => form.setDirection(i, { linkProtocol: (value || null) as LinkCell | null, linkTouched: true }),

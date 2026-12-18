@@ -117,7 +117,13 @@ const ru = {
   underlayDirect: 'напрямую',
   underlayAwg: 'внутри AmneziaWG',
   underlayGre: 'через GRE',
-  underlayGreUnavailable: (nodes: string) => `GRE недоступен для звена ${nodes || 'без выбранных нод'}: сервер не подтвердил greTunnelV1 и greApplyV1 у обоих концов и согласованный MTU 1280–1476 (по умолчанию 1400).`,
+  underlayGreUnavailable: (nodes: string, reason: 'protocol' | 'pair' | 'scope' | 'capability' = 'capability') => reason === 'protocol'
+    ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: первый подтверждённый профиль GRE — Shadowsocks 2022 (shadowsocks). Выберите его или оставьте Direct/AWG.`
+    : reason === 'pair'
+      ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: нужен ровно один участок между двумя разными нодами.`
+      : reason === 'scope'
+        ? `GRE недоступен: подтверждён только полный каскад из одной позиции, одного направления без именованного выхода и одного звена.`
+      : `GRE недоступен для звена ${nodes || 'без выбранных нод'}: сервер не подтвердил greTunnelV1 и greApplyV1 у обоих концов и согласованный MTU 1280–1476 (по умолчанию 1400).`,
   underlayGreBlocked: (nodes: string) => `GRE для звена ${nodes || 'без выбранных нод'} подтверждён, но сервер временно запрещает применение: материал туннеля ещё не готов.`,
   underlayGreWarning: 'GRE сам по себе не шифрует трафик. Не выбирайте его до проверки обоих концов звена.',
   underlayGreMtuLabel: 'MTU GRE',
@@ -429,7 +435,13 @@ const en: typeof ru = {
   underlayDirect: 'direct',
   underlayAwg: 'inside AmneziaWG',
   underlayGre: 'over GRE',
-  underlayGreUnavailable: (nodes) => `GRE is unavailable for the ${nodes || 'unassigned'} leg: the server has not confirmed greTunnelV1 and greApplyV1 on both ends and the 1280–1476 MTU contract (default 1400).`,
+  underlayGreUnavailable: (nodes, reason = 'capability') => reason === 'protocol'
+    ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: the first confirmed GRE profile is Shadowsocks 2022 (shadowsocks). Choose it or keep Direct/AWG.`
+    : reason === 'pair'
+      ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: it requires exactly one link between two different nodes.`
+      : reason === 'scope'
+        ? 'GRE is unavailable: only a complete cascade with one position, one direction without a named outbound, and one link is verified.'
+      : `GRE is unavailable for the ${nodes || 'unassigned'} leg: the server has not confirmed greTunnelV1 and greApplyV1 on both ends and the 1280–1476 MTU contract (default 1400).`,
   underlayGreBlocked: (nodes) => `GRE is confirmed for the ${nodes || 'unassigned'} leg, but the server temporarily blocks apply: tunnel material is not ready yet.`,
   underlayGreWarning: 'GRE does not encrypt traffic by itself. Do not choose it until both ends of the leg are verified.',
   underlayGreMtuLabel: 'GRE MTU',

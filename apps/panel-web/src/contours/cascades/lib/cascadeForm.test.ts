@@ -1147,9 +1147,15 @@ describe('подложка ноги (фаза 8): underlayFacts, legUnderlay, re
       cores: { greTunnelV1: true, ...(greApplyV1 === undefined ? {} : { greApplyV1 }), observedAt: '2026-12-18T00:00:00Z', cores: [] },
     }) as unknown as Node;
     const oneLegacy = new Map<string, Node>([['a', supported(true)], ['b', supported(undefined)]]);
-    expect(greAvailability(['a', 'b'], oneLegacy).state).toBe('unsupported');
+    const verifiedScope = { positionCount: 1, directionCount: 1 };
+    expect(greAvailability(['a', 'b'], oneLegacy, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'capability' });
     const bothReady = new Map<string, Node>([['a', supported(true)], ['b', supported(true)]]);
-    expect(greAvailability(['a', 'b'], bothReady).state).toBe('available');
+    expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'available', reason: null });
+    expect(greAvailability(['a', 'b'], bothReady, 'vless', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'protocol' });
+    expect(greAvailability(['a'], bothReady, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'pair' });
+    expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', { positionCount: 2, directionCount: 1 })).toMatchObject({ state: 'unsupported', reason: 'scope' });
+    expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', { positionCount: 1, directionCount: 1, hasOutbound: true })).toMatchObject({ state: 'unsupported', reason: 'scope' });
+    expect(LINK_PROTOCOL_VALUES).toContain('shadowsocks');
   });
 
   it('E25: позиция в awg при нетронутом направлении, направление в пейлоаде без underlay', () => {
