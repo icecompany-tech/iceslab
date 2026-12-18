@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -139,7 +140,7 @@ func parseBulkItem(raw []byte) (hostinput.Create, error) {
 	}
 	in, err := hostinput.Parse(normalized)
 	if err != nil {
-		return hostinput.Create{}, err
+		return hostinput.Create{}, fmt.Errorf("parse bulk item: %w", err)
 	}
 	if !binding {
 		if !explicitPort {

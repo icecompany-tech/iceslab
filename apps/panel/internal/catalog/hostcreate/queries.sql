@@ -86,3 +86,20 @@ UPDATE hosts SET binding_id= @binding_id,remark= @remark,priority= @priority,ena
  is_hidden= @is_hidden,updated_at=CASE WHEN @touched::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE updated_at END,
  link_changed_at=CASE WHEN @changed::bool THEN date_trunc('milliseconds',clock_timestamp()) ELSE link_changed_at END
 WHERE id= @id RETURNING updated_at;
+
+-- name: LockBulkReceipt :one
+SELECT digest, result, created_at FROM host_bulk_receipts
+WHERE actor_key = @actor_key AND request_key = @request_key FOR UPDATE;
+
+-- name: DeleteBulkReceipt :exec
+DELETE FROM host_bulk_receipts WHERE actor_key = @actor_key AND request_key = @request_key;
+
+-- name: InsertBulkReceipt :one
+INSERT INTO host_bulk_receipts (actor_key, request_key, digest, result)
+VALUES (@actor_key, @request_key, @digest, @result::jsonb)
+ON CONFLICT (actor_key, request_key) DO NOTHING
+RETURNING true AS inserted;
+
+-- name: CompleteBulkReceipt :execrows
+UPDATE host_bulk_receipts SET result = @result::jsonb
+WHERE actor_key = @actor_key AND request_key = @request_key;

@@ -70,6 +70,25 @@ func (q *Queries) BindingSocketOwner(ctx context.Context, arg BindingSocketOwner
 	return name, err
 }
 
+const completeBulkReceipt = `-- name: CompleteBulkReceipt :execrows
+UPDATE host_bulk_receipts SET result = $1::jsonb
+WHERE actor_key = $2 AND request_key = $3
+`
+
+type CompleteBulkReceiptParams struct {
+	Result     []byte
+	ActorKey   string
+	RequestKey string
+}
+
+func (q *Queries) CompleteBulkReceipt(ctx context.Context, arg CompleteBulkReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeBulkReceipt, arg.Result, arg.ActorKey, arg.RequestKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countBindingHosts = `-- name: CountBindingHosts :one
 SELECT count(*)::int FROM hosts WHERE binding_id= $1
 `
@@ -79,6 +98,20 @@ func (q *Queries) CountBindingHosts(ctx context.Context, id uuid.UUID) (int32, e
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const deleteBulkReceipt = `-- name: DeleteBulkReceipt :exec
+DELETE FROM host_bulk_receipts WHERE actor_key = $1 AND request_key = $2
+`
+
+type DeleteBulkReceiptParams struct {
+	ActorKey   string
+	RequestKey string
+}
+
+func (q *Queries) DeleteBulkReceipt(ctx context.Context, arg DeleteBulkReceiptParams) error {
+	_, err := q.db.Exec(ctx, deleteBulkReceipt, arg.ActorKey, arg.RequestKey)
+	return err
 }
 
 const editHost = `-- name: EditHost :one
@@ -261,6 +294,32 @@ func (q *Queries) HostProfile(ctx context.Context, id uuid.UUID) (HostProfileRow
 	return i, err
 }
 
+const insertBulkReceipt = `-- name: InsertBulkReceipt :one
+INSERT INTO host_bulk_receipts (actor_key, request_key, digest, result)
+VALUES ($1, $2, $3, $4::jsonb)
+ON CONFLICT (actor_key, request_key) DO NOTHING
+RETURNING true AS inserted
+`
+
+type InsertBulkReceiptParams struct {
+	ActorKey   string
+	RequestKey string
+	Digest     string
+	Result     []byte
+}
+
+func (q *Queries) InsertBulkReceipt(ctx context.Context, arg InsertBulkReceiptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, insertBulkReceipt,
+		arg.ActorKey,
+		arg.RequestKey,
+		arg.Digest,
+		arg.Result,
+	)
+	var inserted bool
+	err := row.Scan(&inserted)
+	return inserted, err
+}
+
 const insertHost = `-- name: InsertHost :one
 INSERT INTO hosts (binding_id,remark,priority,enabled,address_override,port_override,sni_override,
 host_header_override,path_override,fingerprint_override,alpn,allow_insecure,security_layer,
@@ -344,6 +403,29 @@ func (q *Queries) InsertHostBinding(ctx context.Context, arg InsertHostBindingPa
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockBulkReceipt = `-- name: LockBulkReceipt :one
+SELECT digest, result, created_at FROM host_bulk_receipts
+WHERE actor_key = $1 AND request_key = $2 FOR UPDATE
+`
+
+type LockBulkReceiptParams struct {
+	ActorKey   string
+	RequestKey string
+}
+
+type LockBulkReceiptRow struct {
+	Digest    string
+	Result    []byte
+	CreatedAt time.Time
+}
+
+func (q *Queries) LockBulkReceipt(ctx context.Context, arg LockBulkReceiptParams) (LockBulkReceiptRow, error) {
+	row := q.db.QueryRow(ctx, lockBulkReceipt, arg.ActorKey, arg.RequestKey)
+	var i LockBulkReceiptRow
+	err := row.Scan(&i.Digest, &i.Result, &i.CreatedAt)
+	return i, err
 }
 
 const lockHostForRemoval = `-- name: LockHostForRemoval :one

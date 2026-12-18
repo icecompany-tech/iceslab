@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgconn"
 	"maps"
 	"reflect"
+	"sort"
+	"time"
 
 	"github.com/google/uuid"
+	bindingsql "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostinput"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,7 +25,6 @@ import (
 // external port owners, core compatibility and reported engines, in this order.
 type Dependencies interface {
 	NodeName(context.Context, pgx.Tx, uuid.UUID) (string, bool, error)
-	CheckCore(context.Context, pgx.Tx, uuid.UUID, CoreProfile) error
 	CheckExistingBinding(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile) error
 	CheckNewBinding(context.Context, pgx.Tx, uuid.UUID, string, CoreProfile, int32, string) error
 	HiddenByNode(context.Context, pgx.Tx, uuid.UUID) (*Hiding, error)
@@ -678,6 +680,282 @@ func (w *Writer) Delete(ctx context.Context, id uuid.UUID, raw string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("delete host: %w", err)
+	}
+	return nil
+}
+
+func (w *Writer) BulkPreview(ctx context.Context, items []BulkInput, r BulkRange) (BulkPlan, error) {
+	if w == nil || w.pool == nil || w.deps == nil {
+		return BulkPlan{}, errors.New("bulk host creation is not configured")
+	}
+	r, err := normalizeBulkRange(r)
+	if err != nil {
+		return BulkPlan{}, err
+	}
+	if len(items) == 0 || len(items) > MaxBulkItems {
+		return BulkPlan{}, &BulkError{Status: 400, Code: "INVALID_ITEMS", Message: "items must contain 1 to 64 entries"}
+	}
+	tx, err := w.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return BulkPlan{}, errors.New("begin bulk preview failed")
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	works, err := w.planBulkTx(ctx, tx, items, r)
+	if err != nil {
+		return BulkPlan{}, err
+	}
+	return makeBulkPlan(items, works, r), nil
+}
+
+func (w *Writer) BulkCreate(ctx context.Context, items []BulkInput, r BulkRange, hash string) ([]BulkResult, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		results, err := w.bulkCreateOnce(ctx, items, r, hash)
+		if err == nil || !retryableBulkTx(err) || attempt == 1 {
+			return results, err
+		}
+	}
+	return nil, errors.New("bulk creation retry exhausted")
+}
+
+func (w *Writer) bulkCreateOnce(ctx context.Context, items []BulkInput, r BulkRange, hash string) ([]BulkResult, error) {
+	if w == nil || w.pool == nil || w.deps == nil {
+		return nil, errors.New("bulk host creation is not configured")
+	}
+	r, err := normalizeBulkRange(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 || len(items) > MaxBulkItems {
+		return nil, &BulkError{Status: 400, Code: "INVALID_ITEMS", Message: "items must contain 1 to 64 entries"}
+	}
+	if hash == "" {
+		return nil, &BulkError{Status: 400, Code: "BULK_PLAN_REQUIRED", Message: "planHash is required"}
+	}
+	tx, err := w.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return nil, errors.New("begin bulk creation failed")
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	actor, _ := ctx.Value(bulkActorKey{}).(string)
+	if actor == "" {
+		actor = "anonymous"
+	}
+	digest := bulkInputDigest(items, r)
+	q := sqlcgen.New(tx)
+	if receipt, ok, lookupErr := lookupBulkReceipt(ctx, q, actor, hash); lookupErr != nil {
+		return nil, fmt.Errorf("read bulk receipt: %w", lookupErr)
+	} else if ok {
+		if receipt.Digest != digest {
+			return nil, &BulkError{Status: 409, Code: "BULK_PLAN_CHANGED", Message: "Bulk request key was already used with different input"}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit bulk replay failed: %w", err)
+		}
+		return receipt.Results, nil
+	}
+	works, err := w.planBulkTx(ctx, tx, items, r)
+	if err != nil {
+		return nil, err
+	}
+	if makeBulkPlan(items, works, r).PlanHash != hash {
+		return nil, bulkPlanChanged()
+	}
+	// Claim the receipt before materializing any host, binding, or job. Any
+	// subsequent failure rolls the claim back with the rest of the batch.
+	if inserted, err := insertBulkReceipt(ctx, q, actor, hash, digest, []BulkResult{}); err != nil {
+		return nil, fmt.Errorf("reserve bulk receipt: %w", err)
+	} else if !inserted {
+		return nil, errBulkReceiptContended
+	}
+	results := make([]BulkResult, 0, len(works))
+	for _, work := range works {
+		binding, err := w.materializeBulkBinding(ctx, tx, work)
+		if err != nil {
+			return nil, bulkIndexError(work.item.Index, err)
+		}
+		host, err := w.insertTx(ctx, tx, work.input, binding)
+		if err != nil {
+			return nil, bulkIndexError(work.item.Index, err)
+		}
+		results = append(results, BulkResult{Index: work.item.Index, HostID: host.ID, BindingID: host.BindingID, Port: work.item.Port})
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].Index < results[j].Index })
+	if err := completeBulkReceipt(ctx, q, actor, hash, results); err != nil {
+		return nil, fmt.Errorf("complete bulk receipt: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit bulk creation failed: %w", err)
+	}
+	return results, nil
+}
+
+func (w *Writer) materializeBulkBinding(ctx context.Context, tx pgx.Tx, work bulkWork) (plan, error) {
+	if !work.item.WillCreateBinding {
+		// The planner acquired the binding, profile and node locks, so the
+		// validated reuse assignment is held until commit.
+		return work.plan, nil
+	}
+	b, err := w.resolve(ctx, tx, work.input, resolveNew)
+	if isPortRefusal(err) {
+		return plan{}, bulkPlanChanged()
+	}
+	if err != nil {
+		return plan{}, err
+	}
+	return b, nil
+}
+
+func (w *Writer) planBulkTx(ctx context.Context, tx pgx.Tx, items []BulkInput, r BulkRange) ([]bulkWork, error) {
+	ordered := append([]BulkInput(nil), items...)
+	sort.SliceStable(ordered, func(i, j int) bool { return bulkSortKey(ordered[i]) < bulkSortKey(ordered[j]) })
+	used := make(map[bulkSocket]struct{}, len(items))
+	occupied := make(map[uuid.UUID]map[bulkSocket]struct{})
+	works := make([]bulkWork, 0, len(items))
+	for _, item := range ordered {
+		in := item.Input
+		if in.BindingID != nil {
+			b, err := w.resolve(ctx, tx, in, resolvePlan)
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			row, err := bindingsql.New(tx).BindingByID(ctx, b.id)
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			key := bulkSocket{b.node, b.port, row.Transport}
+			if _, exists := used[key]; exists {
+				return nil, bulkDuplicate(item.Index)
+			}
+			profile, err := sqlcgen.New(tx).HostProfile(ctx, b.profile)
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			effective, err := mergeBindingConfig(profile.Config, row.Overrides)
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			b.cfg, err = readConfig(effective)
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			if err := checkSNI(b.protocol, b.engine, b.cfg, in.SNIOverride, in.SecurityLayer); err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			used[key] = struct{}{}
+			works = append(works, bulkWork{input: in, plan: b, item: bulkItem(b, item.Index, key.transport, false)})
+			continue
+		}
+		if in.ProfileID == nil || in.NodeID == nil {
+			return nil, &BulkError{Status: 400, Code: "VALIDATION_ERROR", Index: intPtr(item.Index), Message: "profileId and nodeId are required"}
+		}
+		profileID, profileErr := uuid.Parse(*in.ProfileID)
+		nodeID, nodeErr := uuid.Parse(*in.NodeID)
+		if profileErr != nil || nodeErr != nil {
+			return nil, &BulkError{Status: 400, Code: "VALIDATION_ERROR", Index: intPtr(item.Index), Message: "Invalid profile or node"}
+		}
+		p, err := sqlcgen.New(tx).HostProfile(ctx, profileID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, bulkIndexError(item.Index, missing("Profile", *in.ProfileID))
+		}
+		if err != nil {
+			return nil, bulkIndexError(item.Index, err)
+		}
+		cfg, err := readConfig(p.Config)
+		if err != nil {
+			return nil, bulkIndexError(item.Index, err)
+		}
+		tr := transport(p.Protocol, cfg.Network)
+		nodeSockets, loaded := occupied[nodeID]
+		if !loaded {
+			rows, err := bindingsql.New(tx).Bindings(ctx, bindingsql.BindingsParams{NodeID: &nodeID})
+			if err != nil {
+				return nil, bulkIndexError(item.Index, err)
+			}
+			nodeSockets = make(map[bulkSocket]struct{}, len(rows))
+			for _, row := range rows {
+				nodeSockets[bulkSocket{nodeID, row.Port, row.Transport}] = struct{}{}
+			}
+			occupied[nodeID] = nodeSockets
+		}
+		socket, b, err := selectBulkPort(item, r, bulkSocket{node: nodeID, transport: tr}, used, nodeSockets, func(port int) (plan, error) {
+			trial := in
+			trial.Port = &port
+			return w.resolve(ctx, tx, trial, resolvePlan)
+		})
+		if err != nil {
+			return nil, err
+		}
+		used[socket] = struct{}{}
+		in.Port = new(int(socket.port))
+		works = append(works, bulkWork{input: in, plan: b, item: bulkItem(b, item.Index, tr, true)})
+	}
+	return works, nil
+}
+
+var errBulkReceiptContended = errors.New("bulk receipt claimed by another transaction")
+
+func retryableBulkTx(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.Is(err, errBulkReceiptContended) || errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+}
+
+type bulkReceipt struct {
+	Digest  string
+	Results []BulkResult
+}
+
+func lookupBulkReceipt(ctx context.Context, q *sqlcgen.Queries, actor, key string) (bulkReceipt, bool, error) {
+	row, err := q.LockBulkReceipt(ctx, sqlcgen.LockBulkReceiptParams{ActorKey: actor, RequestKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bulkReceipt{}, false, nil
+	}
+	if err != nil {
+		return bulkReceipt{}, false, fmt.Errorf("lock stored bulk receipt: %w", err)
+	}
+	if time.Since(row.CreatedAt) > 24*time.Hour {
+		err := q.DeleteBulkReceipt(ctx, sqlcgen.DeleteBulkReceiptParams{ActorKey: actor, RequestKey: key})
+		if err != nil {
+			return bulkReceipt{}, false, fmt.Errorf("delete expired bulk receipt: %w", err)
+		}
+		return bulkReceipt{}, false, nil
+	}
+	var results []BulkResult
+	if err := json.Unmarshal(row.Result, &results); err != nil {
+		return bulkReceipt{}, false, fmt.Errorf("decode bulk receipt result: %w", err)
+	}
+	return bulkReceipt{Digest: row.Digest, Results: results}, true, nil
+}
+
+func insertBulkReceipt(ctx context.Context, q *sqlcgen.Queries, actor, key, digest string, results []BulkResult) (bool, error) {
+	raw, err := json.Marshal(results)
+	if err != nil {
+		return false, fmt.Errorf("encode reserved bulk results: %w", err)
+	}
+	inserted, err := q.InsertBulkReceipt(ctx, sqlcgen.InsertBulkReceiptParams{
+		ActorKey: actor, RequestKey: key, Digest: digest, Result: raw,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("insert bulk receipt: %w", err)
+	}
+	return inserted, nil
+}
+
+func completeBulkReceipt(ctx context.Context, q *sqlcgen.Queries, actor, key string, results []BulkResult) error {
+	raw, err := json.Marshal(results)
+	if err != nil {
+		return fmt.Errorf("encode bulk result: %w", err)
+	}
+	count, err := q.CompleteBulkReceipt(ctx, sqlcgen.CompleteBulkReceiptParams{
+		ActorKey: actor, RequestKey: key, Result: raw,
+	})
+	if err != nil {
+		return fmt.Errorf("save bulk result: %w", err)
+	}
+	if count != 1 {
+		return errors.New("missing reserved bulk receipt")
 	}
 	return nil
 }
