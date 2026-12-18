@@ -259,9 +259,9 @@
 }
 
 .bulkGrid { display: grid; gap: var(--spacing-4); }
-.bulkRow { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 1fr) 120px minmax(140px, 1fr) auto; gap: var(--spacing-2); align-items: end; }
+.bulkRow { display: grid; grid-template-columns: minmax(var(--size-host-bulk-profile), 1fr) minmax(var(--size-host-bulk-node), 1fr) var(--size-host-bulk-port) minmax(var(--size-host-bulk-remark), 1fr) auto; gap: var(--spacing-2); align-items: end; }
 .bulkRow label, .bulkRange label { display: grid; gap: var(--spacing-1); color: var(--color-text-secondary); font-size: var(--text-xs); }
-.bulkRow input, .bulkRow select, .bulkRange input { min-width: 0; height: var(--size-field); padding-inline: var(--spacing-2); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; }
+.bulkRow input, .bulkRow select, .bulkRange input { min-width: 0; height: var(--size-field); padding-inline: var(--spacing-2); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font-family: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; }
 .bulkRange { display: flex; flex-wrap: wrap; gap: var(--spacing-3); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); padding: var(--spacing-3); }
 .bulkRange legend { padding-inline: var(--spacing-1); color: var(--color-text-secondary); font-size: var(--text-xs); }
 .bulkPlan { display: grid; gap: var(--spacing-1); padding: var(--spacing-3); border: var(--border-hairline) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); overflow-wrap: anywhere; }

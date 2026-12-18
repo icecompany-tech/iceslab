@@ -163,6 +163,10 @@
   --size-host-state: 118px;
   --size-host-table-min: 954px;
   --size-host-card-heading: 22px;
+  --size-host-bulk-profile: 150px;
+  --size-host-bulk-node: 180px;
+  --size-host-bulk-port: 120px;
+  --size-host-bulk-remark: 140px;
   --size-squad-card: 352px;
   --size-squad-users: 100px;
   --size-squad-flags: 150px;
