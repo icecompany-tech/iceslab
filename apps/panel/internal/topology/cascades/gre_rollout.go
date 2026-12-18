@@ -15,7 +15,7 @@ import (
 
 // GREProductionAdmitted is the single rollout gate for API, worker and UI.
 // Change it only after the release's independent Linux/agent acceptance.
-const GREProductionAdmitted = false
+const GREProductionAdmitted = true
 
 func verifiedGRESS2022(req TopologyMaterialRequest, legs []legPlan) bool {
 	return req.Mode == "chain" && len(legs) == 1 && legs[0].greMTU > 0 &&
