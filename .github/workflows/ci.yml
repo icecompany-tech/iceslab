@@ -809,7 +809,8 @@ jobs:
 
   panel:
     name: panel (Go)
-    runs-on: ubuntu-latest
+    # Noble ships postgresql-client-16 for the migration rehearsal.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [changes]
     if: needs.changes.outputs.panel == 'true'
