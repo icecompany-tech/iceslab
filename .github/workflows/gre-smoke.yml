@@ -7,8 +7,11 @@ on:
     paths:
       - scripts/ops/test-gre-namespace.sh
       - scripts/ops/test-gre-singbox.sh
+      - scripts/ops/test-gre-proof-namespace.sh
       - .github/workflows/gre-smoke.yml
       - apps/node/internal/chain/gre*.go
+      - apps/node/internal/server/gre*.go
+      - apps/node/internal/grewire/**
 
 permissions:
   contents: read
@@ -42,6 +45,22 @@ jobs:
           command -v mount
           command -v iptables
 
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.27.3'
+          cache: false
+
+      - name: Check nftables on hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v nft >/dev/null 2>&1; then
+            sudo --non-interactive apt-get update
+            sudo --non-interactive apt-get install -y --no-install-recommends nftables
+          fi
+          command -v nft
+
       - name: Install sing-box from pinned core-builds release
         shell: bash
         run: |
@@ -56,10 +75,12 @@ jobs:
           done
           echo "8c982dfa05d5d2bf508a3e282fa3cceb22b0d6e7993b845f4e82df32660ae19e  /tmp/sing-box.tar.gz" | sha256sum -c -
           tar -xzf /tmp/sing-box.tar.gz -C /tmp
-          mkdir -p /tmp/sing-box-bin
-          install -m 0755 /tmp/sing-box-1.13.14-iceslab-linux-amd64/sing-box /tmp/sing-box-bin/sing-box
-          echo "SINGBOX_BIN=/tmp/sing-box-bin/sing-box" >> "$GITHUB_ENV"
-          ver=$(/tmp/sing-box-bin/sing-box version)
+          sudo --non-interactive install -d -o root -g root -m 0755 "$RUNNER_TEMP/sing-box-root"
+          sudo --non-interactive install -o root -g root -m 0755 \
+            /tmp/sing-box-1.13.14-iceslab-linux-amd64/sing-box \
+            "$RUNNER_TEMP/sing-box-root/sing-box"
+          echo "SINGBOX_BIN=$RUNNER_TEMP/sing-box-root/sing-box" >> "$GITHUB_ENV"
+          ver=$("$RUNNER_TEMP/sing-box-root/sing-box" version)
           head -1 <<<"$ver"
           case "$ver" in *with_v2ray_api*) ;; *) echo "::error::sing-box without with_v2ray_api"; exit 1 ;; esac
 
@@ -85,6 +106,29 @@ jobs:
             SINGBOX_BIN="$SINGBOX_BIN" \
             GRE_SINGBOX_LOG_DIR="$GRE_SINGBOX_LOG_DIR" \
             sh scripts/ops/test-gre-namespace.sh
+
+      - name: Build NODE GRE proof test without sudo
+        working-directory: apps/node
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOWORK=off CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/gre-proof.test" ./internal/server
+          test -x "$RUNNER_TEMP/gre-proof.test"
+
+      - name: Run exact GRE proof in disposable private netns
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v nft
+          parent_ns=$(readlink /proc/self/ns/net)
+          test -n "$parent_ns"
+          sudo --non-interactive env \
+            CI="$CI" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            RUNNER_OS="$RUNNER_OS" \
+            ICESLAB_GRE_PARENT_NS="$parent_ns" \
+            SINGBOX_BIN="$SINGBOX_BIN" \
+            bash scripts/ops/test-gre-proof-namespace.sh "$RUNNER_TEMP/gre-proof.test"
 
   gre-kernel:
     name: NODE GRE kernel namespace smoke
