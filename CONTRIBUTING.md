@@ -2,6 +2,8 @@
 
 Bug reports and small pull requests are welcome. For larger changes, open an issue first so we can agree on the scope. Include the branch and version when reporting a bug.
 
+[Engineering standard in Russian](CONTRIBUTING.ru.md) · [Pull request template](.github/pull_request_template.md)
+
 ## Development setup
 
 Use Node.js 22.22, pnpm 10.33.2, Go 1.27.3 and Docker Compose v2.20 or later. Run the commands below from the repository root.
@@ -74,6 +76,36 @@ The goal is code that rarely needs touching: a change lands where the requiremen
 - **Test through the public surface.** Output formats are covered by golden files; anything an engine accepts silently (`check` passes) is proven by a live test.
 - **Abstract on the third repetition**, not the first. A little copying is cheaper than the wrong abstraction.
 - **Make code easy to delete.** Temporary flags and compatibility branches carry a removal date.
+
+## Comments and verification
+
+Follow [.editorconfig](.editorconfig), use `gofmt` for Go and run the package's
+own checks. Write source comments in English. Explain why a constraint matters,
+especially across retries, transaction boundaries and upgrades. Update comments
+with the code. A Go API comment starts with the exported name.
+
+Reproduce a bug before fixing it. Test the observable behavior and a refusal
+case, including effects that must not occur. Use disposable stores for tests
+that write data. In the PR, identify the revision, commands, environment and
+outcome. Call out skipped, blocked or unrun checks and what was simulated.
+A successful build alone does not establish runtime compatibility.
+
+## Commit boundaries
+
+Keep one independently reviewable change per commit. Include its regression test
+and any generated output. Order commits so each builds with its own dependencies.
+Keep changes that must ship together in one commit, including both ends of an
+unversioned contract. Split unrelated edits in a shared file with `git add -p`.
+
+Review `git diff --cached` and run `git diff --cached --check` before each commit.
+For a nontrivial change, follow the English subject with a blank line and explain
+the affected module, the reason for the change and how to verify the result.
+Document migration order and recovery in the PR when relevant.
+
+Prefer a follow-up commit on a shared branch. Rewriting published history needs
+explicit agreement, a saved copy of the original tip and `--force-with-lease`
+with the exact expected remote SHA. For a history-only split, verify that the
+final tree is unchanged.
 
 ## Commit messages
 
