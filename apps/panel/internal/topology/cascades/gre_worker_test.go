@@ -76,6 +76,8 @@ func (pair *fakeGREAgents) SendGRECommand(_ context.Context, node uuid.UUID, c w
 		ack.ExpiresAt = &expires
 	case wire.GRERemove:
 		ack.Phase = wire.GRERemoved
+	case wire.GREPrepared, wire.GREProbed, wire.GREActivated, wire.GRERemoved:
+		return wire.GREACK{}, errors.New("synthetic agent expected a command, got an ACK phase")
 	default:
 		return wire.GREACK{}, errors.New("unknown synthetic phase")
 	}

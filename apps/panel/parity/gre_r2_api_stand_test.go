@@ -349,8 +349,7 @@ func greR2SeedFixture(t *testing.T, ctx context.Context, db *pgxpool.Pool, pki g
 		}
 	}
 	plain := "icp_" + uuid.NewString()
-	var digest [32]byte
-	digest = sha256.Sum256([]byte(plain))
+	digest := sha256.Sum256([]byte(plain))
 	if _, err := db.Exec(ctx, `INSERT INTO api_tokens(id,name,token_hash,scopes,operations,created_by_admin_id) VALUES($1,'gre-r2',$2,$3::jsonb,$4::jsonb,$5)`, uuid.New(), hex.EncodeToString(digest[:]), `["*"]`, nil, admin); err != nil {
 		t.Fatal(err)
 	}

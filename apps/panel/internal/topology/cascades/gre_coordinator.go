@@ -266,6 +266,8 @@ func (s *greAttemptState) accept(ack wire.GREACK, now time.Time) error {
 		if s.Acks[side] != nil && sameGREACK(*s.Acks[side], ack) {
 			return nil
 		}
+	case wire.GREPrepared, wire.GREProbed:
+		return ErrGREMaterialChanged
 	}
 	return ErrGREMaterialChanged
 }
