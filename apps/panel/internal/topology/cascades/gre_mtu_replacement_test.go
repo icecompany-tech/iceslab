@@ -1,6 +1,7 @@
 package cascades
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -111,23 +112,14 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 				t.Fatalf("replacement reopened before both remove ACKs: %v", err)
 			}
 			wantWithdrawn := false
+			var finalACK <-chan error
 			switch action {
 			case "disable":
 				wantWithdrawn = true
-				if _, err := db.Exec(ctx, "UPDATE cascades SET enabled=false WHERE id=$1", cascade); err != nil {
-					t.Fatal(err)
-				}
-				if err := q.WithdrawCascadeGRE(ctx, cascade); err != nil {
-					t.Fatal(err)
-				}
+				finalACK = retireCascadeDuringGREACK(t, w, cascade, remove.Commands[1], now, false)
 			case "delete and recreate":
 				wantWithdrawn = true
-				if err := q.WithdrawCascadeGRE(ctx, cascade); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := q.DeleteCascade(ctx, cascade); err != nil {
-					t.Fatal(err)
-				}
+				finalACK = retireCascadeDuringGREACK(t, w, cascade, remove.Commands[1], now, true)
 				var newVersion time.Time
 				fresh := uuid.New()
 				if err := db.QueryRow(ctx, "INSERT INTO cascades (id,name) VALUES ($1,$2) RETURNING updated_at", fresh, cascade.String()).Scan(&newVersion); err != nil {
@@ -138,7 +130,11 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 					t.Fatalf("recreate did not receive separate identity: %v", err)
 				}
 			}
-			if p := ack(remove.Commands[1]); p.Phase != wire.GRERemoved || p.Ready {
+			if finalACK != nil {
+				if err := <-finalACK; err != nil {
+					t.Fatal(err)
+				}
+			} else if p := ack(remove.Commands[1]); p.Phase != wire.GRERemoved || p.Ready {
 				t.Fatal("remove barrier did not complete")
 			}
 			final, err := q.FindGREAllocation(ctx, a.LinkID)
@@ -169,4 +165,61 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			}
 		})
 	}
+}
+
+func retireCascadeDuringGREACK(t *testing.T, w *Writer, cascade uuid.UUID, d GREDispatch, now time.Time, deleteCascade bool) <-chan error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	q := sqlcgen.New(tx)
+	if _, err := q.LockCascade(ctx, cascade); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		result, err := w.AcceptGREACK(ctx, d.NodeID, wire.GREACK{GREIdentity: d.GREIdentity, Phase: wire.GRERemoved}, now)
+		if err == nil && (result.Phase != wire.GRERemoved || result.Ready) {
+			err = errors.New("last remove ACK did not finish withdrawn")
+		}
+		done <- err
+	}()
+	for {
+		var waiting bool
+		if err := w.db.QueryRow(ctx, `SELECT EXISTS (
+SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname=current_database()
+  AND wait_event_type='Lock' AND query LIKE '%FROM cascades%FOR UPDATE%'
+)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("last remove ACK bypassed the cascade lock: %v", err)
+		case <-ctx.Done():
+			t.Fatal("last remove ACK never waited for the cascade lock")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := q.WithdrawCascadeGRE(ctx, cascade); err != nil {
+		t.Fatal(err)
+	}
+	if deleteCascade {
+		_, err = q.DeleteCascade(ctx, cascade)
+	} else {
+		_, err = tx.Exec(ctx, "UPDATE cascades SET enabled=false WHERE id=$1", cascade)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return done
 }

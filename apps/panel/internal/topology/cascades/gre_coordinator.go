@@ -423,6 +423,19 @@ func (w *Writer) editGREAttemptTx(ctx context.Context, link uuid.UUID, now time.
 	var out GREProgress
 	err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
 		q := sqlcgen.New(tx)
+		// Topology writers lock the cascade before its allocation. A final
+		// Remove ACK can rearm the link, so take the same order before
+		// testing the current topology. Deleted cascades retain tombstones.
+		allocation, err := q.FindGREAllocation(ctx, link)
+		if cascadeNoRows(err) {
+			return ErrNoRow
+		}
+		if err != nil {
+			return fmt.Errorf("read GRE allocation owner: %w", err)
+		}
+		if _, err := q.LockCascade(ctx, allocation.CascadeID); err != nil && !cascadeNoRows(err) {
+			return fmt.Errorf("lock GRE cascade: %w", err)
+		}
 		row, err := q.LockGREAllocation(ctx, link)
 		if cascadeNoRows(err) {
 			return ErrNoRow

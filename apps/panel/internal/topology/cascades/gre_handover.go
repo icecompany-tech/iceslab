@@ -136,8 +136,7 @@ func (h *greHandover) progress(now time.Time) (GREProgress, error) {
 	return p, nil
 }
 
-// The cascade row is edited before the GRE allocation by topology writers.
-// Read its committed version without taking a reverse lock order.
+// The caller holds the cascade lock before the allocation lock.
 func greHandoverTopology(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, a GREAllocation) (time.Time, error) {
 	row, err := q.CascadeByID(ctx, a.CascadeID)
 	if cascadeNoRows(err) {
