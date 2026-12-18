@@ -182,6 +182,15 @@ func greAlias(owner uuid.UUID) string {
 func (m *GREManager) run(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := m.cfg.Run(ctx, m.cfg.IPBin, args...)
 	if err != nil {
+		// ip can include addresses, routing details and interface aliases in
+		// stderr. Report only recognized, non-identifying failure causes.
+		body := strings.ToLower(string(out))
+		for _, cause := range []string{"network is down", "nexthop device is not up", "fib table does not exist", "invalid argument",
+			"operation not permitted", "permission denied", "file exists", "cannot find device", "no such device", "no such process"} {
+			if strings.Contains(body, cause) {
+				return nil, fmt.Errorf("ip %s: %s: %w", strings.Join(args[:2], " "), cause, err)
+			}
+		}
 		return nil, fmt.Errorf("ip %s: %w", strings.Join(args[:2], " "), err)
 	}
 	return out, nil
@@ -202,6 +211,7 @@ func (m *GREManager) inspect(ctx context.Context, out any, args ...string) error
 }
 
 type greLink struct {
+	Index int      `json:"ifindex"`
 	Name  string   `json:"ifname"`
 	Alias string   `json:"ifalias"`
 	MTU   int      `json:"mtu"`
@@ -307,8 +317,21 @@ func (m *GREManager) owned(v greInventory, state greState) (greLink, error) {
 	var found greLink
 	for _, link := range v.links {
 		if link.Name == m.name() {
-			if found.Name != "" || state.Owner == uuid.Nil || link.Alias != greAlias(state.Owner) || link.Info.Kind != "gre" {
-				return greLink{}, fmt.Errorf("%w: occupied GRE interface", ErrGREConflict)
+			var reason string
+			switch {
+			case found.Name != "":
+				reason = "duplicate name"
+			case state.Owner == uuid.Nil:
+				reason = "no persisted owner"
+			case link.Info.Kind != "gre":
+				reason = "wrong link kind"
+			case link.Alias == "":
+				reason = "missing ifalias"
+			case link.Alias != greAlias(state.Owner):
+				reason = "ownership tag mismatch"
+			}
+			if reason != "" {
+				return greLink{}, fmt.Errorf("%w: occupied GRE interface (%s)", ErrGREConflict, reason)
 			}
 			found = link
 		}
@@ -330,6 +353,46 @@ func (m *GREManager) owned(v greInventory, state greState) (greLink, error) {
 		}
 	}
 	return found, nil
+}
+
+// Verify the result of our exclusive, successful link add before addressing
+// or raising it. Some kernel/iproute2 combinations only set IFLA_IFALIAS on
+// link set. Never stamp a link after a failed/ambiguous create or on replay.
+func (m *GREManager) confirmCreatedOwner(ctx context.Context, state greState, spec GRESpec) error {
+	inspect := func() (greLink, error) {
+		var links []greLink
+		if err := m.inspect(ctx, &links, "-j", "-d", "link", "show", "dev", m.name()); err != nil {
+			return greLink{}, err
+		}
+		if len(links) != 1 || links[0].Name != m.name() || links[0].Index <= 0 || links[0].Info.Kind != "gre" ||
+			links[0].Info.Data.Local != spec.OuterLocal.String() || links[0].Info.Data.Peer != spec.OuterPeer.String() ||
+			slices.Contains(links[0].Flags, "UP") {
+			return greLink{}, fmt.Errorf("%w: created GRE interface identity changed", ErrGREConflict)
+		}
+		return links[0], nil
+	}
+	link, err := inspect()
+	if err != nil {
+		return err
+	}
+	alias := greAlias(state.Owner)
+	if link.Alias == alias {
+		return nil
+	}
+	if link.Alias != "" {
+		return fmt.Errorf("%w: created GRE interface has another ownership tag", ErrGREConflict)
+	}
+	if _, err := m.run(ctx, "link", "set", "dev", m.name(), "alias", alias); err != nil {
+		return err
+	}
+	owned, err := inspect()
+	if err != nil {
+		return err
+	}
+	if owned.Index != link.Index || owned.Alias != alias {
+		return fmt.Errorf("%w: ownership tag not confirmed after link set", ErrGREConflict)
+	}
+	return nil
 }
 
 var greIfname = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
@@ -542,22 +605,27 @@ func (m *GREManager) prepare(ctx context.Context, revision uint64, spec GRESpec,
 			return GREPath{}, err
 		}
 	}
+	rollback := func(err error) (GREPath, error) {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return GREPath{}, errors.Join(err, m.cleanup(cleanCtx, state))
+	}
+	if _, err := m.run(ctx, "link", "add", "name", path.Interface, "alias", greAlias(state.Owner), "type", "gre",
+		"local", spec.OuterLocal.String(), "remote", spec.OuterPeer.String(), "dev", underlay); err != nil {
+		return rollback(fmt.Errorf("%w: create interface: %w", ErrGREUnsupported, err))
+	}
+	if err := m.confirmCreatedOwner(ctx, state, spec); err != nil {
+		return rollback(err)
+	}
 	commands := [][]string{
-		{"link", "add", "name", path.Interface, "alias", greAlias(state.Owner), "type", "gre",
-			"local", spec.OuterLocal.String(), "remote", spec.OuterPeer.String(), "dev", underlay},
 		{"-4", "address", "add", netip.PrefixFrom(path.Local, 32).String(), "dev", path.Interface, "noprefixroute"},
+		{"link", "set", "dev", path.Interface, "mtu", strconv.Itoa(spec.MTU), "up"},
 		{"-4", "route", "add", "table", strconv.Itoa(path.Table), netip.PrefixFrom(path.Peer, 32).String(),
 			"dev", path.Interface, "scope", "link", "src", path.Local.String(), "proto", "static"},
-		{"link", "set", "dev", path.Interface, "mtu", strconv.Itoa(spec.MTU), "up"},
 	}
-	for i, args := range commands {
+	for _, args := range commands {
 		if _, err := m.run(ctx, args...); err != nil {
-			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if i == 0 {
-				err = fmt.Errorf("%w: %w", ErrGREUnsupported, err)
-			}
-			return GREPath{}, errors.Join(err, m.cleanup(cleanCtx, state))
+			return rollback(err)
 		}
 	}
 	return path, nil

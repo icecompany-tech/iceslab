@@ -28,6 +28,7 @@ type fakeGRE struct {
 	mutations    int
 	failAt       string
 	lostCreate   bool
+	omitAlias    bool
 }
 
 func (f *fakeGRE) run(_ context.Context, exe string, args ...string) ([]byte, error) {
@@ -45,6 +46,11 @@ func (f *fakeGRE) run(_ context.Context, exe string, args ...string) ([]byte, er
 			}
 		}
 		return json.Marshal(links)
+	case "-j -d link show dev gre-l3":
+		if f.link == nil {
+			return nil, errors.New("missing GRE link")
+		}
+		return json.Marshal([]greLink{*f.link})
 	case "-j -4 address show":
 		addresses := []greAddress{{Name: "eth0", Addrs: []greAddressEntry{{"198.51.100.2", 24}}}}
 		if f.addr != nil {
@@ -88,7 +94,10 @@ func (f *fakeGRE) run(_ context.Context, exe string, args ...string) ([]byte, er
 		if f.link != nil {
 			return nil, errors.New("link already exists")
 		}
-		f.link = &greLink{Name: args[3], Alias: args[5]}
+		f.link = &greLink{Index: 101, Name: args[3]}
+		if !f.omitAlias {
+			f.link.Alias = args[5]
+		}
 		f.link.Info.Kind = args[7]
 		f.link.Info.Data.Local, f.link.Info.Data.Peer, f.link.Info.Data.Link = args[9], args[11], args[13]
 		if f.lostCreate {
@@ -103,8 +112,18 @@ func (f *fakeGRE) run(_ context.Context, exe string, args ...string) ([]byte, er
 		if !slices.Equal(args, []string{"-4", "route", "add", "table", "100003", "172.23.197.2/32", "dev", "gre-l3", "scope", "link", "src", "172.23.197.1", "proto", "static"}) {
 			return nil, errors.New("unexpected route add")
 		}
+		if f.link == nil || !slices.Contains(f.link.Flags, "UP") {
+			return []byte("RTNETLINK answers: Network is down"), errors.New("synthetic status 2")
+		}
 		f.route = &greRoute{Table: json.RawMessage("100003"), Dst: "172.23.197.2", Dev: "gre-l3", Scope: "253", Src: "172.23.197.1", Proto: "4"}
 	case "link set":
+		if len(args) == 6 && args[2] == "dev" && args[3] == "gre-l3" && args[4] == "alias" {
+			if f.link == nil || f.link.Alias != "" || slices.Contains(f.link.Flags, "UP") {
+				return nil, errors.New("attempted to claim an existing link")
+			}
+			f.link.Alias = args[5]
+			return nil, nil
+		}
 		if len(args) != 7 || args[2] != "dev" || args[3] != "gre-l3" || args[4] != "mtu" || args[6] != "up" {
 			return nil, errors.New("unexpected link set")
 		}
@@ -119,6 +138,48 @@ func (f *fakeGRE) run(_ context.Context, exe string, args ...string) ([]byte, er
 		return nil, errors.New("mutation outside the owned GRE resource")
 	}
 	return nil, nil
+}
+
+func TestGREPrepareConfirmsAliasAndRaisesLinkBeforeRoute(t *testing.T) {
+	cfg, fake, spec := greFixture(t)
+	fake.omitAlias = true
+	m := newTestGRE(t, cfg)
+	if _, err := m.Prepare(t.Context(), 7, spec); err != nil {
+		t.Fatal(err)
+	}
+	state, err := m.load()
+	if err != nil || fake.link == nil || fake.link.Alias != greAlias(state.Owner) || fake.route == nil ||
+		!slices.Contains(fake.link.Flags, "UP") || fake.mutations != 5 {
+		t.Fatalf("GRE setup did not confirm alias and raised route: mutations=%d err=%v", fake.mutations, err)
+	}
+	if err := m.Withdraw(t.Context(), spec.LinkID, 8); err != nil || fake.link != nil || fake.route != nil {
+		t.Fatalf("owned link not cleaned up: %v", err)
+	}
+}
+
+func TestGREAmbiguousCreateDoesNotClaimUnmarkedInterface(t *testing.T) {
+	cfg, fake, spec := greFixture(t)
+	fake.omitAlias, fake.lostCreate = true, true
+	m := newTestGRE(t, cfg)
+	if _, err := m.Prepare(t.Context(), 7, spec); !errors.Is(err, ErrGREConflict) || !strings.Contains(err.Error(), "missing ifalias") {
+		t.Fatalf("ambiguous create did not report missing ownership: %v", err)
+	}
+	fake.lostCreate = false
+	if _, err := m.Prepare(t.Context(), 7, spec); !errors.Is(err, ErrGREConflict) || fake.link == nil ||
+		fake.link.Alias != "" || fake.route != nil || fake.mutations != 1 {
+		t.Fatalf("replay claimed or changed an unmarked interface: mutations=%d err=%v", fake.mutations, err)
+	}
+}
+
+func TestGREIPFailureReportsOnlyKnownCause(t *testing.T) {
+	cfg, _, _ := greFixture(t)
+	cfg.Run = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("RTNETLINK answers: Network is down\n198.51.100.2 ownership tag"), errors.New("exit status 2")
+	}
+	_, err := newTestGRE(t, cfg).run(t.Context(), "-4", "route", "add")
+	if err == nil || !strings.Contains(err.Error(), "network is down") || strings.Contains(err.Error(), "198.51.100.2") || strings.Contains(err.Error(), "ownership tag") {
+		t.Fatalf("unsafe or incomplete diagnostic: %v", err)
+	}
 }
 
 func (f *fakeGRE) rule(args []string) error {
