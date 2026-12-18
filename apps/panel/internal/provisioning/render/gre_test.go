@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/chainconfig"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
@@ -113,9 +115,15 @@ func (requestGREGates) EntryGate(context.Context, uuid.UUID, uuid.UUID) (subscri
 	return subscribers.Gate{Kind: subscribers.GateNone}, nil
 }
 
-type requestGREMaterial struct{ material wirecontract.ChainGRETunnel }
+type requestGREMaterial struct {
+	material  wirecontract.ChainGRETunnel
+	materials map[uuid.UUID]wirecontract.ChainGRETunnel
+}
 
-func (g requestGREMaterial) ActiveGREMaterial(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, int32, time.Time) (wirecontract.ChainGRETunnel, error) {
+func (g requestGREMaterial) ActiveGREMaterial(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ uuid.UUID, node uuid.UUID, _ int32, _ time.Time) (wirecontract.ChainGRETunnel, error) {
+	if material, ok := g.materials[node]; ok {
+		return material, nil
+	}
 	return g.material, nil
 }
 
@@ -138,9 +146,12 @@ func TestRequestRendersActiveGREBeforeLegacyFragments(t *testing.T) {
 		Links:      []topology.ChainLink{{FromNodeID: node, ToNodeID: peer, DirectionTag: 1, Config: rawCred}},
 	}}
 	f := fake{facts: fleet.RenderFacts{Address: "198.51.100.2:2443"}}
+	exitMaterial := material
+	exitMaterial.LocalOuter, exitMaterial.RemoteOuter = material.RemoteOuter, material.LocalOuter
+	exitMaterial.LocalInnerCIDR, exitMaterial.RemoteInner = "172.23.197.2/32", "172.23.197.1"
 	r := New(f, f).WithChain(ChainSources{
 		Topology: topo, Policies: requestGREPolicies{}, Outbounds: requestGREOutbounds{}, Nodes: requestGRENodes{node: node, peer: peer, secret: bytes.Repeat([]byte{0x31}, 32)},
-		Gates: requestGREGates{}, GRE: requestGREMaterial{material: material},
+		Gates: requestGREGates{}, GRE: requestGREMaterial{materials: map[uuid.UUID]wirecontract.ChainGRETunnel{node: material, peer: exitMaterial}},
 	})
 	req, err := r.Request(t.Context(), node)
 	if err != nil {
@@ -151,5 +162,28 @@ func TestRequestRendersActiveGREBeforeLegacyFragments(t *testing.T) {
 	}
 	if !strings.Contains(string(req.Chain.Config), `"final":"out-d1"`) || strings.Contains(string(req.Chain.Config), `"tag":"direct"`) {
 		t.Fatalf("GRE chain fell back to legacy/direct config: %s", req.Chain.Config)
+	}
+	exitReq, err := r.Request(t.Context(), peer)
+	if err != nil {
+		t.Fatalf("active GRE exit request was rejected: %v", err)
+	}
+	if exitReq == nil || exitReq.Chain == nil || len(exitReq.Chain.GRETunnels) != 1 || len(exitReq.Chain.LinkIngress) != 0 {
+		t.Fatalf("GRE exit request is not NODE-compatible: %+v", exitReq)
+	}
+	if !strings.Contains(string(exitReq.Chain.Config), `"final":"direct"`) {
+		t.Fatalf("GRE exit did not render a terminal direct route: %s", exitReq.Chain.Config)
+	}
+}
+
+func TestLinkIngressSkipsGREButPreservesDirectAndAWGFiltering(t *testing.T) {
+	node, directFrom, greFrom, awgFrom := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	cred := chainconfig.LinkCred{Protocol: "vless", Port: 24001, UUID: uuid.NewString()}
+	got := (&topo{hosts: map[uuid.UUID]string{directFrom: "198.51.100.10", greFrom: "198.51.100.11", awgFrom: "198.51.100.12"}, links: []topoLink{
+		{from: directFrom, to: node, underlay: "direct", cred: cred},
+		{from: greFrom, to: node, underlay: "gre", cred: cred},
+		{from: awgFrom, to: node, underlay: "awg", cred: cred},
+	}}).linkIngress(node)
+	if len(got) != 1 || got[0].Port != cred.Port || !slices.Equal(got[0].AllowFrom, []string{"198.51.100.10"}) {
+		t.Fatalf("unexpected link ingress filtering: %+v", got)
 	}
 }

@@ -696,7 +696,7 @@ func (t *topo) linkIngress(node uuid.UUID) []contract.ChainLinkIngress {
 	type entry struct{ transports, allowFrom []string }
 	byPort := map[int]*entry{}
 	for _, l := range t.links {
-		if l.to != node || l.underlay == "awg" {
+		if l.to != node || l.underlay == "awg" || l.underlay == "gre" {
 			continue
 		}
 		from, ok := t.hosts[l.from]
