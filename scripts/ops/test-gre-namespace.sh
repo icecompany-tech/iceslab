@@ -23,7 +23,15 @@ command -v unshare >/dev/null 2>&1 || blocked 'BLOCKED: unshare is unavailable'
 command -v ip >/dev/null 2>&1 || blocked 'BLOCKED: ip is unavailable'
 command -v ping >/dev/null 2>&1 || blocked 'BLOCKED: ping is unavailable'
 command -v mount >/dev/null 2>&1 || blocked 'BLOCKED: mount is unavailable'
+command -v iptables >/dev/null 2>&1 || blocked 'BLOCKED: iptables is unavailable'
 test -d /sys/module/ip_gre || blocked 'BLOCKED: ip_gre is not loaded'
+test -n "${SINGBOX_BIN:-}" || blocked 'BLOCKED: SINGBOX_BIN is required'
+case "$SINGBOX_BIN" in
+  /*) ;;
+  *) blocked 'BLOCKED: SINGBOX_BIN must be absolute' ;;
+esac
+test -f "$SINGBOX_BIN" && test -x "$SINGBOX_BIN" && test ! -L "$SINGBOX_BIN" ||
+  blocked 'BLOCKED: SINGBOX_BIN must be a regular executable, not a symlink'
 
 parent_netns=$(readlink /proc/self/ns/net)
 test -n "$parent_netns" || blocked 'BLOCKED: parent network namespace is unreadable'
@@ -66,9 +74,12 @@ INNER_MTU=1476
 NS_A_CREATED=0
 NS_B_CREATED=0
 
-if ip netns list | grep -Eq "^(${NS_A}|${NS_B})([[:space:]]|$)"; then
+existing_netns=$(ip netns list) || blocked 'BLOCKED: cannot inspect existing netns names'
+case "${existing_netns}\n" in
+  *"$NS_A"*|*"$NS_B"*)
   blocked 'BLOCKED: fixed GRE smoke netns name already exists'
-fi
+  ;;
+esac
 if ip link show "$UNDER_A" >/dev/null 2>&1 || ip link show "$UNDER_B" >/dev/null 2>&1; then
   blocked 'BLOCKED: fixed GRE smoke veth name already exists'
 fi
@@ -176,16 +187,25 @@ ping_status "$NS_B" 198.18.0.1 1448 || failed 'FAIL: B boundary ping failed'
 expect_ping_fail "$NS_A" 198.18.0.2 1449
 expect_ping_fail "$NS_B" 198.18.0.1 1449
 
-ip netns exec "$NS_B" ip link set "$UNDER_B" down
+under_a_state=$(ip netns exec "$NS_A" ip -o link show dev "$UNDER_A")
+under_b_state=$(ip netns exec "$NS_B" ip -o link show dev "$UNDER_B")
+case "$under_a_state" in *"UP"*) ;; *) failed 'FAIL: A underlay left UP check failed' ;; esac
+case "$under_b_state" in *"UP"*) ;; *) failed 'FAIL: B underlay left UP check failed' ;; esac
+ip netns exec "$NS_A" iptables -w -I INPUT -p 47 -j DROP
+ip netns exec "$NS_B" iptables -w -I INPUT -p 47 -j DROP
 gre_a_state=$(ip netns exec "$NS_A" ip -o link show dev "$GRE_NAME")
 gre_b_state=$(ip netns exec "$NS_B" ip -o link show dev "$GRE_NAME")
 case "$gre_a_state" in *"UP"*) ;; *) failed 'FAIL: A GRE tunnel left UP check failed' ;; esac
 case "$gre_b_state" in *"UP"*) ;; *) failed 'FAIL: B GRE tunnel left UP check failed' ;; esac
 expect_ping_fail "$NS_A" 198.18.0.2 32
 expect_ping_fail "$NS_B" 198.18.0.1 32
-ip netns exec "$NS_B" ip link set "$UNDER_B" up
+ip netns exec "$NS_A" iptables -w -D INPUT -p 47 -j DROP
+ip netns exec "$NS_B" iptables -w -D INPUT -p 47 -j DROP
 ping_status "$NS_A" 198.18.0.2 32 || failed 'FAIL: A recovery ping failed'
 ping_status "$NS_B" 198.18.0.1 32 || failed 'FAIL: B recovery ping failed'
+
+export NS_A NS_B SINGBOX_BIN GRE_SINGBOX_LOG_DIR
+bash scripts/ops/test-gre-singbox.sh "$NS_A" "$NS_B"
 
 ip netns del "$NS_B"
 NS_B_CREATED=0
