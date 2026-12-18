@@ -43,7 +43,7 @@ esac
 [[ -f "$TEST_BIN" && -x "$TEST_BIN" && ! -L "$TEST_BIN" ]] ||
   die 'the test binary must be a regular executable, not a symlink'
 
-for command_name in bash ip mount readlink python3 grep unshare stat; do
+for command_name in bash ip mount mountpoint readlink python3 grep unshare stat; do
   command -v "$command_name" >/dev/null 2>&1 || die "$command_name is unavailable"
 done
 command -v nft >/dev/null 2>&1 || die 'nft is unavailable'
@@ -73,7 +73,7 @@ grep -Fq 'sing-box version 1.13.14' <<<"$version" || die 'sing-box is not pinned
 grep -Fq 'with_v2ray_api' <<<"$version" || die 'sing-box lacks the required with_v2ray_api build feature'
 
 if [[ "$inside" -eq 0 ]]; then
-  exec unshare --user --map-root-user --mount --net -- bash "$0" --inside "$parent_ns" "$parent_mount_ns" "$TEST_BIN"
+  exec unshare --user --map-root-user --mount --pid --fork --mount-proc --net -- bash "$0" --inside "$parent_ns" "$parent_mount_ns" "$TEST_BIN"
 fi
 
 # The outer invocation is intentionally the only place that enters the private
@@ -99,7 +99,12 @@ cleanup() {
   cleanup_rc=0
   if [[ "$ns_b_created" -eq 1 ]]; then ip netns del "$ns_b" || cleanup_rc=1; fi
   if [[ "$ns_a_created" -eq 1 ]]; then ip netns del "$ns_a" || cleanup_rc=1; fi
-  if [[ "$run_mounted" -eq 1 ]]; then umount /run || cleanup_rc=1; fi
+  if [[ "$run_mounted" -eq 1 ]]; then
+    if mountpoint -q /run/netns; then
+      umount /run/netns || cleanup_rc=1
+    fi
+    umount /run || cleanup_rc=1
+  fi
   rm -rf -- "$run_root" || cleanup_rc=1
   if [[ "$cleanup_rc" -ne 0 && "$rc" -eq 0 ]]; then rc=1; fi
   exit "$rc"
