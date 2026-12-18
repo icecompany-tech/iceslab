@@ -84,7 +84,7 @@ type GREProofBundle struct {
 
 type GREIntentProof struct {
 	Intent    GREAdmittedIntent `json:"intent"`
-	Withdraws string             `json:"withdraws,omitempty"`
+	Withdraws string            `json:"withdraws,omitempty"`
 }
 
 type GREPeerProof struct {
