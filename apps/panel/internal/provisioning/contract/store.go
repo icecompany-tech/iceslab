@@ -22,6 +22,62 @@ import (
 
 type store struct{ queries *sqlcgen.Queries }
 
+type greMaterialSource struct {
+	db        sqlcgen.DBTX
+	transport greGenerationReader
+	now       func() time.Time
+	endpoint  greEndpointReader
+	admitted  func() bool
+}
+
+type greGenerationReader interface {
+	ReadGREGeneration(context.Context, uuid.UUID) (wire.GREGeneration, error)
+}
+
+type greEndpointReader func(context.Context, sqlcgen.DBTX, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, int32, uuid.UUID, uuid.UUID, time.Time) (wire.ChainGRETunnel, time.Time, error)
+
+func defaultGREEndpoint(ctx context.Context, db sqlcgen.DBTX, cascade, from, to, node uuid.UUID, tag int32, fromGeneration, toGeneration uuid.UUID, at time.Time) (wire.ChainGRETunnel, time.Time, error) {
+	return topology.ActiveGREEndpoint(ctx, db, cascade, from, to, node, tag, fromGeneration, toGeneration, at)
+}
+
+func (s greMaterialSource) ActiveGREMaterial(ctx context.Context, cascade, from, to, node uuid.UUID, tag int32, at time.Time) (wire.ChainGRETunnel, error) {
+	admitted := s.admitted
+	if admitted == nil {
+		admitted = topology.GREApplyAdmitted
+	}
+	if !admitted() {
+		return wire.ChainGRETunnel{}, fmt.Errorf("GRE production apply is not admitted")
+	}
+	fromGeneration, err := s.transport.ReadGREGeneration(ctx, from)
+	if err != nil {
+		return wire.ChainGRETunnel{}, fmt.Errorf("read GRE source generation: %w", err)
+	}
+	toGeneration, err := s.transport.ReadGREGeneration(ctx, to)
+	if err != nil {
+		return wire.ChainGRETunnel{}, fmt.Errorf("read GRE target generation: %w", err)
+	}
+	readyAt := time.Now().UTC()
+	if s.now != nil {
+		readyAt = s.now().UTC()
+	}
+	if readyAt.Before(at) {
+		readyAt = at
+	}
+	endpoint := s.endpoint
+	if endpoint == nil {
+		endpoint = defaultGREEndpoint
+	}
+	material, expires, err := endpoint(ctx, s.db, cascade, from, to, node, tag,
+		fromGeneration.Generation, toGeneration.Generation, readyAt)
+	if err != nil {
+		return wire.ChainGRETunnel{}, fmt.Errorf("read active GRE endpoint after mTLS generations: %w", err)
+	}
+	if !expires.After(readyAt) {
+		return wire.ChainGRETunnel{}, fmt.Errorf("active GRE lease expired before rendering")
+	}
+	return material, nil
+}
+
 // EnsureNodeChainSecret preserves the first writer's secret and never revives a deleted node.
 func EnsureNodeChainSecret(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID) error {
 	var secret [32]byte
@@ -88,7 +144,7 @@ func rendererFor(db sqlcgen.DBTX, asOf *time.Time) *render.Renderer {
 	}
 	return render.New(pushed, nodes).WithChain(render.ChainSources{
 		Topology: reader, Policies: policies, Outbounds: routing.NewOutbounds(db), Nodes: nodes,
-		Gates: gates,
+		Gates: gates, GRE: greMaterialSource{db: db, transport: fleet.NewUserTransport(nodes), now: time.Now},
 	})
 }
 

@@ -1053,6 +1053,15 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 		}
 		snap.request.Geo = geo
 	}
+	proofTransport := fleet.NewUserTransport(fleet.NewNodes(conn))
+	defer proofTransport.CloseIdleConnections()
+	if proof, err := provision.GREDrawingProof(ctx, conn, proofTransport, node, snap.request); err != nil {
+		return failInbound(ctx, conn, node, snap.revision, "gre-proof", "GRE drawing proof is no longer current")
+	} else if proof != nil {
+		if err := transport.AdmitGREProof(ctx, node, *proof, proof.Drawing.ValidUntil); err != nil {
+			return failInbound(ctx, conn, node, snap.revision, "gre-proof", "Agent did not confirm the GRE drawing proof")
+		}
+	}
 	ack, err := transport.ApplyInbounds(ctx, node, *snap.request)
 	switch {
 	case errors.Is(err, fleet.ErrInboundGeo):

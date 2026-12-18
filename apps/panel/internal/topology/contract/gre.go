@@ -21,3 +21,13 @@ func ActiveGREEndpoint(ctx context.Context, db sqlcgen.DBTX, cascade, from, to, 
 	}
 	return material, expires, nil
 }
+
+// ActiveGREDrawingProof exposes only the verified proof for the rendered GRE
+// links through Topology's stable read boundary.
+func ActiveGREDrawingProof(ctx context.Context, db sqlcgen.DBTX, node uuid.UUID, linkIDs []uuid.UUID, generations cascades.GREGenerationReader, now func() time.Time) (wire.GREDrawingProof, error) {
+	proof, err := cascades.NewDBStore(db).ActiveGREDrawingProof(ctx, node, linkIDs, generations, now)
+	if err != nil {
+		return wire.GREDrawingProof{}, fmt.Errorf("read active GRE drawing proof: %w", err)
+	}
+	return proof, nil
+}
