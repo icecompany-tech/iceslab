@@ -106,6 +106,9 @@ type Config struct {
 	// refused out loud rather than dropped: the panel would otherwise believe
 	// a chain is up that nothing is running.
 	Chain *chain.Manager
+	// GRE supplies the authenticated controller and slot-state directory for
+	// the guarded GRE control plane. A nil configuration leaves it closed.
+	GRE *GREStartup
 	// Geo is the geo directory (phase 9). Nil means this agent keeps none:
 	// /assets answers 404 and a push carrying geo is refused.
 	Geo *geo.Store
@@ -203,12 +206,18 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Payload == nil {
 		return nil, errors.New("payload is required")
 	}
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
 		revisions: newUserRevisionStore(cfg.InboundsStorePath),
 		logger:    cfg.Logger,
 		collector: metrics.New("/"),
-	}, nil
+	}
+	if cfg.GRE != nil {
+		if err := s.configureGREStartup(*cfg.GRE); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 // Run starts the HTTPS server and blocks until ctx is cancelled or it errors.
@@ -1925,6 +1934,11 @@ func (s *Server) ensureFirewallFromStore(ctx context.Context) {
 			s.logger.Warn("ensureFirewallFromStore: cannot parse persisted inbounds", "err", err)
 		}
 		return // no persisted inbounds yet
+	}
+	// Boot cannot regain a GRE lease from the saved push. Reopening its
+	// chain or transitional ingress here would precede the restore refusal.
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+		return
 	}
 	inbounds := req.Inbounds
 	for _, ib := range inbounds {

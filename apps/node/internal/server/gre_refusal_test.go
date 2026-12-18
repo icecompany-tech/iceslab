@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,7 +55,7 @@ func TestUnsupportedGRERefusesLegacyFallback(t *testing.T) {
 func TestStoredGRERefusesLegacyFallback(t *testing.T) {
 	store := filepath.Join(t.TempDir(), "inbounds.json")
 	req := dto.ApplyInboundsRequest{
-		Inbounds: []dto.InboundDto{{ID: "synthetic"}},
+		Inbounds: []dto.InboundDto{{ID: "synthetic", Protocol: dto.ProtocolXray, Port: 24443}},
 		Cascade:  &dto.NodeCascade{Engine: "xray", Fragments: json.RawMessage(`{"outbounds":[]}`)},
 		Chain: &dto.NodeChain{GRETunnels: []dto.ChainGRETunnel{
 			{LinkID: "12111111-1111-4111-8111-111111111111", Revision: "17"},
@@ -68,9 +70,14 @@ func TestStoredGRERefusesLegacyFallback(t *testing.T) {
 	}
 	core := &cascadeCore{fakeCore: fakeCore{name: "vless", engine: "xray", running: true}}
 	s, _ := newGeoServer(t, store, core)
+	oldAllow := fwAllow
+	t.Cleanup(func() { fwAllow = oldAllow })
+	ensured := 0
+	fwAllow = func(context.Context, *slog.Logger, int, string) { ensured++ }
+	s.ensureFirewallFromStore(t.Context())
 	s.restoreFromStore(t.Context())
 	after, err := os.ReadFile(store)
-	if err != nil || !bytes.Equal(before, after) || len(core.got) != 0 {
-		t.Fatalf("restore changed the GRE push or delivered legacy cascade: calls=%d err=%v", len(core.got), err)
+	if err != nil || !bytes.Equal(before, after) || len(core.got) != 0 || ensured != 0 {
+		t.Fatalf("restore changed the GRE push, added ingress or delivered legacy cascade: adapter=%d firewall=%d err=%v", len(core.got), ensured, err)
 	}
 }
