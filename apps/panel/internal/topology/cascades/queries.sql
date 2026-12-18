@@ -233,9 +233,13 @@ UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
 WHERE link_id = @link_id AND revision = @expected_revision AND NOT withdrawn;
 
 -- name: AdvanceGREWithdrawal :one
-UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+UPDATE panel.gre_links SET revision = GREATEST(revision, @revision_floor::bigint) + 1, withdrawn = true
 WHERE link_id = @link_id AND revision = @expected_revision
 RETURNING revision;
+
+-- name: PromoteGREHandover :execrows
+UPDATE panel.gre_links SET revision = @next_revision
+WHERE link_id = @link_id AND revision = @expected_revision AND NOT withdrawn AND @next_revision > revision;
 
 -- name: WithdrawCascadeGRE :exec
 UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true

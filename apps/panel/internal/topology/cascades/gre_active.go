@@ -109,6 +109,9 @@ func plannedGRELegMTU(parts Parts, key legKey) (int, error) {
 }
 
 func activeGREEndpoint(a GREAllocation, s greAttemptState, node uuid.UUID, observed GREGenerations, at time.Time) (wire.ChainGRETunnel, time.Time, error) {
+	if s.Handover != nil && s.Handover.ActivationSent != [2]bool{} {
+		return wire.ChainGRETunnel{}, time.Time{}, ErrGREMaterialChanged
+	}
 	if a.Withdrawn || s.Allocation != a || s.Revision != a.Revision ||
 		s.ID == uuid.Nil || !observed.valid() || s.Generations != observed || s.Phase != wire.GREActivated ||
 		!s.current(at) || !at.Before(s.intentDeadline()) {

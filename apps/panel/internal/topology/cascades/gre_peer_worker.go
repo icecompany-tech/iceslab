@@ -28,7 +28,7 @@ func (w *Writer) RunGRELinkWithProof(ctx context.Context, transport GREProofPlan
 	if err := w.startPendingGRE(ctx, transport, link); err != nil {
 		return GREProgress{}, err
 	}
-	return w.RunGRELink(ctx, transport, link)
+	return w.runGRELink(ctx, transport, link, GREProductionAdmitted, func() time.Time { return time.Now().UTC() })
 }
 
 func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, link uuid.UUID) error {
@@ -67,11 +67,25 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 	}
 	attempt := uuid.New()
 	now := time.Now().UTC()
-	_, err = w.editGREAttempt(ctx, link, now, func(_ context.Context, _ *sqlcgen.Queries, current GREAllocation, s *greAttemptState) error {
+	_, err = w.editGREAttemptTx(ctx, link, now, func(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, current GREAllocation, s *greAttemptState) error {
 		if s.ID != uuid.Nil && s.Phase != wire.GRERemoved {
 			return nil // another worker claimed it first
 		}
-		return s.start(current, attempt, a.Revision, generations, now)
+		if err := s.start(current, attempt, a.Revision, generations, now); err != nil {
+			return err
+		}
+		if !GREProductionAdmitted {
+			return nil
+		}
+		version, err := greHandoverTopology(ctx, tx, q, current)
+		if err != nil {
+			return err
+		}
+		if version.IsZero() {
+			return ErrGREMaterialChanged
+		}
+		s.TopologyVersion = version
+		return nil
 	})
 	return err
 }

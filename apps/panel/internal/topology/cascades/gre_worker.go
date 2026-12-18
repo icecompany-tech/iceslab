@@ -30,6 +30,10 @@ func (w *Writer) PendingGRELinks(ctx context.Context) ([]uuid.UUID, error) {
 // RunGRELink handles one durable attempt. Run on a single worker queue;
 // concurrent deliveries of the same phase remain fenced by identity and lease.
 func (w *Writer) RunGRELink(ctx context.Context, transport GREControlPlane, link uuid.UUID) (GREProgress, error) {
+	return w.runGRELink(ctx, transport, link, false, func() time.Time { return time.Now().UTC() })
+}
+
+func (w *Writer) runGRELink(ctx context.Context, transport GREControlPlane, link uuid.UUID, renew bool, now func() time.Time) (GREProgress, error) {
 	if w == nil || w.db == nil || transport == nil || link == uuid.Nil {
 		return GREProgress{}, ErrInvalidWrite
 	}
@@ -40,13 +44,14 @@ func (w *Writer) RunGRELink(ctx context.Context, transport GREControlPlane, link
 	if err != nil {
 		return GREProgress{}, fmt.Errorf("find GRE worker allocation: %w", err)
 	}
-	return w.runGREPair(ctx, transport, link, row.FromNodeID, row.ToNodeID)
+	return w.runGREPair(ctx, transport, greAllocation(row), renew, now)
 }
 
-func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, link, from, to uuid.UUID) (GREProgress, error) {
+func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allocation GREAllocation, renew bool, now func() time.Time) (GREProgress, error) {
+	link, from, to := allocation.LinkID, allocation.From, allocation.To
 	// Expire locally before contacting either node. In particular, a failed
 	// generation lookup cannot keep an expired attempt ready in storage.
-	progress, err := w.resumeGREWithoutObservation(ctx, link, time.Now().UTC())
+	progress, err := w.resumeGREWithoutObservation(ctx, link, now())
 	if err != nil || progress.Phase == wire.GRERemoved {
 		return progress, err
 	}
@@ -58,14 +63,31 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, link
 			}
 			// A lookup failure after either end might have activated must
 			// clear readiness and queue cleanup independently of the lookup.
-			if progress.Phase == wire.GREActivate || progress.Phase == wire.GREActivated {
-				return w.fenceGREWithoutObservation(ctx, link, time.Now().UTC(), err)
+			if progress.renewing || progress.Phase == wire.GREActivate || progress.Phase == wire.GREActivated {
+				return w.fenceGREWithoutObservation(ctx, link, now(), err)
 			}
 			return progress, err
 		}
-		progress, err = w.ResumeGREAttempt(ctx, link, generations, time.Now().UTC())
+		progress, err = w.ResumeGREAttempt(ctx, link, generations, now())
+		if err == nil && (progress.renewing || renew && progress.Phase == wire.GREActivated) {
+			proof, ok := transport.(GREProofPlane)
+			if !ok || !renew {
+				return w.fenceGREWithoutObservation(ctx, link, now(), ErrGREMaterialChanged)
+			}
+			if err := greRenewalCapabilities(ctx, proof, from, to); err != nil {
+				return w.fenceGREWithoutObservation(ctx, link, now(), err)
+			}
+			progress, err = w.stageGREHandover(ctx, link, generations, now())
+		}
 		if err != nil || len(progress.Commands) == 0 {
 			return progress, err
+		}
+		if progress.renewing {
+			progress, err = w.dispatchGREHandover(ctx, transport, progress, generations, now)
+			if err != nil || progress.Phase == wire.GREActivated && !progress.renewing {
+				return progress, err
+			}
+			continue
 		}
 		var removalFailures []error
 		for _, dispatch := range progress.Commands {

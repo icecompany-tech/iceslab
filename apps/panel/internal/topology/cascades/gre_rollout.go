@@ -120,7 +120,8 @@ func stillDesiredGRE(ctx context.Context, tx cascadeTx, allocation GREAllocation
 		return false, nil
 	}
 	l := parts.Links[0]
-	if l.FromNodeID != allocation.From || l.ToNodeID != allocation.To {
+	if l.FromNodeID != allocation.From || l.ToNodeID != allocation.To ||
+		parts.Directions[0].OutboundID != nil {
 		return false, nil
 	}
 	mtu, err := plannedGRELeg(parts, legKey{pair: nodePair{allocation.From, allocation.To}, tag: int(l.DirectionTag)})

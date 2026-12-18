@@ -29,6 +29,7 @@ type GREProgress struct {
 	Phase    wire.GREPhase
 	Ready    bool
 	Commands []GREDispatch
+	renewing bool
 }
 
 // GREDispatch separates the phase command from agent admission material.
@@ -41,18 +42,21 @@ type GREDispatch struct {
 }
 
 type greAttemptState struct {
-	ID          uuid.UUID
-	Allocation  GREAllocation
-	Revision    int64
-	Generations GREGenerations
-	Phase       wire.GREPhase
-	Deadline    time.Time
-	IntentUntil time.Time
-	RemoveUntil time.Time
-	Acks        [2]*wire.GREACK
-	Prepared    [2]*wire.GREACK
-	Probed      [2]*wire.GREACK
-	Restart     bool
+	ID              uuid.UUID
+	Allocation      GREAllocation
+	Revision        int64
+	Generations     GREGenerations
+	Phase           wire.GREPhase
+	Deadline        time.Time
+	IntentUntil     time.Time
+	RemoveUntil     time.Time
+	Acks            [2]*wire.GREACK
+	Prepared        [2]*wire.GREACK
+	Probed          [2]*wire.GREACK
+	Restart         bool
+	Handover        *greHandover `json:",omitempty"`
+	RevisionFloor   int64        `json:",omitempty"`
+	TopologyVersion time.Time    `json:",omitzero"`
 }
 
 func (s greAttemptState) intentDeadline() time.Time {
@@ -88,6 +92,9 @@ func (s greAttemptState) identity(side int) wire.GREIdentity {
 }
 
 func (s *greAttemptState) progress(now time.Time) (GREProgress, error) {
+	if s.Handover != nil {
+		return s.Handover.progress(now)
+	}
 	out := GREProgress{Phase: s.Phase, Ready: s.Phase == wire.GREActivated && s.current(now)}
 	if s.Phase == wire.GREActivated || s.Phase == wire.GRERemoved {
 		return out, nil
@@ -123,7 +130,7 @@ func (s *greAttemptState) progress(now time.Time) (GREProgress, error) {
 			Deadline: deadline, PeerProof: proof,
 		}
 		if removeOnly {
-			dispatch.Withdraws = s.Allocation.Revision
+			dispatch.Withdraws = max(s.Allocation.Revision, s.RevisionFloor)
 		}
 		out.Commands = append(out.Commands, dispatch)
 	}
@@ -214,12 +221,17 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 		if err := s.accept(ack, now); err != nil {
 			return err
 		}
-		if before != s.Phase && s.Phase == wire.GREActivated && w.deps.Effects != nil {
-			for _, node := range []uuid.UUID{a.From, a.To} {
-				if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
-					return fmt.Errorf("enqueue GRE drawing after both activation receipts: %w", err)
+		if before != s.Phase && s.Phase == wire.GREActivated {
+			if GREProductionAdmitted {
+				version, err := greHandoverTopology(ctx, tx, q, a)
+				if err != nil {
+					return err
+				}
+				if version.IsZero() || !version.Equal(s.TopologyVersion) {
+					return ErrInvalidWrite
 				}
 			}
+			return w.enqueueGREActivationDrawings(ctx, tx, a)
 		}
 		if before != s.Phase && s.Phase == wire.GRERemoved && s.Restart && a.Withdrawn && a.Revision == s.Revision {
 			// A replacement can start only after both agents have fenced
@@ -246,11 +258,26 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 	})
 }
 
+func (w *Writer) enqueueGREActivationDrawings(ctx context.Context, tx cascadeTx, a GREAllocation) error {
+	if w.deps.Effects == nil {
+		return nil
+	}
+	for _, node := range []uuid.UUID{a.From, a.To} {
+		if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
+			return fmt.Errorf("enqueue GRE drawing after both activation receipts: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, observed GREGenerations, now time.Time) error {
 	if s.Phase == wire.GRERemoved {
 		return nil
 	}
 	refreshRemoval := s.Phase == wire.GRERemove
+	if s.Handover != nil && !s.Handover.matches(a, *s, observed, now) {
+		s.invalidateHandover(now)
+	}
 	if refreshRemoval {
 		if s.Generations == observed && a.Withdrawn {
 			return nil
@@ -268,15 +295,15 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 		// still describes the previous material that must be removed.
 		s.Restart = true
 	} else if !refreshRemoval {
-		s.Restart = GREProductionAdmitted && s.Phase == wire.GREActivated && !a.Withdrawn &&
+		s.Restart = s.Restart || GREProductionAdmitted && s.Phase == wire.GREActivated && !a.Withdrawn &&
 			a.Revision == s.Revision && s.Generations == observed && !s.current(now)
 	}
 	// Stop exposing the path before sending either Remove. In-flight old
 	// commands remain bounded by their original deadline at the agents.
 	revision := a.Revision
-	if refreshRemoval || !a.Withdrawn {
+	if refreshRemoval || !a.Withdrawn || revision <= s.RevisionFloor {
 		next, err := q.AdvanceGREWithdrawal(ctx, sqlcgen.AdvanceGREWithdrawalParams{
-			LinkID: a.LinkID, ExpectedRevision: a.Revision,
+			LinkID: a.LinkID, ExpectedRevision: a.Revision, RevisionFloor: s.RevisionFloor,
 		})
 		if cascadeNoRows(err) {
 			return ErrGREMaterialChanged

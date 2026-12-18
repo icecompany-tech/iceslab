@@ -13,18 +13,19 @@ import (
 )
 
 const advanceGREWithdrawal = `-- name: AdvanceGREWithdrawal :one
-UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
-WHERE link_id = $1 AND revision = $2
+UPDATE panel.gre_links SET revision = GREATEST(revision, $1::bigint) + 1, withdrawn = true
+WHERE link_id = $2 AND revision = $3
 RETURNING revision
 `
 
 type AdvanceGREWithdrawalParams struct {
+	RevisionFloor    int64
 	LinkID           uuid.UUID
 	ExpectedRevision int64
 }
 
 func (q *Queries) AdvanceGREWithdrawal(ctx context.Context, arg AdvanceGREWithdrawalParams) (int64, error) {
-	row := q.db.QueryRow(ctx, advanceGREWithdrawal, arg.LinkID, arg.ExpectedRevision)
+	row := q.db.QueryRow(ctx, advanceGREWithdrawal, arg.RevisionFloor, arg.LinkID, arg.ExpectedRevision)
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
@@ -1131,6 +1132,25 @@ func (q *Queries) Positions(ctx context.Context, cascadeIds []uuid.UUID) ([]Posi
 		return nil, err
 	}
 	return items, nil
+}
+
+const promoteGREHandover = `-- name: PromoteGREHandover :execrows
+UPDATE panel.gre_links SET revision = $1
+WHERE link_id = $2 AND revision = $3 AND NOT withdrawn AND $1 > revision
+`
+
+type PromoteGREHandoverParams struct {
+	NextRevision     int64
+	LinkID           uuid.UUID
+	ExpectedRevision int64
+}
+
+func (q *Queries) PromoteGREHandover(ctx context.Context, arg PromoteGREHandoverParams) (int64, error) {
+	result, err := q.db.Exec(ctx, promoteGREHandover, arg.NextRevision, arg.LinkID, arg.ExpectedRevision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const readGREAttempt = `-- name: ReadGREAttempt :one
