@@ -52,6 +52,12 @@ type GRECommand struct {
 	Command GREPhase `json:"command"`
 }
 
+// GREPredecessor binds a staged renewal to the currently serving attempt.
+type GREPredecessor struct {
+	Revision  string    `json:"revision"`
+	AttemptID uuid.UUID `json:"attemptId"`
+}
+
 // GREAdmittedIntent describes the material and absolute lease cap that need
 // independent admission before /gre/control can run a phase.
 type GREAdmittedIntent struct {
@@ -60,7 +66,8 @@ type GREAdmittedIntent struct {
 	ValidUntil time.Time      `json:"validUntil"`
 	// RemoveOnly admits only remove. ValidUntil then bounds cleanup, and
 	// refreshing that window cannot authorize a traffic lease.
-	RemoveOnly bool `json:"removeOnly,omitempty"`
+	RemoveOnly  bool            `json:"removeOnly,omitempty"`
+	Predecessor *GREPredecessor `json:"predecessor,omitempty"`
 }
 
 // GREACK is a local observation from the authenticated endpoint.

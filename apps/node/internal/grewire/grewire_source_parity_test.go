@@ -44,6 +44,7 @@ func TestGREWireMatchesMonorepoSource(t *testing.T) {
 		"GREIdentity":         reflect.TypeOf(GREIdentity{}),
 		"GRECommand":          reflect.TypeOf(GRECommand{}),
 		"GREAdmittedIntent":   reflect.TypeOf(GREAdmittedIntent{}),
+		"GREPredecessor":      reflect.TypeOf(GREPredecessor{}),
 		"GREACK":              reflect.TypeOf(GREACK{}),
 		"GREProofBundle":      reflect.TypeOf(GREProofBundle{}),
 		"GREIntentProof":      reflect.TypeOf(GREIntentProof{}),

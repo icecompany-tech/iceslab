@@ -63,9 +63,15 @@ type GRECommand struct {
 
 type GREAdmittedIntent struct {
 	GREIdentity
-	Material   ChainGRETunnel `json:"material"`
-	ValidUntil time.Time      `json:"validUntil"`
-	RemoveOnly bool           `json:"removeOnly,omitempty"`
+	Material    ChainGRETunnel  `json:"material"`
+	ValidUntil  time.Time       `json:"validUntil"`
+	RemoveOnly  bool            `json:"removeOnly,omitempty"`
+	Predecessor *GREPredecessor `json:"predecessor,omitempty"`
+}
+
+type GREPredecessor struct {
+	Revision  string    `json:"revision"`
+	AttemptID uuid.UUID `json:"attemptId"`
 }
 
 type GREACK struct {
