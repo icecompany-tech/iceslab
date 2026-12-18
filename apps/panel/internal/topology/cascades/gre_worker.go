@@ -55,7 +55,7 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 	if err != nil || progress.Phase == wire.GRERemoved {
 		return progress, err
 	}
-	for range 5 { // prepare, probe, activate, optional remove, and terminal view
+	for step := range 5 { // prepare, probe, activate, optional remove, and terminal view
 		generations, observed, err := observeGREPair(ctx, transport, from, to)
 		if err != nil {
 			if progress.Phase == wire.GRERemove {
@@ -69,6 +69,13 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 			return progress, err
 		}
 		progress, err = w.ResumeGREAttempt(ctx, link, generations, now())
+		if err == nil && renew && step == 0 && !progress.renewing && (progress.Phase == wire.GREPrepare || progress.Phase == wire.GREProbe || progress.Phase == wire.GREActivate) {
+			if proof, ok := transport.(GREProofPlane); !ok {
+				return w.fenceGREWithoutObservation(ctx, link, now(), ErrGREMaterialChanged)
+			} else if err := greRenewalCapabilities(ctx, proof, from, to); err != nil {
+				return w.fenceGREWithoutObservation(ctx, link, now(), err)
+			}
+		}
 		if err == nil && (progress.renewing || renew && progress.Phase == wire.GREActivated) {
 			proof, ok := transport.(GREProofPlane)
 			if !ok || !renew {
@@ -150,7 +157,7 @@ func (w *Writer) fenceGREWithoutObservation(ctx context.Context, link uuid.UUID,
 		if s.ID == uuid.Nil {
 			return ErrNoRow
 		}
-		if s.Phase == wire.GREActivate || s.Phase == wire.GREActivated {
+		if s.Phase != wire.GRERemove && s.Phase != wire.GRERemoved {
 			if s.IntentUntil.IsZero() {
 				s.IntentUntil = s.Deadline
 			}

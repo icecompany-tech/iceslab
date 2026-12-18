@@ -3,6 +3,7 @@ package contract
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,27 @@ import (
 	"github.com/google/uuid"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
+
+func TestGRECapabilitiesPollCurrentAgentOverMTLS(t *testing.T) {
+	pki := newTransportTestPKI(t)
+	var renewal atomic.Bool
+	addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.Path != "/healthz" || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"ok","greTunnelV1":true,"greApplyV1":true,"greRenewalV1":%t,"chainEngine":"singbox","cores":[{"name":"singbox","engine":"singbox"}]}`, renewal.Load())
+	})
+	transport, db := pki.transport(t, addr)
+	for _, want := range []bool{true, false} {
+		renewal.Store(want)
+		facts, err := transport.GRECascadeCapabilities(t.Context(), []uuid.UUID{db.id})
+		f := facts[db.id]
+		if err != nil || !f.GRETunnelV1 || !f.GREApplyV1 || f.GRERenewalV1 != want {
+			t.Fatalf("GRE facts did not reflect the current agent: renewal=%t err=%v", f.GRERenewalV1, err)
+		}
+	}
+}
 
 func TestGREProofUsesRegisteredMTLSAndExactBundle(t *testing.T) {
 	pki := newTransportTestPKI(t)

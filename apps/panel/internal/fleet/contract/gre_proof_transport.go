@@ -7,11 +7,20 @@ import (
 	"github.com/google/uuid"
 )
 
-// GRECascadeCapabilities returns the agents' explicit GRE health capability.
+// GRECascadeCapabilities checks the current agents over mTLS. Stored health
+// remains useful for operator selection but can survive an agent downgrade.
 func (t *UserTransport) GRECascadeCapabilities(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]CascadeCapability, error) {
-	facts, err := t.nodes.CascadeCapabilities(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("read GRE agent capabilities: %w", err)
+	facts := make(map[uuid.UUID]CascadeCapability, len(ids))
+	for _, id := range ids {
+		health, err := t.PollHealth(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("poll GRE agent capabilities: %w", err)
+		}
+		inventory, err := health.inventory()
+		if err != nil {
+			return nil, fmt.Errorf("encode GRE agent capabilities: %w", err)
+		}
+		facts[id] = ParseCascadeCapability(inventory)
 	}
 	return facts, nil
 }
