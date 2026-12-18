@@ -363,7 +363,7 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 			var err error
 			host, err = chainconfig.GREInnerAddress(*l.gre, false)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("GRE outbound inner address: %w", err)
 			}
 		} else if !ok {
 			continue
@@ -404,7 +404,7 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 				}
 				local, err := chainconfig.GREInnerAddress(*l.gre, true)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("GRE inbound local address: %w", err)
 				}
 				greIncoming = true
 				if !slices.Contains(listen, local) {
