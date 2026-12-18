@@ -75,12 +75,14 @@ jobs:
           done
           echo "8c982dfa05d5d2bf508a3e282fa3cceb22b0d6e7993b845f4e82df32660ae19e  /tmp/sing-box.tar.gz" | sha256sum -c -
           tar -xzf /tmp/sing-box.tar.gz -C /tmp
-          sudo --non-interactive install -d -o root -g root -m 0755 "$RUNNER_TEMP/sing-box-root"
+          GRE_RUN_ROOT=$(sudo --non-interactive mktemp -d /tmp/iceslab-gre-smoke.XXXXXX)
+          sudo --non-interactive install -d -o root -g root -m 0755 "$GRE_RUN_ROOT"
           sudo --non-interactive install -o root -g root -m 0755 \
             /tmp/sing-box-1.13.14-iceslab-linux-amd64/sing-box \
-            "$RUNNER_TEMP/sing-box-root/sing-box"
-          echo "SINGBOX_BIN=$RUNNER_TEMP/sing-box-root/sing-box" >> "$GITHUB_ENV"
-          ver=$("$RUNNER_TEMP/sing-box-root/sing-box" version)
+            "$GRE_RUN_ROOT/sing-box"
+          echo "GRE_RUN_ROOT=$GRE_RUN_ROOT" >> "$GITHUB_ENV"
+          echo "SINGBOX_BIN=$GRE_RUN_ROOT/sing-box" >> "$GITHUB_ENV"
+          ver=$("$GRE_RUN_ROOT/sing-box" version)
           head -1 <<<"$ver"
           case "$ver" in *with_v2ray_api*) ;; *) echo "::error::sing-box without with_v2ray_api"; exit 1 ;; esac
 
@@ -93,18 +95,16 @@ jobs:
 
       - name: Run isolated two-netns GRE smoke
         shell: bash
-        env:
-          GRE_SINGBOX_LOG_DIR: ${{ runner.temp }}/gre-singbox
         run: |
           set -euo pipefail
-          rm -rf -- "$GRE_SINGBOX_LOG_DIR"
-          mkdir -p -- "$GRE_SINGBOX_LOG_DIR"
+          trap 'sudo --non-interactive rm -rf -- "$GRE_RUN_ROOT"' EXIT
+          sudo --non-interactive install -d -o root -g root -m 0755 "$GRE_RUN_ROOT/gre-singbox"
           sudo --non-interactive env \
             CI="$CI" \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" \
             RUNNER_OS="$RUNNER_OS" \
             SINGBOX_BIN="$SINGBOX_BIN" \
-            GRE_SINGBOX_LOG_DIR="$GRE_SINGBOX_LOG_DIR" \
+            GRE_SINGBOX_LOG_DIR="$GRE_RUN_ROOT/gre-singbox" \
             sh scripts/ops/test-gre-namespace.sh
 
       - name: Build NODE GRE proof test without sudo
@@ -120,6 +120,14 @@ jobs:
         run: |
           set -euo pipefail
           command -v nft
+          sudo --non-interactive install -o root -g root -m 0755 \
+            scripts/ops/test-gre-proof-namespace.sh \
+            "$GRE_RUN_ROOT/test-gre-proof-namespace.sh"
+          sudo --non-interactive install -o root -g root -m 0755 \
+            "$RUNNER_TEMP/gre-proof.test" \
+            "$GRE_RUN_ROOT/gre-proof.test"
+          sudo --non-interactive install -d -o root -g root -m 0755 \
+            "$GRE_RUN_ROOT/log"
           parent_ns=$(readlink /proc/self/ns/net)
           test -n "$parent_ns"
           sudo --non-interactive env \
@@ -128,7 +136,8 @@ jobs:
             RUNNER_OS="$RUNNER_OS" \
             ICESLAB_GRE_PARENT_NS="$parent_ns" \
             SINGBOX_BIN="$SINGBOX_BIN" \
-            bash scripts/ops/test-gre-proof-namespace.sh "$RUNNER_TEMP/gre-proof.test"
+            GRE_SINGBOX_LOG_DIR="$GRE_RUN_ROOT/log" \
+            bash "$GRE_RUN_ROOT/test-gre-proof-namespace.sh" "$GRE_RUN_ROOT/gre-proof.test"
 
   gre-kernel:
     name: NODE GRE kernel namespace smoke
