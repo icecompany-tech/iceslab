@@ -31,7 +31,7 @@ case "$NETNS_B" in
 esac
 [[ "$NETNS_A" != "$NETNS_B" ]] || die 'network namespace names must differ'
 
-for command_name in ip curl python3 mktemp grep sed sleep; do
+for command_name in ip curl python3 mktemp grep sed sleep ping iptables; do
   command -v "$command_name" >/dev/null 2>&1 || die "$command_name is unavailable"
 done
 
@@ -65,10 +65,18 @@ server_pid=''
 client_pid=''
 echo_pid=''
 gre_down=0
+proto47_a=0
+proto47_b=0
 
 cleanup() {
   if [[ "$gre_down" -eq 1 ]]; then
     ip netns exec "$NETNS_A" ip link set dev "$GRE_DEV" up >/dev/null 2>&1 || :
+  fi
+  if [[ "$proto47_a" -eq 1 ]]; then
+    ip netns exec "$NETNS_A" iptables -w -D INPUT -p 47 -j DROP >/dev/null 2>&1 || :
+  fi
+  if [[ "$proto47_b" -eq 1 ]]; then
+    ip netns exec "$NETNS_B" iptables -w -D INPUT -p 47 -j DROP >/dev/null 2>&1 || :
   fi
   if [[ -n "$client_pid" ]]; then kill "$client_pid" 2>/dev/null || :; fi
   if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || :; fi
@@ -94,6 +102,16 @@ grep -Fq "remote $OUTER_A local $OUTER_B" <<<"$tunnel_b" || die 'B gre1 has unex
 default_a=$(ip netns exec "$NETNS_A" ip -4 route show default)
 default_b=$(ip netns exec "$NETNS_B" ip -4 route show default)
 [[ -z "$default_a" && -z "$default_b" ]] || die 'GRE namespaces must not have a default route'
+
+ping_outer() {
+  local namespace=$1
+  local destination=$2
+  ip netns exec "$namespace" ping -n -c 1 -W 1 -M do -s 32 "$destination" >/dev/null 2>&1 ||
+    die "outer veth ping failed from $namespace to $destination"
+}
+
+ping_outer "$NETNS_A" "$OUTER_B"
+ping_outer "$NETNS_B" "$OUTER_A"
 
 server_psk=$(python3 - <<'PY'
 import base64, secrets
@@ -227,5 +245,39 @@ for _ in {1..50}; do
   sleep 0.2
 done
 [[ "$recovered" -eq 1 ]] || die 'the SS2022 SOCKS request did not recover after gre1 returned'
+
+ip netns exec "$NETNS_A" iptables -w -I INPUT -p 47 -j DROP
+proto47_a=1
+ip netns exec "$NETNS_B" iptables -w -I INPUT -p 47 -j DROP
+proto47_b=1
+ping_outer "$NETNS_A" "$OUTER_B"
+ping_outer "$NETNS_B" "$OUTER_A"
+wait_for_alive
+if body=$(ip netns exec "$NETNS_A" curl --silent --show-error --fail --max-time 1 \
+  --noproxy '' --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+  "http://$INNER_B:$ECHO_PORT/" 2>"$tmp/protocol47-curl.log"); then
+  die 'the SOCKS request succeeded while protocol 47 was blocked'
+fi
+wait_for_alive
+
+ip netns exec "$NETNS_A" iptables -w -D INPUT -p 47 -j DROP
+proto47_a=0
+ip netns exec "$NETNS_B" iptables -w -D INPUT -p 47 -j DROP
+proto47_b=0
+ping_outer "$NETNS_A" "$OUTER_B"
+ping_outer "$NETNS_B" "$OUTER_A"
+recovered=0
+for _ in {1..50}; do
+  wait_for_alive
+  body=$(ip netns exec "$NETNS_A" curl --silent --show-error --fail --max-time 1 \
+    --noproxy '' --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+    "http://$INNER_B:$ECHO_PORT/" 2>>"$tmp/protocol47-recovery-curl.log" || :)
+  if [[ "$body" == "$MARKER" ]]; then
+    recovered=1
+    break
+  fi
+  sleep 0.2
+done
+[[ "$recovered" -eq 1 ]] || die 'the SS2022 SOCKS request did not recover after protocol 47 returned'
 
 printf '%s\n' 'PASS sing-box SS2022 crossed GRE, refused loss with live processes, and recovered'
