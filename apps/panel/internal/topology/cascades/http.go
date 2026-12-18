@@ -70,10 +70,6 @@ func RegisterTunnelRotate(api huma.API, writer *TunnelRotateWriter, reader readS
 
 }
 
-type listOutput struct {
-	Body listBody
-}
-
 type oneInput struct {
 	ID string `path:"id"`
 }
@@ -96,11 +92,8 @@ type deleteService interface {
 func RegisterUpdate(api huma.API, updater interface {
 	UpdateFields(context.Context, uuid.UUID, input.Update) error
 }, reader readService) {
-	type item struct {
-		ID string `path:"id"`
-	}
 	op := huma.Operation{OperationID: "updateCascade", Method: http.MethodPut, Path: "/api/cascades/{id}", Summary: "Update a cascade", Tags: []string{"cascades"}}
-	huma.Register(api, op, func(ctx context.Context, in *item) (*oneOutput, error) {
+	huma.Register(api, op, func(ctx context.Context, in *cascadeMediaItem) (*cascadeReply, error) {
 		id, refusal := httpjson.ParseUUID("id", in.ID)
 		if refusal != nil {
 			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
@@ -132,10 +125,11 @@ func RegisterUpdate(api huma.API, updater interface {
 		if err != nil {
 			return nil, fmt.Errorf("read updated cascade: %w", err)
 		}
-		return &oneOutput{Body: cascade}, nil
+		return replyCascade(in.Accept, cascade), nil
 	})
 	path := api.OpenAPI().Paths[op.Path]
 	path.Put = documentCascadeWrite(path.Put, false)
+	documentCascadeReply[Cascade, greCascade](api, path.Put, "200")
 }
 
 // Register adds the module's routes.
@@ -146,20 +140,21 @@ func Register(api huma.API, s readService) {
 		Path:        "/api/cascades",
 		Summary:     "The cascades, oldest first",
 		Tags:        []string{"cascades"},
-	}, func(ctx context.Context, _ *struct{}) (*listOutput, error) {
+	}, func(ctx context.Context, in *cascadeMediaRequest) (*cascadeReply, error) {
 		cascades, err := s.List(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("list cascades: %w", err)
 		}
-		return &listOutput{Body: listBody{Cascades: cascades, Fields: Fields()}}, nil
+		return replyCascadeList(in.Accept, cascades), nil
 	})
+	documentCascadeReply[listBody, greListBody](api, api.OpenAPI().Paths["/api/cascades"].Get, "200")
 	huma.Register(api, huma.Operation{
 		OperationID: "getCascade",
 		Method:      http.MethodGet,
 		Path:        "/api/cascades/{id}",
 		Summary:     "One cascade",
 		Tags:        []string{"cascades"},
-	}, func(ctx context.Context, in *oneInput) (*oneOutput, error) {
+	}, func(ctx context.Context, in *cascadeMediaItem) (*cascadeReply, error) {
 		id, refusal := httpjson.ParseUUID("id", in.ID)
 		if refusal != nil {
 			return nil, httpjson.Refused(http.StatusBadRequest, refusal)
@@ -171,8 +166,9 @@ func Register(api huma.API, s readService) {
 		if err != nil {
 			return nil, fmt.Errorf("read cascade: %w", err)
 		}
-		return &oneOutput{Body: cascade}, nil
+		return replyCascade(in.Accept, cascade), nil
 	})
+	documentCascadeReply[Cascade, greCascade](api, api.OpenAPI().Paths["/api/cascades/{id}"].Get, "200")
 }
 
 // RegisterDelete adds the destructive cascade operation to the authenticated
@@ -206,10 +202,12 @@ func RegisterDelete(api huma.API, s deleteService) {
 }
 
 // RegisterCreate runs after authentication, HTTP body parsing and write-scope checks.
-func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, string, *Cascade, error)) {
+func RegisterCreate(api huma.API, writer interface {
+	CreateAndRead(context.Context, input.Create) (Cascade, error)
+}, audit func(context.Context, string, *Cascade, error)) {
 	op := huma.Operation{OperationID: "createCascade", Method: http.MethodPost, Path: "/api/cascades",
 		DefaultStatus: http.StatusCreated, Summary: "Create a cascade", Tags: []string{"cascades"}}
-	huma.Register(api, op, func(ctx context.Context, _ *struct{}) (*oneOutput, error) {
+	huma.Register(api, op, func(ctx context.Context, req *cascadeMediaRequest) (*cascadeReply, error) {
 		raw, _ := httpjson.ParsedJSON(ctx)
 		in, err := input.Parse(raw)
 		if err != nil {
@@ -228,10 +226,11 @@ func RegisterCreate(api huma.API, writer *Writer, audit func(context.Context, st
 			return nil, reply
 		}
 		audit(ctx, in.Name, &created, nil)
-		return &oneOutput{Body: created}, nil
+		return replyCascade(req.Accept, created), nil
 	})
 	path := api.OpenAPI().Paths[op.Path]
 	path.Post = documentCascadeWrite(path.Post, true)
+	documentCascadeReply[Cascade, greCascade](api, path.Post, "201")
 }
 
 func createFailure(name string, err error) error {

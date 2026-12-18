@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
@@ -97,21 +98,41 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 			hops = append(hops, input.Hop{NodeID: h.NodeID, Position: int(h.Position), EntryProtocol: h.EntryProtocol, LinkProtocol: h.LinkProtocol})
 		}
 	}
-	positions := in.Positions
+	positions := slices.Clone(in.Positions)
 	if !in.PositionsSet {
 		for _, p := range old.Positions {
 			var lp input.LinkParams
 			_ = json.Unmarshal(p.LinkParams, &lp)
 			positions = append(positions, input.Position{NodeIDs: p.NodeIDs, Position: int(p.Position), EntryProtocol: p.EntryProtocol, LinkProtocol: p.LinkProtocol, LinkParams: &lp})
 		}
+	} else {
+		saved := make(map[int][]byte, len(old.Positions))
+		for _, p := range old.Positions {
+			saved[int(p.Position)] = p.LinkParams
+		}
+		for i := range positions {
+			p := &positions[i]
+			p.LinkParams = preserveGRELinkParams(saved[p.Position], p.LinkParams, p.LinkParamsSet)
+		}
 	}
-	directions := in.Directions
+	directions := slices.Clone(in.Directions)
 	if !in.DirectionsSet {
 		for _, d := range old.Directions {
 			id := d.ID
 			var lp input.LinkParams
 			_ = json.Unmarshal(d.LinkParams, &lp)
 			directions = append(directions, input.Direction{ID: &id, CountryCode: d.CountryCode, NodeIDs: d.NodeIDs, OutboundID: d.OutboundID, LinkProtocol: d.LinkProtocol, LinkParams: &lp})
+		}
+	} else {
+		saved := make(map[uuid.UUID][]byte, len(old.Directions))
+		for _, d := range old.Directions {
+			saved[d.ID] = d.LinkParams
+		}
+		for i := range directions {
+			d := &directions[i]
+			if d.ID != nil {
+				d.LinkParams = preserveGRELinkParams(saved[*d.ID], d.LinkParams, d.LinkParamsSet)
+			}
 		}
 	}
 	plans, _, err := ReconcileDirections(old.Directions, directions, int(row.NextDirectionTag))
@@ -136,6 +157,25 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 		ep = in.EntryPolicyID
 	}
 	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: row.Enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans}, nil
+}
+
+// Legacy reads omit GRE MTU. Keep the saved options when an existing GRE
+// leg is untouched, and the saved MTU when its update still selects GRE.
+func preserveGRELinkParams(raw []byte, requested *input.LinkParams, present bool) *input.LinkParams {
+	if (requested == nil && present) ||
+		(requested != nil && (materialString(requested.Underlay) != "gre" || requested.GREMTU != nil)) {
+		return requested
+	}
+	var saved input.LinkParams
+	if json.Unmarshal(raw, &saved) != nil || materialString(saved.Underlay) != "gre" {
+		return requested
+	}
+	if requested == nil {
+		return &saved
+	}
+	updated := *requested
+	updated.GREMTU = saved.GREMTU
+	return &updated
 }
 
 func replaceTopologyRows(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest, m TopologyMaterials) error {

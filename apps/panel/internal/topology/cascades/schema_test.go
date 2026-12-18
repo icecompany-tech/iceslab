@@ -61,7 +61,8 @@ func TestCascadeWriteContract(t *testing.T) {
 		for _, array := range []string{"positions", "directions"} {
 			params := schema.Properties[array].Items.Properties["linkParams"]
 			mtu := params.Properties["greMtu"]
-			if !slices.Contains(params.Properties["underlay"].Enum, any("gre")) ||
+			if !slices.Equal(params.Properties["underlay"].Enum, []any{"direct", "awg", "gre"}) ||
+				len(params.DependentRequired) != 0 || slices.Contains(params.Required, "greMtu") ||
 				mtu == nil || mtu.Type != "integer" || mtu.Minimum == nil || *mtu.Minimum != input.MinGREMTU ||
 				mtu.Maximum == nil || *mtu.Maximum != input.MaxGREMTU {
 				t.Fatalf("%s is missing GRE or its MTU bounds", array)
@@ -69,6 +70,19 @@ func TestCascadeWriteContract(t *testing.T) {
 		}
 	}
 	id := uuid.New()
+	const invalidGRE = `{"name":"gre","positions":[{"nodeIds":["11111111-1111-4111-8111-111111111111"],"position":0,"linkParams":{"greMtu":1400}}],"directions":[{"nodeIds":["22222222-2222-4222-8222-222222222222"]}]}`
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/cascades"},
+		{http.MethodPut, "/api/cascades/" + id.String()},
+	} {
+		req := httptest.NewRequest(route.method, route.path, strings.NewReader(invalidGRE))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "greMtu") || capture.id != uuid.Nil {
+			t.Fatalf("%s must reject greMtu without GRE before editing, got HTTP %d", route.method, res.Code)
+		}
+	}
 	req := httptest.NewRequest("PUT", "/api/cascades/"+id.String(), strings.NewReader(`{"enabled":false,"confirmEntryChange":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()

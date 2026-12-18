@@ -40,7 +40,7 @@ func Fields() []string {
 type LegParams struct {
 	Congestion *string `json:"congestion,omitempty"`
 	Underlay   *string `json:"underlay,omitempty"`
-	GREMTU     *int    `json:"greMtu,omitempty"`
+	GREMTU     *int    `json:"-"`
 }
 
 // Hop is a node of a cascade stored before positions and directions.

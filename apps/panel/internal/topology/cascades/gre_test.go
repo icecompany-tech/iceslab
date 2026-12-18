@@ -1,6 +1,7 @@
 package cascades
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -77,5 +78,9 @@ func TestGRELinkParamsStorageRoundTrip(t *testing.T) {
 	params := legParams(body)
 	if params == nil || params.Underlay == nil || *params.Underlay != "gre" || params.GREMTU == nil || *params.GREMTU != 1410 {
 		t.Fatal("GRE options were lost from stored link parameters")
+	}
+	payload, err := json.Marshal(params)
+	if err != nil || string(payload) != `{"underlay":"gre"}` {
+		t.Fatalf("default response changed the closed linkParams shape: %s, %v", payload, err)
 	}
 }

@@ -4234,6 +4234,239 @@
         ],
         "type": "object"
       },
+      "TopologyCascadesGreCascade": {
+        "additionalProperties": false,
+        "properties": {
+          "autoProfile": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "directions": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyCascadesGreDirection"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "entryPolicy": {
+            "$ref": "#/components/schemas/TopologyCascadesEntryPolicy"
+          },
+          "hideHopsFromSub": {
+            "type": "boolean"
+          },
+          "hops": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyCascadesHop"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nextDirectionTag": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyCascadesGrePosition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tunnels": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyCascadesTunnel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "positions",
+          "directions",
+          "id",
+          "name",
+          "enabled",
+          "mode",
+          "hideHopsFromSub",
+          "autoProfile",
+          "entryPolicy",
+          "hops",
+          "nextDirectionTag",
+          "tunnels",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "TopologyCascadesGreDirection": {
+        "additionalProperties": false,
+        "properties": {
+          "countryCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "linkParams": {
+            "$ref": "#/components/schemas/TopologyCascadesGreLegParams"
+          },
+          "linkPort": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "linkProtocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "outboundId": {
+            "type": "string"
+          },
+          "tag": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "linkParams",
+          "id",
+          "tag",
+          "countryCode",
+          "nodeIds",
+          "outboundId",
+          "linkProtocol",
+          "linkPort"
+        ],
+        "type": "object"
+      },
+      "TopologyCascadesGreLegParams": {
+        "additionalProperties": false,
+        "properties": {
+          "congestion": {
+            "type": "string"
+          },
+          "greMtu": {
+            "format": "int64",
+            "maximum": 1476,
+            "minimum": 1280,
+            "type": "integer"
+          },
+          "underlay": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TopologyCascadesGreListBody": {
+        "additionalProperties": false,
+        "properties": {
+          "cascades": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyCascadesGreCascade"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cascades",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "TopologyCascadesGrePosition": {
+        "additionalProperties": false,
+        "properties": {
+          "entryProtocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linkParams": {
+            "$ref": "#/components/schemas/TopologyCascadesGreLegParams"
+          },
+          "linkProtocol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodeIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "linkParams",
+          "position",
+          "nodeIds",
+          "entryProtocol",
+          "linkProtocol"
+        ],
+        "type": "object"
+      },
       "TopologyCascadesHop": {
         "additionalProperties": false,
         "properties": {
@@ -4278,10 +4511,6 @@
         "properties": {
           "congestion": {
             "type": "string"
-          },
-          "greMtu": {
-            "format": "int64",
-            "type": "integer"
           },
           "underlay": {
             "type": "string"
@@ -8349,9 +8578,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/TopologyCascadesListBody"
                 }
+              },
+              "application/vnd.iceslab.cascade-gre+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyCascadesGreListBody"
+                }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -8421,11 +8662,6 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
-                          "dependentRequired": {
-                            "greMtu": [
-                              "underlay"
-                            ]
-                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8581,11 +8817,6 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
-                          "dependentRequired": {
-                            "greMtu": [
-                              "underlay"
-                            ]
-                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8665,9 +8896,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/TopologyCascadesCascade"
                 }
+              },
+              "application/vnd.iceslab.cascade-gre+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyCascadesGreCascade"
+                }
               }
             },
-            "description": "Created"
+            "description": "Created",
+            "headers": {
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -8737,9 +8980,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/TopologyCascadesCascade"
                 }
+              },
+              "application/vnd.iceslab.cascade-gre+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyCascadesGreCascade"
+                }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -8808,11 +9063,6 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
-                          "dependentRequired": {
-                            "greMtu": [
-                              "underlay"
-                            ]
-                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8965,11 +9215,6 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
-                          "dependentRequired": {
-                            "greMtu": [
-                              "underlay"
-                            ]
-                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -9046,9 +9291,21 @@
                 "schema": {
                   "$ref": "#/components/schemas/TopologyCascadesCascade"
                 }
+              },
+              "application/vnd.iceslab.cascade-gre+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyCascadesGreCascade"
+                }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Vary": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

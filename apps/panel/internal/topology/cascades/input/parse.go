@@ -58,14 +58,16 @@ type Position struct {
 	EntryProtocol *string     `json:"entryProtocol,omitempty"`
 	LinkProtocol  *string     `json:"linkProtocol,omitempty"`
 	LinkParams    *LinkParams `json:"linkParams"`
+	LinkParamsSet bool        `json:"-"`
 }
 type Direction struct {
-	ID           *uuid.UUID  `json:"id,omitempty"`
-	CountryCode  *string     `json:"countryCode,omitempty"`
-	NodeIDs      []uuid.UUID `json:"nodeIds,omitempty"`
-	OutboundID   *uuid.UUID  `json:"outboundId,omitempty"`
-	LinkProtocol *string     `json:"linkProtocol,omitempty"`
-	LinkParams   *LinkParams `json:"linkParams"`
+	ID            *uuid.UUID  `json:"id,omitempty"`
+	CountryCode   *string     `json:"countryCode,omitempty"`
+	NodeIDs       []uuid.UUID `json:"nodeIds,omitempty"`
+	OutboundID    *uuid.UUID  `json:"outboundId,omitempty"`
+	LinkProtocol  *string     `json:"linkProtocol,omitempty"`
+	LinkParams    *LinkParams `json:"linkParams"`
+	LinkParamsSet bool        `json:"-"`
 }
 
 type Create struct {
@@ -292,6 +294,7 @@ func position(es *[]Issue, raw json.RawMessage, i int) Position {
 		p.LinkProtocol = str(es, v, append(path, "linkProtocol"), LinkProtocols())
 	}
 	if v, ok := m["linkParams"]; ok {
+		p.LinkParamsSet = true
 		p.LinkParams = params(es, v, append(path, "linkParams"))
 	}
 	return p
@@ -323,6 +326,7 @@ func direction(es *[]Issue, raw json.RawMessage, i int) Direction {
 		d.LinkProtocol = str(es, v, append(path, "linkProtocol"), LinkProtocols())
 	}
 	if v, ok := m["linkParams"]; ok {
+		d.LinkParamsSet = true
 		d.LinkParams = params(es, v, append(path, "linkParams"))
 	}
 	return d
