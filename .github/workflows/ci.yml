@@ -943,6 +943,17 @@ jobs:
           PANEL_MIGRATION_REHEARSAL_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_migration_rehearsal_test
         run: |
           set -euo pipefail
+          # Newer restore clients can emit SET statements unsupported by the
+          # PostgreSQL 16 service, even when restoring a custom-format dump.
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$pg_bin/pg_dump" || ! -x "$pg_bin/pg_restore" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-client-16
+          fi
+          export PANEL_MIGRATION_REHEARSAL_PG_BIN="$pg_bin/pg_dump"
+          export PANEL_MIGRATION_REHEARSAL_PG_RESTORE="$pg_bin/pg_restore"
+          "$PANEL_MIGRATION_REHEARSAL_PG_BIN" --version
+          "$PANEL_MIGRATION_REHEARSAL_PG_RESTORE" --version
           databases=(iceslab_public_clean_test iceslab_public_upgrade_test iceslab_migration_rehearsal_test)
           cleanup() { for db in "${databases[@]}" iceslab_migration_rehearsal_test_upgrade iceslab_migration_rehearsal_test_restore; do dropdb --if-exists "$db" >/dev/null 2>&1 || true; done; }
           trap cleanup EXIT
