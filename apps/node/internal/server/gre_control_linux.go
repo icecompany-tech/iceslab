@@ -44,6 +44,7 @@ type greControlLink struct {
 	confirm     chain.GREPeerConfirm
 	removeOnly  bool
 	removed     func()
+	renew       func(context.Context, greControlCommand) (chain.GREProof, error)
 }
 
 type greControlACK = wire.GREACK
@@ -144,6 +145,14 @@ func (l greControlLink) apply(ctx context.Context, cmd greControlCommand) (greCo
 	c := l.coordinator
 	var proof chain.GREProof
 	var err error
+	if l.renew != nil {
+		proof, err := l.renew(ctx, cmd)
+		if err != nil {
+			return ack, err
+		}
+		ack.Phase, ack.ExpiresAt = wire.GREPhase(proof.Phase), &proof.ExpiresAt
+		return ack, nil
+	}
 	switch cmd.Command {
 	case wire.GREPrepare:
 		intent := l.intent

@@ -39,15 +39,20 @@ type registeredGREIntent struct {
 	link      greControlLink
 	withdraws uint64
 	removed   bool
+	drawing   [32]byte
 }
 
 type greIntentService struct {
-	boot    wire.GREGeneration
-	resolve resolveGRE
-	clock   func() time.Time
-	mu      sync.Mutex
-	byLink  map[uuid.UUID]registeredGREIntent
-	bySlot  map[int]uuid.UUID
+	boot      wire.GREGeneration
+	resolve   resolveGRE
+	clock     func() time.Time
+	mu        sync.Mutex
+	commands  sync.Mutex
+	byLink    map[uuid.UUID]registeredGREIntent
+	staged    map[uuid.UUID]registeredGREIntent
+	bySlot    map[int]uuid.UUID
+	runtime   *chain.Manager
+	authority *greProofAuthority
 }
 
 // installGREEndpoints is for startup assembly before routes are published.
@@ -69,7 +74,8 @@ func (s *Server) installGREEndpointsWithClock(resolve resolveGRE, clock func() t
 		return err
 	}
 	service := &greIntentService{boot: wire.GREGeneration{NodeID: node, Generation: generation}, resolve: resolve, clock: clock,
-		byLink: make(map[uuid.UUID]registeredGREIntent), bySlot: make(map[int]uuid.UUID)}
+		byLink: make(map[uuid.UUID]registeredGREIntent), staged: make(map[uuid.UUID]registeredGREIntent),
+		bySlot: make(map[int]uuid.UUID), runtime: s.cfg.Chain}
 	guard := func(method string, handle http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != method {
@@ -89,13 +95,14 @@ func (s *Server) installGREEndpointsWithClock(resolve resolveGRE, clock func() t
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, service.boot)
 	}))
-	mux.HandleFunc(wire.GREIntentPath, guard(http.MethodPost, service.handleIntent))
-	mux.Handle(wire.GREControlPath, s.greControlHandlerWithClock(service.admitted, clock))
+	mux.Handle(wire.GREIntentPath, service.serialize(http.HandlerFunc(guard(http.MethodPost, service.handleIntent))))
+	mux.Handle(wire.GREControlPath, service.serialize(s.greControlHandlerWithClock(service.admitted, clock)))
 	if s.cfg.GRE != nil {
 		if authority, ok := s.cfg.GRE.Authority.(*greProofAuthority); ok {
 			if err := authority.attach(service.boot); err != nil {
 				return err
 			}
+			service.authority = authority
 			mux.HandleFunc(wire.GREProofPath, guard(http.MethodPost, authority.handleProof))
 		}
 		if authority, ok := s.cfg.GRE.Authority.(GREApplyAuthority); ok {
@@ -142,6 +149,11 @@ func (s *greIntentService) check(intent wire.GREAdmittedIntent, attempt chain.GR
 		return registeredGREIntent{}, false, chain.ErrGREConflict
 	}
 	current, exists := s.byLink[intent.LinkID]
+	candidate := s.staged[intent.LinkID]
+	if candidate.wire.Predecessor != nil && intent.GREIdentity != current.wire.GREIdentity &&
+		(attempt.Revision <= candidate.link.intent.Revision || (!intent.RemoveOnly && s.clock().Before(candidate.wire.ValidUntil))) {
+		return current, false, chain.ErrGREStale
+	}
 	if !exists {
 		return current, false, nil
 	}
@@ -150,12 +162,12 @@ func (s *greIntentService) check(intent wire.GREAdmittedIntent, attempt chain.GR
 		return current, false, chain.ErrGREConflict
 	}
 	if current.link.intent.Revision == attempt.Revision {
-		if current.wire == intent {
+		if sameGREIntent(current.wire, intent) {
 			return current, true, nil
 		}
 		renewal := current.wire
 		renewal.ValidUntil = intent.ValidUntil
-		if !current.wire.RemoveOnly || renewal != intent {
+		if !current.wire.RemoveOnly || !sameGREIntent(renewal, intent) {
 			return current, false, chain.ErrGREConflict
 		}
 		return current, !intent.ValidUntil.After(current.wire.ValidUntil), nil
@@ -164,6 +176,9 @@ func (s *greIntentService) check(intent wire.GREAdmittedIntent, attempt chain.GR
 }
 
 func (s *greIntentService) register(ctx context.Context, intent wire.GREAdmittedIntent, attempt chain.GREAttempt, slot int) error {
+	if intent.Predecessor != nil {
+		return s.registerRenewal(ctx, intent, attempt, slot)
+	}
 	s.mu.Lock()
 	_, replay, err := s.check(intent, attempt, slot)
 	s.mu.Unlock()
@@ -200,6 +215,7 @@ func (s *greIntentService) register(ctx context.Context, intent wire.GREAdmitted
 		link.coordinator = previous.link.coordinator
 	}
 	s.bySlot[slot] = intent.LinkID
+	delete(s.staged, intent.LinkID)
 	s.byLink[intent.LinkID] = registeredGREIntent{wire: intent, slot: slot, link: link, withdraws: grant.withdraws,
 		removed: previous.removed && previous.wire.GREIdentity == intent.GREIdentity}
 	return nil
@@ -210,9 +226,17 @@ func (s *greIntentService) admitted(_ context.Context, cmd greControlCommand) (g
 	defer s.mu.Unlock()
 	intent, ok := s.byLink[cmd.LinkID]
 	if !ok || intent.wire.GREIdentity != cmd.GREIdentity {
-		return greControlLink{}, chain.ErrGREStale
+		intent, ok = s.staged[cmd.LinkID]
+		if !ok || intent.wire.GREIdentity != cmd.GREIdentity {
+			return greControlLink{}, chain.ErrGREStale
+		}
 	}
 	link := intent.link
+	if intent.wire.Predecessor != nil {
+		link.renew = func(ctx context.Context, cmd greControlCommand) (chain.GREProof, error) {
+			return s.applyRenewal(ctx, intent, cmd)
+		}
+	}
 	if intent.wire.RemoveOnly {
 		link.removed = func() {
 			s.mu.Lock()
@@ -282,7 +306,7 @@ func readGREObject(r io.Reader, keys ...string) (map[string]json.RawMessage, err
 func decodeGREIntent(r io.Reader) (wire.GREAdmittedIntent, chain.GREAttempt, int, error) {
 	var intent wire.GREAdmittedIntent
 	var attempt chain.GREAttempt
-	fields, err := readGREObject(r, "linkId", "revision", "attemptId", "nodeId", "peerNodeId", "generation", "peerGeneration", "validUntil", "material", "?removeOnly")
+	fields, err := readGREObject(r, "linkId", "revision", "attemptId", "nodeId", "peerNodeId", "generation", "peerGeneration", "validUntil", "material", "?removeOnly", "?predecessor")
 	if err != nil {
 		return intent, attempt, 0, err
 	}
@@ -302,6 +326,13 @@ func decodeGREIntent(r io.Reader) (wire.GREAdmittedIntent, chain.GREAttempt, int
 	intent.ValidUntil = intent.ValidUntil.UTC()
 	if value := fields["removeOnly"]; value != nil && json.Unmarshal(value, &intent.RemoveOnly) != nil {
 		return intent, attempt, 0, chain.ErrGREInvalid
+	}
+	if raw := fields["predecessor"]; raw != nil {
+		previous, err := decodeGREPredecessor(raw)
+		if err != nil || intent.RemoveOnly || greRevision(previous.Revision) >= revision || previous.AttemptID == intent.AttemptID {
+			return intent, attempt, 0, chain.ErrGREInvalid
+		}
+		intent.Predecessor = &previous
 	}
 	if _, err := readGREObject(bytes.NewReader(fields["material"]), "linkId", "revision", "iface", "localOuter", "remoteOuter", "localInnerCidr", "remoteInner", "mtu"); err != nil ||
 		json.Unmarshal(fields["material"], &intent.Material) != nil || intent.Material.LinkID != intent.LinkID.String() || intent.Material.Revision != intent.Revision {

@@ -36,6 +36,12 @@ func (s *greIntentService) authorizeDrawing(authority GREApplyAuthority) greDraw
 			registered.wire.Generation != s.boot.Generation || !s.clock().Before(registered.wire.ValidUntil) {
 			return greDrawingLease{}, chain.ErrGREUnverified
 		}
+		if registered.wire.Predecessor != nil {
+			fingerprint, err := chain.GREDrawingFingerprint(req.Chain)
+			if err != nil || fingerprint != registered.drawing {
+				return greDrawingLease{}, chain.ErrGREUnverified
+			}
+		}
 		live, ok := registered.link.coordinator.(interface {
 			VerifyActivated(context.Context, uuid.UUID, uint64) error
 		})
@@ -72,7 +78,7 @@ func (s *greIntentService) authorizeDrawing(authority GREApplyAuthority) greDraw
 			s.mu.Lock()
 			current, found := s.byLink[id]
 			s.mu.Unlock()
-			if !found || current.wire != registered.wire {
+			if !found || !sameGREIntent(current.wire, registered.wire) {
 				return chain.ErrGREStale
 			}
 			ctx, cancel := context.WithTimeout(ctx, min(remaining, 3*time.Second))

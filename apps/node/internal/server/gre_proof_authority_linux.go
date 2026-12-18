@@ -19,8 +19,8 @@ import (
 )
 
 type greProofKey struct {
-	link  uuid.UUID
-	phase wire.GREPhase
+	target wire.GREIdentity
+	phase  wire.GREPhase
 }
 
 type greProofAuthority struct {
@@ -28,6 +28,7 @@ type greProofAuthority struct {
 	clock   func() time.Time
 	mu      sync.Mutex
 	intents map[uuid.UUID]wire.GREIntentProof
+	staged  map[uuid.UUID]wire.GREIntentProof
 	peers   map[greProofKey]wire.GREPeerProof
 	drawing *wire.GREDrawingProof
 }
@@ -35,7 +36,8 @@ type greProofAuthority struct {
 // NewGREProofAuthority receives evidence only from the agent's existing mTLS
 // control channel. It requires no outbound client or extra credentials.
 func NewGREProofAuthority() GREApplyAuthority {
-	return &greProofAuthority{clock: time.Now, intents: make(map[uuid.UUID]wire.GREIntentProof), peers: make(map[greProofKey]wire.GREPeerProof)}
+	return &greProofAuthority{clock: time.Now, intents: make(map[uuid.UUID]wire.GREIntentProof), staged: make(map[uuid.UUID]wire.GREIntentProof),
+		peers: make(map[greProofKey]wire.GREPeerProof)}
 }
 
 func (a *greProofAuthority) attach(boot wire.GREGeneration) error {
@@ -59,7 +61,7 @@ func (a *greProofAuthority) handleProof(w http.ResponseWriter, r *http.Request) 
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	var bundle wire.GREProofBundle
-	if d.Decode(&bundle) != nil || d.Decode(new(json.RawMessage)) != io.EOF {
+	if d.Decode(&bundle) != nil || d.Decode(new(json.RawMessage)) != io.EOF || !validGREProofIntentJSON(raw) {
 		writeError(w, http.StatusBadRequest, "GRE_INVALID", "invalid GRE proof bundle")
 		return
 	}
@@ -68,6 +70,21 @@ func (a *greProofAuthority) handleProof(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func validGREProofIntentJSON(raw []byte) bool {
+	var envelope struct {
+		Intents []struct{ Intent json.RawMessage }
+	}
+	if json.Unmarshal(raw, &envelope) != nil {
+		return false
+	}
+	for _, proof := range envelope.Intents {
+		if _, _, _, err := decodeGREIntent(bytes.NewReader(proof.Intent)); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func greRevision(raw string) uint64 {
@@ -97,7 +114,7 @@ func (a *greProofAuthority) receive(b wire.GREProofBundle) error {
 		return chain.ErrGREUnverified
 	}
 	now := a.clock()
-	intents, peers := maps.Clone(a.intents), maps.Clone(a.peers)
+	intents, staged, peers := maps.Clone(a.intents), maps.Clone(a.staged), maps.Clone(a.peers)
 	seen := make(map[uuid.UUID]bool, len(b.Intents))
 	for _, proof := range b.Intents {
 		intent := proof.Intent
@@ -111,13 +128,41 @@ func (a *greProofAuthority) receive(b wire.GREProofBundle) error {
 		if _, _, err := greMaterial(intent.LinkID, intent.Material); err != nil {
 			return err
 		}
+		seen[intent.LinkID] = true
+		candidate := staged[intent.LinkID]
+		if intent.Predecessor != nil {
+			if sameGREIntent(intent, old.Intent) && proof.Withdraws == old.Withdraws {
+				continue
+			}
+			if !matchesGREPredecessor(intent, old.Intent, now) || proof.Withdraws != "" {
+				return chain.ErrGREUnverified
+			}
+			if candidate.Intent.AttemptID != uuid.Nil {
+				if sameGREIntent(intent, candidate.Intent) && proof.Withdraws == candidate.Withdraws {
+					continue
+				}
+				if now.Before(candidate.Intent.ValidUntil) || greRevision(intent.Revision) <= greRevision(candidate.Intent.Revision) {
+					return chain.ErrGREStale
+				}
+				deleteGREPeerProofs(peers, candidate.Intent.GREIdentity)
+			}
+			staged[intent.LinkID] = proof
+			continue
+		}
+		if candidate.Intent.AttemptID != uuid.Nil && intent.GREIdentity != old.Intent.GREIdentity {
+			if greRevision(intent.Revision) <= greRevision(candidate.Intent.Revision) ||
+				(!intent.RemoveOnly && now.Before(candidate.Intent.ValidUntil)) ||
+				(intent.RemoveOnly && greRevision(proof.Withdraws) < greRevision(candidate.Intent.Revision)) {
+				return chain.ErrGREStale
+			}
+			deleteGREPeerProofs(peers, candidate.Intent.GREIdentity)
+			delete(staged, intent.LinkID)
+		}
 		if err := validateGREIntentUpdate(proof, old); err != nil {
 			return err
 		}
-		seen[intent.LinkID] = true
-		if old.Intent == (wire.GREAdmittedIntent{}) || old.Intent.GREIdentity != intent.GREIdentity {
-			delete(peers, greProofKey{intent.LinkID, wire.GREPrepared})
-			delete(peers, greProofKey{intent.LinkID, wire.GREProbed})
+		if old.Intent.GREIdentity != intent.GREIdentity {
+			deleteGREPeerProofs(peers, old.Intent.GREIdentity)
 		}
 		if old.Intent.GREIdentity != intent.GREIdentity || intent.ValidUntil.After(old.Intent.ValidUntil) {
 			intents[intent.LinkID] = proof
@@ -128,8 +173,8 @@ func (a *greProofAuthority) receive(b wire.GREProofBundle) error {
 	}
 	seenPeers := make(map[greProofKey]bool, len(b.Peers))
 	for _, peer := range b.Peers {
-		intent := intents[peer.Target.LinkID].Intent
-		key := greProofKey{peer.Target.LinkID, peer.ACK.Phase}
+		intent := intentForGREIdentity(intents, staged, peer.Target)
+		key := greProofKey{peer.Target, peer.ACK.Phase}
 		if seenPeers[key] || (peer.ACK.Phase != wire.GREPrepared && peer.ACK.Phase != wire.GREProbed) ||
 			!validGREPeerACK(peer.Target, peer.ACK, intent, now) || !mirroredGREMaterial(intent.Material, peer.Material) {
 			return chain.ErrGREUnverified
@@ -146,7 +191,7 @@ func (a *greProofAuthority) receive(b wire.GREProofBundle) error {
 		}
 		a.drawing = b.Drawing
 	}
-	a.intents, a.peers = intents, peers
+	a.intents, a.staged, a.peers = intents, staged, peers
 	return nil
 }
 
@@ -163,7 +208,7 @@ func validateGREIntentUpdate(next, old wire.GREIntentProof) error {
 		if intent.RemoveOnly {
 			compared.Intent.ValidUntil = intent.ValidUntil
 		}
-		if compared != next {
+		if compared.Withdraws != next.Withdraws || !sameGREIntent(compared.Intent, next.Intent) {
 			return chain.ErrGREStale
 		}
 	}
@@ -232,8 +277,11 @@ func (a *greProofAuthority) Admit(_ context.Context, intent wire.GREAdmittedInte
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	proof := a.intents[intent.LinkID]
+	if candidate := a.staged[intent.LinkID]; candidate.Intent.GREIdentity == intent.GREIdentity {
+		proof = candidate
+	}
 	intent.ValidUntil = intent.ValidUntil.UTC()
-	if intent != proof.Intent || !a.clock().Before(proof.Intent.ValidUntil) {
+	if !sameGREIntent(intent, proof.Intent) || !a.clock().Before(proof.Intent.ValidUntil) {
 		return 0, chain.ErrGREUnverified
 	}
 	return greRevision(proof.Withdraws), nil
@@ -242,8 +290,9 @@ func (a *greProofAuthority) Admit(_ context.Context, intent wire.GREAdmittedInte
 func (a *greProofAuthority) PeerProof(_ context.Context, peer wire.GREIdentity, phase wire.GREPhase) (wire.GREACK, wire.ChainGRETunnel, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	e := a.peers[greProofKey{peer.LinkID, phase}]
-	if e.ACK.GREIdentity != peer || !validGREPeerACK(e.Target, e.ACK, a.intents[peer.LinkID].Intent, a.clock()) {
+	target := greOtherEnd(peer)
+	e := a.peers[greProofKey{target, phase}]
+	if e.ACK.GREIdentity != peer || !validGREPeerACK(e.Target, e.ACK, intentForGREIdentity(a.intents, a.staged, target), a.clock()) {
 		return wire.GREACK{}, wire.ChainGRETunnel{}, chain.ErrGREUnverified
 	}
 	return e.ACK, e.Material, nil
