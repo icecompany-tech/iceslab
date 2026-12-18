@@ -167,7 +167,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv, err := server.New(server.Config{
+	gre, greErr := server.DetectGREStartup(ctx, os.Getenv("NODE_GRE_STATE_DIR"), os.Getenv("SINGBOX_BINARY"))
+	if greErr != nil {
+		logger.Warn("GRE startup unavailable", "err", greErr)
+	}
+	serverCfg := server.Config{
+		GRE:               gre,
 		Host:              getenv("NODE_HOST", defaultHost),
 		Port:              getenv("NODE_PORT", defaultPort),
 		Payload:           pld,
@@ -186,7 +191,13 @@ func main() {
 			Units: connlog.Units(os.Getenv("HYSTERIA_SERVICE_UNIT")),
 			Tags:  []string{"iceslab-node", "hysteria"},
 		}),
-	})
+	}
+	srv, err := server.New(serverCfg)
+	if err != nil && serverCfg.GRE != nil {
+		logger.Warn("GRE control unavailable", "err", err)
+		serverCfg.GRE = nil
+		srv, err = server.New(serverCfg)
+	}
 	if err != nil {
 		logger.Error("build server", "err", err)
 		stopAdapters(adapters, logger)

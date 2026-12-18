@@ -43,6 +43,7 @@ type greControlLink struct {
 	intent      chain.GREAttempt
 	confirm     chain.GREPeerConfirm
 	removeOnly  bool
+	removed     func()
 }
 
 type greControlACK = wire.GREACK
@@ -161,7 +162,13 @@ func (l greControlLink) apply(ctx context.Context, cmd greControlCommand) (greCo
 		}
 	case wire.GRERemove:
 		ack.Phase = wire.GRERemoved
-		return ack, c.Withdraw(ctx, cmd.LinkID, cmd.revision)
+		if err := c.Withdraw(ctx, cmd.LinkID, cmd.revision); err != nil {
+			return ack, err
+		}
+		if l.removed != nil {
+			l.removed()
+		}
+		return ack, nil
 	}
 	if err != nil {
 		return ack, err

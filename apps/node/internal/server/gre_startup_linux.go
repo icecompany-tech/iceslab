@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
@@ -35,7 +36,7 @@ func (s *Server) configureGREStartup(cfg GREStartup) error {
 			return fmt.Errorf("%w: required GRE tool %s: %w", chain.ErrGREUnsupported, binary, err)
 		}
 	}
-	return s.installGREEndpoints(func(ctx context.Context, intent wire.GREAdmittedIntent, slot int, spec chain.GRESpec) (greAdmission, error) {
+	err = s.installGREEndpoints(func(ctx context.Context, intent wire.GREAdmittedIntent, slot int, spec chain.GRESpec) (greAdmission, error) {
 		withdraws, err := cfg.Authority.Admit(ctx, intent)
 		if err != nil {
 			return greAdmission{}, err
@@ -55,6 +56,16 @@ func (s *Server) configureGREStartup(cfg GREStartup) error {
 		}
 		return greAdmission{coordinator: coordinator, confirm: grePeerConfirmer(cfg.Authority, intent.GREIdentity), withdraws: withdraws}, nil
 	})
+	if err != nil {
+		return err
+	}
+	if s.greRetired != nil {
+		liveRetired := s.greRetired
+		s.greRetired = func(legs []dto.ChainGRETunnel) bool {
+			return liveRetired(legs) || durableGREWithdrawal(canonical, legs)
+		}
+	}
+	return nil
 }
 
 func grePeerConfirmer(authority GREAuthority, local wire.GREIdentity) chain.GREPeerConfirm {

@@ -2,15 +2,33 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"time"
 
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
+
+type greDrawingAuthorizer func(context.Context, dto.ApplyInboundsRequest) (greDrawingLease, error)
+
+type greDrawingLease struct {
+	until  time.Time
+	verify func(context.Context) error
+}
+
+// GREApplyAuthority independently authorizes the exact serialized Apply
+// request and returns the authenticated activation of the other end.
+type GREApplyAuthority interface {
+	GREAuthority
+	AuthorizeDrawing(context.Context, [sha256.Size]byte) (wire.GREDrawingProof, error)
+}
 
 // GREStartup is supplied by trusted process assembly. It has no runtime HTTP
 // or environment toggle. The resolver binds proofs to the registered peer.
 type GREStartup struct {
-	StateDir  string
-	Authority GREAuthority
+	StateDir   string
+	Authority  GREAuthority
+	compatible bool
 }
 
 type GREAuthority interface {

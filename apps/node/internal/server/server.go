@@ -134,12 +134,14 @@ type Config struct {
 }
 
 type Server struct {
-	greControl http.Handler
-	stats      statsDelivery
-	cfg        Config
-	logger     *slog.Logger
-	startedAt  time.Time
-	collector  *metrics.Collector
+	greControl   http.Handler
+	greAuthorize greDrawingAuthorizer
+	greRetired   func([]dto.ChainGRETunnel) bool
+	stats        statsDelivery
+	cfg          Config
+	logger       *slog.Logger
+	startedAt    time.Time
+	collector    *metrics.Collector
 
 	// idle holds the cores the last APPLIED push did not name (keyed by
 	// adapter). /healthz reports them running:false with core.IdleReason and
@@ -820,7 +822,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Payload != nil {
 		installations = coreinstall.Capability(r.Context(), s.cfg.Payload.NodeID)
 	}
+	greReady := s.cfg.GRE != nil && s.cfg.GRE.compatible && s.greControl != nil && s.greAuthorize != nil
 	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
+		GRETunnelV1:       greReady,
+		GREApplyV1:        greReady,
 		CoreInstallations: installations,
 		Status:            status,
 		Cores:             cores,
@@ -1121,13 +1126,19 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req dto.ApplyInboundsRequest
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	if s.greAuthorize != nil {
+		var err error
+		r, err = decodeGREApplyBody(w, r, &req)
+		if err != nil {
+			return
+		}
+	} else if err := decodeJSONBody(w, r, &req); err != nil {
 		return
 	}
 
 	// A GRE plan must not reach the transitional Cascade fallback. Admit it
 	// only once the GRE manager and fail-closed dataplane are wired together.
-	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 && s.greAuthorize == nil {
 		writeError(w, http.StatusConflict, "GRE_UNSUPPORTED", "this agent cannot activate GRE links")
 		return
 	}
@@ -1182,6 +1193,10 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := s.applyPushKept(ctx, req, &keptBlocks{entryOwned: owned, stageWithdrawals: s.cfg.InboundsStorePath != ""})
+	if o.greRefused {
+		writeError(w, http.StatusConflict, "GRE_UNVERIFIED", "no current GRE drawing admission")
+		return
+	}
 	if o.stageFailed {
 		writeError(w, http.StatusInternalServerError, "PERSIST_FAILED", "unable to persist pending inbound withdrawals")
 		return
@@ -1284,6 +1299,7 @@ func (s *Server) applyPush(
 // pushOutcome is applyPush with the parts the cores refused named, which is
 // what persistAccepted needs to store only what they took.
 type pushOutcome struct {
+	greRefused           bool
 	rosterUnconfirmed    bool
 	stageFailed          bool
 	awgRetirementPending bool
@@ -1328,6 +1344,35 @@ func (s *Server) applyPushKept(
 	req dto.ApplyInboundsRequest,
 	kept *keptBlocks,
 ) (o pushOutcome) {
+	gre := req.Chain != nil && len(req.Chain.GRETunnels) != 0
+	if gre {
+		// Admit and start the GRE drawing before touching adapters. A failed
+		// start cannot fall through to the legacy Cascade fragments.
+		if s.greAuthorize == nil || s.cfg.Chain == nil {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE drawing unavailable"}}
+		}
+		lease, err := s.greAuthorize(ctx, req)
+		if err == nil {
+			err = s.cfg.Chain.ApplyGRE(ctx, req.Chain, lease.until, lease.verify)
+		}
+		if err != nil {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE drawing refused"}}
+		}
+	} else if s.cfg.Chain != nil || s.cfg.InboundsStorePath != "" {
+		var previous *dto.NodeChain
+		if s.cfg.Chain != nil {
+			previous = s.cfg.Chain.Accepted()
+		}
+		if previous == nil && s.cfg.InboundsStorePath != "" {
+			saved, err := readPushStore(s.cfg.InboundsStorePath)
+			if err == nil {
+				previous = saved.Chain
+			}
+		}
+		if previous != nil && len(previous.GRETunnels) != 0 && (s.greRetired == nil || !s.greRetired(previous.GRETunnels)) {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE withdrawal unconfirmed"}}
+		}
+	}
 	o.policyRefusedBy = make(map[string]bool)
 	o.dnsRefusedBy = make(map[string]bool)
 	if kept == nil {
@@ -1426,7 +1471,11 @@ func (s *Server) applyPushKept(
 	// unless the chain refused it while an earlier one still runs.
 	handoffBlock := req.Chain
 	if s.cfg.Chain != nil {
-		if err := s.cfg.Chain.Apply(ctx, req.Chain); err != nil {
+		var applyErr error
+		if !gre {
+			applyErr = s.cfg.Chain.Apply(ctx, req.Chain)
+		}
+		if err := applyErr; err != nil {
 			// Not fatal to the push: the inbounds below are what keeps users
 			// connected, and a chain that will not start is a reason to report,
 			// not a reason to take the node dark. It travels back as a failure
@@ -1988,11 +2037,11 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 		}
 		return
 	}
-	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 && s.greAuthorize == nil {
 		s.logger.Error("restore from disk: GRE activation unavailable")
 		return
 	}
-	if len(req.Inbounds) == 0 && !st.AWGRetirementPending {
+	if len(req.Inbounds) == 0 && !st.AWGRetirementPending && (req.Chain == nil || len(req.Chain.GRETunnels) == 0) {
 		return
 	}
 	// Recheck saved dependencies before any adapter sees this push. Keep the
@@ -2023,7 +2072,7 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 	o := s.applyPushKept(ctx, req, &keptBlocks{policy: st.PolicyByCore, dns: st.DnsByCore, entryOwned: st.Entry != nil && st.Entry.Phase != "released"})
 	// A failed last-binding removal can leave an empty desired list. Replay
 	// it across restarts and clear its marker only after a confirmed stop.
-	if st.AWGRetirementPending {
+	if st.AWGRetirementPending && !o.greRefused {
 		s.checkAWGRetirement(&o)
 		if !o.awgRetirementPending {
 			// Boot replays the accepted state with its per-core exceptions.

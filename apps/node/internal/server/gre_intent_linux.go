@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
 
@@ -37,6 +38,7 @@ type registeredGREIntent struct {
 	slot      int
 	link      greControlLink
 	withdraws uint64
+	removed   bool
 }
 
 type greIntentService struct {
@@ -89,6 +91,18 @@ func (s *Server) installGREEndpointsWithClock(resolve resolveGRE, clock func() t
 	}))
 	mux.HandleFunc(wire.GREIntentPath, guard(http.MethodPost, service.handleIntent))
 	mux.Handle(wire.GREControlPath, s.greControlHandlerWithClock(service.admitted, clock))
+	if s.cfg.GRE != nil {
+		if authority, ok := s.cfg.GRE.Authority.(*greProofAuthority); ok {
+			if err := authority.attach(service.boot); err != nil {
+				return err
+			}
+			mux.HandleFunc(wire.GREProofPath, guard(http.MethodPost, authority.handleProof))
+		}
+		if authority, ok := s.cfg.GRE.Authority.(GREApplyAuthority); ok {
+			s.greAuthorize = service.authorizeDrawing(authority)
+			s.greRetired = service.retiredDrawing
+		}
+	}
 	s.greControl = mux
 	return nil
 }
@@ -186,7 +200,8 @@ func (s *greIntentService) register(ctx context.Context, intent wire.GREAdmitted
 		link.coordinator = previous.link.coordinator
 	}
 	s.bySlot[slot] = intent.LinkID
-	s.byLink[intent.LinkID] = registeredGREIntent{wire: intent, slot: slot, link: link, withdraws: grant.withdraws}
+	s.byLink[intent.LinkID] = registeredGREIntent{wire: intent, slot: slot, link: link, withdraws: grant.withdraws,
+		removed: previous.removed && previous.wire.GREIdentity == intent.GREIdentity}
 	return nil
 }
 
@@ -197,7 +212,36 @@ func (s *greIntentService) admitted(_ context.Context, cmd greControlCommand) (g
 	if !ok || intent.wire.GREIdentity != cmd.GREIdentity {
 		return greControlLink{}, chain.ErrGREStale
 	}
-	return intent.link, nil
+	link := intent.link
+	if intent.wire.RemoveOnly {
+		link.removed = func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			current, found := s.byLink[cmd.LinkID]
+			if found && current.wire.RemoveOnly && current.wire.GREIdentity == cmd.GREIdentity {
+				current.removed = true
+				s.byLink[cmd.LinkID] = current
+			}
+		}
+	}
+	return link, nil
+}
+
+func (s *greIntentService) retiredDrawing(legs []dto.ChainGRETunnel) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, leg := range legs {
+		id, err := uuid.Parse(leg.LinkID)
+		revision, revErr := strconv.ParseUint(leg.Revision, 10, 63)
+		withdrawal, found := s.byLink[id]
+		original := wire.ChainGRETunnel(leg)
+		original.Revision = withdrawal.wire.Material.Revision
+		if err != nil || revErr != nil || !found || !withdrawal.wire.RemoveOnly || !withdrawal.removed ||
+			withdrawal.withdraws < revision || withdrawal.link.intent.Revision <= revision || original != withdrawal.wire.Material {
+			return false
+		}
+	}
+	return true
 }
 
 func readGREObject(r io.Reader, keys ...string) (map[string]json.RawMessage, error) {
