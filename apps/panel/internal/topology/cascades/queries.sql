@@ -232,6 +232,11 @@ RETURNING *;
 UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
 WHERE link_id = @link_id AND revision = @expected_revision AND NOT withdrawn;
 
+-- name: AdvanceGREWithdrawal :one
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE link_id = @link_id AND revision = @expected_revision
+RETURNING revision;
+
 -- name: WithdrawCascadeGRE :exec
 UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
 WHERE cascade_id = @cascade_id AND NOT withdrawn;

@@ -12,6 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const advanceGREWithdrawal = `-- name: AdvanceGREWithdrawal :one
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE link_id = $1 AND revision = $2
+RETURNING revision
+`
+
+type AdvanceGREWithdrawalParams struct {
+	LinkID           uuid.UUID
+	ExpectedRevision int64
+}
+
+func (q *Queries) AdvanceGREWithdrawal(ctx context.Context, arg AdvanceGREWithdrawalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, advanceGREWithdrawal, arg.LinkID, arg.ExpectedRevision)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const attachDirectionNode = `-- name: AttachDirectionNode :exec
 INSERT INTO cascade_direction_nodes (direction_id, node_id) VALUES ($1, $2)
 `

@@ -1,0 +1,382 @@
+package cascades
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
+)
+
+// GREGenerations is the last live generation of each end, in allocation order.
+// Callers must obtain these over registered mTLS sessions.
+type GREGenerations struct {
+	From, To uuid.UUID
+}
+
+func (g GREGenerations) valid() bool {
+	return g.From != uuid.Nil && g.To != uuid.Nil && g.From != g.To
+}
+
+// GREProgress is the durable phase barrier and the commands still owed by its
+// peers. Ready is meaningful only at the observation time of the returned view.
+type GREProgress struct {
+	Phase    wire.GREPhase
+	Ready    bool
+	Commands []GREDispatch
+}
+
+// GREDispatch separates the phase command from agent admission material.
+type GREDispatch struct {
+	wire.GRECommand
+	Intent   wire.GREAdmittedIntent
+	Deadline time.Time
+}
+
+type greAttemptState struct {
+	ID          uuid.UUID
+	Allocation  GREAllocation
+	Revision    int64
+	Generations GREGenerations
+	Phase       wire.GREPhase
+	Deadline    time.Time
+	IntentUntil time.Time
+	RemoveUntil time.Time
+	Acks        [2]*wire.GREACK
+}
+
+func (s greAttemptState) intentDeadline() time.Time {
+	if s.IntentUntil.IsZero() {
+		return s.Deadline
+	}
+	return s.IntentUntil
+}
+
+func (s greAttemptState) current(now time.Time) bool {
+	if !now.Before(s.Deadline) {
+		return false
+	}
+	for _, ack := range s.Acks {
+		if ack != nil && (ack.ExpiresAt == nil || !now.Before(*ack.ExpiresAt)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s greAttemptState) identity(side int) wire.GREIdentity {
+	a := s.Allocation
+	id := wire.GREIdentity{
+		LinkID: a.LinkID, Revision: strconv.FormatInt(s.Revision, 10), AttemptID: s.ID,
+		NodeID: a.From, PeerNodeID: a.To, Generation: s.Generations.From, PeerGeneration: s.Generations.To,
+	}
+	if side == 1 {
+		id.NodeID, id.PeerNodeID = id.PeerNodeID, id.NodeID
+		id.Generation, id.PeerGeneration = id.PeerGeneration, id.Generation
+	}
+	return id
+}
+
+func (s *greAttemptState) progress(now time.Time) (GREProgress, error) {
+	out := GREProgress{Phase: s.Phase, Ready: s.Phase == wire.GREActivated && s.current(now)}
+	if s.Phase == wire.GREActivated || s.Phase == wire.GRERemoved {
+		return out, nil
+	}
+	for i, ack := range s.Acks {
+		if ack != nil {
+			continue
+		}
+		identity := s.identity(i)
+		local, err := s.Allocation.GREMaterials(identity.NodeID)
+		if err != nil {
+			return GREProgress{}, fmt.Errorf("render GRE phase material: %w", err)
+		}
+		local.Revision = identity.Revision
+		deadline, intentUntil := s.Deadline, s.intentDeadline()
+		removeOnly := s.Phase == wire.GRERemove
+		if removeOnly {
+			// Keep retries identical while the cleanup admission is current.
+			// A renewed window on the withdrawal revision only permits remove.
+			if !now.Before(s.RemoveUntil) {
+				s.RemoveUntil = now.UTC().Add(wire.GREProofLifetime)
+			}
+			deadline, intentUntil = s.RemoveUntil, s.RemoveUntil
+		}
+		out.Commands = append(out.Commands, GREDispatch{
+			GRECommand: wire.GRECommand{GREIdentity: identity, Command: s.Phase},
+			Intent: wire.GREAdmittedIntent{GREIdentity: identity, Material: local,
+				ValidUntil: intentUntil, RemoveOnly: removeOnly},
+			Deadline: deadline,
+		})
+	}
+	return out, nil
+}
+
+// StartGREAttempt pins an active allocation revision and two live generations.
+// The caller generates one attempt ID and reuses it after a lost response.
+// Product wiring intentionally remains disabled.
+func (w *Writer) StartGREAttempt(ctx context.Context, link, attempt uuid.UUID, revision int64, generations GREGenerations, now time.Time) (GREProgress, error) {
+	if attempt == uuid.Nil || revision <= 0 || !generations.valid() {
+		return GREProgress{}, ErrInvalidWrite
+	}
+	return w.editGREAttempt(ctx, link, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		if s.ID == attempt {
+			if s.Allocation.Revision != revision {
+				return ErrGREMaterialChanged
+			}
+			return s.observe(ctx, q, a, generations, now)
+		}
+		if a.Withdrawn || revision != a.Revision || (s.ID != uuid.Nil && (s.Phase != wire.GRERemoved || revision <= s.Revision)) {
+			return ErrGREMaterialChanged
+		}
+		*s = greAttemptState{
+			ID: attempt, Allocation: a, Revision: a.Revision, Generations: generations, Phase: wire.GREPrepare,
+			Deadline: now.Add(wire.GREProofLifetime), IntentUntil: now.Add(wire.GREProofLifetime),
+		}
+		return nil
+	})
+}
+
+// ResumeGREAttempt rebuilds unacknowledged work after a panel restart and
+// turns an expired or invalid pair into two durable removal commands.
+func (w *Writer) ResumeGREAttempt(ctx context.Context, link uuid.UUID, generations GREGenerations, now time.Time) (GREProgress, error) {
+	if !generations.valid() {
+		return GREProgress{}, ErrInvalidWrite
+	}
+	return w.editGREAttempt(ctx, link, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		if s.ID == uuid.Nil {
+			return ErrNoRow
+		}
+		return s.observe(ctx, q, a, generations, now)
+	})
+}
+
+// AbortGREAttempt immediately schedules withdrawal on both ends after an
+// explicit apply or transport failure. An older worker cannot abort a newer
+// attempt. Lost delivery is still bounded by the agent's original lease.
+func (w *Writer) AbortGREAttempt(ctx context.Context, link, attempt uuid.UUID, generations GREGenerations, now time.Time) (GREProgress, error) {
+	if attempt == uuid.Nil || !generations.valid() {
+		return GREProgress{}, ErrInvalidWrite
+	}
+	return w.editGREAttempt(ctx, link, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		if s.ID != attempt {
+			return ErrGREMaterialChanged
+		}
+		if s.Phase != wire.GRERemove && s.Phase != wire.GRERemoved {
+			if s.IntentUntil.IsZero() {
+				s.IntentUntil = s.Deadline
+			}
+			s.Deadline = now
+		}
+		return s.observe(ctx, q, a, generations, now)
+	})
+}
+
+// AcceptGREACK uses the identity of the mTLS request that produced the ACK.
+// If the attempt expired meanwhile, it persists cleanup and ignores the late ACK.
+func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, ack wire.GREACK, now time.Time) (GREProgress, error) {
+	if authenticatedNode == uuid.Nil || authenticatedNode != ack.NodeID {
+		return GREProgress{}, ErrInvalidWrite
+	}
+	return w.editGREAttempt(ctx, ack.LinkID, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		if s.ID == uuid.Nil {
+			return ErrNoRow
+		}
+		before := s.Phase
+		if err := s.observe(ctx, q, a, s.Generations, now); err != nil {
+			return err
+		}
+		if s.Phase == wire.GRERemove && before != s.Phase {
+			return nil
+		}
+		return s.accept(ack, now)
+	})
+}
+
+func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, observed GREGenerations, now time.Time) error {
+	if s.Phase == wire.GRERemoved {
+		return nil
+	}
+	refreshRemoval := s.Phase == wire.GRERemove
+	if refreshRemoval {
+		if s.Generations == observed {
+			return nil
+		}
+		// Even the unchanged agent sees a new peer generation. Both ends
+		// must admit it on a higher revision and acknowledge that revision.
+		if a.Revision < s.Revision {
+			return ErrGREMaterialChanged
+		}
+	} else if !a.Withdrawn && a.Revision == s.Revision && s.Generations == observed && s.current(now) {
+		return nil
+	}
+	// Stop exposing the path before sending either Remove. In-flight old
+	// commands remain bounded by their original deadline at the agents.
+	revision := a.Revision
+	if refreshRemoval || !a.Withdrawn {
+		next, err := q.AdvanceGREWithdrawal(ctx, sqlcgen.AdvanceGREWithdrawalParams{
+			LinkID: a.LinkID, ExpectedRevision: a.Revision,
+		})
+		if cascadeNoRows(err) {
+			return ErrGREMaterialChanged
+		}
+		if err != nil {
+			return fmt.Errorf("fence GRE attempt: %w", err)
+		}
+		revision = next
+	}
+	if revision <= s.Revision {
+		return ErrGREMaterialChanged
+	}
+	if s.IntentUntil.IsZero() {
+		s.IntentUntil = s.Deadline
+	}
+	s.Revision, s.Phase, s.Generations = revision, wire.GRERemove, observed
+	s.Acks = [2]*wire.GREACK{}
+	s.RemoveUntil = time.Time{}
+	return nil
+}
+
+func (s *greAttemptState) accept(ack wire.GREACK, now time.Time) error {
+	if s.Phase == wire.GRERemove && !now.Before(s.RemoveUntil) {
+		return ErrGREMaterialChanged
+	}
+	side := 0
+	if ack.NodeID == s.Allocation.To {
+		side = 1
+	}
+	if ack.GREIdentity != s.identity(side) {
+		return ErrGREMaterialChanged
+	}
+	switch s.Phase {
+	case wire.GREPrepare:
+		return s.advance(side, ack, wire.GREPrepared, wire.GREProbe, now)
+	case wire.GREProbe:
+		return s.advance(side, ack, wire.GREProbed, wire.GREActivate, now)
+	case wire.GREActivate:
+		return s.advance(side, ack, wire.GREActivated, wire.GREActivated, now)
+	case wire.GRERemove:
+		return s.advance(side, ack, wire.GRERemoved, wire.GRERemoved, now)
+	case wire.GREActivated, wire.GRERemoved:
+		if s.Acks[side] != nil && sameGREACK(*s.Acks[side], ack) {
+			return nil
+		}
+	}
+	return ErrGREMaterialChanged
+}
+
+func sameGREACK(a, b wire.GREACK) bool {
+	if a.Phase != b.Phase || a.GREIdentity != b.GREIdentity {
+		return false
+	}
+	if a.ExpiresAt == nil || b.ExpiresAt == nil {
+		return a.ExpiresAt == nil && b.ExpiresAt == nil
+	}
+	return a.ExpiresAt.Equal(*b.ExpiresAt)
+}
+
+func (s *greAttemptState) advance(side int, ack wire.GREACK, match, next wire.GREPhase, now time.Time) error {
+	if ack.Phase != match {
+		return ErrGREMaterialChanged
+	}
+	if old := s.Acks[side]; old != nil {
+		if sameGREACK(*old, ack) {
+			return nil
+		}
+		return ErrGREMaterialChanged
+	}
+	if match == wire.GRERemoved {
+		if ack.ExpiresAt != nil {
+			return ErrInvalidWrite
+		}
+	} else if ack.ExpiresAt == nil || !now.Before(*ack.ExpiresAt) || ack.ExpiresAt.After(s.Deadline) {
+		return ErrInvalidWrite
+	}
+	s.Acks[side] = &ack
+	if s.Acks[1-side] != nil {
+		s.Phase = next
+		if next != match {
+			// Each successive phase must fit within both existing proofs.
+			for _, proof := range s.Acks {
+				if proof.ExpiresAt != nil && proof.ExpiresAt.Before(s.Deadline) {
+					s.Deadline = *proof.ExpiresAt
+				}
+			}
+			s.Acks = [2]*wire.GREACK{}
+		}
+	}
+	return nil
+}
+
+func (w *Writer) editGREAttempt(ctx context.Context, link uuid.UUID, now time.Time, edit func(context.Context, *sqlcgen.Queries, GREAllocation, *greAttemptState) error) (GREProgress, error) {
+	if w == nil || w.db == nil || link == uuid.Nil || now.IsZero() {
+		return GREProgress{}, ErrInvalidWrite
+	}
+	var out GREProgress
+	err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
+		q := sqlcgen.New(tx)
+		row, err := q.LockGREAllocation(ctx, link)
+		if cascadeNoRows(err) {
+			return ErrNoRow
+		}
+		if err != nil {
+			return fmt.Errorf("lock GRE allocation: %w", err)
+		}
+		data, err := q.ReadGREAttempt(ctx, link)
+		var s greAttemptState
+		switch {
+		case err == nil:
+			if err := json.Unmarshal(data, &s); err != nil {
+				return fmt.Errorf("decode GRE attempt: %w", err)
+			}
+			if s.ID == uuid.Nil || s.Allocation.LinkID != link {
+				return errors.New("invalid persisted GRE attempt")
+			}
+		case !cascadeNoRows(err):
+			return fmt.Errorf("read GRE attempt: %w", err)
+		}
+		if err := edit(ctx, q, greAllocation(row), &s); err != nil {
+			return err
+		}
+		out, err = s.progress(now)
+		if err != nil {
+			return err
+		}
+		data, err = json.Marshal(s)
+		if err != nil {
+			return fmt.Errorf("encode GRE attempt: %w", err)
+		}
+		if err := q.SaveGREAttempt(ctx, sqlcgen.SaveGREAttemptParams{LinkID: link, State: data}); err != nil {
+			return fmt.Errorf("persist GRE attempt: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return GREProgress{}, fmt.Errorf("update GRE attempt: %w", err)
+	}
+	return out, nil
+}
+
+// Abort only the matching attempt and revision. A late response from an old
+// activation must never fence a later attempt for the same allocation.
+func (w *Writer) abortDispatchedGRE(ctx context.Context, dispatch GREDispatch, now time.Time) (GREProgress, error) {
+	return w.editGREAttempt(ctx, dispatch.LinkID, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		side := 0
+		if dispatch.NodeID == s.Allocation.To {
+			side = 1
+		}
+		if s.identity(side) != dispatch.GREIdentity {
+			return ErrGREMaterialChanged
+		}
+		if s.IntentUntil.IsZero() {
+			s.IntentUntil = s.Deadline
+		}
+		s.Deadline = now
+		return s.observe(ctx, q, a, s.Generations, now)
+	})
+}
