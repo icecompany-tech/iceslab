@@ -97,7 +97,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          trap 'sudo --non-interactive rm -rf -- "$GRE_RUN_ROOT"' EXIT
           sudo --non-interactive install -d -o root -g root -m 0755 "$GRE_RUN_ROOT/gre-singbox"
           sudo --non-interactive env \
             CI="$CI" \
@@ -138,6 +137,21 @@ jobs:
             SINGBOX_BIN="$SINGBOX_BIN" \
             GRE_SINGBOX_LOG_DIR="$GRE_RUN_ROOT/log" \
             bash "$GRE_RUN_ROOT/test-gre-proof-namespace.sh" "$GRE_RUN_ROOT/gre-proof.test"
+
+      - name: Cleanup GRE disposable root
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${GRE_RUN_ROOT:-}"
+          if [[ -z "$root" ]]; then
+            exit 0
+          fi
+          if [[ ! "$root" =~ ^/tmp/iceslab-gre-smoke\.[A-Za-z0-9]{6}$ ]]; then
+            echo 'refusing to remove an unexpected GRE temp path' >&2
+            exit 1
+          fi
+          sudo --non-interactive rm -rf -- "$root"
 
   gre-kernel:
     name: NODE GRE kernel namespace smoke
