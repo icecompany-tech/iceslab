@@ -1,0 +1,57 @@
+name: GRE R1 namespace smoke
+
+on:
+  push:
+    branches:
+      - blackhole
+    paths:
+      - scripts/ops/test-gre-namespace.sh
+      - .github/workflows/gre-smoke.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gre-r1-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gre-r1:
+    name: Disposable GRE R1 smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact push
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check disposable runner tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v unshare
+          command -v ip
+          command -v ping
+          command -v mount
+
+      - name: Load GRE module on hosted runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo --non-interactive modprobe ip_gre
+          test -d /sys/module/ip_gre
+
+      - name: Run isolated two-netns GRE smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo --non-interactive env \
+            CI="$CI" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            RUNNER_OS="$RUNNER_OS" \
+            sh scripts/ops/test-gre-namespace.sh
