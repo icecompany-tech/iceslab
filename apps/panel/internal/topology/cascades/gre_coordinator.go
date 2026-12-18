@@ -204,11 +204,11 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 		if s.ID == uuid.Nil {
 			return ErrNoRow
 		}
-		before := s.Phase
+		before, revision := s.Phase, s.Revision
 		if err := s.observe(ctx, q, a, s.Generations, now); err != nil {
 			return err
 		}
-		if s.Phase == wire.GRERemove && before != s.Phase {
+		if s.Phase == wire.GRERemove && (before != s.Phase || revision != s.Revision) {
 			return nil
 		}
 		if err := s.accept(ack, now); err != nil {
@@ -222,9 +222,8 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 			}
 		}
 		if before != s.Phase && s.Phase == wire.GRERemoved && s.Restart && a.Withdrawn && a.Revision == s.Revision {
-			// A normal renewal starts a fresh revision only after both
-			// agents have fenced the old one. Recheck the current topology:
-			// a concurrent disable or edit may have already withdrawn this row.
+			// A replacement can start only after both agents have fenced
+			// the old material. Recheck the latest topology before rearming.
 			eligible, err := stillDesiredGRE(ctx, tx, a)
 			if err != nil {
 				return err
@@ -253,7 +252,7 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 	}
 	refreshRemoval := s.Phase == wire.GRERemove
 	if refreshRemoval {
-		if s.Generations == observed {
+		if s.Generations == observed && a.Withdrawn {
 			return nil
 		}
 		// Even the unchanged agent sees a new peer generation. Both ends
@@ -264,7 +263,11 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 	} else if !a.Withdrawn && a.Revision == s.Revision && s.Generations == observed && s.current(now) && s.hasPreviousGREProofs(now) {
 		return nil
 	}
-	if !refreshRemoval {
+	if !a.Withdrawn && a.Revision > s.Revision {
+		// The row stores the replacement's material, while this attempt
+		// still describes the previous material that must be removed.
+		s.Restart = true
+	} else if !refreshRemoval {
 		s.Restart = GREProductionAdmitted && s.Phase == wire.GREActivated && !a.Withdrawn &&
 			a.Revision == s.Revision && s.Generations == observed && !s.current(now)
 	}

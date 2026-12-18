@@ -44,7 +44,8 @@ func TestGREAllocationRendersMirroredEnds(t *testing.T) {
 	}
 }
 
-func TestGREAllocationLifecyclePostgres(t *testing.T) {
+func newGREPostgresFixture(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("PANEL_GRE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires a disposable PANEL_GRE_TEST_DATABASE_URL")
@@ -76,6 +77,12 @@ func TestGREAllocationLifecyclePostgres(t *testing.T) {
 	if _, err := db.Exec(ctx, "CREATE TABLE public.cascades (id uuid PRIMARY KEY, name text NOT NULL, enabled boolean NOT NULL DEFAULT true, mode text NOT NULL DEFAULT 'chain', hide_hops_from_sub boolean NOT NULL DEFAULT true, auto_profile boolean NOT NULL DEFAULT false, entry_policy_id uuid, next_direction_tag integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestGREAllocationLifecyclePostgres(t *testing.T) {
+	db := newGREPostgresFixture(t)
+	ctx := t.Context()
 	ids := [2]uuid.UUID{uuid.New(), uuid.New()}
 	versions := make(map[uuid.UUID]time.Time, len(ids))
 	for _, id := range ids {
