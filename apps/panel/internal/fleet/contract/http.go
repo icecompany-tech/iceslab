@@ -1231,3 +1231,22 @@ func (t *UserTransport) AdmitGREIntent(ctx context.Context, node uuid.UUID, inte
 	}
 	return nil
 }
+
+// AdmitGREProof delivers short-lived evidence over the registered node's
+// authenticated mTLS connection. The agent must match its boot generation.
+func (t *UserTransport) AdmitGREProof(ctx context.Context, node uuid.UUID, bundle wire.GREProofBundle, deadline time.Time) error {
+	if node == uuid.Nil || node != bundle.NodeID || bundle.Generation == uuid.Nil || !time.Now().Before(deadline) {
+		return ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, wire.GREProofPath, bundle)
+	if err != nil {
+		return fmt.Errorf("send GRE proof: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("%w: GRE proof HTTP %d", ErrAgentUnconfirmed, resp.StatusCode)
+	}
+	return nil
+}
