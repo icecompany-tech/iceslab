@@ -142,6 +142,7 @@ func TestGREAllocationLifecyclePostgres(t *testing.T) {
 		t.Fatalf("conflicting allocation did not roll back: %v", err)
 	}
 	checkGRECoordinatorPostgres(t, w, first[ids[1]])
+	checkGRELegacyProofCleanupPostgres(t, w, first[ids[1]])
 	applied, err := w.ReconcileGREMaterials(ctx, ids[0], version, []GREAllocation{initial}, nil)
 	if err != nil || len(applied) != 1 || !applied[0].Withdrawn || applied[0].Revision != 2 {
 		t.Fatalf("withdrawal failed: %v", err)

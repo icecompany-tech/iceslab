@@ -1058,9 +1058,13 @@ func (q *Queries) NextGRESlot(ctx context.Context) (int32, error) {
 }
 
 const pendingGREAttempts = `-- name: PendingGREAttempts :many
-SELECT link_id FROM panel.gre_attempts
-WHERE state ->> 'Phase' <> 'removed'
-ORDER BY link_id
+SELECT l.link_id
+FROM panel.gre_links l
+LEFT JOIN panel.gre_attempts a ON a.link_id = l.link_id
+WHERE (a.state IS NOT NULL AND a.state ->> 'Phase' <> 'removed')
+   OR (NOT l.withdrawn AND
+       (a.state IS NULL OR l.revision > (a.state ->> 'Revision')::bigint))
+ORDER BY l.link_id
 `
 
 func (q *Queries) PendingGREAttempts(ctx context.Context) ([]uuid.UUID, error) {

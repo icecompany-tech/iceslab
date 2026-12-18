@@ -28,6 +28,7 @@ type greRemovalPeer struct {
 	mu                                  sync.Mutex
 	node, generation                    uuid.UUID
 	intent                              wire.GREAdmittedIntent
+	proof                               *wire.GREIntentProof
 	offline, loseACK                    bool
 	removed                             bool
 	removals, rejected, trafficCommands int
@@ -50,6 +51,26 @@ func (p *greRemovalPeer) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case wire.GREGenerationPath:
 		writeGRETestJSON(w, wire.GREGeneration{NodeID: p.node, Generation: p.generation})
+	case wire.GREProofPath:
+		var proof wire.GREProofBundle
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&proof) != nil ||
+			proof.NodeID != p.node || proof.Generation != p.generation ||
+			len(proof.Intents) != 1 || len(proof.Peers) != 0 || proof.Drawing != nil {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		grant := proof.Intents[0]
+		i := grant.Intent
+		rev, revErr := strconv.ParseUint(i.Revision, 10, 64)
+		withdraws, priorErr := strconv.ParseUint(grant.Withdraws, 10, 64)
+		if i.NodeID != p.node || i.Generation != p.generation || !i.RemoveOnly ||
+			!now.Before(i.ValidUntil) || i.ValidUntil.After(now.Add(wire.GREProofLifetime)) ||
+			revErr != nil || priorErr != nil || withdraws == 0 || withdraws >= rev {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		p.proof = &grant
+		w.WriteHeader(http.StatusNoContent)
 	case wire.GREIntentPath:
 		var i wire.GREAdmittedIntent
 		if json.NewDecoder(r.Body).Decode(&i) != nil ||
@@ -61,6 +82,11 @@ func (p *greRemovalPeer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if !i.RemoveOnly {
 			p.trafficCommands++
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if p.proof == nil || p.proof.Intent.GREIdentity != i.GREIdentity ||
+			p.proof.Intent.Material != i.Material || !p.proof.Intent.ValidUntil.Equal(i.ValidUntil) {
 			w.WriteHeader(http.StatusConflict)
 			return
 		}

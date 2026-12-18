@@ -27,7 +27,7 @@ func (greSweepArgs) Kind() string { return "gre_control_sweep" }
 type greSweepWorker struct {
 	river.WorkerDefaults[greSweepArgs]
 	writer    *cascades.Writer
-	transport cascades.GREControlPlane
+	transport cascades.GREProofPlane
 }
 
 func (w *greSweepWorker) Work(ctx context.Context, _ *river.Job[greSweepArgs]) error {
@@ -42,7 +42,7 @@ func (w *greSweepWorker) Work(ctx context.Context, _ *river.Job[greSweepArgs]) e
 		}
 		// Failed links remain in PostgreSQL for a subsequent sweep. Process
 		// each one independently so it cannot suppress cleanup of the rest.
-		if _, err := w.writer.RunGRELink(ctx, w.transport, link); err != nil {
+		if _, err := w.writer.RunGRELinkWithProof(ctx, w.transport, link); err != nil {
 			failures = append(failures, fmt.Errorf("process GRE link %s: %w", link, err))
 		}
 	}

@@ -252,9 +252,13 @@ INSERT INTO panel.gre_attempts (link_id, state) VALUES (@link_id, @state::jsonb)
 ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state;
 
 -- name: PendingGREAttempts :many
-SELECT link_id FROM panel.gre_attempts
-WHERE state ->> 'Phase' <> 'removed'
-ORDER BY link_id;
+SELECT l.link_id
+FROM panel.gre_links l
+LEFT JOIN panel.gre_attempts a ON a.link_id = l.link_id
+WHERE (a.state IS NOT NULL AND a.state ->> 'Phase' <> 'removed')
+   OR (NOT l.withdrawn AND
+       (a.state IS NULL OR l.revision > (a.state ->> 'Revision')::bigint))
+ORDER BY l.link_id;
 
 -- name: FindGREAllocation :one
 SELECT * FROM panel.gre_links WHERE link_id = @link_id;

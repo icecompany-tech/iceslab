@@ -34,8 +34,10 @@ type GREProgress struct {
 // GREDispatch separates the phase command from agent admission material.
 type GREDispatch struct {
 	wire.GRECommand
-	Intent   wire.GREAdmittedIntent
-	Deadline time.Time
+	Intent    wire.GREAdmittedIntent
+	Deadline  time.Time
+	PeerProof *wire.GREPeerProof
+	Withdraws int64
 }
 
 type greAttemptState struct {
@@ -48,6 +50,8 @@ type greAttemptState struct {
 	IntentUntil time.Time
 	RemoveUntil time.Time
 	Acks        [2]*wire.GREACK
+	Prepared    [2]*wire.GREACK
+	Probed      [2]*wire.GREACK
 }
 
 func (s greAttemptState) intentDeadline() time.Time {
@@ -107,12 +111,20 @@ func (s *greAttemptState) progress(now time.Time) (GREProgress, error) {
 			}
 			deadline, intentUntil = s.RemoveUntil, s.RemoveUntil
 		}
-		out.Commands = append(out.Commands, GREDispatch{
+		proof, err := s.peerProof(i, now)
+		if err != nil {
+			return GREProgress{}, err
+		}
+		dispatch := GREDispatch{
 			GRECommand: wire.GRECommand{GREIdentity: identity, Command: s.Phase},
 			Intent: wire.GREAdmittedIntent{GREIdentity: identity, Material: local,
 				ValidUntil: intentUntil, RemoveOnly: removeOnly},
-			Deadline: deadline,
-		})
+			Deadline: deadline, PeerProof: proof,
+		}
+		if removeOnly {
+			dispatch.Withdraws = s.Allocation.Revision
+		}
+		out.Commands = append(out.Commands, dispatch)
 	}
 	return out, nil
 }
@@ -131,15 +143,19 @@ func (w *Writer) StartGREAttempt(ctx context.Context, link, attempt uuid.UUID, r
 			}
 			return s.observe(ctx, q, a, generations, now)
 		}
-		if a.Withdrawn || revision != a.Revision || (s.ID != uuid.Nil && (s.Phase != wire.GRERemoved || revision <= s.Revision)) {
-			return ErrGREMaterialChanged
-		}
-		*s = greAttemptState{
-			ID: attempt, Allocation: a, Revision: a.Revision, Generations: generations, Phase: wire.GREPrepare,
-			Deadline: now.Add(wire.GREProofLifetime), IntentUntil: now.Add(wire.GREProofLifetime),
-		}
-		return nil
+		return s.start(a, attempt, revision, generations, now)
 	})
+}
+
+func (s *greAttemptState) start(a GREAllocation, attempt uuid.UUID, revision int64, generations GREGenerations, now time.Time) error {
+	if a.Withdrawn || revision != a.Revision || (s.ID != uuid.Nil && (s.Phase != wire.GRERemoved || revision <= s.Revision)) {
+		return ErrGREMaterialChanged
+	}
+	*s = greAttemptState{
+		ID: attempt, Allocation: a, Revision: a.Revision, Generations: generations, Phase: wire.GREPrepare,
+		Deadline: now.Add(wire.GREProofLifetime), IntentUntil: now.Add(wire.GREProofLifetime),
+	}
+	return nil
 }
 
 // ResumeGREAttempt rebuilds unacknowledged work after a panel restart and
@@ -212,7 +228,7 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 		if a.Revision < s.Revision {
 			return ErrGREMaterialChanged
 		}
-	} else if !a.Withdrawn && a.Revision == s.Revision && s.Generations == observed && s.current(now) {
+	} else if !a.Withdrawn && a.Revision == s.Revision && s.Generations == observed && s.current(now) && s.hasPreviousGREProofs(now) {
 		return nil
 	}
 	// Stop exposing the path before sending either Remove. In-flight old
@@ -238,6 +254,7 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 	}
 	s.Revision, s.Phase, s.Generations = revision, wire.GRERemove, observed
 	s.Acks = [2]*wire.GREACK{}
+	s.Prepared, s.Probed = [2]*wire.GREACK{}, [2]*wire.GREACK{}
 	s.RemoveUntil = time.Time{}
 	return nil
 }
@@ -302,7 +319,18 @@ func (s *greAttemptState) advance(side int, ack wire.GREACK, match, next wire.GR
 	s.Acks[side] = &ack
 	if s.Acks[1-side] != nil {
 		s.Phase = next
+		if next == wire.GREActivated {
+			s.Prepared, s.Probed = [2]*wire.GREACK{}, [2]*wire.GREACK{}
+		}
 		if next != match {
+			switch match {
+			case wire.GREPrepared:
+				s.Prepared = s.Acks
+			case wire.GREProbed:
+				s.Probed = s.Acks
+			case wire.GREPrepare, wire.GREProbe, wire.GREActivate, wire.GRERemove, wire.GREActivated, wire.GRERemoved:
+				return ErrGREMaterialChanged
+			}
 			// Each successive phase must fit within both existing proofs.
 			for _, proof := range s.Acks {
 				if proof.ExpiresAt != nil && proof.ExpiresAt.Before(s.Deadline) {

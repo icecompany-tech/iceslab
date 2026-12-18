@@ -69,17 +69,18 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, link
 		}
 		var removalFailures []error
 		for _, dispatch := range progress.Commands {
-			// Both ends have already admitted this exact intent before probe
-			// or activation is possible. Avoid changing their absolute lease.
-			if dispatch.Command == wire.GREPrepare || dispatch.Command == wire.GRERemove {
-				err = transport.AdmitGREIntent(ctx, dispatch.NodeID, dispatch.Intent, dispatch.Deadline)
-				if err != nil {
-					if dispatch.Command == wire.GRERemove {
-						removalFailures = append(removalFailures, err)
-						continue
-					}
-					return progress, fmt.Errorf("admit GRE phase: %w", err)
+			if err := admitGREDispatch(ctx, transport, dispatch); err != nil {
+				if dispatch.Command == wire.GRERemove {
+					removalFailures = append(removalFailures, err)
+					continue
 				}
+				if dispatch.Command == wire.GREActivate {
+					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					next, fenceErr := w.abortDispatchedGRE(cleanup, dispatch, time.Now().UTC())
+					cancel()
+					return next, errors.Join(err, fenceErr)
+				}
+				return progress, err
 			}
 			next, err := w.DispatchGRE(ctx, transport, dispatch)
 			if err != nil {
@@ -167,7 +168,7 @@ func (w *Writer) removeReachableGRE(ctx context.Context, t GREControlPlane, link
 		if (dispatch.NodeID == row.FromNodeID && !up[0]) || (dispatch.NodeID == row.ToNodeID && !up[1]) {
 			continue
 		}
-		if err := t.AdmitGREIntent(ctx, dispatch.NodeID, dispatch.Intent, dispatch.Deadline); err != nil {
+		if err := admitGREDispatch(ctx, t, dispatch); err != nil {
 			cause = errors.Join(cause, err)
 			continue
 		}
