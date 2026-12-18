@@ -53,6 +53,10 @@ export const GLYPHS = glyphCatalog as unknown as GlyphCatalog;
 
 export const APP_MARK = pageCatalog.appMark as Record<string, GlyphKey>;
 
+export function isMark(key: GlyphKey): boolean {
+  return GLYPHS[key].ink !== undefined;
+}
+
 const SYM = 'g-';
 
 export interface GlyphSheet {
