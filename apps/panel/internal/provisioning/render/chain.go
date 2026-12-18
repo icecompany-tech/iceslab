@@ -268,7 +268,17 @@ func (r *Renderer) readTopology(ctx context.Context, node uuid.UUID) (*topo, err
 	if err != nil {
 		return nil, fmt.Errorf("route policies: %w", err)
 	}
+	gre := hasGREUnderlay(t)
 	for _, p := range policies {
+		// Route policies are global catalog records. A GRE chain may carry only
+		// its explicitly selected entry policy; an unassigned catalog record is
+		// not applicable to this chain and must not make GRE rendering fail or
+		// add an unrelated policy slot. Keep the selected policy intact so its
+		// ACL and constraints are not silently lost. Legacy/direct chains retain
+		// the historical all-policies behavior.
+		if gre && (t.EntryPolicyID == nil || p.ID != *t.EntryPolicyID) {
+			continue
+		}
 		out.policies = append(out.policies, chainconfig.RoutePolicy{Ordinal: int(p.Ordinal), DirectDomains: p.DirectDomains, BlockDomains: p.BlockDomains})
 		if t.EntryPolicyID != nil && p.ID == *t.EntryPolicyID {
 			o := int(p.Ordinal)

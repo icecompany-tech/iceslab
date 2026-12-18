@@ -99,9 +99,13 @@ func (n requestGRENodes) Live(context.Context, uuid.UUID) (fleet.NodeRow, bool, 
 	return fleet.NodeRow{}, true, nil
 }
 
-type requestGREPolicies struct{}
+type requestGREPolicies struct {
+	policies []routing.RoutePolicy
+}
 
-func (requestGREPolicies) List(context.Context) ([]routing.RoutePolicy, error) { return nil, nil }
+func (p requestGREPolicies) List(context.Context) ([]routing.RoutePolicy, error) {
+	return p.policies, nil
+}
 
 type requestGREOutbounds struct{}
 
@@ -185,5 +189,67 @@ func TestLinkIngressSkipsGREButPreservesDirectAndAWGFiltering(t *testing.T) {
 	}}).linkIngress(node)
 	if len(got) != 1 || got[0].Port != cred.Port || !slices.Equal(got[0].AllowFrom, []string{"198.51.100.10"}) {
 		t.Fatalf("unexpected link ingress filtering: %+v", got)
+	}
+}
+
+func TestGREChainFiltersUnassignedGlobalRoutePolicies(t *testing.T) {
+	node, peer, cascade, link := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	entryProtocol := "hysteria"
+	cred, err := linkmaterial.NewGRESS2022LinkCred(27003)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCred, err := json.Marshal(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global := routing.RoutePolicy{ID: uuid.New(), Name: "Без рекламы", Ordinal: 1, DirectDomains: []string{"geosite:google"}, BlockDomains: []string{"geosite:category-ads-all"}}
+	assigned := routing.RoutePolicy{ID: uuid.New(), Name: "assigned", Ordinal: 2, BlockDomains: []string{"geosite:ads"}}
+	base := topology.ChainTopology{
+		CascadeID:  cascade,
+		Positions:  []topology.ChainPosition{{Position: 0, EntryProtocol: &entryProtocol, NodeIDs: []uuid.UUID{node}}},
+		Directions: []topology.ChainDirection{{Tag: 1, LinkParams: []byte(`{"underlay":"gre"}`), NodeIDs: []uuid.UUID{peer}}},
+		Links:      []topology.ChainLink{{FromNodeID: node, ToNodeID: peer, DirectionTag: 1, Config: rawCred}},
+	}
+	material := wirecontract.ChainGRETunnel{LinkID: link.String(), Revision: "7", Iface: "gre-l3", LocalOuter: "198.51.100.2", RemoteOuter: "198.51.100.3", LocalInnerCIDR: "172.23.197.1/32", RemoteInner: "172.23.197.2", MTU: 1400}
+	f := fake{facts: fleet.RenderFacts{Address: "198.51.100.2:2443"}}
+	newRenderer := func(topo topology.ChainTopology) *Renderer {
+		exitMaterial := material
+		exitMaterial.LocalOuter, exitMaterial.RemoteOuter = material.RemoteOuter, material.LocalOuter
+		exitMaterial.LocalInnerCIDR, exitMaterial.RemoteInner = "172.23.197.2/32", "172.23.197.1"
+		return New(f, f).WithChain(ChainSources{
+			Topology: requestGRETopology{ChainTopology: topo}, Policies: requestGREPolicies{policies: []routing.RoutePolicy{global, assigned}},
+			Outbounds: requestGREOutbounds{}, Nodes: requestGRENodes{node: node, peer: peer, secret: bytes.Repeat([]byte{0x31}, 32)},
+			Gates: requestGREGates{}, GRE: requestGREMaterial{materials: map[uuid.UUID]wirecontract.ChainGRETunnel{node: material, peer: exitMaterial}},
+		})
+	}
+	withoutEntry := newRenderer(base)
+	got, err := withoutEntry.readTopology(t.Context(), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got.policies) != 0 {
+		t.Fatalf("unassigned global policies leaked into GRE topology: %+v", got)
+	}
+
+	base.EntryPolicyID = &assigned.ID
+	withEntry := newRenderer(base)
+	got, err = withEntry.readTopology(t.Context(), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || len(got.policies) != 1 || got.policies[0].Ordinal != int(assigned.Ordinal) || !slices.Equal(got.policies[0].BlockDomains, assigned.BlockDomains) {
+		t.Fatalf("assigned GRE entry policy was not preserved: %+v", got)
+	}
+	for _, underlay := range []string{"direct", "awg"} {
+		legacy := base
+		legacy.Directions = []topology.ChainDirection{{Tag: 1, LinkParams: []byte(`{"underlay":"` + underlay + `"}`), NodeIDs: []uuid.UUID{peer}}}
+		got, err = newRenderer(legacy).readTopology(t.Context(), node)
+		if err != nil {
+			t.Fatalf("%s topology read failed: %v", underlay, err)
+		}
+		if got == nil || len(got.policies) != 2 {
+			t.Fatalf("%s topology lost global policies: %+v", underlay, got)
+		}
 	}
 }
