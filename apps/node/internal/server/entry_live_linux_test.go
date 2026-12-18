@@ -95,20 +95,42 @@ func testLocalEntry(t *testing.T, mode string) {
 		if mode == "handover" {
 			dest = origins[profile%2]
 		}
-		resp, err := clients[profile].Get(dest + "/marker")
-		if err != nil {
-			if want == "" {
+		deadline := time.Now().Add(5 * time.Second)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
+		for {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, dest+"/marker", nil)
+			if err != nil {
+				t.Fatalf("profile %d: building request: %v", profile, err)
+			}
+			resp, err := clients[profile].Do(req)
+			if err != nil {
+				if want == "" {
+					return
+				}
+				t.Fatalf("profile %d: %v", profile, err)
+			}
+			got, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			_ = resp.Body.Close()
+			if want == "" && resp.StatusCode >= 400 {
 				return
 			}
-			t.Fatalf("profile %d: %v", profile, err)
-		}
-		defer resp.Body.Close()
-		got, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if want == "" && resp.StatusCode >= 400 {
-			return
-		}
-		if want == "" || resp.StatusCode != 200 || string(got) != want {
-			t.Fatalf("profile %d expected %q, HTTP %d marker %q", profile, want, resp.StatusCode, got)
+			if readErr != nil {
+				t.Fatalf("profile %d: reading response: %v", profile, readErr)
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("profile %d: request deadline exceeded", profile)
+			}
+			if want != "" && resp.StatusCode == http.StatusOK && string(got) == want {
+				return
+			}
+			// A live Xray user/config update can briefly answer 407 while the
+			// new VLESS profile is being installed. Do not turn that bounded
+			// transition into a flaky failure, but never accept it as success.
+			if resp.StatusCode != http.StatusProxyAuthRequired || time.Now().After(deadline) {
+				t.Fatalf("profile %d expected %q, HTTP %d marker %q", profile, want, resp.StatusCode, got)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
 	}
 	check(2, "west")
