@@ -150,7 +150,8 @@ func scheduleClient(pool *pgxpool.Pool, logger *slog.Logger, runtime scheduleRun
 		river.AddWorker(workers, &metricWorker{r: runner})
 		queues[metricsPollQueue] = river.QueueConfig{MaxWorkers: 8}
 	}
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema.StandSchedulerSchema, Logger: logger, Workers: workers, Queues: queues})
+	periodicGRE := registerGREWorker(pool, workers, queues)
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema.StandSchedulerSchema, Logger: logger, Workers: workers, Queues: queues, PeriodicJobs: periodicGRE})
 	if err != nil {
 		return nil, fmt.Errorf("initialize stand scheduler: %w", err)
 	}

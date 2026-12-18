@@ -1,0 +1,66 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+)
+
+const (
+	greJobQueue = "gre_control"
+	// Admission remains disabled until external selection and fail-closed
+	// behavior pass independent acceptance. Do not expose a config override.
+	greWorkerAdmitted = false
+)
+
+type greSweepArgs struct{}
+
+func (greSweepArgs) Kind() string { return "gre_control_sweep" }
+
+type greSweepWorker struct {
+	river.WorkerDefaults[greSweepArgs]
+	writer    *cascades.Writer
+	transport cascades.GREControlPlane
+}
+
+func (w *greSweepWorker) Work(ctx context.Context, _ *river.Job[greSweepArgs]) error {
+	links, err := w.writer.PendingGRELinks(ctx)
+	if err != nil {
+		return fmt.Errorf("list GRE work: %w", err)
+	}
+	var failures []error
+	for _, link := range links {
+		if ctx.Err() != nil {
+			return errors.Join(ctx.Err(), errors.Join(failures...))
+		}
+		// Failed links remain in PostgreSQL for a subsequent sweep. Process
+		// each one independently so it cannot suppress cleanup of the rest.
+		if _, err := w.writer.RunGRELink(ctx, w.transport, link); err != nil {
+			failures = append(failures, fmt.Errorf("process GRE link %s: %w", link, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func registerGREWorker(pool *pgxpool.Pool, workers *river.Workers, queues map[string]river.QueueConfig) []*river.PeriodicJob {
+	if !greWorkerAdmitted {
+		return nil
+	}
+	transport := fleet.NewUserTransport(fleet.NewNodes(pool))
+	river.AddWorker(workers, &greSweepWorker{writer: cascades.NewWriter(pool, cascades.WriterDependencies{}), transport: transport})
+	queues[greJobQueue] = river.QueueConfig{MaxWorkers: 1}
+	return []*river.PeriodicJob{river.NewPeriodicJob(river.PeriodicInterval(2*time.Second),
+		func() (river.JobArgs, *river.InsertOpts) {
+			return greSweepArgs{}, &river.InsertOpts{Queue: greJobQueue, UniqueOpts: river.UniqueOpts{
+				ByQueue: true, ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending,
+					rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled},
+			}}
+		}, &river.PeriodicJobOpts{ID: "gre-control", RunOnStart: true})}
+}
