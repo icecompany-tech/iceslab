@@ -43,6 +43,13 @@ type chainNodes interface {
 	Live(ctx context.Context, id uuid.UUID) (fleet.NodeRow, bool, error)
 }
 
+// GREMaterialSource supplies only a currently active, validated allocation.
+// The provisioning package deliberately has no fallback source: until PANEL
+// wires the coordinator snapshot here, a GRE topology fails closed.
+type GREMaterialSource interface {
+	ActiveGREMaterial(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int32) (contract.ChainGRETunnel, error)
+}
+
 type entryGates interface {
 	EntryGate(ctx context.Context, node, cascade uuid.UUID) (subscribers.Gate, error)
 }
@@ -54,6 +61,7 @@ type ChainSources struct {
 	Outbounds outbounds
 	Nodes     chainNodes
 	Gates     entryGates
+	GRE       GREMaterialSource
 }
 
 // WithChain gives the renderer what it reads a chain from.
@@ -90,6 +98,7 @@ type topoLink struct {
 	tag      int
 	cred     chainconfig.LinkCred
 	underlay string
+	gre      *contract.ChainGRETunnel
 }
 
 type topoTunnel struct {
@@ -137,8 +146,8 @@ func legUnderlay(t *topology.ChainTopology, from, to uuid.UUID, tag int) string 
 	return "direct"
 }
 
-// A pre-existing GRE topology may come from a newer panel. Block both render
-// paths before either can address the far end by its public address.
+// A pre-existing GRE topology may come from a newer panel. It is resolved
+// below only through an active material source; a missing source fails closed.
 func hasGREUnderlay(t *topology.ChainTopology) bool {
 	for i := 0; i+1 < len(t.Positions); i++ {
 		if underlayOf(t.Positions[i].LinkParams) == "gre" {
@@ -178,8 +187,8 @@ func (r *Renderer) readTopology(ctx context.Context, node uuid.UUID) (*topo, err
 	if t == nil {
 		return nil, nil
 	}
-	if hasGREUnderlay(t) {
-		return nil, fmt.Errorf("node %s: GRE cascade cannot be rendered without tunnel material", node)
+	if hasGREUnderlay(t) && r.chain.GRE == nil {
+		return nil, fmt.Errorf("node %s: GRE cascade cannot be rendered without active tunnel material", node)
 	}
 	var outIDs []uuid.UUID
 	for _, d := range t.Directions {
@@ -235,10 +244,24 @@ func (r *Renderer) readTopology(ctx context.Context, node uuid.UUID) (*topo, err
 		if cred == nil {
 			return nil, nil
 		}
-		out.links = append(out.links, topoLink{
+		link := topoLink{
 			from: l.FromNodeID, to: l.ToNodeID, tag: int(l.DirectionTag), cred: *cred,
 			underlay: legUnderlay(t, l.FromNodeID, l.ToNodeID, int(l.DirectionTag)),
-		})
+		}
+		if link.underlay == "gre" {
+			if r.chain.GRE == nil {
+				return nil, fmt.Errorf("node %s: GRE link %s→%s has no active material source", node, link.from, link.to)
+			}
+			material, err := r.chain.GRE.ActiveGREMaterial(ctx, t.CascadeID, link.from, link.to, l.DirectionTag)
+			if err != nil {
+				return nil, fmt.Errorf("node %s: read active GRE material: %w", node, err)
+			}
+			if err := chainconfig.ValidateGREMaterial(material, link.from, link.to); err != nil {
+				return nil, fmt.Errorf("node %s: invalid active GRE material: %w", node, err)
+			}
+			link.gre = &material
+		}
+		out.links = append(out.links, link)
 	}
 	policies, err := r.chain.Policies.List(ctx)
 	if err != nil {
@@ -310,6 +333,19 @@ func (t *topo) tunnelUnder(l topoLink) *topoTunnel {
 	return nil
 }
 
+func (t *topo) greTunnels(node uuid.UUID) []contract.ChainGRETunnel {
+	seen := map[string]bool{}
+	var out []contract.ChainGRETunnel
+	for _, l := range t.links {
+		if l.gre == nil || (l.from != node && l.to != node) || seen[l.gre.LinkID] {
+			continue
+		}
+		seen[l.gre.LinkID] = true
+		out = append(out, *l.gre)
+	}
+	return out
+}
+
 // inputFor is chainInputFor (cascade.service.ts:2933-3049); nil when no chain.
 func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input, error) {
 	var out []chainconfig.LegOut
@@ -320,7 +356,16 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		}
 		mine++
 		host, ok := t.hosts[l.to]
-		if !ok {
+		if l.underlay == "gre" {
+			if l.gre == nil {
+				return nil, fmt.Errorf("GRE link %s→%s has no active material", l.from, l.to)
+			}
+			var err error
+			host, err = chainconfig.GREInnerAddress(*l.gre, false)
+			if err != nil {
+				return nil, err
+			}
+		} else if !ok {
 			continue
 		}
 		if tun := t.tunnelUnder(l); tun != nil {
@@ -331,7 +376,11 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 			out = append(out, chainconfig.LegOut{Tag: l.tag, Host: to, Cred: l.cred, Via: "awg-l" + fmt.Sprint(tun.t.Index)})
 			continue
 		}
-		out = append(out, chainconfig.LegOut{Tag: l.tag, Host: host, Cred: l.cred})
+		leg := chainconfig.LegOut{Tag: l.tag, Host: host, Cred: l.cred}
+		if l.underlay == "gre" {
+			leg.Via = l.gre.Iface
+		}
+		out = append(out, leg)
 	}
 	if len(out) != mine {
 		return nil, nil
@@ -346,12 +395,28 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 	if len(incoming) > 0 {
 		inLeg = &chainconfig.LegIn{Cred: incoming[0].cred}
 		all := true
+		greIncoming, publicIncoming := false, false
 		var listen []string
 		for _, l := range incoming {
+			if l.underlay == "gre" {
+				if l.gre == nil {
+					return nil, fmt.Errorf("GRE link %s→%s has no active material", l.from, l.to)
+				}
+				local, err := chainconfig.GREInnerAddress(*l.gre, true)
+				if err != nil {
+					return nil, err
+				}
+				greIncoming = true
+				if !slices.Contains(listen, local) {
+					listen = append(listen, local)
+				}
+				continue
+			}
 			tun := t.tunnelUnder(l)
 			if tun == nil {
+				publicIncoming = true
 				all = false
-				break
+				continue
 			}
 			_, _, to, err := chainconfig.TunnelAddresses(tun.t.Index)
 			if err != nil {
@@ -361,7 +426,10 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 				listen = append(listen, to)
 			}
 		}
-		if all {
+		if greIncoming && publicIncoming {
+			return nil, fmt.Errorf("GRE and public incoming legs cannot share one chain listener")
+		}
+		if all || (greIncoming && !publicIncoming) {
 			inLeg.Listen = listen
 		}
 		for _, l := range incoming {
@@ -553,6 +621,7 @@ func (r *Renderer) chainFor(ctx context.Context, node uuid.UUID, facts fleet.Ren
 		return nil, err
 	}
 	out := &contract.NodeChain{Engine: "singbox", Config: rawConfig, SocksPassword: secret, Socks: []contract.ChainSocks{}}
+	out.GRETunnels = t.greTunnels(node)
 	for _, tag := range in.DirectionTags {
 		out.Socks = append(out.Socks, contract.ChainSocks{Tag: tag, Port: 26000 + tag})
 	}

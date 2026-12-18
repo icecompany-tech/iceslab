@@ -111,6 +111,11 @@ func (r *Renderer) legacyFragments(ctx context.Context, node uuid.UUID) (json.Ra
 		return nil, err
 	}
 	if t != nil {
+		for _, link := range t.links {
+			if link.underlay == "gre" {
+				return nil, fmt.Errorf("node %s: GRE cascade cannot use the legacy renderer", node)
+			}
+		}
 		if len(t.positions) > 0 && slices.Contains(t.positions[0].NodeIDs, node) && chainOnlyEntry(t.entryProtocol) {
 			return nil, nil
 		}
