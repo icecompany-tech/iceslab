@@ -131,11 +131,12 @@ type Config struct {
 }
 
 type Server struct {
-	stats     statsDelivery
-	cfg       Config
-	logger    *slog.Logger
-	startedAt time.Time
-	collector *metrics.Collector
+	greControl http.Handler
+	stats      statsDelivery
+	cfg        Config
+	logger     *slog.Logger
+	startedAt  time.Time
+	collector  *metrics.Collector
 
 	// idle holds the cores the last APPLIED push did not name (keyed by
 	// adapter). /healthz reports them running:false with core.IdleReason and
@@ -441,6 +442,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/releaseEntryDrawing", s.handleReleaseEntry)
 	mux.HandleFunc("/removeUser", s.legacyUsers(s.handleRemoveUser))
 	mux.HandleFunc("/applyInbounds", s.handleApplyInbounds)
+	if s.greControl != nil {
+		mux.Handle("/gre/", s.greControl)
+	}
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/sessions", s.handleSessions)
 	mux.HandleFunc("/sessions/restart", s.handleSessions)
@@ -1109,6 +1113,13 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 	}
 	var req dto.ApplyInboundsRequest
 	if err := decodeJSONBody(w, r, &req); err != nil {
+		return
+	}
+
+	// A GRE plan must not reach the transitional Cascade fallback. Admit it
+	// only once the GRE manager and fail-closed dataplane are wired together.
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+		writeError(w, http.StatusConflict, "GRE_UNSUPPORTED", "this agent cannot activate GRE links")
 		return
 	}
 
@@ -1961,6 +1972,10 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 			s.logger.Warn("restore from disk: cannot read the last push",
 				"err", err, "path", s.cfg.InboundsStorePath)
 		}
+		return
+	}
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+		s.logger.Error("restore from disk: GRE activation unavailable")
 		return
 	}
 	if len(req.Inbounds) == 0 && !st.AWGRetirementPending {
