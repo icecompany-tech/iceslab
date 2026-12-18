@@ -114,6 +114,77 @@ describe('CascadeFormPage', () => {
     await waitFor(() => expect(save.disabled).toBe(true))
   })
 
+  it('shows GRE beside Direct/AWG without offering an unsupported save', async () => {
+    server()
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
+    expect(gre.disabled).toBe(true)
+    expect(gre.title).toMatch(/greTunnelV1.*MTU/i)
+    expect(screen.getByText(/GRE сам по себе не шифрует трафик/)).toBeTruthy()
+    expect((screen.getByRole('radio', { name: 'напрямую' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('radio', { name: 'внутри AmneziaWG' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('enables GRE when the server admits both ends, while MTU stays explicit', async () => {
+    const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
+    server({ 'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } } })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
+    expect(gre.disabled).toBe(false)
+    expect(gre.title).toBe('')
+    expect(screen.getByText(/MTU IPv4 GRE: 1400/)).toBeTruthy()
+  })
+
+  it('new cascade sends GRE and the edited MTU when both capability flags are present', async () => {
+    const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
+    const s = server({
+      'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } },
+      'POST /api/cascades': { body: cascade({ id: 'created' }) },
+    })
+    page('/cascades/new')
+    fireEvent.change(await screen.findByLabelText(/Имя/), { target: { value: 'gre-new' } })
+    await userEvent.click(screen.getByRole('button', { name: /^Вход/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'de-01' }))
+    await userEvent.click(screen.getByRole('button', { name: /Выход/ }))
+    await pickCountry(0, 'SE')
+    fireEvent.change(screen.getByLabelText('Нода'), { target: { value: 'n2' } })
+    await userEvent.click(screen.getByRole('button', { name: /Связь между нодами/ }))
+    const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
+    expect(gre.disabled).toBe(false)
+    await userEvent.click(gre)
+    const mtu = screen.getByLabelText('MTU GRE') as HTMLInputElement
+    expect(mtu.value).toBe('1400')
+    fireEvent.change(mtu, { target: { value: '1460' } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    await waitFor(() => expect(s.writes()).toHaveLength(1))
+    expect(s.writes()[0]?.body).toMatchObject({
+      directions: [{ countryCode: 'SE', nodeIds: ['n2'], linkParams: { underlay: 'gre', greMtu: 1460 } }],
+    })
+  })
+
+  it('round-trips a stored GRE leg and edits only its explicit MTU', async () => {
+    const stored = cascade({
+      positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'vless', linkParams: { underlay: 'gre', greMtu: 1410 } }],
+      directions: [{ id: 'd1', tag: 1, countryCode: 'SE', nodeIds: ['n2'], outboundId: null, linkProtocol: null, linkParams: null, linkPort: 24000 }],
+    })
+    const cores = { greTunnelV1: true, greApplyV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
+    const s = server({
+      'GET /api/cascades': { body: { cascades: [stored], fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'] } },
+      'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } },
+      'PUT /api/cascades/c1': { body: stored },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    const mtu = await screen.findByLabelText('MTU GRE') as HTMLInputElement
+    expect(mtu.value).toBe('1410')
+    fireEvent.change(mtu, { target: { value: '1460' } })
+    await userEvent.click(await saveLive())
+    await waitFor(() => expect(s.writes()).toHaveLength(1))
+    expect((s.writes()[0]?.body as { directions: Array<{ linkParams?: unknown }> }).directions[0]?.linkParams).toEqual({ underlay: 'gre', greMtu: 1460 })
+  })
+
   it('a disabled cascade says plain save, nothing to push', async () => {
     server({ 'GET /api/cascades': { body: { cascades: [cascade({ enabled: false })], fields: ['entryPolicy'] } } })
     page()

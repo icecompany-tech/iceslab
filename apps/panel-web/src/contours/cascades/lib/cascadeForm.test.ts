@@ -31,11 +31,13 @@ import {
 } from '@/contours/cascades/lib/cascadeForm';
 import {
   entryProtocolDefault,
+  greAvailability,
   isOneLegCascade,
   legUnderlay,
   refusedUnderlay,
   underlayFacts,
   withUnderlay,
+  withGreMtu,
 } from '@/contours/cascades/lib/cascadeForm';
 import type { Node } from '@/lib/old/nodes';
 import {
@@ -1127,6 +1129,24 @@ describe('подложка ноги (фаза 8): underlayFacts, legUnderlay, re
     expect(withUnderlay({ underlay: 'direct' }, 'inherit')).toBeNull();
     expect(withUnderlay(undefined, 'awg')).toEqual({ underlay: 'awg' });
     expect(withUnderlay({ congestion: cc }, 'direct')).toEqual({ congestion: cc, underlay: 'direct' });
+  });
+
+  it('GRE сохраняет MTU при явном выборе и убирает его при inherit/direct', () => {
+    expect(withUnderlay(undefined, 'gre')).toEqual({ underlay: 'gre', greMtu: 1400 });
+    expect(withUnderlay({ underlay: 'gre', greMtu: 1450 }, 'inherit')).toBeNull();
+    expect(withUnderlay({ underlay: 'gre', greMtu: 1450 }, 'direct')).toEqual({ underlay: 'direct' });
+    expect(withGreMtu({ congestion: 'bbr' }, 1450)).toEqual({ congestion: 'bbr', underlay: 'gre', greMtu: 1450 });
+  });
+
+  it('GRE apply gate требует отдельный greApplyV1 у каждой стороны', () => {
+    const supported = (greApplyV1?: boolean) => ({
+      name: greApplyV1 === undefined ? 'legacy' : 'node',
+      cores: { greTunnelV1: true, ...(greApplyV1 === undefined ? {} : { greApplyV1 }), observedAt: '2026-12-18T00:00:00Z', cores: [] },
+    }) as unknown as Node;
+    const oneLegacy = new Map<string, Node>([['a', supported(true)], ['b', supported(undefined)]]);
+    expect(greAvailability(['a', 'b'], oneLegacy).state).toBe('unsupported');
+    const bothReady = new Map<string, Node>([['a', supported(true)], ['b', supported(true)]]);
+    expect(greAvailability(['a', 'b'], bothReady).state).toBe('available');
   });
 
   it('E25: позиция в awg при нетронутом направлении, направление в пейлоаде без underlay', () => {

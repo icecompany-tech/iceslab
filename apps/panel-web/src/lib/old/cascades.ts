@@ -5,6 +5,7 @@ import {
   LINK_UNDERLAYS,
   type LinkCongestion,
   type LinkUnderlay,
+  type NativeLinkUnderlay,
 } from '@iceslab/shared';
 import { api } from '@/lib/old/api';
 
@@ -69,8 +70,16 @@ export interface LinkParams {
    */
   underlay?: LinkUnderlay;
 }
+
+/** Native Go cascade parameters. Kept separate from the legacy Fastify shape:
+ * the old validator must continue to reject GRE while the Go panel can round-trip it. */
+export interface NativeLinkParams {
+  congestion?: LinkCongestion;
+  underlay?: NativeLinkUnderlay;
+  greMtu?: number;
+}
 export { DEFAULT_LINK_UNDERLAY, LINK_UNDERLAYS };
-export type { LinkUnderlay };
+export type { LinkUnderlay, NativeLinkUnderlay };
 
 export interface CascadeHop {
   id: string;
@@ -92,7 +101,7 @@ export interface CascadePosition {
   linkProtocol: string | null;
   /** Настройки ноги этой позиции, фаза 5. Те же три значения, что у
    *  направления: `undefined` это «сервер не отдаёт», `null` это «пусто». */
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
 }
 
 /**
@@ -125,7 +134,7 @@ export interface CascadeDirection {
    * которой на сервере нет.
    */
   linkProtocol?: LinkCell | null;
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
   /**
    * Порт ноги на ПРИНИМАЮЩЕЙ ноде направления.
    *
@@ -220,7 +229,7 @@ export interface CascadePositionInput {
    * правил: у сервера отсутствие ключа значит «не трогай», `null` значит
    * «сбросить». Правило то же, что у направления.
    */
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
 }
 
 /**
@@ -251,7 +260,7 @@ export interface CascadeDirectionInput {
    * `linkPort` здесь отсутствует намеренно: его назначает сервер.
    */
   linkProtocol?: LinkCell | null;
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
   /** Фаза 10: выход вместо пула. Нет ключа: не трогать; при переводе уходят
    *  оба ключа, у оставляемого `null` или `[]`. */
   outboundId?: string | null;

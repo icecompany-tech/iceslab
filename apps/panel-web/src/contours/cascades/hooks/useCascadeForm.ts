@@ -19,7 +19,7 @@ import { useToast } from '@/ui/Toast/useToast'
 export type StepId = 'entry' | 'transit' | 'exit' | 'link' | 'subscription'
 export type EntryAsk = { kind: 'entryChange'; asked: EntryChangeRefusal } | { kind: 'entryNodes'; groups: EntryNodesDropped[] }
 
-const STEP_OF: Partial<Record<SaveRefusal['kind'], StepId>> = { entryChain: 'entry', policyGone: 'entry', direction: 'exit', tags: 'exit', cells: 'link', ports: 'link', underlay: 'link' }
+const STEP_OF: Partial<Record<SaveRefusal['kind'], StepId>> = { entryChain: 'entry', policyGone: 'entry', direction: 'exit', tags: 'exit', cells: 'link', ports: 'link', underlay: 'link', gre: 'link' }
 
 export interface CascadeFormInput {
   cascade: Cascade | null

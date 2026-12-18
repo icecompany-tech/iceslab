@@ -2,34 +2,59 @@ import { Link } from 'react-router-dom'
 import styles from '@/contours/cascades/components/cascades.module.css'
 import { DICT } from '@/contours/cascades/dict'
 import type { CascadeForm } from '@/contours/cascades/hooks/useCascadeForm'
-import { directionVia, isOneLegCascade, legCellNotes, legFacts, legParamFacts, legPortNotes, legUnderlay, LEG_PORT_BASE, withUnderlay, type CellGap, type LegUnderlay, type LinkPortConflict, type UnderlayChoice } from '@/contours/cascades/lib/cascadeForm'
+import { directionVia, isOneLegCascade, legCellNotes, legFacts, legParamFacts, legPortNotes, legUnderlay, LEG_PORT_BASE, withGreMtu, withUnderlay, type CellGap, type LegUnderlay, type LinkPortConflict, type UnderlayChoice } from '@/contours/cascades/lib/cascadeForm'
 import { useDict } from '@/lib/i18n'
-import type { LinkCell, LinkCongestion, LinkParams, LinkUnderlay } from '@/lib/old/cascades'
+import type { LinkCell, LinkCongestion, NativeLinkParams, NativeLinkUnderlay } from '@/lib/old/cascades'
 import { DEFAULT_LINK_UNDERLAY } from '@/lib/old/cascades'
 import { linkCellOptions } from '@/lib/old/engines'
 import { linkCellEngines, nodeCarriesCell } from '@/lib/old/linkCells'
-import { Field } from '@/ui/Field/Field'
+import { Field, Input } from '@/ui/Field/Field'
 import { Segmented } from '@/ui/Segmented/Segmented'
 import { Select } from '@/ui/Select/Select'
 
 function UnderlayRow({ underlay }: { underlay: LegUnderlay }) {
   const words = useDict(DICT)
-  const { facts, refused, place, choice, onChange } = underlay
+  const { facts, refused, place, choice, onChange, greAvailability, greMtu, onGreMtu } = underlay
   const blocked = facts.missing.length > 0
-  const named = (u: LinkUnderlay) => (u === 'awg' ? words.underlayAwg : words.underlayDirect)
+  const named = (u: NativeLinkUnderlay) => (u === 'awg' ? words.underlayAwg : u === 'gre' ? words.underlayGre : words.underlayDirect)
   const reason = facts.missing[0] ? words.underlayMissing(facts.missing[0].name) : undefined
+  const greEnabled = greAvailability.state === 'available'
+  const greReason = greEnabled ? undefined : words.underlayGreUnavailable(greAvailability.nodeNames.join(', '))
+  const onChoice = (value: UnderlayChoice | 'gre') => {
+    if (value !== 'gre' || greEnabled) onChange(value)
+  }
   return (
     <>
-      <Segmented<UnderlayChoice>
+      <Segmented<UnderlayChoice | 'gre'>
         label={words.underlayLabel}
         value={choice}
-        onChange={onChange}
+        onChange={onChoice}
         options={[
           ...(place === 'direction' ? [{ value: 'inherit' as const, label: words.underlayInherit(named(facts.value)) }] : []),
           { value: 'direct' as const, label: words.underlayDirect },
           { value: 'awg' as const, label: words.underlayAwg, ...(blocked && facts.value !== 'awg' && reason ? { disabledReason: reason } : {}) },
+          { value: 'gre' as const, label: words.underlayGre, ...(greReason ? { disabledReason: greReason } : {}) },
         ]}
       />
+      <p className={styles.note}>{words.underlayGreWarning}</p>
+      <p className={styles.note}>{words.underlayGreMtu}</p>
+      {facts.value === 'gre' && (
+        <Field label={words.underlayGreMtuLabel} hint={words.underlayGreMtu}>{(a11y) => (
+          <Input
+            {...a11y}
+            type="number"
+            inputMode="numeric"
+            min={1280}
+            max={1476}
+            step={1}
+            value={String(greMtu ?? 1400)}
+            onChange={(event) => {
+              const value = Number(event.target.value)
+              if (Number.isInteger(value) && value >= 1280 && value <= 1476) onGreMtu(value)
+            }}
+          />
+        )}</Field>
+      )}
       {place === 'one-leg' && <p className={styles.note}>{words.underlayOneLeg}</p>}
       {facts.value === 'awg' && <p className={styles.note}>{words.underlayAwgHint}</p>}
       {facts.missing.map((n) => (
@@ -47,7 +72,7 @@ interface Leg {
   title: string
   portWord: string
   cell: string | null
-  params: LinkParams | null
+  params: NativeLinkParams | null
   caption?: string
   locked?: boolean
   placeholder?: string
@@ -55,7 +80,7 @@ interface Leg {
   gaps: readonly CellGap[]
   ports: readonly LinkPortConflict[]
   onCell: (value: string) => void
-  onParams: (next: LinkParams) => void
+  onParams: (next: Partial<NativeLinkParams>) => void
 }
 
 function LegRow({ leg }: { leg: Leg }) {
@@ -115,7 +140,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
               cell: pool.linkProtocol,
               params: pool.linkParams ?? null,
               ...(next ? {} : { caption: words.legToDirections }),
-              ...(oneLeg ? {} : { underlay: legUnderlay([...pool.nodeIds, ...receivers], form.nodeById, pool.linkParams?.underlay, undefined, underlayRefused, (u) => form.setPool(i, { linkParams: withUnderlay(pool.linkParams, u), linkTouched: true })) }),
+              ...(oneLeg ? {} : { underlay: legUnderlay([...pool.nodeIds, ...receivers], form.nodeById, pool.linkParams?.underlay, undefined, underlayRefused, (u) => form.setPool(i, { linkParams: withUnderlay(pool.linkParams, u), linkTouched: true }), 'position', undefined, pool.linkParams?.greMtu, (value) => form.setPool(i, { linkParams: withGreMtu(pool.linkParams, value), linkTouched: true })) }),
               gaps: legCellNotes(next?.nodeIds ?? [], pool.linkProtocol, nodeMap, nodeCarriesCell, cellRefusals),
               ports: legPortNotes(next?.nodeIds ?? [], LEG_PORT_BASE + i, nodeMap, portConflicts),
               onCell: (value) => form.setPool(i, { linkProtocol: value }),
@@ -137,7 +162,7 @@ export function LinkStep({ form }: { form: CascadeForm }) {
               params: d.linkParams ?? null,
               placeholder: words.legFromEntry,
               ...(form.legCellKnown ? {} : { locked: true, caption: words.legNotReported }),
-              underlay: legUnderlay([...(last?.nodeIds ?? []), ...d.nodeIds], form.nodeById, d.linkParams?.underlay, last?.linkParams?.underlay ?? DEFAULT_LINK_UNDERLAY, underlayRefused, (u) => form.setDirection(i, { linkParams: withUnderlay(d.linkParams, u), linkTouched: true }), oneLeg ? 'one-leg' : 'direction'),
+              underlay: legUnderlay([...(last?.nodeIds ?? []), ...d.nodeIds], form.nodeById, d.linkParams?.underlay, last?.linkParams?.underlay ?? DEFAULT_LINK_UNDERLAY, underlayRefused, (u) => form.setDirection(i, { linkParams: withUnderlay(d.linkParams, u), linkTouched: true }), oneLeg ? 'one-leg' : 'direction', undefined, d.linkParams?.greMtu ?? last?.linkParams?.greMtu, (value) => form.setDirection(i, { linkParams: withGreMtu(d.linkParams, value), linkTouched: true })),
               gaps: legCellNotes(d.nodeIds, d.linkProtocol, nodeMap, nodeCarriesCell, cellRefusals),
               ports: legPortNotes(d.nodeIds, d.linkPort, nodeMap, portConflicts),
               onCell: (value) => form.setDirection(i, { linkProtocol: (value || null) as LinkCell | null, linkTouched: true }),

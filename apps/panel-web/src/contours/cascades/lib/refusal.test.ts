@@ -29,5 +29,7 @@ describe('readRefusal', () => {
     expect(refusalCount({ kind: 'entryChain', conflicts: [{ nodeName: 'a', engines: [] }, { nodeName: 'b', engines: [] }] })).toBe(2)
     expect(refusalCount({ kind: 'tags', needed: 1, available: 0 })).toBe(1)
     expect(refusalCount({ kind: 'underlay', names: [] })).toBe(1)
+    expect(readRefusal(refused(409, { error: 'GRE_MATERIAL_UNAVAILABLE' }))).toEqual({ kind: 'gre' })
+    expect(refusalCount({ kind: 'gre' })).toBe(1)
   })
 })

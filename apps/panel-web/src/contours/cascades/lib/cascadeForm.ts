@@ -1,9 +1,9 @@
 import type { DICT } from '@/contours/cascades/dict';
 import { CHAIN_ENTRY_PROTOCOLS as SHARED_CHAIN_ENTRY_PROTOCOLS, MAX_CASCADE_HOPS, type XraySubprotocol } from '@iceslab/shared';
-import type { CascadeDirectionInput, CascadeProtocol } from '@/lib/old/cascades';
+import type { CascadeDirectionInput, CascadeProtocol, NativeLinkParams, NativeLinkUnderlay } from '@/lib/old/cascades';
 import { linkCellPair, nativeEngineOfIntent, type EnginePair, type EngineName } from '@/lib/old/engines';
 import { DEFAULT_LINK_CONGESTION, DEFAULT_LINK_UNDERLAY, LINK_CONGESTIONS } from '@/lib/old/cascades';
-import type { LinkCell, LinkCongestion, LinkParams, LinkUnderlay } from '@/lib/old/cascades';
+import type { LinkCell, LinkCongestion } from '@/lib/old/cascades';
 import type { Node } from '@/lib/old/nodes';
 import { nodeCoreFit } from '@/lib/old/nodeCoreFit';
 
@@ -297,7 +297,7 @@ export interface PositionDraft {
    * направления: три значения на чтении, и на записи отсутствие ключа значит
    * «не трогай».
    */
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
   /** Правил ли оператор ногу этой позиции. Без флага сохранение экрана, на
    *  котором поля никто не трогал, отправило бы `null` и сбросило бы выбор. */
   linkTouched?: boolean;
@@ -322,7 +322,7 @@ export interface DirectionDraft {
    * входа».
    */
   linkProtocol?: LinkCell | null;
-  linkParams?: LinkParams | null;
+  linkParams?: NativeLinkParams | null;
   /** Только для показа: назначает сервер, обратно не уходит никогда. */
   linkPort?: number | null;
   /**
@@ -940,7 +940,7 @@ export function refusedLinkPorts(err: unknown): LinkPortConflict[] | null {
  * значение последней позиции (`inherited`), как у ячейки.
  */
 export interface UnderlayFacts {
-  value: LinkUnderlay;
+  value: NativeLinkUnderlay;
   /** Направление без своего ключа идёт как последняя позиция. */
   inherited: boolean;
   missing: { id: string; name: string }[];
@@ -950,8 +950,8 @@ export interface UnderlayFacts {
 export function underlayFacts(
   nodeIds: readonly string[],
   nodeById: ReadonlyMap<string, Node>,
-  own: LinkUnderlay | undefined,
-  inherited?: LinkUnderlay,
+  own: NativeLinkUnderlay | undefined,
+  inherited?: NativeLinkUnderlay,
 ): UnderlayFacts {
   const missing: { id: string; name: string }[] = [];
   const silent: string[] = [];
@@ -974,7 +974,7 @@ export function underlayFacts(
  * «как у позиции» было нечем, а явный `direct` у направления побеждает `awg`
  * позиции.
  */
-export type UnderlayChoice = LinkUnderlay | 'inherit';
+export type UnderlayChoice = NativeLinkUnderlay | 'inherit';
 
 /**
  * Где стоит переключатель:
@@ -1061,7 +1061,40 @@ export interface LegUnderlay {
   /** Что показывает переключатель: у направления без ключа `inherit`, у
    *  остальных действующее значение. */
   choice: UnderlayChoice;
+  /** GRE is visible only as a truthful, non-writable preview until the Go
+   * panel can apply the two-ended material. */
+  greAvailability: GreAvailability;
+  greMtu?: number;
+  onGreMtu: (value: number) => void;
   onChange: (value: UnderlayChoice) => void;
+}
+
+export interface GreAvailability {
+  state: 'unsupported' | 'available';
+  nodeNames: string[];
+}
+
+/**
+ * The operator API reports this capability on each node's `cores` inventory.
+ * greApplyV1 is the server admission/readiness bit, not tunnel liveness. A
+ * pair with both bits may be selected; a later GRE_MATERIAL_UNAVAILABLE
+ * response is handled as a save refusal and never rewritten to Direct.
+ */
+export function greAvailability(
+  nodeIds: readonly string[],
+  nodeById: ReadonlyMap<string, Node>,
+): GreAvailability {
+  const ids = [...new Set(nodeIds.filter(Boolean))];
+  const nodeNames = ids.flatMap((id) => {
+    const name = nodeById.get(id)?.name;
+    return name ? [name] : [];
+  });
+  const supportsApply = (id: string) => {
+    const cores = nodeById.get(id)?.cores;
+    return cores?.greTunnelV1 === true && cores.greApplyV1 === true;
+  };
+  if (ids.length === 0 || !ids.every(supportsApply)) return { state: 'unsupported', nodeNames };
+  return { state: 'available', nodeNames };
 }
 
 /**
@@ -1071,11 +1104,14 @@ export interface LegUnderlay {
 export function legUnderlay(
   nodeIds: readonly string[],
   nodeById: ReadonlyMap<string, Node>,
-  own: LinkUnderlay | undefined,
-  inherited: LinkUnderlay | undefined,
+  own: NativeLinkUnderlay | undefined,
+  inherited: NativeLinkUnderlay | undefined,
   refusedNames: readonly string[],
   onChange: (value: UnderlayChoice) => void,
   place: UnderlayPlace = 'position',
+  greState: GreAvailability = greAvailability(nodeIds, nodeById),
+  greMtu?: number,
+  onGreMtu: (value: number) => void = () => undefined,
 ): LegUnderlay {
   const names = new Set(nodeIds.map((id) => nodeById.get(id)?.name).filter((n): n is string => Boolean(n)));
   const facts = underlayFacts(nodeIds, nodeById, own, inherited);
@@ -1084,6 +1120,9 @@ export function legUnderlay(
     refused: refusedNames.filter((n) => names.has(n)),
     place,
     choice: place === 'direction' ? (own ?? 'inherit') : facts.value,
+    greAvailability: greState,
+    greMtu,
+    onGreMtu,
     onChange,
   };
 }
@@ -1094,11 +1133,22 @@ export function legUnderlay(
  * `underlay`, а не пишет `direct`. Пустой объект уходит как `null`: сервер
  * читает их одинаково, а `null` честно говорит «ничего не выбрано».
  */
-export function withUnderlay(params: LinkParams | null | undefined, choice: UnderlayChoice): LinkParams | null {
-  const next: LinkParams = { ...(params ?? {}) };
-  if (choice === 'inherit') delete next.underlay;
-  else next.underlay = choice;
+export function withUnderlay(params: NativeLinkParams | null | undefined, choice: UnderlayChoice): NativeLinkParams | null {
+  const next: NativeLinkParams = { ...(params ?? {}) };
+  if (choice === 'inherit') {
+    delete next.underlay;
+    delete next.greMtu;
+  } else {
+    next.underlay = choice;
+    if (choice !== 'gre') delete next.greMtu;
+    else if (!Number.isInteger(next.greMtu) || (next.greMtu ?? 0) < 1280 || (next.greMtu ?? 0) > 1476) next.greMtu = 1400;
+  }
   return Object.keys(next).length > 0 ? next : null;
+}
+
+export function withGreMtu(params: NativeLinkParams | null | undefined, value: number): NativeLinkParams | null {
+  const next: NativeLinkParams = { ...(params ?? {}), underlay: 'gre', greMtu: value };
+  return next;
 }
 
 /**
@@ -1114,6 +1164,15 @@ export function refusedUnderlay(err: unknown): string[] | null {
   if (!data || data.error !== 'LINK_UNDERLAY_NOT_ON_NODE') return null;
   if (!Array.isArray(data.nodeNames)) return [];
   return data.nodeNames.filter((n): n is string => typeof n === 'string' && n !== '');
+}
+
+/** The Go apply path can still refuse a stored GRE leg after the form round-trip.
+ * Keep that refusal explicit; never silently rewrite the leg to direct. */
+export function refusedGre(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const res = (err as { response?: { status?: number; data?: unknown } }).response;
+  if (!res || res.status !== 409 || !res.data || typeof res.data !== 'object') return false;
+  return (res.data as { error?: unknown }).error === 'GRE_MATERIAL_UNAVAILABLE';
 }
 
 /**
