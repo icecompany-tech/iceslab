@@ -119,6 +119,7 @@ type Manager struct {
 	proc      *subprocess.Subprocess
 	greUntil  time.Time
 	greCancel context.CancelFunc
+	greTimer  *time.Timer
 	// socks is the last accepted set of listeners, which is what the reserved
 	// ports are reported from. Cleared when the chain is stopped.
 	socks []dto.ChainSocks
@@ -388,7 +389,12 @@ func (m *Manager) apply(ctx context.Context, block *dto.NodeChain, until time.Ti
 	m.mu.Lock()
 	old := m.proc
 	oldCancel := m.greCancel
+	if m.greTimer != nil {
+		m.greTimer.Stop()
+		m.greTimer = nil
+	}
 	m.greCancel = nil
+	m.greUntil = time.Time{}
 	accepted := *block
 	m.accepted = &accepted
 	m.socks = append([]dto.ChainSocks(nil), block.Socks...)
@@ -433,7 +439,7 @@ func (m *Manager) apply(ctx context.Context, block *dto.NodeChain, until time.Ti
 	lifetime := m.cfg.Lifetime
 	var cancel context.CancelFunc
 	if verify != nil {
-		lifetime, cancel = context.WithDeadline(lifetime, until)
+		lifetime, cancel = context.WithCancel(lifetime)
 	}
 	if err := proc.Start(lifetime); err != nil {
 		if cancel != nil {
@@ -444,8 +450,10 @@ func (m *Manager) apply(ctx context.Context, block *dto.NodeChain, until time.Ti
 
 	m.mu.Lock()
 	m.proc = proc
-	m.greUntil = until
 	m.greCancel = cancel
+	if cancel != nil {
+		m.setGREProcessDeadlineLocked(proc, until)
+	}
 	m.mu.Unlock()
 	m.readVersion(ctx)
 
@@ -491,6 +499,10 @@ func (m *Manager) stop(why string) error {
 	m.proc = nil
 	m.greUntil = time.Time{}
 	m.greCancel = nil
+	if m.greTimer != nil {
+		m.greTimer.Stop()
+		m.greTimer = nil
+	}
 	m.accepted = nil
 	m.socks = nil
 	m.tproxyPort = 0

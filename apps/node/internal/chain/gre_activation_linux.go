@@ -65,6 +65,8 @@ type GRECoordinator struct {
 	local      GREProof
 	activeTill time.Time
 	selectedTo time.Time
+	staged     *greRenewalStage
+	renewed    GRERenewal
 }
 
 func NewGRECoordinator(manager *GREManager, gate GREGate) (*GRECoordinator, error) {
@@ -95,6 +97,8 @@ func (c *GRECoordinator) close(ctx context.Context, cause error) error {
 	c.epoch++
 	c.local = GREProof{}
 	c.activeTill = time.Time{}
+	c.staged = nil
+	c.renewed = GRERenewal{}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := c.gate.BlockGRE(closeCtx); err != nil {
@@ -130,6 +134,13 @@ func (c *GRECoordinator) Prepare(ctx context.Context, attempt GREAttempt) error 
 		if attempt == c.attempt && c.prepared && now.Before(c.preparedTo) {
 			return nil
 		}
+	}
+	state, err := c.manager.load()
+	if err != nil {
+		return err
+	}
+	if attempt.Revision <= state.RenewalFloor {
+		return ErrGREStale
 	}
 	if err := c.close(ctx, nil); err != nil {
 		return err
@@ -357,6 +368,13 @@ func (c *GRECoordinator) Withdraw(ctx context.Context, linkID uuid.UUID, revisio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.attempt.ID != uuid.Nil && (c.attempt.Spec.LinkID != linkID || revision <= c.attempt.Revision) {
+		return ErrGREStale
+	}
+	state, err := c.manager.load()
+	if err != nil {
+		return err
+	}
+	if revision <= state.RenewalFloor && (revision != state.Revision || state.Desired != nil) {
 		return ErrGREStale
 	}
 	if err := c.close(ctx, nil); err != nil {

@@ -65,13 +65,14 @@ type GREManager struct {
 }
 
 type greState struct {
-	Slot     int
-	Owner    uuid.UUID
-	LinkID   uuid.UUID
-	Revision uint64
-	Desired  *GRESpec // nil is a durable withdrawal tombstone.
-	Policy   *greEndpoints
-	Removed  bool `json:",omitempty"` // Kernel cleanup was confirmed.
+	Slot         int
+	Owner        uuid.UUID
+	LinkID       uuid.UUID
+	Revision     uint64
+	Desired      *GRESpec // nil is a durable withdrawal tombstone.
+	Policy       *greEndpoints
+	Removed      bool   `json:",omitempty"` // Kernel cleanup was confirmed.
+	RenewalFloor uint64 `json:",omitempty"`
 }
 
 func NewGREManager(cfg GREConfig) (*GREManager, error) {
@@ -543,7 +544,7 @@ func (m *GREManager) prepare(ctx context.Context, revision uint64, spec GRESpec,
 	if state.LinkID != uuid.Nil && state.LinkID != spec.LinkID {
 		return GREPath{}, fmt.Errorf("%w: slot belongs to another link", ErrGREConflict)
 	}
-	if revision == 0 || revision < state.Revision {
+	if revision == 0 || revision < state.Revision || revision != state.Revision && revision <= state.RenewalFloor {
 		return GREPath{}, ErrGREStale
 	}
 	if revision == state.Revision && state.Desired == nil {
@@ -689,7 +690,8 @@ func (m *GREManager) Withdraw(ctx context.Context, linkID uuid.UUID, revision ui
 	if linkID == uuid.Nil || state.LinkID != uuid.Nil && state.LinkID != linkID {
 		return fmt.Errorf("%w: slot belongs to another link", ErrGREConflict)
 	}
-	if revision == 0 || revision < state.Revision || revision == state.Revision && state.Desired != nil {
+	if revision == 0 || revision < state.Revision || revision != state.Revision && revision <= state.RenewalFloor ||
+		revision == state.Revision && state.Desired != nil {
 		return ErrGREStale
 	}
 	if err := m.cfg.CanAdmin(); err != nil {

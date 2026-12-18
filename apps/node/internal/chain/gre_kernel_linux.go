@@ -125,6 +125,10 @@ func (g *GREKernelGate) verifyActive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return g.verifyActiveLocked(ctx, state)
+}
+
+func (g *GREKernelGate) verifyActiveLocked(ctx context.Context, state greState) error {
 	if !g.owns(state) || state.Desired == nil || state.Revision != g.revision || !g.selected ||
 		!time.Now().Before(g.limit.Truncate(time.Second)) {
 		return ErrGREUnverified
@@ -144,6 +148,73 @@ func (g *GREKernelGate) verifyActive(ctx context.Context) error {
 		return ErrGREUnverified
 	}
 	return nil
+}
+
+// reserveRenewal records the high-water mark independently of the forwarding
+// revision. It does not write to nft or change the device/policy routes.
+func (g *GREKernelGate) reserveRenewal(ctx context.Context, previous, next GREAttempt) error {
+	unlock, err := g.manager.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	state, err := g.manager.load()
+	if err != nil {
+		return err
+	}
+	if state.Desired == nil || *state.Desired != previous.Spec || previous.Spec != next.Spec ||
+		state.Revision != previous.Revision || next.Revision <= max(state.Revision, state.RenewalFloor) {
+		return ErrGREStale
+	}
+	if err := g.verifyActiveLocked(ctx, state); err != nil {
+		return err
+	}
+	state.RenewalFloor = next.Revision
+	return g.manager.save(state)
+}
+
+// renew advances the durable revision before one nft transaction over the
+// existing owned table. An ambiguous error must make the caller close GRE.
+func (g *GREKernelGate) renew(ctx context.Context, previous, next GREAttempt, until time.Time) (bool, error) {
+	unlock, err := g.manager.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	state, err := g.manager.load()
+	if err != nil {
+		return false, err
+	}
+	if state.Desired == nil || *state.Desired != previous.Spec || next.Spec != previous.Spec ||
+		state.Revision != previous.Revision || state.RenewalFloor != next.Revision || next.Revision <= state.Revision ||
+		!until.Truncate(time.Second).After(g.limit.Truncate(time.Second)) || until.After(next.ValidUntil) {
+		return false, ErrGREStale
+	}
+	if err := g.verifyActiveLocked(ctx, state); err != nil {
+		return false, err
+	}
+	cutoff := g.limit.Truncate(time.Second)
+	if time.Until(cutoff) < time.Second {
+		return false, ErrGREUnverified
+	}
+	ctx, cancel := context.WithDeadline(ctx, cutoff)
+	defer cancel()
+	state.Revision = next.Revision
+	if err := g.manager.save(state); err != nil {
+		return true, err
+	}
+	g.revision, g.limit, g.selected = state.Revision, until, false
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if err := g.replace(ctx, state, until, false); err != nil {
+		return true, err
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	g.selected = true
+	return true, nil
 }
 
 func (g *GREKernelGate) tableIdentity(state greState) (string, string) {
