@@ -3,6 +3,7 @@ package orphan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,4 +60,39 @@ func Run(ctx context.Context, db database, now time.Time, enqueue func(context.C
 			return total, nil
 		}
 	}
+}
+
+// ReconcileCutover accepts only an explicit backlog from a single cutover.
+// Each reservation commits with a normal membership job. The job carries the
+// subscriber ID, so the worker rereads current grants when it runs.
+func ReconcileCutover(ctx context.Context, db database, cutoverID uuid.UUID, userIDs []uuid.UUID, enqueue func(context.Context, pgx.Tx, uuid.UUID) error) (CutoverResult, error) {
+	if enqueue == nil {
+		return CutoverResult{}, errors.New("invalid cutover reconciliation batch")
+	}
+	if err := validateCutover(cutoverID, userIDs); err != nil {
+		return CutoverResult{}, err
+	}
+	var result CutoverResult
+	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		rows, err := sqlcgen.New(tx).ReserveCutoverCandidates(ctx, sqlcgen.ReserveCutoverCandidatesParams{UserIds: userIDs, CutoverID: cutoverID})
+		if err != nil {
+			return fmt.Errorf("reserve cutover subscribers: %w", err)
+		}
+		result.Skipped = len(userIDs) - len(rows)
+		for _, row := range rows {
+			if !row.Reserved {
+				result.AlreadyQueued++
+				continue
+			}
+			if err := enqueue(ctx, tx, row.ID); err != nil {
+				return fmt.Errorf("queue cutover membership: %w", err)
+			}
+			result.Queued++
+		}
+		return nil
+	})
+	if err != nil {
+		return CutoverResult{}, fmt.Errorf("commit cutover reconciliation: %w", err)
+	}
+	return result, nil
 }

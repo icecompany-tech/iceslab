@@ -17,7 +17,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/orphan"
 )
 
-const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all | memberships reconcile-cutover <cutover UUID> <user UUID>..."
+const membershipUsage = "usage: iceslab memberships migrate | memberships set <user UUID> <squad UUID>... | memberships set <user UUID> --all | memberships reconcile-cutover <cutover UUID> <user UUID> [<user UUID> ...]"
 
 type membershipCommand struct {
 	action       string
