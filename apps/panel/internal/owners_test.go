@@ -51,6 +51,7 @@ func owners() map[string]string {
 		"profile_revisions":             "catalog",
 		"profile_node_bindings":         "catalog",
 		"hosts":                         "catalog",
+		"host_bulk_receipts":            "catalog",
 		"operator_recipes":              "catalog",
 		"recipe_hidden":                 "catalog",
 		// The A-150 reserve: the two models without @@map.

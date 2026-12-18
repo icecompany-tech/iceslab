@@ -64,6 +64,7 @@ export const TABLES = [
   // A-229. After users and groups, which point at it with RESTRICT; the name is
   // unique, so a row left behind would refuse the next test's create.
   'routing_presets',
+  'host_bulk_receipts',
   'hosts',
   'profile_node_bindings',
   'profile_revisions',
