@@ -498,6 +498,38 @@ func geoClientFor(check func(string) error, allowed func(netip.Addr) bool) *http
 		return check(r.URL.String())
 	}}
 }
+
+const ruleSourceLimit = 1 << 20
+
+func fetchRuleSource(ctx context.Context, client *http.Client, address, geoKind string) ruleDownload {
+	broken := func(reason string) ruleDownload { return ruleDownload{broken: reason} }
+	if CheckRuleURL(address) != nil {
+		return broken(ErrRuleURL.Error())
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return broken(ErrRuleURL.Error())
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return broken("could not read list source")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return broken(fmt.Sprintf("list source returned HTTP %d", resp.StatusCode))
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, ruleSourceLimit+1))
+	if err != nil {
+		return broken("could not read list source")
+	}
+	if len(raw) > ruleSourceLimit {
+		return broken("list source exceeds size limit")
+	}
+	return parseRuleSource(raw, geoKind)
+}
+
 func fetch(ctx context.Context, client *http.Client, s downloadSpec) fetched {
 	bad := func(s string) fetched { return fetched{Broken: s} }
 	get := func(address string, cap int64, timeout time.Duration, etag, last *string) ([]byte, http.Header, int, error) {

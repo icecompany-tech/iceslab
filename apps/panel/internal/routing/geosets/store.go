@@ -472,7 +472,10 @@ func storeRuleDownload(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, ki
 			return false, fmt.Errorf("record rule list failure: %w", err)
 		}
 	}
-	return changed, q.RecordRuleRefresh(ctx, sqlcgen.RecordRuleRefreshParams{ID: id, Entries: rule.entries})
+	if err := q.RecordRuleRefresh(ctx, sqlcgen.RecordRuleRefreshParams{ID: id, Entries: rule.entries}); err != nil {
+		return changed, fmt.Errorf("record rule refresh: %w", err)
+	}
+	return changed, nil
 }
 func geoProducer(pool *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 	client, e := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: "panel"})
@@ -500,7 +503,7 @@ func EnqueueRuleFetch(ctx context.Context, pool *pgxpool.Pool, tx Tx, id uuid.UU
 	q := sqlcgen.New(tx)
 	source, err := q.LockedGeoSource(ctx, id)
 	if err != nil {
-		return err
+		return fmt.Errorf("lock rule geo source: %w", err)
 	}
 	if source.SourceType != "rule-url" {
 		if source.SourceType == "rule-manual" {
@@ -519,7 +522,10 @@ func EnqueueRuleFetch(ctx context.Context, pool *pgxpool.Pool, tx Tx, id uuid.UU
 	if err != nil || !inserted {
 		return err
 	}
-	return q.CheckingGeoSource(ctx, id)
+	if err := q.CheckingGeoSource(ctx, id); err != nil {
+		return fmt.Errorf("mark rule geo source checking: %w", err)
+	}
+	return nil
 }
 func EnqueueFetch(ctx context.Context, pool *pgxpool.Pool, tx Tx, id uuid.UUID) error {
 	p, e := geoProducer(pool)

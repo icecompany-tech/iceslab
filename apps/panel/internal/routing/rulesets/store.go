@@ -69,7 +69,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (RuleSet, error) {
 func (s *Store) Save(ctx context.Context, id *uuid.UUID, in Input) (RuleSet, error) {
 	if in.Source == "url" && in.URL != nil {
 		if err := geosets.CheckRuleURL(*in.URL); err != nil {
-			return RuleSet{}, err
+			return RuleSet{}, fmt.Errorf("validate rule set source URL: %w", err)
 		}
 	}
 	kind := "geosite"

@@ -1,23 +1,18 @@
 package geosets
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	ruleSourceLimit = 1 << 20
-	MaxRuleEntries  = 16384
+	MaxRuleEntries = 16384
 )
 
 var (
@@ -37,19 +32,21 @@ func CheckRuleURL(raw string) error {
 	return nil
 }
 
-var blockedRuleRanges = []netip.Prefix{
-	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("3fff::/20"),
-}
-
-var publicRuleIPv6 = netip.MustParsePrefix("2000::/3")
-
 func allowedRuleIP(ip netip.Addr) bool {
-	if ip.Zone() != "" || !allowedIP(ip) || ip.Is6() && !publicRuleIPv6.Contains(ip) {
+	if ip.Zone() != "" || !allowedIP(ip) || ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
 		return false
 	}
-	for _, prefix := range blockedRuleRanges {
+	for _, prefix := range [...]netip.Prefix{
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("192.88.99.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("2001::/23"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("3fff::/20"),
+	} {
 		if prefix.Contains(ip) {
 			return false
 		}
@@ -136,32 +133,8 @@ type ruleDownload struct {
 	broken  string
 }
 
-func fetchRuleSource(ctx context.Context, client *http.Client, address, geoKind string) ruleDownload {
+func parseRuleSource(raw []byte, geoKind string) ruleDownload {
 	broken := func(reason string) ruleDownload { return ruleDownload{broken: reason} }
-	if CheckRuleURL(address) != nil {
-		return broken(ErrRuleURL.Error())
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return broken(ErrRuleURL.Error())
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return broken("could not read list source")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return broken(fmt.Sprintf("list source returned HTTP %d", resp.StatusCode))
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, ruleSourceLimit+1))
-	if err != nil {
-		return broken("could not read list source")
-	}
-	if len(raw) > ruleSourceLimit {
-		return broken("list source exceeds size limit")
-	}
 	if !utf8.Valid(raw) {
 		return broken("list source is not UTF-8")
 	}
