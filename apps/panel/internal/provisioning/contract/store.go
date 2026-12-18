@@ -37,7 +37,11 @@ type greGenerationReader interface {
 type greEndpointReader func(context.Context, sqlcgen.DBTX, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, int32, uuid.UUID, uuid.UUID, time.Time) (wire.ChainGRETunnel, time.Time, error)
 
 func defaultGREEndpoint(ctx context.Context, db sqlcgen.DBTX, cascade, from, to, node uuid.UUID, tag int32, fromGeneration, toGeneration uuid.UUID, at time.Time) (wire.ChainGRETunnel, time.Time, error) {
-	return topology.ActiveGREEndpoint(ctx, db, cascade, from, to, node, tag, fromGeneration, toGeneration, at)
+	material, expires, err := topology.ActiveGREEndpoint(ctx, db, cascade, from, to, node, tag, fromGeneration, toGeneration, at)
+	if err != nil {
+		return wire.ChainGRETunnel{}, time.Time{}, fmt.Errorf("read active GRE endpoint: %w", err)
+	}
+	return material, expires, nil
 }
 
 func (s greMaterialSource) ActiveGREMaterial(ctx context.Context, cascade, from, to, node uuid.UUID, tag int32, at time.Time) (wire.ChainGRETunnel, error) {
