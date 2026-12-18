@@ -174,7 +174,7 @@ func (a *greHandoverAgents) identity(node uuid.UUID) wire.GREIdentity {
 func (a *greHandoverAgents) GRECascadeCapabilities(_ context.Context, nodes []uuid.UUID) (map[uuid.UUID]fleet.CascadeCapability, error) {
 	facts := make(map[uuid.UUID]fleet.CascadeCapability, len(nodes))
 	for _, node := range nodes {
-		facts[node] = fleet.CascadeCapability{GRETunnelV1: true, GREApplyV1: node != a.oldNode, Engines: []string{"singbox"}, ChainEngine: "singbox"}
+		facts[node] = fleet.CascadeCapability{GRETunnelV1: true, GREApplyV1: true, GRERenewalV1: node != a.oldNode, Engines: []string{"singbox"}, ChainEngine: "singbox"}
 	}
 	return facts, nil
 }

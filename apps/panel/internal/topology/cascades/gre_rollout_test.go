@@ -59,6 +59,11 @@ func TestGRESS2022RolloutScopeAndCredentials(t *testing.T) {
 	legs[0].cell = "shadowsocks"
 	ready := node
 	ready.GREApplyV1 = true
+	ready.GRERenewalV1 = true
+	node.GREApplyV1 = true
+	if NodeCanApplyGRE(node) {
+		t.Fatal("agent with tunnel and apply but no renewal was admitted")
+	}
 	facts := cascadeCapabilities{from: ready, to: node}
 	var refusal *CapabilityError
 	if err := facts.checkGRE(legs, true); !errors.As(err, &refusal) || refusal.Status != 409 ||
@@ -69,7 +74,7 @@ func TestGRESS2022RolloutScopeAndCredentials(t *testing.T) {
 	if err := facts.checkGRE(legs, true); err != nil {
 		t.Fatalf("explicit bilateral apply capability refused: %v", err)
 	}
-	node.GREApplyV1 = true
+	node.GRERenewalV1 = true
 	if !NodeCanApplyGRE(node) {
 		t.Fatal("verified node capability refused")
 	}

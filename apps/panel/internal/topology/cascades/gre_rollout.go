@@ -25,7 +25,7 @@ func verifiedGRESS2022(req TopologyMaterialRequest, legs []legPlan) bool {
 
 // NodeCanApplyGRE checks the reported engine and GRE capability for R1.
 func NodeCanApplyGRE(f fleet.CascadeCapability) bool {
-	return f.GRETunnelV1 && f.GREApplyV1 && (f.ChainEngine == "singbox" || f.ChainEngine == "sing-box") &&
+	return f.GRETunnelV1 && f.GREApplyV1 && f.GRERenewalV1 && (f.ChainEngine == "singbox" || f.ChainEngine == "sing-box") &&
 		slices.Contains(f.Engines, "singbox")
 }
 
