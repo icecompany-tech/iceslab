@@ -39,7 +39,7 @@ func decodeOrdered(data []byte) (orderedValue, error) {
 func readOrdered(dec *json.Decoder) (orderedValue, error) {
 	token, err := dec.Token()
 	if err != nil {
-		return orderedValue{}, err
+		return orderedValue{}, fmt.Errorf("read JSON token: %w", err)
 	}
 	if delim, ok := token.(json.Delim); ok {
 		switch delim {
@@ -48,7 +48,7 @@ func readOrdered(dec *json.Decoder) (orderedValue, error) {
 			for dec.More() {
 				keyToken, err := dec.Token()
 				if err != nil {
-					return orderedValue{}, err
+					return orderedValue{}, fmt.Errorf("read object key: %w", err)
 				}
 				key, ok := keyToken.(string)
 				if !ok {
@@ -61,7 +61,7 @@ func readOrdered(dec *json.Decoder) (orderedValue, error) {
 				value.members = append(value.members, orderedMember{key: key, value: child})
 			}
 			if _, err := dec.Token(); err != nil {
-				return orderedValue{}, err
+				return orderedValue{}, fmt.Errorf("close JSON object: %w", err)
 			}
 			return value, nil
 		case '[':
@@ -74,7 +74,7 @@ func readOrdered(dec *json.Decoder) (orderedValue, error) {
 				value.elems = append(value.elems, child)
 			}
 			if _, err := dec.Token(); err != nil {
-				return orderedValue{}, err
+				return orderedValue{}, fmt.Errorf("close JSON array: %w", err)
 			}
 			return value, nil
 		default:
@@ -98,7 +98,10 @@ func readOrdered(dec *json.Decoder) (orderedValue, error) {
 	default:
 		return orderedValue{}, fmt.Errorf("unsupported JSON token %T", token)
 	}
-	return orderedValue{kind: 's', scalar: raw}, err
+	if err != nil {
+		return orderedValue{}, fmt.Errorf("encode JSON string: %w", err)
+	}
+	return orderedValue{kind: 's', scalar: raw}, nil
 }
 
 func (value orderedValue) MarshalCompact() []byte {

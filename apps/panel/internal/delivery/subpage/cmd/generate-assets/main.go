@@ -24,7 +24,13 @@ func generate(root, output string) error {
 	if err := os.MkdirAll(output, 0o755); err != nil {
 		return fmt.Errorf("create output: %w", err)
 	}
-	read := func(name string) ([]string, error) { return gen.Read(filepath.Join(sourceDir, name)) }
+	read := func(name string) ([]string, error) {
+		lines, err := gen.Read(filepath.Join(sourceDir, name))
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		return lines, nil
+	}
 	css, err := read("page-css.json")
 	if err != nil {
 		return err
@@ -38,11 +44,11 @@ func generate(root, output string) error {
 	}
 	drawer, err := gen.ReadQRDrawer(filepath.Join(sourceDir, "qr-drawer.json"))
 	if err != nil {
-		return err
+		return fmt.Errorf("read QR drawer: %w", err)
 	}
 	qr, err := gen.RenderQRScript(gen.JoinLF(encoder), drawer)
 	if err != nil {
-		return err
+		return fmt.Errorf("render QR script: %w", err)
 	}
 	if err := writeAsset(output, "qr.js", qr); err != nil {
 		return err
@@ -52,15 +58,15 @@ func generate(root, output string) error {
 	}
 	scriptSource, err := gen.ReadPageScript(filepath.Join(sourceDir, "page-script.json"))
 	if err != nil {
-		return err
+		return fmt.Errorf("read page script: %w", err)
 	}
 	labelsSource, err := gen.ReadLabelSource(filepath.Join(sourceDir, "subpage-labels.json"))
 	if err != nil {
-		return err
+		return fmt.Errorf("read subpage labels: %w", err)
 	}
 	labels, err := gen.ProjectLabels(labelsSource)
 	if err != nil {
-		return err
+		return fmt.Errorf("project subpage labels: %w", err)
 	}
 	for _, lang := range []string{"ru", "en"} {
 		localeData, ok := labels[lang]
@@ -69,11 +75,11 @@ func generate(root, output string) error {
 		}
 		locale, err := gen.PageScriptLocaleFromLabels(localeData)
 		if err != nil {
-			return err
+			return fmt.Errorf("build %s locale: %w", lang, err)
 		}
 		script, err := gen.RenderPageScript(scriptSource, locale, "__SUBPAGE_URL__")
 		if err != nil {
-			return err
+			return fmt.Errorf("render %s page script: %w", lang, err)
 		}
 		if err := writeAsset(output, "client-"+lang+".js", script); err != nil {
 			return err
@@ -81,7 +87,7 @@ func generate(root, output string) error {
 	}
 	registry, err := gen.BuildRegistry(filepath.Join(sourceDir, "page-catalog.json"), filepath.Join(sourceDir, "glyphs.json"), filepath.Join(root, "packages", "shared", "src", "transport-catalog.json"), filepath.Join(sourceDir, "subpage-labels.json"))
 	if err != nil {
-		return err
+		return fmt.Errorf("build subpage registry: %w", err)
 	}
 	if err := writeAsset(output, "registry.json", string(registry)); err != nil {
 		return err

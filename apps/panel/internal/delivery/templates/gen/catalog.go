@@ -53,5 +53,9 @@ func RenderDefaults() ([]byte, error) {
 		fmt.Fprintf(&source, "\t{ ID: %q, Type: %q, Name: %q, Body: %q, IsDefault: %t, IsBuiltIn: %t, UpdatedAt: %q, CurrentRevision: %d },\n", row.ID, row.Type, row.Name, row.Body, row.IsDefault, row.IsBuiltIn, row.UpdatedAt, row.CurrentRevision)
 	}
 	fmt.Fprintln(&source, "} }")
-	return format.Source(source.Bytes())
+	rendered, err := format.Source(source.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("format generated defaults: %w", err)
+	}
+	return rendered, nil
 }

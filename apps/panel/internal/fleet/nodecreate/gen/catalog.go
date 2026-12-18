@@ -223,7 +223,7 @@ func isLowerHex(value string, length int) bool {
 		return false
 	}
 	for _, char := range value {
-		if !(char >= '0' && char <= '9') && !(char >= 'a' && char <= 'f') {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
 			return false
 		}
 	}
@@ -236,7 +236,7 @@ func ensureEOF(dec *json.Decoder) error {
 		if err == nil {
 			return errors.New("unexpected trailing value")
 		}
-		return err
+		return fmt.Errorf("decode trailing value: %w", err)
 	}
 	return nil
 }
@@ -284,7 +284,7 @@ func project(entry sourceEntry) builtinEntry {
 		if len(release.Assets) > 0 {
 			assets = make(map[string]builtinAsset, len(release.Assets))
 			for arch, asset := range release.Assets {
-				assets[arch] = builtinAsset{URL: asset.URL, File: asset.File, SHA256: asset.SHA256}
+				assets[arch] = builtinAsset(asset)
 			}
 		}
 		result.Releases = append(result.Releases, builtinRelease{
