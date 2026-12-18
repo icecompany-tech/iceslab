@@ -1,14 +1,21 @@
 package render
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
+	wirecontract "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
 func TestStoredGREFinalPositionUsesDirectionOverride(t *testing.T) {
@@ -49,5 +56,100 @@ func TestStoredGREBlocksLegacyAndChainRendering(t *testing.T) {
 		if chain != nil || err == nil || !strings.Contains(err.Error(), "GRE") {
 			t.Fatal("chain render did not refuse GRE")
 		}
+	}
+}
+
+type requestGRETopology struct {
+	topology.ChainTopology
+}
+
+func (g requestGRETopology) ChainTopologyOf(context.Context, uuid.UUID) (*topology.ChainTopology, error) {
+	return &g.ChainTopology, nil
+}
+func (requestGRETopology) EnabledRulesOf(context.Context, uuid.UUID) ([]topology.PolicyRule, error) {
+	return nil, nil
+}
+func (requestGRETopology) NodePolicyRules(context.Context, uuid.UUID) ([]topology.PolicyRule, bool, error) {
+	return nil, false, nil
+}
+func (requestGRETopology) HopCascadeOf(context.Context, uuid.UUID) (*topology.HopCascade, error) {
+	return nil, nil
+}
+func (requestGRETopology) LegsFrom(context.Context, uuid.UUID, uuid.UUID, int32) (int, error) {
+	return 0, nil
+}
+
+type requestGRENodes struct {
+	node, peer uuid.UUID
+	secret     []byte
+}
+
+func (n requestGRENodes) LiveAddresses(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
+	return map[uuid.UUID]string{n.node: "198.51.100.2:2443", n.peer: "198.51.100.3:2443"}, nil
+}
+func (n requestGRENodes) Addresses(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
+	return map[uuid.UUID]string{n.node: "198.51.100.2:2443", n.peer: "198.51.100.3:2443"}, nil
+}
+func (n requestGRENodes) ChainSecret(context.Context, uuid.UUID) ([]byte, bool, error) {
+	return n.secret, true, nil
+}
+func (n requestGRENodes) Live(context.Context, uuid.UUID) (fleet.NodeRow, bool, error) {
+	return fleet.NodeRow{}, true, nil
+}
+
+type requestGREPolicies struct{}
+
+func (requestGREPolicies) List(context.Context) ([]routing.RoutePolicy, error) { return nil, nil }
+
+type requestGREOutbounds struct{}
+
+func (requestGREOutbounds) ByID(context.Context, []uuid.UUID) (map[uuid.UUID]routing.RawOutbound, error) {
+	return map[uuid.UUID]routing.RawOutbound{}, nil
+}
+
+type requestGREGates struct{}
+
+func (requestGREGates) EntryGate(context.Context, uuid.UUID, uuid.UUID) (subscribers.Gate, error) {
+	return subscribers.Gate{Kind: subscribers.GateNone}, nil
+}
+
+type requestGREMaterial struct{ material wirecontract.ChainGRETunnel }
+
+func (g requestGREMaterial) ActiveGREMaterial(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, int32, time.Time) (wirecontract.ChainGRETunnel, error) {
+	return g.material, nil
+}
+
+func TestRequestRendersActiveGREBeforeLegacyFragments(t *testing.T) {
+	node, peer, cascade, link := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	entryProtocol := "hysteria"
+	cred, err := linkmaterial.NewGRESS2022LinkCred(27003)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCred, err := json.Marshal(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material := wirecontract.ChainGRETunnel{LinkID: link.String(), Revision: "7", Iface: "gre-l3", LocalOuter: "198.51.100.2", RemoteOuter: "198.51.100.3", LocalInnerCIDR: "172.23.197.1/32", RemoteInner: "172.23.197.2", MTU: 1400}
+	topo := requestGRETopology{ChainTopology: topology.ChainTopology{
+		CascadeID:  cascade,
+		Positions:  []topology.ChainPosition{{Position: 0, EntryProtocol: &entryProtocol, NodeIDs: []uuid.UUID{node}}},
+		Directions: []topology.ChainDirection{{Tag: 1, LinkParams: []byte(`{"underlay":"gre"}`), NodeIDs: []uuid.UUID{peer}}},
+		Links:      []topology.ChainLink{{FromNodeID: node, ToNodeID: peer, DirectionTag: 1, Config: rawCred}},
+	}}
+	f := fake{facts: fleet.RenderFacts{Address: "198.51.100.2:2443"}}
+	r := New(f, f).WithChain(ChainSources{
+		Topology: topo, Policies: requestGREPolicies{}, Outbounds: requestGREOutbounds{}, Nodes: requestGRENodes{node: node, peer: peer, secret: bytes.Repeat([]byte{0x31}, 32)},
+		Gates: requestGREGates{}, GRE: requestGREMaterial{material: material},
+	})
+	req, err := r.Request(t.Context(), node)
+	if err != nil {
+		t.Fatalf("active GRE request was rejected by legacy preflight: %v", err)
+	}
+	if req == nil || req.Chain == nil || len(req.Chain.GRETunnels) != 1 || req.Cascade != nil {
+		t.Fatalf("request did not carry the active native GRE chain: %+v", req)
+	}
+	if !strings.Contains(string(req.Chain.Config), `"final":"out-d1"`) || strings.Contains(string(req.Chain.Config), `"tag":"direct"`) {
+		t.Fatalf("GRE chain fell back to legacy/direct config: %s", req.Chain.Config)
 	}
 }

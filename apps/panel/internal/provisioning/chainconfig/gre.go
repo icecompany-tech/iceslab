@@ -7,8 +7,19 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
+
+const greSS2022Method = linkmaterial.GRESS2022Method
+
+func greServerUser(c LinkCred) (string, string, error) {
+	server, user, ok := linkmaterial.GRESS2022Identities(c)
+	if !ok {
+		return "", "", fmt.Errorf("GRE SS2022 credential must contain distinct canonical 32-byte base64 server:user keys")
+	}
+	return server, user, nil
+}
 
 const (
 	minGREMTU  = 1280

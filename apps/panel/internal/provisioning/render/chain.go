@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -47,7 +48,7 @@ type chainNodes interface {
 // The provisioning package deliberately has no fallback source: until PANEL
 // wires the coordinator snapshot here, a GRE topology fails closed.
 type GREMaterialSource interface {
-	ActiveGREMaterial(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int32) (contract.ChainGRETunnel, error)
+	ActiveGREMaterial(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, int32, time.Time) (contract.ChainGRETunnel, error)
 }
 
 type entryGates interface {
@@ -248,11 +249,11 @@ func (r *Renderer) readTopology(ctx context.Context, node uuid.UUID) (*topo, err
 			from: l.FromNodeID, to: l.ToNodeID, tag: int(l.DirectionTag), cred: *cred,
 			underlay: legUnderlay(t, l.FromNodeID, l.ToNodeID, int(l.DirectionTag)),
 		}
-		if link.underlay == "gre" {
+		if link.underlay == "gre" && (link.from == node || link.to == node) {
 			if r.chain.GRE == nil {
 				return nil, fmt.Errorf("node %s: GRE link %s→%s has no active material source", node, link.from, link.to)
 			}
-			material, err := r.chain.GRE.ActiveGREMaterial(ctx, t.CascadeID, link.from, link.to, l.DirectionTag)
+			material, err := r.chain.GRE.ActiveGREMaterial(ctx, t.CascadeID, link.from, link.to, node, l.DirectionTag, time.Now().UTC())
 			if err != nil {
 				return nil, fmt.Errorf("node %s: read active GRE material: %w", node, err)
 			}
@@ -349,6 +350,7 @@ func (t *topo) greTunnels(node uuid.UUID) []contract.ChainGRETunnel {
 // inputFor is chainInputFor (cascade.service.ts:2933-3049); nil when no chain.
 func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input, error) {
 	var out []chainconfig.LegOut
+	greOut := false
 	mine := 0
 	for _, l := range t.links {
 		if l.from != node {
@@ -379,6 +381,12 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		leg := chainconfig.LegOut{Tag: l.tag, Host: host, Cred: l.cred}
 		if l.underlay == "gre" {
 			leg.Via = l.gre.Iface
+			var sourceErr error
+			leg.Source, sourceErr = chainconfig.GREInnerAddress(*l.gre, true)
+			if sourceErr != nil {
+				return nil, fmt.Errorf("GRE outbound local address: %w", sourceErr)
+			}
+			greOut = true
 		}
 		out = append(out, leg)
 	}
@@ -431,6 +439,7 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		}
 		if all || (greIncoming && !publicIncoming) {
 			inLeg.Listen = listen
+			inLeg.GRE = greIncoming
 		}
 		for _, l := range incoming {
 			c := chainconfig.LegClient{Tag: l.tag}
@@ -467,7 +476,7 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		if directionTags == nil {
 			directionTags = []int{}
 		}
-		in := &chainconfig.Input{Role: role, SocksPassword: secret, SelfHost: selfHost, DirectionTags: directionTags, Out: out, Foreign: foreign}
+		in := &chainconfig.Input{Role: role, SocksPassword: secret, SelfHost: selfHost, DirectionTags: directionTags, Out: out, Foreign: foreign, GRE: greOut}
 		if in.Out == nil {
 			in.Out = []chainconfig.LegOut{}
 		}
@@ -488,9 +497,9 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		return nil, nil
 	}
 	if role == "exit" {
-		return &chainconfig.Input{Role: role, SocksPassword: secret, In: inLeg}, nil
+		return &chainconfig.Input{Role: role, SocksPassword: secret, In: inLeg, GRE: inLeg.GRE}, nil
 	}
-	return &chainconfig.Input{Role: role, SocksPassword: secret, SelfHost: selfHost, In: inLeg, Out: out, Foreign: foreign}, nil
+	return &chainconfig.Input{Role: role, SocksPassword: secret, SelfHost: selfHost, In: inLeg, Out: out, Foreign: foreign, GRE: greOut || inLeg.GRE}, nil
 }
 
 // exitPolicy is exitPolicyFor (cascade.service.ts:2775-2810): the node policy of an

@@ -94,8 +94,29 @@ func legOutbound(tag string, host string, c LinkCred) (Obj, error) {
 	return nil, fmt.Errorf("chain: no outbound renderer for link cell %s", c.Protocol)
 }
 
-func linkInbound(leg LegIn) (Obj, error) {
+func linkInbound(leg LegIn, terminal bool) (Obj, error) {
 	c := leg.Cred
+	if leg.GRE {
+		if c.Protocol != "shadowsocks" || len(leg.Listen) != 1 || leg.Listen[0] == "" || leg.Listen[0] == "0.0.0.0" || c.Port < 1 || c.Port > 65535 {
+			return nil, fmt.Errorf("chain: invalid GRE inbound")
+		}
+		serverKey, userKey, err := greServerUser(c)
+		if err != nil {
+			return nil, fmt.Errorf("chain: invalid GRE SS2022 credential")
+		}
+		if terminal {
+			users := make([]any, 0, len(leg.Clients))
+			for _, cl := range leg.Clients {
+				users = append(users, Obj{"name": LinkUser(cl.Tag), "password": userKey})
+			}
+			return Obj{"type": "shadowsocks", "tag": "link-in", "listen": leg.Listen[0], "listen_port": c.Port, "method": c.Method, "password": serverKey, "users": users}, nil
+		}
+		users := make([]any, 0, len(leg.Clients))
+		for _, cl := range leg.Clients {
+			users = append(users, Obj{"username": LinkUser(cl.Tag), "password": userKey})
+		}
+		return Obj{"type": "socks", "tag": "link-in", "listen": "127.0.0.1", "listen_port": c.Port, "users": users}, nil
+	}
 	switch c.Protocol {
 	case "shadowsocks":
 		return Obj{"type": "shadowsocks", "tag": "link-in", "listen": "0.0.0.0", "listen_port": c.Port, "method": c.Method, "password": c.Psk}, nil
@@ -404,7 +425,7 @@ func Render(in Input) (Obj, error) {
 			inbounds = append(inbounds, Obj{"type": "tproxy", "tag": tproxyInTag, "listen": "127.0.0.1", "listen_port": tproxyPort})
 		}
 	case in.In != nil:
-		base, err := linkInbound(*in.In)
+		base, err := linkInbound(*in.In, in.Role == roleExit)
 		if err != nil {
 			return nil, err
 		}
@@ -441,6 +462,9 @@ func Render(in Input) (Obj, error) {
 		}
 		if leg.Via != "" {
 			o["bind_interface"] = leg.Via
+			if leg.Source != "" {
+				o["inet4_bind_address"] = leg.Source
+			}
 			return o, nil
 		}
 		family := DialFamily(in.SelfHost, leg.Host)
@@ -499,7 +523,9 @@ func Render(in Input) (Obj, error) {
 		}
 		outbounds = append(outbounds, urltest(outTag(autoTag), over))
 	}
-	outbounds = append(outbounds, Obj{"type": "direct", "tag": "direct"})
+	if !in.GRE || in.Role == roleExit {
+		outbounds = append(outbounds, Obj{"type": "direct", "tag": "direct"})
+	}
 	hasOut := func(tag string) bool {
 		for _, o := range outbounds {
 			if o.(Obj)["tag"] == tag {
@@ -547,8 +573,30 @@ func Render(in Input) (Obj, error) {
 	if (isEntry && len(policies) > 0) || (exitPolicy != nil && len(exitPolicy.Rules) > 0) {
 		ruleSets = in.RuleSets
 	}
-	route := Obj{"rules": rules}
-	if exitPolicy != nil {
+	if in.GRE {
+		if (in.Role == roleEntry && (len(in.Policies) > 0 || in.TProxy != nil || len(in.Foreign) > 0)) ||
+			(in.Role == roleExit && exitPolicy != nil && len(exitPolicy.Rules) > 0) {
+			return nil, fmt.Errorf("chain: GRE drawing does not support policy or foreign route rules")
+		}
+		if in.Role != roleExit {
+			if len(in.Out) != 1 || in.Out[0].Cred.Protocol != "shadowsocks" || in.Out[0].Cred.Method != greSS2022Method || in.Out[0].Via == "" || in.Out[0].Source == "" {
+				return nil, fmt.Errorf("chain: GRE drawing requires one SS2022-256 bound leg")
+			}
+			if _, _, err := greServerUser(in.Out[0].Cred); err != nil {
+				return nil, fmt.Errorf("chain: invalid GRE SS2022 credential: %w", err)
+			}
+			rules = nil
+		}
+	}
+	route := Obj{}
+	if !in.GRE {
+		route["rules"] = rules
+	}
+	if in.GRE && in.Role != roleExit {
+		route["final"] = outTag(in.Out[0].Tag)
+	} else if in.GRE && in.Role == roleExit {
+		route["final"] = "direct"
+	} else if exitPolicy != nil {
 		route["final"] = "direct"
 	}
 	if len(ruleSets) > 0 {

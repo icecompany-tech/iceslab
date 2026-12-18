@@ -14,10 +14,11 @@ type LinkCred = linkmaterial.LinkCred
 
 // LegOut is a leg out of this node towards the next hop, carrying one direction.
 type LegOut struct {
-	Tag  int      `json:"tag"`
-	Host string   `json:"host"`
-	Cred LinkCred `json:"cred"`
-	Via  string   `json:"via,omitempty"`
+	Tag    int      `json:"tag"`
+	Host   string   `json:"host"`
+	Cred   LinkCred `json:"cred"`
+	Via    string   `json:"via,omitempty"`
+	Source string   `json:"source,omitempty"`
 }
 
 // ForeignOut is a way out through a named outbound, dialled by the last position.
@@ -39,6 +40,7 @@ type LegIn struct {
 	Cred    LinkCred    `json:"cred"`
 	Clients []LegClient `json:"clients"`
 	Listen  []string    `json:"listen,omitempty"`
+	GRE     bool        `json:"gre,omitempty"`
 }
 
 // Policy is a route policy as the entry's chain carries it (chain-policy.ts). The
@@ -94,4 +96,5 @@ type Input struct {
 	TProxy        *TProxy      `json:"tproxy,omitempty"`
 	ExitPolicy    *ExitPolicy  `json:"exitPolicy,omitempty"`
 	SelfHost      string       `json:"selfHost,omitempty"`
+	GRE           bool         `json:"gre,omitempty"`
 }

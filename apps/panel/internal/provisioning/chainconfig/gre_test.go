@@ -1,12 +1,20 @@
 package chainconfig
 
 import (
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
+
+func syntheticGREServerUser() string {
+	server := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
+	user := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 32))
+	return server + ":" + user
+}
 
 func TestValidateGREMaterialRequiresOwnedPrivateIPv4Material(t *testing.T) {
 	from, to := uuid.New(), uuid.New()
@@ -59,5 +67,78 @@ func TestRenderUsesGREInterfaceAndInnerAddresses(t *testing.T) {
 	inbounds := in["inbounds"].([]any)
 	if got := inbounds[0].(Obj)["listen"]; got != "172.23.192.5" {
 		t.Fatalf("GRE inbound used wrong listen address: %v", got)
+	}
+}
+
+func TestRenderGRETwoEndSS2022FixtureIsNarrowAndFailClosed(t *testing.T) {
+	cred := LinkCred{Protocol: "shadowsocks", Port: 27003, Method: "2022-blake3-aes-256-gcm", Psk: syntheticGREServerUser()}
+	entry, err := Render(Input{
+		Role: roleEntry, GRE: true, SocksPassword: "synthetic-socks", DirectionTags: []int{1},
+		Out: []LegOut{{Tag: 1, Host: "172.23.197.2", Cred: cred, Via: "gre-l3", Source: "172.23.197.1"}},
+	})
+	if err != nil {
+		t.Fatalf("entry render: %v", err)
+	}
+	entryOut := entry["outbounds"].([]any)
+	if len(entryOut) != 1 {
+		t.Fatalf("entry outbounds=%d, want only GRE peer without direct fallback", len(entryOut))
+	}
+	out := entryOut[0].(Obj)
+	for key, want := range map[string]any{
+		"type": "shadowsocks", "server": "172.23.197.2", "method": cred.Method,
+		"bind_interface": "gre-l3", "inet4_bind_address": "172.23.197.1",
+	} {
+		if out[key] != want {
+			t.Fatalf("entry outbound %s=%v, want %v", key, out[key], want)
+		}
+	}
+	entryRoute := entry["route"].(Obj)
+	if entryRoute["final"] != "out-d1" {
+		t.Fatalf("entry final=%v, want out-d1", entryRoute["final"])
+	}
+	if _, ok := entryRoute["rules"]; ok {
+		t.Fatal("entry GRE drawing must not contain route rules")
+	}
+
+	exit, err := Render(Input{
+		Role: roleExit, GRE: true,
+		In: &LegIn{GRE: true, Cred: cred, Listen: []string{"172.23.197.2"}, Clients: []LegClient{{Tag: 1}}},
+	})
+	if err != nil {
+		t.Fatalf("exit render: %v", err)
+	}
+	exitIn := exit["inbounds"].([]any)[0].(Obj)
+	if exitIn["type"] != "shadowsocks" || exitIn["listen"] != "172.23.197.2" || exitIn["listen"] == "0.0.0.0" || exitIn["method"] != cred.Method {
+		t.Fatalf("exit inbound is not private SS2022: %+v", exitIn)
+	}
+	serverKey, userKey, ok := strings.Cut(cred.Psk, ":")
+	if !ok || exitIn["password"] != serverKey {
+		t.Fatalf("exit inbound did not keep only server key: %v", exitIn["password"])
+	}
+	users := exitIn["users"].([]any)
+	if len(users) != 1 || users[0].(Obj)["password"] != userKey {
+		t.Fatalf("exit inbound did not keep only user key: %+v", users)
+	}
+	exitOut := exit["outbounds"].([]any)
+	if len(exitOut) != 1 || exitOut[0].(Obj)["type"] != "direct" {
+		t.Fatalf("exit outbounds=%+v, want direct only", exitOut)
+	}
+	if exit["route"].(Obj)["final"] != "direct" {
+		t.Fatalf("exit final=%v, want direct", exit["route"].(Obj)["final"])
+	}
+}
+
+func TestRenderGRERejectsLegacyOrWildcardShape(t *testing.T) {
+	for name, in := range map[string]Input{
+		"legacy cipher":    {Role: roleEntry, GRE: true, Out: []LegOut{{Tag: 1, Host: "172.23.197.2", Via: "gre-l3", Source: "172.23.197.1", Cred: LinkCred{Protocol: "shadowsocks", Port: 27003, Method: "2022-blake3-aes-128-gcm", Psk: "key"}}}},
+		"missing source":   {Role: roleEntry, GRE: true, Out: []LegOut{{Tag: 1, Host: "172.23.197.2", Via: "gre-l3", Cred: LinkCred{Protocol: "shadowsocks", Port: 27003, Method: "2022-blake3-aes-256-gcm", Psk: "key"}}}},
+		"wildcard inbound": {Role: roleExit, GRE: true, In: &LegIn{GRE: true, Listen: []string{"0.0.0.0"}, Cred: LinkCred{Protocol: "shadowsocks", Port: 27003, Method: "2022-blake3-aes-256-gcm", Psk: "key"}}},
+		"entry policy":     {Role: roleEntry, GRE: true, Policies: []Policy{{Ordinal: 1, Direct: map[string]any{"domain": []string{"example.test"}}}}, Out: []LegOut{{Tag: 1, Host: "172.23.197.2", Via: "gre-l3", Source: "172.23.197.1", Cred: LinkCred{Protocol: "shadowsocks", Port: 27003, Method: "2022-blake3-aes-256-gcm", Psk: syntheticGREServerUser()}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Render(in); err == nil {
+				t.Fatal("invalid GRE shape was accepted")
+			}
+		})
 	}
 }
