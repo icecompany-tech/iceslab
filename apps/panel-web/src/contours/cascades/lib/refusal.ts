@@ -1,5 +1,5 @@
 import { cascadeShapeError, nodeInOtherCascadeRefusal, type NodeInOtherCascade } from '@/lib/old/cascades'
-import { entryPolicyRefusal, refusedCells, refusedDirection, refusedEntryChain, refusedEntryChange, refusedEntryNodes, refusedGre, refusedLinkPorts, refusedPositionMoved, refusedUnderlay, type CellRefusal, type DirectionRefusal, type EntryChainConflict, type EntryChangeRefusal, type EntryNodesDropped, type LinkPortConflict } from '@/contours/cascades/lib/cascadeForm'
+import { entryPolicyRefusal, refusedCells, refusedDirection, refusedEntryChain, refusedEntryChange, refusedEntryNodes, refusedGre, refusedLinkPorts, refusedPositionMoved, refusedUnderlay, type CellRefusal, type DirectionRefusal, type EntryChainConflict, type EntryChangeRefusal, type EntryNodesDropped, type GreRefusalCode, type LinkPortConflict } from '@/contours/cascades/lib/cascadeForm'
 
 /** 409 DIRECTION_TAGS_EXHAUSTED: this cascade has spent its tags, they never come back (F-6). */
 export function refusedTags(err: unknown): { needed: number; available: number } | null {
@@ -19,7 +19,7 @@ export type SaveRefusal =
   | { kind: 'cells'; cells: CellRefusal[] }
   | { kind: 'ports'; ports: LinkPortConflict[] }
   | { kind: 'underlay'; names: string[] }
-  | { kind: 'gre' }
+  | { kind: 'gre'; code: GreRefusalCode }
   | { kind: 'policyGone' }
   | { kind: 'moved'; position: number; stored: number }
   | { kind: 'otherCascade'; taken: NodeInOtherCascade }
@@ -42,7 +42,8 @@ export function readRefusal(err: unknown): SaveRefusal | null {
   if (ports) return { kind: 'ports', ports }
   const names = refusedUnderlay(err)
   if (names) return { kind: 'underlay', names }
-  if (refusedGre(err)) return { kind: 'gre' }
+  const gre = refusedGre(err)
+  if (gre) return { kind: 'gre', code: gre }
   if (entryPolicyRefusal(err)) return { kind: 'policyGone' }
   const moved = refusedPositionMoved(err)
   if (moved) return { kind: 'moved', ...moved }

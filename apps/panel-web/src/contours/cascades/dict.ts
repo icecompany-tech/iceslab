@@ -125,6 +125,13 @@ const ru = {
         ? `GRE недоступен: подтверждён только полный каскад из одной позиции, одного направления без именованного выхода и одного звена.`
       : `GRE недоступен для звена ${nodes || 'без выбранных нод'}: сервер не подтвердил greTunnelV1 и greApplyV1 у обоих концов и согласованный MTU 1280–1476 (по умолчанию 1400).`,
   underlayGreBlocked: (nodes: string) => `GRE для звена ${nodes || 'без выбранных нод'} подтверждён, но сервер временно запрещает применение: материал туннеля ещё не готов.`,
+  greRefusal: (code: string) => ({
+    GRE_MATERIAL_UNAVAILABLE: 'Сервер не выдал подтверждённый материал GRE. Каскад не изменён; повторите после проверки обеих нод.',
+    GRE_TPROXY_UNSUPPORTED: 'GRE R1 не поддерживает прозрачный вход AmneziaWG. Оставьте Direct/AWG или выберите поддержанный вход.',
+    GRE_POLICY_UNSUPPORTED: 'GRE R1 не может применить настроенные политики маршрутов. Уберите политики для этого каскада или оставьте Direct/AWG.',
+    GRE_ENTRY_OWNERSHIP_UNCONFIRMED: 'Сервер не подтвердил владение входом зарегистрированными GRE-агентами. Проверьте связь с обеими нодами; каскад не изменён.',
+    GRE_ENTRY_OWNED: 'GRE-агент уже владеет нативным входом. Сначала передайте этот вход обратно, затем повторите включение GRE.',
+  }[code] ?? 'Сервер отказал в применении GRE. Каскад не изменён; проверьте состояние обеих нод.'),
   underlayGreWarning: 'GRE сам по себе не шифрует трафик. Не выбирайте его до проверки обоих концов звена.',
   underlayGreMtuLabel: 'MTU GRE',
   underlayGreMtu: 'MTU IPv4 GRE: 1400 по умолчанию, допустимо 1280–1476; доступный MTU пути проверяется отдельно.',
@@ -443,6 +450,13 @@ const en: typeof ru = {
         ? 'GRE is unavailable: only a complete cascade with one position, one direction without a named outbound, and one link is verified.'
       : `GRE is unavailable for the ${nodes || 'unassigned'} leg: the server has not confirmed greTunnelV1 and greApplyV1 on both ends and the 1280–1476 MTU contract (default 1400).`,
   underlayGreBlocked: (nodes) => `GRE is confirmed for the ${nodes || 'unassigned'} leg, but the server temporarily blocks apply: tunnel material is not ready yet.`,
+  greRefusal: (code) => ({
+    GRE_MATERIAL_UNAVAILABLE: 'The server did not provide verified GRE material. The cascade was not changed; check both nodes before trying again.',
+    GRE_TPROXY_UNSUPPORTED: 'GRE R1 cannot use a transparent AmneziaWG entry. Keep Direct/AWG or choose a supported entry.',
+    GRE_POLICY_UNSUPPORTED: 'GRE R1 cannot apply the configured route policies. Remove them for this cascade or keep Direct/AWG.',
+    GRE_ENTRY_OWNERSHIP_UNCONFIRMED: 'The registered GRE agents could not confirm inbound ownership. Check both node connections; the cascade was not changed.',
+    GRE_ENTRY_OWNED: 'A GRE agent already owns a native entry. Hand that entry back before enabling GRE again.',
+  }[code] ?? 'The server refused to apply GRE. The cascade was not changed; check both nodes.'),
   underlayGreWarning: 'GRE does not encrypt traffic by itself. Do not choose it until both ends of the leg are verified.',
   underlayGreMtuLabel: 'GRE MTU',
   underlayGreMtu: 'IPv4 GRE MTU: 1400 by default, allowed 1280–1476; the path MTU is checked separately.',

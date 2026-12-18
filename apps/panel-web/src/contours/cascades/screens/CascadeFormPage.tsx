@@ -88,8 +88,9 @@ function RefusalTop({ form }: { form: CascadeForm }) {
     case 'ports':
     case 'tags':
     case 'underlay':
-    case 'gre':
       return <Banner tone="danger">{words.refusalTop(refusalCount(refusal))}</Banner>
+    case 'gre':
+      return <Banner tone="danger">{words.greRefusal(refusal.code)}</Banner>
   }
 }
 

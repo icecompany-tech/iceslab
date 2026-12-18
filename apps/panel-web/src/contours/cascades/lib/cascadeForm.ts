@@ -1177,11 +1177,25 @@ export function refusedUnderlay(err: unknown): string[] | null {
 
 /** The Go apply path can still refuse a stored GRE leg after the form round-trip.
  * Keep that refusal explicit; never silently rewrite the leg to direct. */
-export function refusedGre(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
+export type GreRefusalCode =
+  | 'GRE_MATERIAL_UNAVAILABLE'
+  | 'GRE_TPROXY_UNSUPPORTED'
+  | 'GRE_POLICY_UNSUPPORTED'
+  | 'GRE_ENTRY_OWNERSHIP_UNCONFIRMED'
+  | 'GRE_ENTRY_OWNED'
+
+export function refusedGre(err: unknown): GreRefusalCode | null {
+  if (!err || typeof err !== 'object') return null;
   const res = (err as { response?: { status?: number; data?: unknown } }).response;
-  if (!res || res.status !== 409 || !res.data || typeof res.data !== 'object') return false;
-  return (res.data as { error?: unknown }).error === 'GRE_MATERIAL_UNAVAILABLE';
+  if (!res || res.status !== 409 || !res.data || typeof res.data !== 'object') return null;
+  const code = (res.data as { error?: unknown }).error;
+  return typeof code === 'string' && [
+    'GRE_MATERIAL_UNAVAILABLE',
+    'GRE_TPROXY_UNSUPPORTED',
+    'GRE_POLICY_UNSUPPORTED',
+    'GRE_ENTRY_OWNERSHIP_UNCONFIRMED',
+    'GRE_ENTRY_OWNED',
+  ].includes(code as GreRefusalCode) ? code as GreRefusalCode : null;
 }
 
 /**
