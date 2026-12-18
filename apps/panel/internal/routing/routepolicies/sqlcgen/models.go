@@ -327,6 +327,14 @@ type Host struct {
 	LinkChangedAt       time.Time
 }
 
+type HostBulkReceipt struct {
+	ActorKey   string
+	RequestKey string
+	Digest     string
+	Result     []byte
+	CreatedAt  time.Time
+}
+
 type HostPortOverrideA150Backup struct {
 	HostID       uuid.UUID
 	PortOverride int32

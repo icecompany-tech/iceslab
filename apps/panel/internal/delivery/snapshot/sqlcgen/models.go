@@ -324,6 +324,14 @@ type Host struct {
 	LinkChangedAt       pgtype.Timestamptz
 }
 
+type HostBulkReceipt struct {
+	ActorKey   string
+	RequestKey string
+	Digest     string
+	Result     []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
 type HostPortOverrideA150Backup struct {
 	HostID       pgtype.UUID
 	PortOverride int32
