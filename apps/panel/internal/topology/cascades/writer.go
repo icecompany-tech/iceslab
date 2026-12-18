@@ -182,6 +182,11 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		}); err != nil {
 			return fmt.Errorf("update cascade: %w", err)
 		}
+		if in.EnabledSet && !in.Enabled {
+			if err := q.WithdrawCascadeGRE(ctx, id); err != nil {
+				return fmt.Errorf("withdraw disabled cascade GRE links: %w", err)
+			}
+		}
 		if w.deps.Effects == nil {
 			return nil
 		}

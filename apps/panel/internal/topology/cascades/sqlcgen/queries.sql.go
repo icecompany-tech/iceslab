@@ -515,6 +515,64 @@ func (q *Queries) DropTunnelMaterials(ctx context.Context, arg DropTunnelMateria
 	return result.RowsAffected(), nil
 }
 
+const findGREAllocation = `-- name: FindGREAllocation :one
+SELECT cascade_id, from_node_id, to_node_id, link_id, slot, revision, from_outer, to_outer, mtu, withdrawn FROM panel.gre_links WHERE link_id = $1
+`
+
+func (q *Queries) FindGREAllocation(ctx context.Context, linkID uuid.UUID) (PanelGreLink, error) {
+	row := q.db.QueryRow(ctx, findGREAllocation, linkID)
+	var i PanelGreLink
+	err := row.Scan(
+		&i.CascadeID,
+		&i.FromNodeID,
+		&i.ToNodeID,
+		&i.LinkID,
+		&i.Slot,
+		&i.Revision,
+		&i.FromOuter,
+		&i.ToOuter,
+		&i.Mtu,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const gREPairs = `-- name: GREPairs :many
+SELECT cascade_id, from_node_id, to_node_id, link_id, slot, revision, from_outer, to_outer, mtu, withdrawn FROM panel.gre_links
+WHERE cascade_id = $1 ORDER BY slot
+`
+
+func (q *Queries) GREPairs(ctx context.Context, cascadeID uuid.UUID) ([]PanelGreLink, error) {
+	rows, err := q.db.Query(ctx, gREPairs, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PanelGreLink
+	for rows.Next() {
+		var i PanelGreLink
+		if err := rows.Scan(
+			&i.CascadeID,
+			&i.FromNodeID,
+			&i.ToNodeID,
+			&i.LinkID,
+			&i.Slot,
+			&i.Revision,
+			&i.FromOuter,
+			&i.ToOuter,
+			&i.Mtu,
+			&i.Withdrawn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const hops = `-- name: Hops :many
 SELECT id, cascade_id, node_id, position, entry_protocol, link_protocol
 FROM cascade_hops
@@ -815,6 +873,37 @@ func (q *Queries) LockCascadeNodes(ctx context.Context, nodeIds []uuid.UUID) ([]
 	return items, nil
 }
 
+const lockGREAllocation = `-- name: LockGREAllocation :one
+SELECT cascade_id, from_node_id, to_node_id, link_id, slot, revision, from_outer, to_outer, mtu, withdrawn FROM panel.gre_links WHERE link_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockGREAllocation(ctx context.Context, linkID uuid.UUID) (PanelGreLink, error) {
+	row := q.db.QueryRow(ctx, lockGREAllocation, linkID)
+	var i PanelGreLink
+	err := row.Scan(
+		&i.CascadeID,
+		&i.FromNodeID,
+		&i.ToNodeID,
+		&i.LinkID,
+		&i.Slot,
+		&i.Revision,
+		&i.FromOuter,
+		&i.ToOuter,
+		&i.Mtu,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const lockGRESlots = `-- name: LockGRESlots :exec
+SELECT pg_advisory_xact_lock(hashtext('panel.gre_links.slot'))
+`
+
+func (q *Queries) LockGRESlots(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockGRESlots)
+	return err
+}
+
 const lockTunnelIndexes = `-- name: LockTunnelIndexes :exec
 SELECT pg_advisory_xact_lock(hashtext('cascade-tunnel-index'))
 `
@@ -939,6 +1028,43 @@ func (q *Queries) MaterialTunnels(ctx context.Context, cascadeID uuid.UUID) ([]M
 	return items, nil
 }
 
+const nextGRESlot = `-- name: NextGRESlot :one
+SELECT (COALESCE(MAX(slot), 0) + 1)::integer FROM panel.gre_links
+`
+
+func (q *Queries) NextGRESlot(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, nextGRESlot)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const pendingGREAttempts = `-- name: PendingGREAttempts :many
+SELECT link_id FROM panel.gre_attempts
+WHERE state ->> 'Phase' <> 'removed'
+ORDER BY link_id
+`
+
+func (q *Queries) PendingGREAttempts(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, pendingGREAttempts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var link_id uuid.UUID
+		if err := rows.Scan(&link_id); err != nil {
+			return nil, err
+		}
+		items = append(items, link_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const positions = `-- name: Positions :many
 SELECT p.id, p.cascade_id, p.position, p.entry_protocol, p.link_protocol, p.link_params,
        ARRAY(SELECT n.node_id FROM cascade_position_nodes n WHERE n.position_id = p.id ORDER BY n.node_id)::uuid[] AS node_ids
@@ -983,6 +1109,116 @@ func (q *Queries) Positions(ctx context.Context, cascadeIds []uuid.UUID) ([]Posi
 		return nil, err
 	}
 	return items, nil
+}
+
+const readGREAttempt = `-- name: ReadGREAttempt :one
+SELECT state FROM panel.gre_attempts WHERE link_id = $1
+`
+
+func (q *Queries) ReadGREAttempt(ctx context.Context, linkID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, readGREAttempt, linkID)
+	var state []byte
+	err := row.Scan(&state)
+	return state, err
+}
+
+const reserveGREPair = `-- name: ReserveGREPair :one
+INSERT INTO panel.gre_links (cascade_id, from_node_id, to_node_id, link_id, slot, from_outer, to_outer, mtu)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING cascade_id, from_node_id, to_node_id, link_id, slot, revision, from_outer, to_outer, mtu, withdrawn
+`
+
+type ReserveGREPairParams struct {
+	CascadeID  uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+	LinkID     uuid.UUID
+	Slot       int32
+	FromOuter  string
+	ToOuter    string
+	Mtu        int32
+}
+
+func (q *Queries) ReserveGREPair(ctx context.Context, arg ReserveGREPairParams) (PanelGreLink, error) {
+	row := q.db.QueryRow(ctx, reserveGREPair,
+		arg.CascadeID,
+		arg.FromNodeID,
+		arg.ToNodeID,
+		arg.LinkID,
+		arg.Slot,
+		arg.FromOuter,
+		arg.ToOuter,
+		arg.Mtu,
+	)
+	var i PanelGreLink
+	err := row.Scan(
+		&i.CascadeID,
+		&i.FromNodeID,
+		&i.ToNodeID,
+		&i.LinkID,
+		&i.Slot,
+		&i.Revision,
+		&i.FromOuter,
+		&i.ToOuter,
+		&i.Mtu,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const reviseGREPair = `-- name: ReviseGREPair :one
+UPDATE panel.gre_links
+SET from_outer = $1, to_outer = $2, mtu = $3,
+    revision = revision + 1, withdrawn = false
+WHERE link_id = $4 AND revision = $5
+RETURNING cascade_id, from_node_id, to_node_id, link_id, slot, revision, from_outer, to_outer, mtu, withdrawn
+`
+
+type ReviseGREPairParams struct {
+	FromOuter        string
+	ToOuter          string
+	Mtu              int32
+	LinkID           uuid.UUID
+	ExpectedRevision int64
+}
+
+func (q *Queries) ReviseGREPair(ctx context.Context, arg ReviseGREPairParams) (PanelGreLink, error) {
+	row := q.db.QueryRow(ctx, reviseGREPair,
+		arg.FromOuter,
+		arg.ToOuter,
+		arg.Mtu,
+		arg.LinkID,
+		arg.ExpectedRevision,
+	)
+	var i PanelGreLink
+	err := row.Scan(
+		&i.CascadeID,
+		&i.FromNodeID,
+		&i.ToNodeID,
+		&i.LinkID,
+		&i.Slot,
+		&i.Revision,
+		&i.FromOuter,
+		&i.ToOuter,
+		&i.Mtu,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const saveGREAttempt = `-- name: SaveGREAttempt :exec
+INSERT INTO panel.gre_attempts (link_id, state) VALUES ($1, $2::jsonb)
+ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state
+`
+
+type SaveGREAttemptParams struct {
+	LinkID uuid.UUID
+	State  []byte
+}
+
+func (q *Queries) SaveGREAttempt(ctx context.Context, arg SaveGREAttemptParams) error {
+	_, err := q.db.Exec(ctx, saveGREAttempt, arg.LinkID, arg.State)
+	return err
 }
 
 const setHopMaterial = `-- name: SetHopMaterial :execrows
@@ -1171,4 +1407,32 @@ func (q *Queries) UsedTunnelIndexes(ctx context.Context, droppedIds []uuid.UUID)
 		return nil, err
 	}
 	return items, nil
+}
+
+const withdrawCascadeGRE = `-- name: WithdrawCascadeGRE :exec
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE cascade_id = $1 AND NOT withdrawn
+`
+
+func (q *Queries) WithdrawCascadeGRE(ctx context.Context, cascadeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, withdrawCascadeGRE, cascadeID)
+	return err
+}
+
+const withdrawGREPair = `-- name: WithdrawGREPair :execrows
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE link_id = $1 AND revision = $2 AND NOT withdrawn
+`
+
+type WithdrawGREPairParams struct {
+	LinkID           uuid.UUID
+	ExpectedRevision int64
+}
+
+func (q *Queries) WithdrawGREPair(ctx context.Context, arg WithdrawGREPairParams) (int64, error) {
+	result, err := q.db.Exec(ctx, withdrawGREPair, arg.LinkID, arg.ExpectedRevision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

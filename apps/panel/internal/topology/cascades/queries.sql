@@ -205,3 +205,51 @@ INSERT INTO cascade_directions(id,cascade_id,tag,country_code,outbound_id,link_p
 VALUES (@id,@cascade_id,@tag,@country_code,@outbound_id,@link_protocol,@link_params)
 ON CONFLICT(id) DO UPDATE SET tag=EXCLUDED.tag,country_code=EXCLUDED.country_code,
   outbound_id=EXCLUDED.outbound_id,link_protocol=EXCLUDED.link_protocol,link_params=EXCLUDED.link_params;
+
+-- name: LockGRESlots :exec
+SELECT pg_advisory_xact_lock(hashtext('panel.gre_links.slot'));
+
+-- name: GREPairs :many
+SELECT * FROM panel.gre_links
+WHERE cascade_id = @cascade_id ORDER BY slot;
+
+-- name: NextGRESlot :one
+SELECT (COALESCE(MAX(slot), 0) + 1)::integer FROM panel.gre_links;
+
+-- name: ReserveGREPair :one
+INSERT INTO panel.gre_links (cascade_id, from_node_id, to_node_id, link_id, slot, from_outer, to_outer, mtu)
+VALUES (@cascade_id, @from_node_id, @to_node_id, @link_id, @slot, @from_outer, @to_outer, @mtu)
+RETURNING *;
+
+-- name: ReviseGREPair :one
+UPDATE panel.gre_links
+SET from_outer = @from_outer, to_outer = @to_outer, mtu = @mtu,
+    revision = revision + 1, withdrawn = false
+WHERE link_id = @link_id AND revision = @expected_revision
+RETURNING *;
+
+-- name: WithdrawGREPair :execrows
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE link_id = @link_id AND revision = @expected_revision AND NOT withdrawn;
+
+-- name: WithdrawCascadeGRE :exec
+UPDATE panel.gre_links SET revision = revision + 1, withdrawn = true
+WHERE cascade_id = @cascade_id AND NOT withdrawn;
+
+-- name: LockGREAllocation :one
+SELECT * FROM panel.gre_links WHERE link_id = @link_id FOR UPDATE;
+
+-- name: ReadGREAttempt :one
+SELECT state FROM panel.gre_attempts WHERE link_id = @link_id;
+
+-- name: SaveGREAttempt :exec
+INSERT INTO panel.gre_attempts (link_id, state) VALUES (@link_id, @state::jsonb)
+ON CONFLICT (link_id) DO UPDATE SET state = EXCLUDED.state;
+
+-- name: PendingGREAttempts :many
+SELECT link_id FROM panel.gre_attempts
+WHERE state ->> 'Phase' <> 'removed'
+ORDER BY link_id;
+
+-- name: FindGREAllocation :one
+SELECT * FROM panel.gre_links WHERE link_id = @link_id;

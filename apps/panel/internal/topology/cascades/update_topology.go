@@ -66,6 +66,11 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		}); err != nil {
 			return fmt.Errorf("update cascade fields: %w", err)
 		}
+		// The current write gate admits only topologies without effective GRE.
+		// Commit removal tombstones with the new drawing and sync jobs.
+		if err := q.WithdrawCascadeGRE(ctx, id); err != nil {
+			return fmt.Errorf("withdraw replaced cascade GRE links: %w", err)
+		}
 		for _, n := range updatedTopologyMembers(parts[id], req) {
 			if err = w.deps.Effects.EnqueueInboundSync(ctx, tx, n); err != nil {
 				return fmt.Errorf("enqueue cascade inbound sync: %w", err)

@@ -524,6 +524,24 @@ type OperatorRecipe struct {
 	UpdatedAt time.Time
 }
 
+type PanelGreAttempt struct {
+	LinkID uuid.UUID
+	State  []byte
+}
+
+type PanelGreLink struct {
+	CascadeID  uuid.UUID
+	FromNodeID uuid.UUID
+	ToNodeID   uuid.UUID
+	LinkID     uuid.UUID
+	Slot       int32
+	Revision   int64
+	FromOuter  string
+	ToOuter    string
+	Mtu        int32
+	Withdrawn  bool
+}
+
 type Profile struct {
 	SourceID      *string
 	ID            uuid.UUID

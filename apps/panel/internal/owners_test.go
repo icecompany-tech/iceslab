@@ -110,6 +110,9 @@ func ownerOf(table, column string) string {
 		"panel.orphan_reconcile_receipts", "panel.cutover_reconcile_receipts":
 		return "subscribers"
 	}
+	if table == "panel.gre_links" || table == "panel.gre_attempts" {
+		return "topology"
+	}
 	if table == "panel.entry_roster_epochs" {
 		return "provisioning"
 	}

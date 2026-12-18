@@ -96,7 +96,10 @@ sql:
         out: internal/fleet/contract/sqlcgen
 
   - engine: postgresql
-    schema: db/public.sql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/topology/00001_gre_links.sql
+      - internal/platform/schema/migrations/topology/00002_gre_attempts.sql
     queries: internal/topology/cascades/queries.sql
     gen:
       go:

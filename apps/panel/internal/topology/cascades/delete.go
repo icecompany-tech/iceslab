@@ -61,6 +61,10 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
 
+		// Keep revisioned GRE tombstones even after the public cascade is gone.
+		if err := q.WithdrawCascadeGRE(ctx, id); err != nil {
+			return fmt.Errorf("withdraw cascade GRE links: %w", err)
+		}
 		if _, err := q.DeleteCascade(ctx, id); cascadeNoRows(err) {
 			return ErrNoRow
 		} else if err != nil {
