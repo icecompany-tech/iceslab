@@ -136,10 +136,10 @@ func stillDesiredGRE(ctx context.Context, tx cascadeTx, allocation GREAllocation
 		return false, nil
 	}
 	if GREProductionAdmitted {
-		direction := parts.Directions[0]
-		err := checkGREPolicies(ctx, store.queries, grePolicyScope{cascade: allocation.CascadeID,
-			direction: direction.ID, pair: pair, entryProtocol: materialString(parts.Positions[0].EntryProtocol), entryPolicy: cascade.EntryPolicyID,
-		}, map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to})
+		// Squad grants add optional subscription variants. GRE delivery omits
+		// those variants and keeps the existing ACL for the plain route.
+		err := checkGRERequiredPolicies(ctx, store.queries, pair, materialString(parts.Positions[0].EntryProtocol), cascade.EntryPolicyID,
+			map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to})
 		var refusal *CapabilityError
 		if errors.As(err, &refusal) {
 			return false, nil

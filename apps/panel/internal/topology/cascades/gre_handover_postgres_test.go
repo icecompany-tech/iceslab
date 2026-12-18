@@ -31,7 +31,10 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 	}
 	w := NewWriter(db, WriterDependencies{})
 	q := sqlcgen.New(db)
-	for index, name := range []string{"promotes after restart", "refuses old agent", "prepare refusal preserves incumbent", "lost activation reply fences both ends"} {
+	for index, name := range []string{
+		"promotes after restart", "refuses old agent", "prepare refusal preserves incumbent", "lost activation reply fences both ends",
+		"late optional grant renews plain", "late cascade entry policy prevents renewal", "late endpoint policy prevents renewal",
+	} {
 		t.Run(name, func(t *testing.T) {
 			cascade, from, to, position, direction := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 			var version time.Time
@@ -74,6 +77,26 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			}); err != nil {
 				t.Fatal(err)
 			}
+			switch name {
+			case "late optional grant renews plain":
+				seedGRELateUserGrant(t, w, from)
+				assertGREAdmissionCode(t, checkGREPolicies(ctx, q, grePolicyScope{cascade: cascade, direction: direction,
+					pair: nodePair{from: from, to: to}, entryProtocol: "xray"}, map[string]any{}), "GRE_POLICY_UNSUPPORTED")
+			case "late cascade entry policy prevents renewal":
+				// Leave the topology version untouched to test the policy check
+				// itself rather than the separate topology revision fence.
+				if _, err := db.Exec(ctx, `UPDATE cascades SET entry_policy_id = $1 WHERE id = $2`, uuid.New(), cascade); err != nil {
+					t.Fatal(err)
+				}
+			case "late endpoint policy prevents renewal":
+				policy := uuid.New()
+				if _, err := db.Exec(ctx, `INSERT INTO nodes (id, policy_id) VALUES ($1, $2)`, to, policy); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(ctx, `INSERT INTO node_policy_rules VALUES ($1, true, 'block')`, policy); err != nil {
+					t.Fatal(err)
+				}
+			}
 			left, _ := a.GREMaterials(from)
 			right, _ := a.GREMaterials(to)
 			agents := &greHandoverAgents{t: t, now: at, incumbent: active, serving: map[uuid.UUID]wire.ChainGRETunnel{from: left, to: right},
@@ -113,9 +136,33 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			}
 			candidate := a.Revision + 1
 			switch name {
-			case "promotes after restart":
+			case "promotes after restart", "late optional grant renews plain":
 				if err != nil || !progress.Ready || progress.renewing || row.Withdrawn || row.Revision != candidate || len(agents.commands) != 6 {
 					t.Fatalf("renewal barrier: commands=%d ready=%t revision=%d err=%v", len(agents.commands), progress.Ready, row.Revision, err)
+				}
+				if name == "late optional grant renews plain" {
+					for _, node := range []uuid.UUID{from, to} {
+						material, expires, err := NewDBStore(db).ActiveGREEndpoint(ctx, cascade, from, to, node, 1, ids, until)
+						if err != nil || material.Revision != strconv.FormatInt(candidate, 10) || !expires.After(until) {
+							t.Fatalf("renewed drawing did not outlive the incumbent lease: %v", err)
+						}
+						original, err := a.GREMaterials(node)
+						original.Revision = material.Revision
+						if err != nil || original != material {
+							t.Fatal("late grant changed the plain GRE material")
+						}
+					}
+				}
+			case "late cascade entry policy prevents renewal", "late endpoint policy prevents renewal":
+				if err != nil || progress.renewing || row.Revision != a.Revision || len(agents.commands) != 0 {
+					t.Fatalf("mandatory policy allowed successor dispatch: commands=%d revision=%d err=%v", len(agents.commands), row.Revision, err)
+				}
+				expired := until.Add(time.Millisecond)
+				agents.now = expired
+				removed, err := restarted.runGRELink(ctx, agents, a.LinkID, true, func() time.Time { return expired })
+				row, readErr := q.FindGREAllocation(ctx, a.LinkID)
+				if err != nil || readErr != nil || removed.Phase != wire.GRERemoved || removed.Ready || !row.Withdrawn || len(agents.serving) != 0 {
+					t.Fatalf("mandatory policy allowed reopening after expiry: phase=%s withdrawn=%t err=%v read=%v", removed.Phase, row.Withdrawn, err, readErr)
 				}
 			case "refuses old agent":
 				if !errors.Is(err, ErrGREMaterialChanged) || progress.Ready || !row.Withdrawn || len(agents.commands) != 0 {
@@ -145,6 +192,28 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 				}
 			}
 		})
+	}
+}
+
+func seedGRELateUserGrant(t *testing.T, w *Writer, entry uuid.UUID) {
+	t.Helper()
+	group, user, profile, binding, host, policy := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, step := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO route_policies VALUES ($1, 'late-grant', 1, '{}', '{}')`, []any{policy}},
+		{`INSERT INTO group_route_policies VALUES ($1, $2)`, []any{group, policy}},
+		{`INSERT INTO users VALUES ($1, 'active', NULL, NULL)`, []any{user}},
+		{`INSERT INTO group_members VALUES ($1, $2)`, []any{group, user}},
+		{`INSERT INTO profiles VALUES ($1, true, 'xray')`, []any{profile}},
+		{`INSERT INTO profile_node_bindings VALUES ($1, $2, $3, true)`, []any{binding, profile, entry}},
+		{`INSERT INTO hosts VALUES ($1, $2, true)`, []any{host, binding}},
+		{`INSERT INTO group_profiles VALUES ($1, $2)`, []any{group, profile}},
+	} {
+		if _, err := w.db.Exec(t.Context(), step.sql, step.args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

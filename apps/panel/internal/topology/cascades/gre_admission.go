@@ -47,10 +47,9 @@ func (w *Writer) enableStoredGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Q
 func checkGREActivation(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest, leg legPlan) error {
 	pair := leg.key.pair
 	fields := map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to}
-	if err := checkGREPolicies(ctx, q, grePolicyScope{
-		cascade: req.CascadeID, direction: req.DirectionPlans[0].ID, pair: pair,
-		entryProtocol: materialString(entryPosition(req).EntryProtocol), entryPolicy: req.EntryPolicyID,
-	}, fields); err != nil {
+	scope := grePolicyScope{cascade: req.CascadeID, direction: req.DirectionPlans[0].ID, pair: pair,
+		entryProtocol: materialString(entryPosition(req).EntryProtocol), entryPolicy: req.EntryPolicyID}
+	if err := checkGREPolicies(ctx, q, scope, fields); err != nil {
 		return err
 	}
 	transport := fleet.NewUserTransport(fleet.NewNodes(tx))
@@ -66,18 +65,8 @@ type grePolicyScope struct {
 }
 
 func checkGREPolicies(ctx context.Context, q *sqlcgen.Queries, scope grePolicyScope, fields map[string]any) error {
-	if scope.entryProtocol == "amneziawg" {
-		return capabilityRefusal(409, "GRE_TPROXY_UNSUPPORTED", "GRE R1 cannot use a transparent AmneziaWG entry.", fields)
-	}
-	if scope.entryPolicy != nil {
-		return greEntryPolicyRefusal(fields)
-	}
-	nodeRules, err := q.HasGRENodeRules(ctx, sqlcgen.HasGRENodeRulesParams{EntryNodeID: scope.pair.from, ExitNodeID: scope.pair.to})
-	if err != nil {
-		return fmt.Errorf("read GRE node policies: %w", err)
-	}
-	if nodeRules {
-		return capabilityRefusal(409, "GRE_POLICY_UNSUPPORTED", "GRE R1 cannot render the endpoint nodes' assigned route rules.", fields)
+	if err := checkGRERequiredPolicies(ctx, q, scope.pair, scope.entryProtocol, scope.entryPolicy, fields); err != nil {
+		return err
 	}
 	userPolicy, err := q.HasGREUserPolicy(ctx, sqlcgen.HasGREUserPolicyParams{
 		EntryNodeID: scope.pair.from, ExitNodeID: scope.pair.to, CascadeID: scope.cascade, DirectionID: scope.direction,
@@ -88,6 +77,23 @@ func checkGREPolicies(ctx context.Context, q *sqlcgen.Queries, scope grePolicySc
 	}
 	if userPolicy {
 		return capabilityRefusal(409, "GRE_POLICY_UNSUPPORTED", "GRE R1 cannot serve users with route policies granted for this cascade.", fields)
+	}
+	return nil
+}
+
+func checkGRERequiredPolicies(ctx context.Context, q *sqlcgen.Queries, pair nodePair, entryProtocol string, entryPolicy *uuid.UUID, fields map[string]any) error {
+	if entryProtocol == "amneziawg" {
+		return capabilityRefusal(409, "GRE_TPROXY_UNSUPPORTED", "GRE R1 cannot use a transparent AmneziaWG entry.", fields)
+	}
+	if entryPolicy != nil {
+		return greEntryPolicyRefusal(fields)
+	}
+	nodeRules, err := q.HasGRENodeRules(ctx, sqlcgen.HasGRENodeRulesParams{EntryNodeID: pair.from, ExitNodeID: pair.to})
+	if err != nil {
+		return fmt.Errorf("read GRE node policies: %w", err)
+	}
+	if nodeRules {
+		return capabilityRefusal(409, "GRE_POLICY_UNSUPPORTED", "GRE R1 cannot render the endpoint nodes' assigned route rules.", fields)
 	}
 	return nil
 }
