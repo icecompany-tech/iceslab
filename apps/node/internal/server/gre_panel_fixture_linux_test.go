@@ -26,13 +26,22 @@ import (
 
 func TestGREPanelDrawingFixtureOverMTLS(t *testing.T) {
 	for _, tc := range []struct {
-		file, digest string
-		terminal     bool
+		file, digest  string
+		terminal      bool
+		removeIngress bool
 	}{
-		{"gre-panel-entry.json", "44b8a619982dbeb00d13008a32de4554a4fcca60f81312f9cae612ea51ecbab5", false},
-		{"gre-panel-exit.json", "ce6a63a8e4848ca3334c27d0b0530ef36affd477face0a136c3941cfedadee42", true},
+		{file: "gre-panel-entry.json", digest: "44b8a619982dbeb00d13008a32de4554a4fcca60f81312f9cae612ea51ecbab5"},
+		{file: "gre-panel-exit.json", digest: "ce6a63a8e4848ca3334c27d0b0530ef36affd477face0a136c3941cfedadee42", terminal: true},
+		// The full Renderer.Request exit at 64cf2294 included outer-address
+		// LinkIngress in addition to the GRE-bound sing-box listener.
+		{file: "gre-panel-exit-with-link-ingress.json", digest: "0e953a13b5fa0d24db5b40b92b5270455a75b4129db845be1ab909c4c422bf68", terminal: true},
+		{file: "gre-panel-exit-with-link-ingress.json", digest: "0e953a13b5fa0d24db5b40b92b5270455a75b4129db845be1ab909c4c422bf68", terminal: true, removeIngress: true},
 	} {
-		t.Run(tc.file, func(t *testing.T) {
+		name := tc.file
+		if tc.removeIngress {
+			name += "/ingress_omitted"
+		}
+		t.Run(name, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("testdata", tc.file))
 			if err != nil {
 				t.Fatal(err)
@@ -44,6 +53,14 @@ func TestGREPanelDrawingFixtureOverMTLS(t *testing.T) {
 			var drawing dto.ApplyInboundsRequest
 			if err := json.Unmarshal(body, &drawing); err != nil || drawing.Chain == nil || len(drawing.Chain.GRETunnels) != 1 {
 				t.Fatal("invalid PANEL fixture")
+			}
+			if tc.removeIngress {
+				if len(drawing.Chain.LinkIngress) == 0 {
+					t.Fatal("full exit fixture has no LinkIngress to remove")
+				}
+				drawing.Chain.LinkIngress = nil
+				body = greSmokeJSON(t, drawing)
+				digest = sha256.Sum256(body)
 			}
 			material := wire.ChainGRETunnel(drawing.Chain.GRETunnels[0])
 			ca := greLoopbackMakeCert(t, nil, 0)
@@ -74,7 +91,7 @@ func TestGREPanelDrawingFixtureOverMTLS(t *testing.T) {
 			}
 			call := greProofNamespaceClient(t, t.Context(), s, ca, agent, panel)
 			health := call(http.MethodGet, "/healthz", nil, http.StatusOK)
-			if bytes.Contains(health, []byte(`"greApplyV1"`)) || bytes.Contains(health, []byte(`"greTunnelV1"`)) {
+			if bytes.Contains(health, []byte(`"greApplyV1"`)) || bytes.Contains(health, []byte(`"greTunnelV1"`)) || bytes.Contains(health, []byte(`"greRenewalV1"`)) {
 				t.Fatal("unverified fixture runtime advertised a GRE capability")
 			}
 			var boot wire.GREGeneration
@@ -87,7 +104,7 @@ func TestGREPanelDrawingFixtureOverMTLS(t *testing.T) {
 			intent := wire.GREAdmittedIntent{GREIdentity: id, Material: material, ValidUntil: deadline}
 			peer := wire.GREACK{GREIdentity: greOtherEnd(id), Phase: wire.GREActivated, ExpiresAt: &deadline}
 			proof := wire.GREProofBundle{NodeID: node, Generation: boot.Generation, Intents: []wire.GREIntentProof{{Intent: intent}},
-				Drawing: &wire.GREDrawingProof{SHA256: tc.digest, ValidUntil: deadline,
+				Drawing: &wire.GREDrawingProof{SHA256: hex.EncodeToString(digest[:]), ValidUntil: deadline,
 					Links: []wire.GREDrawingLinkProof{{Target: id, Peer: peer, Terminal: tc.terminal}}}}
 			call(http.MethodPost, "/applyInbounds", body, http.StatusConflict)
 			call(http.MethodPost, wire.GREProofPath, greSmokeJSON(t, proof), http.StatusNoContent)
@@ -96,9 +113,17 @@ func TestGREPanelDrawingFixtureOverMTLS(t *testing.T) {
 			if engineChecks.Load() != 0 {
 				t.Fatal("missing or mismatched proof reached the engine")
 			}
-			call(http.MethodPost, "/applyInbounds", body, http.StatusConflict)
-			if engineChecks.Load() != 1 {
-				t.Fatal("exact PANEL wire and mTLS proof did not reach the engine check once")
+			response := call(http.MethodPost, "/applyInbounds", body, http.StatusConflict)
+			var refusal struct{ Error string }
+			if json.Unmarshal(response, &refusal) != nil || refusal.Error != "GRE_UNVERIFIED" {
+				t.Fatal("unexpected GRE refusal")
+			}
+			wantChecks := int32(1)
+			if len(drawing.Chain.LinkIngress) != 0 {
+				wantChecks = 0
+			}
+			if got := engineChecks.Load(); got != wantChecks {
+				t.Fatalf("full Apply engine checks=%d, want %d", got, wantChecks)
 			}
 		})
 	}
