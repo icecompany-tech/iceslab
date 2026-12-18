@@ -51,16 +51,31 @@ func TestTheWorkspaceRunsTheModulesToolchain(t *testing.T) {
 	}
 }
 
-// The agent has no dependency, so the workspace cannot move one under a release
-// build. The day it takes one, its release builds need GOWORK=off first
-// (release.yml, apps/node/Dockerfile, scripts/install-iceslab-node.sh).
-func TestTheAgentRequiresNothingTheWorkspaceCouldMove(t *testing.T) {
-	raw, err := os.ReadFile("../../node/go.mod")
+// Every shipped NODE build must opt out of the monorepo workspace. Otherwise a
+// workspace-only module can silently enter the release binary while the
+// Dockerfile and installer build from apps/node alone.
+func TestTheAgentReleaseBuildsAreWorkspaceIndependent(t *testing.T) {
+	builds := []string{
+		"../../../.github/workflows/release.yml",
+		"../../node/Dockerfile",
+		"../../../scripts/install-iceslab-node.sh",
+	}
+	buildRE := regexp.MustCompile(`(?m)GOWORK=off[^\n]*\bgo build\b`)
+	for _, path := range builds {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !buildRE.Match(raw) {
+			t.Errorf("%s: Node build is not explicitly GOWORK=off", path)
+		}
+	}
+	raw, err := os.ReadFile("../../node/go.sum")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if regexp.MustCompile(`(?m)^require\b`).Match(raw) {
-		t.Fatal("apps/node/go.mod requires a module: set GOWORK=off in the agent's release builds, then drop this check")
+	if !regexp.MustCompile(`(?m)^github\.com/google/uuid v1\.6\.0 h1:`).Match(raw) {
+		t.Fatal("apps/node/go.sum lacks the pinned uuid checksum")
 	}
 }
 
