@@ -273,7 +273,7 @@ func greR2IssueCertificate(t *testing.T, issuer *greR2Certificate, usage x509.Ex
 		parent, signer = issuer.cert, issuer.key
 		certificate.ExtKeyUsage = []x509.ExtKeyUsage{usage}
 		if usage == x509.ExtKeyUsageServerAuth {
-			certificate.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+			certificate.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.11"), net.ParseIP("192.0.2.12"), net.ParseIP("192.0.2.13"), net.ParseIP("192.0.2.14"), net.ParseIP("192.0.2.15")}
 		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, certificate, parent, public, signer)
