@@ -115,9 +115,44 @@ func (g *GREKernelGate) BlockGRE(ctx context.Context) error {
 	return g.replace(ctx, state, time.Time{}, false)
 }
 
+func (g *GREKernelGate) verifyActive(ctx context.Context) error {
+	unlock, err := g.manager.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	state, err := g.manager.load()
+	if err != nil {
+		return err
+	}
+	if !g.owns(state) || state.Desired == nil || state.Revision != g.revision || !g.selected ||
+		!time.Now().Before(g.limit.Truncate(time.Second)) {
+		return ErrGREUnverified
+	}
+	name, owner := g.tableIdentity(state)
+	exists, err := g.inspect(ctx, name, owner)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrGREUnverified
+	}
+	if _, err := g.run(ctx, "", "get", "element", "inet", name, "lease", "{", g.spec.InnerPeer.String(), "}"); err != nil {
+		return fmt.Errorf("%w: kernel lease element unavailable: %w", ErrGREUnverified, err)
+	}
+	if !time.Now().Before(g.limit.Truncate(time.Second)) {
+		return ErrGREUnverified
+	}
+	return nil
+}
+
+func (g *GREKernelGate) tableIdentity(state greState) (string, string) {
+	return "iceslab_gre_" + strings.ReplaceAll(g.spec.LinkID.String(), "-", ""),
+		fmt.Sprintf("iceslab-gre-v1:%s:%s:%s:%s", state.Owner, g.manager.name(), g.spec.InnerLocal, g.spec.InnerPeer)
+}
+
 func (g *GREKernelGate) replace(ctx context.Context, state greState, deadline time.Time, allowCreate bool) error {
-	name := "iceslab_gre_" + strings.ReplaceAll(g.spec.LinkID.String(), "-", "")
-	owner := fmt.Sprintf("iceslab-gre-v1:%s:%s:%s:%s", state.Owner, g.manager.name(), g.spec.InnerLocal, g.spec.InnerPeer)
+	name, owner := g.tableIdentity(state)
 	exists, err := g.inspect(ctx, name, owner)
 	if err != nil {
 		return err

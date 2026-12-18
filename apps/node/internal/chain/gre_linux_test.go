@@ -346,6 +346,9 @@ func TestGREPartialApplyAndWithdrawRetry(t *testing.T) {
 				t.Fatalf("expected retained resource after delete error: %v", err)
 			}
 			m = newTestGRE(t, cfg)
+			if complete, err := m.WithdrawalComplete(spec.LinkID, 1, spec.InnerLocal, spec.InnerPeer); err != nil || complete {
+				t.Fatalf("pending withdrawal was reported complete: done=%v err=%v", complete, err)
+			}
 			if _, err := m.Prepare(t.Context(), 1, spec); !errors.Is(err, ErrGREStale) {
 				t.Fatalf("old operation after delete failure: %v", err)
 			}
@@ -358,6 +361,19 @@ func TestGREPartialApplyAndWithdrawRetry(t *testing.T) {
 			fake.link.Alias = alias
 			if err := m.Withdraw(t.Context(), spec.LinkID, 2); err != nil || fake.link != nil {
 				t.Fatalf("withdraw retry: %v", err)
+			}
+			m = newTestGRE(t, cfg)
+			if complete, err := m.WithdrawalComplete(spec.LinkID, 1, spec.InnerLocal, spec.InnerPeer); err != nil || !complete {
+				t.Fatalf("cleanup receipt did not survive restart: done=%v err=%v", complete, err)
+			}
+			if complete, err := m.WithdrawalComplete(spec.LinkID, 2, spec.InnerLocal, spec.InnerPeer); err != nil || complete {
+				t.Fatalf("same revision cannot release a drawing: done=%v err=%v", complete, err)
+			}
+			if _, err := m.Prepare(t.Context(), 3, spec); err != nil {
+				t.Fatal(err)
+			}
+			if complete, err := m.WithdrawalComplete(spec.LinkID, 1, spec.InnerLocal, spec.InnerPeer); err != nil || complete {
+				t.Fatalf("new GRE drawing could be overwritten using an older receipt: done=%v err=%v", complete, err)
 			}
 		})
 	}

@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/atomicfile"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/subprocess"
@@ -115,7 +116,9 @@ type Manager struct {
 
 	mu sync.Mutex
 	// proc is the running engine, nil when no chain is in force.
-	proc *subprocess.Subprocess
+	proc      *subprocess.Subprocess
+	greUntil  time.Time
+	greCancel context.CancelFunc
 	// socks is the last accepted set of listeners, which is what the reserved
 	// ports are reported from. Cleared when the chain is stopped.
 	socks []dto.ChainSocks
@@ -299,13 +302,31 @@ a typo the panel could have refused in a sentence. So a refused config leaves
 the previous one exactly where it was and hands the engine's own words back.
 */
 func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
+	return m.apply(ctx, block, time.Time{}, nil)
+}
+
+// ApplyGRE is reached only after the server validates the exact R1 drawing.
+// The callback rechecks the live kernel lease before switching the process.
+func (m *Manager) ApplyGRE(ctx context.Context, block *dto.NodeChain, until time.Time, verify func(context.Context) error) error {
+	if block == nil || len(block.GRETunnels) == 0 || verify == nil || !time.Now().Before(until) {
+		return fmt.Errorf("missing GRE drawing admission")
+	}
+	return m.apply(ctx, block, until, verify)
+}
+
+func (m *Manager) apply(ctx context.Context, block *dto.NodeChain, until time.Time, verify func(context.Context) error) error {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 	if block == nil {
 		return m.stop("no chain block in this push")
 	}
 	if len(block.GRETunnels) != 0 {
-		return fmt.Errorf("GRE chain drawing requires a verified activation path")
+		if verify == nil {
+			return fmt.Errorf("GRE chain drawing requires a verified activation path")
+		}
+		if err := verify(ctx); err != nil {
+			return err
+		}
 	}
 	if block.Engine != Engine {
 		// Refused, not attempted. See Engine above.
@@ -327,7 +348,7 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 	// that are not the chain (a profile edit, a policy, a geo roll-out, a node
 	// flapping degraded/online), so each cut every connection riding the
 	// cascade on this node. A process that died is started again.
-	if m.unchanged(block) {
+	if m.unchanged(block) && (until.IsZero() || !until.Before(m.greUntil)) {
 		return nil
 	}
 	if m.cfg.BinaryPath == "" {
@@ -348,6 +369,11 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 		return m.fail(err)
 	}
 
+	if verify != nil {
+		if err := verify(ctx); err != nil {
+			return err
+		}
+	}
 	if err := writeConfig(m.cfg.ConfigPath, block.Config); err != nil {
 		return m.fail(err)
 	}
@@ -361,6 +387,8 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 	// exact minutes the node is trying to come back.
 	m.mu.Lock()
 	old := m.proc
+	oldCancel := m.greCancel
+	m.greCancel = nil
 	accepted := *block
 	m.accepted = &accepted
 	m.socks = append([]dto.ChainSocks(nil), block.Socks...)
@@ -368,6 +396,9 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 	m.held = true
 	m.lastErr = ""
 	m.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
 	if old != nil {
 		_ = old.Stop(context.Background())
 	}
@@ -394,12 +425,27 @@ func (m *Manager) Apply(ctx context.Context, block *dto.NodeChain) error {
 	// The agent's lifetime, not ctx: ctx is the push request's and dies with
 	// the response (see Config.Lifetime). ctx still bounds the check above and
 	// the version read below, which are part of answering the request.
-	if err := proc.Start(m.cfg.Lifetime); err != nil {
+	if verify != nil {
+		if err := verify(ctx); err != nil {
+			return m.fail(err)
+		}
+	}
+	lifetime := m.cfg.Lifetime
+	var cancel context.CancelFunc
+	if verify != nil {
+		lifetime, cancel = context.WithDeadline(lifetime, until)
+	}
+	if err := proc.Start(lifetime); err != nil {
+		if cancel != nil {
+			cancel()
+		}
 		return m.fail(fmt.Errorf("start the chain process: %w", err))
 	}
 
 	m.mu.Lock()
 	m.proc = proc
+	m.greUntil = until
+	m.greCancel = cancel
 	m.mu.Unlock()
 	m.readVersion(ctx)
 
@@ -440,14 +486,20 @@ func compactBlock(b *dto.NodeChain) dto.NodeChain {
 func (m *Manager) stop(why string) error {
 	m.mu.Lock()
 	proc := m.proc
+	cancel := m.greCancel
 	was := m.held
 	m.proc = nil
+	m.greUntil = time.Time{}
+	m.greCancel = nil
 	m.accepted = nil
 	m.socks = nil
 	m.tproxyPort = 0
 	m.held = false
 	m.lastErr = ""
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 
 	if proc != nil {
 		_ = proc.Stop(context.Background())

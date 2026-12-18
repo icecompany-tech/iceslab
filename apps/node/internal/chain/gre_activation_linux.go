@@ -330,6 +330,18 @@ func (c *GRECoordinator) Activated(attemptID uuid.UUID, revision uint64) (GREPro
 	return c.proof(GREActivated, c.activeTill), nil
 }
 
+// VerifyActivated additionally requires a live kernel packet lease. A
+// process-local selector cannot authorize an external sing-box drawing.
+func (c *GRECoordinator) VerifyActivated(ctx context.Context, attemptID uuid.UUID, revision uint64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	gate, ok := c.gate.(*GREKernelGate)
+	if !ok || attemptID == uuid.Nil || c.attempt.ID != attemptID || c.attempt.Revision != revision || !c.now().Before(c.activeTill) {
+		return ErrGREUnverified
+	}
+	return gate.verifyActive(ctx)
+}
+
 // Suspend handles a current peer or path failure. Recovery needs a new local
 // observation and a fresh authenticated peer confirmation.
 func (c *GRECoordinator) Suspend(ctx context.Context, attemptID uuid.UUID, revision uint64) error {

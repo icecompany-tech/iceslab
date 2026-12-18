@@ -71,6 +71,7 @@ type greState struct {
 	Revision uint64
 	Desired  *GRESpec // nil is a durable withdrawal tombstone.
 	Policy   *greEndpoints
+	Removed  bool `json:",omitempty"` // Kernel cleanup was confirmed.
 }
 
 func NewGREManager(cfg GREConfig) (*GREManager, error) {
@@ -154,6 +155,7 @@ func (m *GREManager) load() (greState, error) {
 	}
 	if err := json.Unmarshal(body, &state); err != nil || state.Slot != m.cfg.Slot ||
 		state.Owner == uuid.Nil || state.LinkID == uuid.Nil || state.Revision == 0 ||
+		(state.Removed && state.Desired != nil) ||
 		state.Desired != nil && (validateGRE(*state.Desired) != nil || state.Desired.LinkID != state.LinkID ||
 			state.Policy != nil && *state.Policy != (greEndpoints{state.Desired.InnerLocal, state.Desired.InnerPeer})) ||
 		state.Policy != nil && (!state.Policy.Local.Is4() || !state.Policy.Peer.Is4() || !state.Policy.Local.IsPrivate() || !state.Policy.Peer.IsPrivate() || state.Policy.Local == state.Policy.Peer) {
@@ -584,6 +586,7 @@ func (m *GREManager) prepare(ctx context.Context, revision uint64, spec GRESpec,
 			}
 		}
 		state.Revision, state.Slot, state.LinkID, state.Desired, state.Policy = revision, m.cfg.Slot, spec.LinkID, &spec, &endpoint
+		state.Removed = false
 		if err := m.save(state); err != nil {
 			return GREPath{}, err
 		}
@@ -700,9 +703,28 @@ func (m *GREManager) Withdraw(ctx context.Context, linkID uuid.UUID, revision ui
 			}
 		}
 		state.Revision, state.Slot, state.LinkID, state.Desired = revision, m.cfg.Slot, linkID, nil
+		state.Removed = false
 		if err := m.save(state); err != nil {
 			return err
 		}
 	}
-	return m.cleanup(ctx, state)
+	if err := m.cleanup(ctx, state); err != nil {
+		return err
+	}
+	if state.Removed {
+		return nil
+	}
+	state.Removed = true
+	return m.save(state)
+}
+
+// WithdrawalComplete reads the atomic cleanup receipt. The earlier intent
+// tombstone alone cannot release a saved drawing to a legacy transport.
+func (m *GREManager) WithdrawalComplete(linkID uuid.UUID, revision uint64, local, peer netip.Addr) (bool, error) {
+	state, err := m.load()
+	if err != nil {
+		return false, err
+	}
+	return state.Removed && state.Desired == nil && state.LinkID == linkID && state.Revision > revision &&
+		state.Policy != nil && *state.Policy == (greEndpoints{local, peer}), nil
 }
