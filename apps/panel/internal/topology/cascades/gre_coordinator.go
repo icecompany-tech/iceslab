@@ -52,6 +52,7 @@ type greAttemptState struct {
 	Acks        [2]*wire.GREACK
 	Prepared    [2]*wire.GREACK
 	Probed      [2]*wire.GREACK
+	Restart     bool
 }
 
 func (s greAttemptState) intentDeadline() time.Time {
@@ -199,7 +200,7 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 	if authenticatedNode == uuid.Nil || authenticatedNode != ack.NodeID {
 		return GREProgress{}, ErrInvalidWrite
 	}
-	return w.editGREAttempt(ctx, ack.LinkID, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+	return w.editGREAttemptTx(ctx, ack.LinkID, now, func(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
 		if s.ID == uuid.Nil {
 			return ErrNoRow
 		}
@@ -210,7 +211,39 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 		if s.Phase == wire.GRERemove && before != s.Phase {
 			return nil
 		}
-		return s.accept(ack, now)
+		if err := s.accept(ack, now); err != nil {
+			return err
+		}
+		if before != s.Phase && s.Phase == wire.GREActivated && w.deps.Effects != nil {
+			for _, node := range []uuid.UUID{a.From, a.To} {
+				if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
+					return fmt.Errorf("enqueue GRE drawing after both activation receipts: %w", err)
+				}
+			}
+		}
+		if before != s.Phase && s.Phase == wire.GRERemoved && s.Restart && a.Withdrawn && a.Revision == s.Revision {
+			// A normal renewal starts a fresh revision only after both
+			// agents have fenced the old one. Recheck the current topology:
+			// a concurrent disable or edit may have already withdrawn this row.
+			eligible, err := stillDesiredGRE(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			s.Restart = false
+			if !eligible {
+				return nil
+			}
+			_, err = q.ReviseGREPair(ctx, sqlcgen.ReviseGREPairParams{
+				LinkID: a.LinkID, ExpectedRevision: a.Revision, FromOuter: a.FromOuter, ToOuter: a.ToOuter, Mtu: a.MTU,
+			})
+			if cascadeNoRows(err) {
+				return ErrGREMaterialChanged
+			}
+			if err != nil {
+				return fmt.Errorf("reserve GRE renewal revision: %w", err)
+			}
+		}
+		return nil
 	})
 }
 
@@ -230,6 +263,10 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 		}
 	} else if !a.Withdrawn && a.Revision == s.Revision && s.Generations == observed && s.current(now) && s.hasPreviousGREProofs(now) {
 		return nil
+	}
+	if !refreshRemoval {
+		s.Restart = GREProductionAdmitted && s.Phase == wire.GREActivated && !a.Withdrawn &&
+			a.Revision == s.Revision && s.Generations == observed && !s.current(now)
 	}
 	// Stop exposing the path before sending either Remove. In-flight old
 	// commands remain bounded by their original deadline at the agents.
@@ -344,6 +381,12 @@ func (s *greAttemptState) advance(side int, ack wire.GREACK, match, next wire.GR
 }
 
 func (w *Writer) editGREAttempt(ctx context.Context, link uuid.UUID, now time.Time, edit func(context.Context, *sqlcgen.Queries, GREAllocation, *greAttemptState) error) (GREProgress, error) {
+	return w.editGREAttemptTx(ctx, link, now, func(ctx context.Context, _ cascadeTx, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
+		return edit(ctx, q, a, s)
+	})
+}
+
+func (w *Writer) editGREAttemptTx(ctx context.Context, link uuid.UUID, now time.Time, edit func(context.Context, cascadeTx, *sqlcgen.Queries, GREAllocation, *greAttemptState) error) (GREProgress, error) {
 	if w == nil || w.db == nil || link == uuid.Nil || now.IsZero() {
 		return GREProgress{}, ErrInvalidWrite
 	}
@@ -370,7 +413,7 @@ func (w *Writer) editGREAttempt(ctx context.Context, link uuid.UUID, now time.Ti
 		case !cascadeNoRows(err):
 			return fmt.Errorf("read GRE attempt: %w", err)
 		}
-		if err := edit(ctx, q, greAllocation(row), &s); err != nil {
+		if err := edit(ctx, tx, q, greAllocation(row), &s); err != nil {
 			return err
 		}
 		out, err = s.progress(now)

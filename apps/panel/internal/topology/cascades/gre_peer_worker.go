@@ -49,8 +49,17 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 	if err != nil {
 		return fmt.Errorf("read GRE node capabilities: %w", err)
 	}
-	if !facts[a.From].GRETunnelV1 || !facts[a.To].GRETunnelV1 {
+	if !NodeCanApplyGRE(facts[a.From]) || !NodeCanApplyGRE(facts[a.To]) {
 		return ErrGREMaterialChanged
+	}
+	if GREProductionAdmitted {
+		cascade, err := q.CascadeByID(ctx, a.CascadeID)
+		if err != nil {
+			return fmt.Errorf("read planned GRE topology: %w", err)
+		}
+		if !cascade.Enabled || cascade.Mode != "chain" {
+			return ErrGREMaterialChanged
+		}
 	}
 	generations, _, err := observeGREPair(ctx, transport, a.From, a.To)
 	if err != nil {

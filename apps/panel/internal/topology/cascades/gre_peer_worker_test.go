@@ -109,7 +109,7 @@ func checkGRELegacyProofCleanupPostgres(t *testing.T, w *Writer, prior GREAlloca
 		fakeGREAgents: &fakeGREAgents{agents: map[uuid.UUID]*fakeGREAgent{
 			a.From: {generation: gens.From}, a.To: {generation: gens.To},
 		}},
-		facts: map[uuid.UUID]fleet.CascadeCapability{a.From: {GRETunnelV1: true}},
+		facts: map[uuid.UUID]fleet.CascadeCapability{a.From: {GRETunnelV1: true, GREApplyV1: true, Engines: []string{"singbox"}, ChainEngine: "singbox"}},
 	}
 	if _, err := w.RunGRELinkWithProof(ctx, transport, a.LinkID); !errors.Is(err, ErrGREMaterialChanged) || len(transport.bundles) != 0 {
 		t.Fatalf("one-sided capability admitted work: %v", err)

@@ -64,7 +64,7 @@ func checkCreateCoverage(req TopologyMaterialRequest, materials TopologyMaterial
 	if err != nil {
 		return err
 	}
-	if err := requireGREMaterials(legs); err != nil {
+	if err := requireGREMaterials(req, legs); err != nil {
 		return err
 	}
 	expected := make(map[legKey]legPlan, len(legs))
@@ -80,6 +80,12 @@ func checkCreateCoverage(req TopologyMaterialRequest, materials TopologyMaterial
 		leg, ok := expected[k]
 		if !ok || leg.port != l.Port || leg.cell != l.Protocol || !matchesCred(l.Config, leg.cell, leg.port) {
 			return fmt.Errorf("%w: link material does not match planned leg", ErrInvalidWrite)
+		}
+		if leg.greMTU > 0 {
+			cred := linkmaterial.ParseLinkCred(l.Config)
+			if _, _, ok := linkmaterial.GRESS2022Identities(*cred); !ok {
+				return fmt.Errorf("%w: invalid GRE Shadowsocks 2022 material", ErrInvalidWrite)
+			}
 		}
 		delete(expected, k)
 	}

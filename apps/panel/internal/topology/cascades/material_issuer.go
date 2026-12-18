@@ -43,6 +43,12 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 		if !ok || old.Port != p.port || old.Protocol != p.cell {
 			continue
 		}
+		if p.cell == "shadowsocks" {
+			_, _, greCredential := linkmaterial.GRESS2022Identities(old)
+			if greCredential != (p.greMTU > 0) {
+				continue
+			}
+		}
 		receiver := p.receiver()
 		if p.cell == "vless" {
 			if old.Reality != nil {
@@ -83,7 +89,11 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 		} else if saved, ok := shared[receiver]; ok {
 			cred = saved
 		} else {
-			cred, err = linkmaterial.NewLinkCred(p.cell, p.port, p.congestion, nil)
+			if p.greMTU > 0 && p.cell == "shadowsocks" {
+				cred, err = linkmaterial.NewGRESS2022LinkCred(p.port)
+			} else {
+				cred, err = linkmaterial.NewLinkCred(p.cell, p.port, p.congestion, nil)
+			}
 			shared[receiver] = cred
 		}
 		if err != nil {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -17,7 +19,7 @@ const (
 	greJobQueue = "gre_control"
 	// Admission remains disabled until external selection and fail-closed
 	// behavior pass independent acceptance. Do not expose a config override.
-	greWorkerAdmitted = false
+	greWorkerAdmitted = cascades.GREProductionAdmitted
 )
 
 type greSweepArgs struct{}
@@ -49,12 +51,16 @@ func (w *greSweepWorker) Work(ctx context.Context, _ *river.Job[greSweepArgs]) e
 	return errors.Join(failures...)
 }
 
-func registerGREWorker(pool *pgxpool.Pool, workers *river.Workers, queues map[string]river.QueueConfig) []*river.PeriodicJob {
+func registerGREWorker(pool *pgxpool.Pool, logger *slog.Logger, workers *river.Workers, queues map[string]river.QueueConfig) ([]*river.PeriodicJob, error) {
 	if !greWorkerAdmitted {
-		return nil
+		return nil, nil
+	}
+	effects, err := membership.NewQueue(pool, logger)
+	if err != nil {
+		return nil, fmt.Errorf("initialize GRE drawing queue: %w", err)
 	}
 	transport := fleet.NewUserTransport(fleet.NewNodes(pool))
-	river.AddWorker(workers, &greSweepWorker{writer: cascades.NewWriter(pool, cascades.WriterDependencies{}), transport: transport})
+	river.AddWorker(workers, &greSweepWorker{writer: cascades.NewWriter(pool, cascades.WriterDependencies{Effects: effects}), transport: transport})
 	queues[greJobQueue] = river.QueueConfig{MaxWorkers: 1}
 	return []*river.PeriodicJob{river.NewPeriodicJob(river.PeriodicInterval(2*time.Second),
 		func() (river.JobArgs, *river.InsertOpts) {
@@ -62,5 +68,5 @@ func registerGREWorker(pool *pgxpool.Pool, workers *river.Workers, queues map[st
 				ByQueue: true, ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending,
 					rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled},
 			}}
-		}, &river.PeriodicJobOpts{ID: "gre-control", RunOnStart: true})}
+		}, &river.PeriodicJobOpts{ID: "gre-control", RunOnStart: true})}, nil
 }

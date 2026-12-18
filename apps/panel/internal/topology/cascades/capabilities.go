@@ -195,7 +195,7 @@ func (f cascadeCapabilities) checkLegs(req TopologyMaterialRequest) error {
 	if err := f.checkCellCarriage(req, legs); err != nil {
 		return err
 	}
-	if err := f.checkUnderlay(legs); err != nil {
+	if err := f.checkUnderlayFor(legs, GREProductionAdmitted && verifiedGRESS2022(req, legs)); err != nil {
 		return err
 	}
 	entry := entryPosition(req)
@@ -287,7 +287,11 @@ func cellRefusal(conflicts []cellConflict) error {
 }
 
 func (f cascadeCapabilities) checkUnderlay(legs []legPlan) error {
-	if err := f.checkGRE(legs); err != nil {
+	return f.checkUnderlayFor(legs, false)
+}
+
+func (f cascadeCapabilities) checkUnderlayFor(legs []legPlan, admitGRE bool) error {
+	if err := f.checkGRE(legs, admitGRE); err != nil {
 		return err
 	}
 	seen := make(map[uuid.UUID]struct{})
@@ -312,7 +316,7 @@ func (f cascadeCapabilities) checkUnderlay(legs []legPlan) error {
 	return capabilityRefusal(409, "LINK_UNDERLAY_NOT_ON_NODE", message, map[string]any{"nodeNames": names})
 }
 
-func (f cascadeCapabilities) checkGRE(legs []legPlan) error {
+func (f cascadeCapabilities) checkGRE(legs []legPlan, admitted bool) error {
 	peers, err := planGREPairs(legs)
 	if err != nil {
 		return err
@@ -320,15 +324,21 @@ func (f cascadeCapabilities) checkGRE(legs []legPlan) error {
 	for _, peer := range peers {
 		pair := peer.pair
 		fields := map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to}
-		if !f[pair.from].GRETunnelV1 || !f[pair.to].GRETunnelV1 {
+		if !f[pair.from].GRETunnelV1 || !f[pair.to].GRETunnelV1 ||
+			(admitted && (!NodeCanApplyGRE(f[pair.from]) || !NodeCanApplyGRE(f[pair.to]))) {
 			return capabilityRefusal(409, "LINK_UNDERLAY_NOT_ON_NODE", "Both agents must report GRE support.", fields)
 		}
+	}
+	if admitted {
+		return nil
 	}
 	return refuseGREApply(peers)
 }
 
-// Keep GRE unavailable until the two-ended material and apply contract is wired.
-func requireGREMaterials(legs []legPlan) error {
+func requireGREMaterials(req TopologyMaterialRequest, legs []legPlan) error {
+	if GREProductionAdmitted && verifiedGRESS2022(req, legs) {
+		return nil
+	}
 	peers, err := planGREPairs(legs)
 	if err != nil {
 		return err

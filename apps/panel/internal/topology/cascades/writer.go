@@ -108,6 +108,9 @@ func (w *Writer) create(ctx context.Context, in input.Create, result *Cascade) (
 		if err := saveCreatedMaterials(ctx, q, request, materials); err != nil {
 			return err
 		}
+		if err := syncTopologyGRE(ctx, tx, q, request); err != nil {
+			return err
+		}
 		for _, node := range topologyMembers(request) {
 			if err := w.deps.Effects.EnqueueInboundSync(ctx, tx, node); err != nil {
 				return fmt.Errorf("enqueue cascade sync: %w", err)

@@ -67,10 +67,8 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		}); err != nil {
 			return fmt.Errorf("update cascade fields: %w", err)
 		}
-		// The current write gate admits only topologies without effective GRE.
-		// Commit removal tombstones with the new drawing and sync jobs.
-		if err := q.WithdrawCascadeGRE(ctx, id); err != nil {
-			return fmt.Errorf("withdraw replaced cascade GRE links: %w", err)
+		if err := reconcileEditedGRE(ctx, tx, q, req); err != nil {
+			return err
 		}
 		for _, n := range updatedTopologyMembers(parts[id], req) {
 			if err = w.deps.Effects.EnqueueInboundSync(ctx, tx, n); err != nil {
@@ -139,14 +137,17 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 	if err != nil {
 		return TopologyMaterialRequest{}, err
 	}
-	if _, err = planLegs(positions, plans); err != nil {
+	legs, err := planLegs(positions, plans)
+	if err != nil {
 		return TopologyMaterialRequest{}, err
 	}
 	mode := row.Mode
 	if in.ModeSet {
 		mode = in.Mode
 	}
-	if hs, m, ok := legacyProjection(positions, directions); ok {
+	if hasGRELeg(legs) {
+		hops = nil
+	} else if hs, m, ok := legacyProjection(positions, directions); ok {
 		hops, mode = hs, m
 	}
 	if _, err = planLegacyLegs(mode, hops); err != nil {
@@ -156,7 +157,11 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 	if in.EntryPolicySet {
 		ep = in.EntryPolicyID
 	}
-	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: row.Enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans}, nil
+	enabled := row.Enabled
+	if in.EnabledSet {
+		enabled = in.Enabled
+	}
+	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans}, nil
 }
 
 // Legacy reads omit GRE MTU. Keep the saved options when an existing GRE

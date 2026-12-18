@@ -28,10 +28,13 @@ func createTopology(id uuid.UUID, in input.Create) (TopologyMaterialRequest, err
 		return TopologyMaterialRequest{}, fmt.Errorf("allocate cascade directions: %w", err)
 	}
 	req.DirectionPlans = plans
-	if _, err := planLegs(req.Positions, plans); err != nil {
+	legs, err := planLegs(req.Positions, plans)
+	if err != nil {
 		return TopologyMaterialRequest{}, err
 	}
-	if hops, mode, ok := legacyProjection(req.Positions, req.Directions); ok {
+	if hasGRELeg(legs) {
+		req.Hops = nil
+	} else if hops, mode, ok := legacyProjection(req.Positions, req.Directions); ok {
 		req.Hops, req.Mode = hops, mode
 	}
 	if _, err := planLegacyLegs(req.Mode, req.Hops); err != nil {

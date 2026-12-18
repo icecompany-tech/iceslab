@@ -1,0 +1,134 @@
+package cascades
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+
+	"github.com/google/uuid"
+	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
+)
+
+// GREProductionAdmitted is the single rollout gate for API, worker and UI.
+// Change it only after the release's independent Linux/agent acceptance.
+const GREProductionAdmitted = false
+
+func verifiedGRESS2022(req TopologyMaterialRequest, legs []legPlan) bool {
+	return req.Mode == "chain" && len(legs) == 1 && legs[0].greMTU > 0 &&
+		legs[0].cell == "shadowsocks" && len(req.Positions) == 1 && len(req.DirectionPlans) == 1 &&
+		req.DirectionPlans[0].Input.OutboundID == nil
+}
+
+// NodeCanApplyGRE checks the reported engine and GRE capability for R1.
+func NodeCanApplyGRE(f fleet.CascadeCapability) bool {
+	return f.GRETunnelV1 && f.GREApplyV1 && (f.ChainEngine == "singbox" || f.ChainEngine == "sing-box") &&
+		slices.Contains(f.Engines, "singbox")
+}
+
+func greOuterAddr(value string) (netip.Addr, bool) {
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		value = host
+	}
+	addr, err := netip.ParseAddr(value)
+	return addr, err == nil && validGREOuter(addr)
+}
+
+// syncTopologyGRE records desired GRE allocations alongside the topology and
+// inbound jobs. The worker obtains live generations after this commit.
+func syncTopologyGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest) error {
+	if !GREProductionAdmitted {
+		return nil
+	}
+	legs, err := planLegs(req.Positions, req.DirectionPlans)
+	if err != nil {
+		return err
+	}
+	if !req.Enabled {
+		if err := q.WithdrawCascadeGRE(ctx, req.CascadeID); err != nil {
+			return fmt.Errorf("withdraw disabled GRE cascade: %w", err)
+		}
+		return nil
+	}
+	if !verifiedGRESS2022(req, legs) {
+		peers, err := planGREPairs(legs)
+		if err != nil {
+			return err
+		}
+		if err := refuseGREApply(peers); err != nil {
+			return err
+		}
+		if err := q.WithdrawCascadeGRE(ctx, req.CascadeID); err != nil {
+			return fmt.Errorf("withdraw replaced GRE cascade: %w", err)
+		}
+		return nil
+	}
+	l := legs[0]
+	pair := l.key.pair
+	addrs, err := fleet.NewNodes(tx).LiveAddresses(ctx, []uuid.UUID{pair.from, pair.to})
+	if err != nil {
+		return fmt.Errorf("read GRE outer addresses: %w", err)
+	}
+	a, aOK := greOuterAddr(addrs[pair.from])
+	b, bOK := greOuterAddr(addrs[pair.to])
+	intent := GREPairIntent{From: pair.from, To: pair.to, FromOuter: a, ToOuter: b, MTU: l.greMTU}
+	if !aOK || !bOK || !validGREIntent(intent) {
+		return capabilityRefusal(409, "GRE_OUTER_ADDRESS_UNAVAILABLE", "GRE needs two distinct configured IPv4 addresses.",
+			map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to})
+	}
+	saved, err := NewDBStore(tx).GREAllocations(ctx, req.CascadeID)
+	if err != nil {
+		return err
+	}
+	return syncGREPairs(ctx, q, req.CascadeID, saved, []GREPairIntent{intent}, map[nodePair]GREPairIntent{pair: intent})
+}
+
+func hasGRELeg(legs []legPlan) bool {
+	return slices.ContainsFunc(legs, func(l legPlan) bool { return l.greMTU > 0 })
+}
+
+func reconcileEditedGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest) error {
+	if GREProductionAdmitted {
+		return syncTopologyGRE(ctx, tx, q, req)
+	}
+	if err := q.WithdrawCascadeGRE(ctx, req.CascadeID); err != nil {
+		return fmt.Errorf("withdraw replaced cascade GRE links: %w", err)
+	}
+	return nil
+}
+
+// stillDesiredGRE keeps removal retries from re-minting a retired topology.
+// Read the current forwarding leg and compare the concrete material.
+func stillDesiredGRE(ctx context.Context, tx cascadeTx, allocation GREAllocation) (bool, error) {
+	store := NewDBStore(tx)
+	cascade, err := store.queries.CascadeByID(ctx, allocation.CascadeID)
+	if cascadeNoRows(err) || (err == nil && (!cascade.Enabled || cascade.Mode != "chain")) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read GRE renewal topology: %w", err)
+	}
+	snapshot, err := store.Parts(ctx, []uuid.UUID{allocation.CascadeID})
+	if err != nil {
+		return false, err
+	}
+	parts := snapshot[allocation.CascadeID]
+	if len(parts.Links) != 1 || len(parts.Positions) != 1 || len(parts.Directions) != 1 {
+		return false, nil
+	}
+	l := parts.Links[0]
+	if l.FromNodeID != allocation.From || l.ToNodeID != allocation.To {
+		return false, nil
+	}
+	mtu, err := plannedGRELeg(parts, legKey{pair: nodePair{allocation.From, allocation.To}, tag: int(l.DirectionTag)})
+	if errors.Is(err, ErrGREMaterialChanged) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return mtu == int(allocation.MTU), nil
+}
