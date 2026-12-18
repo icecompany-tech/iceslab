@@ -301,11 +301,25 @@ type NodeChain struct {
 	// ends of each leg. Mirrors NodeChain.tunnels. Shipped in the contract ahead
 	// of the agent's half (Ф8.2); until then no panel sends it.
 	Tunnels []ChainTunnel `json:"tunnels,omitempty"`
+	// GRETunnels contains prepared IPv4 GRE link ends, separate from AWG.
+	GRETunnels []ChainGRETunnel `json:"greTunnels,omitempty"`
 	// LinkIngress (A-111) is every port the chain receives legs on over the
 	// internet, with the previous hops that dial it. Mirrors
 	// NodeChain.linkIngress: the agent opens these in the firewall on every
 	// push and at start from the stored push.
 	LinkIngress []ChainLinkIngress `json:"linkIngress,omitempty"`
+}
+
+// ChainGRETunnel is the material for this node's end of a GRE link.
+type ChainGRETunnel struct {
+	LinkID         string `json:"linkId"`
+	Revision       string `json:"revision"`
+	Iface          string `json:"iface"`
+	LocalOuter     string `json:"localOuter"`
+	RemoteOuter    string `json:"remoteOuter"`
+	LocalInnerCIDR string `json:"localInnerCidr"`
+	RemoteInner    string `json:"remoteInner"`
+	MTU            int    `json:"mtu"`
 }
 
 // ChainLinkIngress mirrors ChainLinkIngress in shared/transport.ts.

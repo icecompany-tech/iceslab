@@ -989,6 +989,21 @@ export const LINK_UNDERLAYS = ['direct', 'awg'] as const;
 export type LinkUnderlay = (typeof LINK_UNDERLAYS)[number];
 export const DEFAULT_LINK_UNDERLAY: LinkUnderlay = 'direct';
 
+// The native panel owns GRE admission. Keep LINK_UNDERLAYS for the Fastify schema.
+export const NATIVE_LINK_UNDERLAYS = [...LINK_UNDERLAYS, 'gre'] as const;
+export type NativeLinkUnderlay = (typeof NATIVE_LINK_UNDERLAYS)[number];
+export const GRE_MIN_MTU = 1280;
+export const GRE_MAX_MTU = 1476;
+export const GRE_DEFAULT_MTU = 1400;
+
+/** Link options accepted by the Go operator API. */
+export type NativeLinkParams = {
+  congestion?: LinkCongestion;
+} & (
+  | { underlay?: LinkUnderlay; greMtu?: never }
+  | { underlay: 'gre'; greMtu?: number }
+);
+
 /**
  * The interface name prefix of a leg's AWG tunnel: `awg-l<index>`, the index
  * being the tunnel's panel-wide number. The agent refuses a tunnel whose name
@@ -1294,6 +1309,8 @@ export interface NodeChain {
    * mean the same thing, "no tunnels on this node".
    */
   tunnels?: ChainTunnel[];
+  /** Node-local halves of IPv4 GRE links, carried separately from AWG. */
+  greTunnels?: ChainGreTunnel[];
   /**
    * A-111: the ports this node's chain RECEIVES legs on over the internet, for
    * the agent's firewall. One per listener port, with every previous hop that
@@ -1328,6 +1345,18 @@ export interface ChainLinkIngress {
  * end. No PostUp and no PostDown: nothing is forwarded or NATed through it, the
  * leg goes inside it to the tunnel's inner address and nowhere else.
  */
+/** One end of a GRE leg. Both ends share identity and revision. */
+export interface ChainGreTunnel {
+  linkId: string;
+  revision: string;
+  iface: string;
+  localOuter: string;
+  remoteOuter: string;
+  localInnerCidr: string;
+  remoteInner: string;
+  mtu: number;
+}
+
 export interface ChainTunnel {
   /** `awg-l<index>`, always starting with LINK_TUNNEL_IFACE_PREFIX. */
   iface: string;
@@ -1893,6 +1922,8 @@ export interface ChainStatus {
 }
 
 export interface HealthcheckResponse {
+  /** True only after the agent can apply and recover IPv4 GRE locally. */
+  greTunnelV1?: boolean;
   // WEB is a kit without an inbound adapter. It has its own installation receipt.
   coreInstallations?: { version: 1; webVersion?: string };
   status: 'ok' | 'degraded';
@@ -2023,6 +2054,10 @@ export const RESOLVER_DOWN_REASON = 'system resolver not answering';
  * as a node with no cores.
  */
 export interface NodeCores {
+  /** Last observed agent support. This does not indicate that a link is up. */
+  greTunnelV1?: boolean;
+  /** Server permission and confirmed agent support, never link readiness. */
+  greApplyV1?: true;
   coreInstallations?: HealthcheckResponse['coreInstallations'];
   observedAt: string;
   /** See HealthcheckResponse.arch. Inventory like the cores: kept per node. */
