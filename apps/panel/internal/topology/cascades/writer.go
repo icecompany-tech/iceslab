@@ -154,6 +154,11 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 		var members []uuid.UUID
 		if in.EnabledSet && in.Enabled {
 			var err error
+			if GREProductionAdmitted {
+				if err := w.enableStoredGRE(ctx, tx, q, id, in); err != nil {
+					return err
+				}
+			}
 			members, err = q.CascadeMemberIDs(ctx, id)
 			if err != nil {
 				return fmt.Errorf("read cascade members: %w", err)
@@ -166,6 +171,15 @@ func (w *Writer) UpdateFields(ctx context.Context, id uuid.UUID, in input.Update
 			}
 		}
 		if in.EntryPolicySet {
+			if GREProductionAdmitted && in.EntryPolicyID != nil {
+				gre, err := q.HasStoredGRE(ctx, id)
+				if err != nil {
+					return fmt.Errorf("check cascade underlay before assigning entry policy: %w", err)
+				}
+				if gre {
+					return greEntryPolicyRefusal(map[string]any{"underlay": "gre"})
+				}
+			}
 			if err := checkEntryPolicy(ctx, q, in.EntryPolicyID); err != nil {
 				return err
 			}

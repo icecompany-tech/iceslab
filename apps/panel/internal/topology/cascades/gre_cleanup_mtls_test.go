@@ -226,7 +226,7 @@ func checkGREExpiredCleanupMTLS(t *testing.T, w *Writer, allocation GREAllocatio
 	right := &greRemovalPeer{node: allocation.To, generation: uuid.New(), offline: true}
 	ca := mintGREFixtureCert(t, nil, 0)
 	client := mintGREFixtureCert(t, &ca, x509.ExtKeyUsageClientAuth)
-	if _, err := w.db.Exec(ctx, "CREATE TABLE nodes (id uuid PRIMARY KEY, address text NOT NULL, status text NOT NULL DEFAULT 'online', deleted_at timestamptz); CREATE TABLE keygen_ca(id integer PRIMARY KEY, cert_pem text, panel_client_cert_pem text, panel_client_key_pem text)"); err != nil {
+	if _, err := w.db.Exec(ctx, "CREATE TABLE keygen_ca(id integer PRIMARY KEY, cert_pem text, panel_client_cert_pem text, panel_client_key_pem text)"); err != nil {
 		t.Fatal("create synthetic transport tables: ", err)
 	}
 	if _, err := w.db.Exec(ctx, "INSERT INTO keygen_ca VALUES (1,$1,$2,$3)", string(ca.certPEM), string(client.certPEM), string(client.keyPEM)); err != nil {

@@ -124,12 +124,29 @@ func stillDesiredGRE(ctx context.Context, tx cascadeTx, allocation GREAllocation
 		parts.Directions[0].OutboundID != nil {
 		return false, nil
 	}
-	mtu, err := plannedGRELeg(parts, legKey{pair: nodePair{allocation.From, allocation.To}, tag: int(l.DirectionTag)})
+	pair := nodePair{allocation.From, allocation.To}
+	mtu, err := plannedGRELeg(parts, legKey{pair: pair, tag: int(l.DirectionTag)})
 	if errors.Is(err, ErrGREMaterialChanged) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return mtu == int(allocation.MTU), nil
+	if mtu != int(allocation.MTU) {
+		return false, nil
+	}
+	if GREProductionAdmitted {
+		direction := parts.Directions[0]
+		err := checkGREPolicies(ctx, store.queries, grePolicyScope{cascade: allocation.CascadeID,
+			direction: direction.ID, pair: pair, entryProtocol: materialString(parts.Positions[0].EntryProtocol), entryPolicy: cascade.EntryPolicyID,
+		}, map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to})
+		var refusal *CapabilityError
+		if errors.As(err, &refusal) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }

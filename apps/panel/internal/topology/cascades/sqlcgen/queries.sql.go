@@ -592,6 +592,92 @@ func (q *Queries) GREPairs(ctx context.Context, cascadeID uuid.UUID) ([]PanelGre
 	return items, nil
 }
 
+const hasGRENodeRules = `-- name: HasGRENodeRules :one
+SELECT EXISTS (
+  SELECT 1 FROM nodes n JOIN node_policy_rules r ON r.policy_id = n.policy_id
+  WHERE r.enabled AND (n.id = $1::uuid OR
+    (n.id = $2::uuid AND r.action_kind <> 'cascade'))
+)
+`
+
+type HasGRENodeRulesParams struct {
+	EntryNodeID uuid.UUID
+	ExitNodeID  uuid.UUID
+}
+
+func (q *Queries) HasGRENodeRules(ctx context.Context, arg HasGRENodeRulesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasGRENodeRules, arg.EntryNodeID, arg.ExitNodeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasGREUserPolicy = `-- name: HasGREUserPolicy :one
+SELECT EXISTS (
+  SELECT 1 FROM group_route_policies grant_policy
+  JOIN group_profiles gp ON gp.group_id = grant_policy.group_id
+  JOIN profiles p ON p.id = gp.profile_id AND p.enabled
+  JOIN profile_node_bindings b ON b.profile_id = p.id AND b.enabled
+  JOIN hosts h ON h.binding_id = b.id AND h.enabled
+  WHERE b.node_id = $1::uuid
+    AND ($2::text = 'xray' OR p.protocol = $2::text)
+    AND (NOT EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id = gp.group_id)
+         OR EXISTS (SELECT 1 FROM group_hosts gh WHERE gh.group_id = gp.group_id AND gh.host_id = h.id))
+    AND NOT EXISTS (
+      SELECT 1 FROM group_cascades_off off WHERE off.group_id = gp.group_id AND off.cascade_id = $3::uuid
+    )
+    AND (
+      NOT EXISTS (SELECT 1 FROM group_cascade_exits ex WHERE ex.group_id = gp.group_id AND ex.cascade_id = $3::uuid)
+      OR EXISTS (SELECT 1 FROM group_cascade_exits ex WHERE ex.group_id = gp.group_id AND ex.cascade_id = $3::uuid
+                 AND (ex.direction_id = $4::uuid OR ex.exit_node_id = $5::uuid))
+    )
+    AND EXISTS (
+      SELECT 1 FROM group_members gm JOIN users u ON u.id = gm.user_id
+      WHERE gm.group_id = gp.group_id AND u.deleted_at IS NULL AND u.status = 'active'
+        AND (u.expire_at IS NULL OR u.expire_at > statement_timestamp())
+    )
+)
+`
+
+type HasGREUserPolicyParams struct {
+	EntryNodeID   uuid.UUID
+	EntryProtocol string
+	CascadeID     uuid.UUID
+	DirectionID   uuid.UUID
+	ExitNodeID    uuid.UUID
+}
+
+// A policy grant matters only through a squad that can serve this entry and
+// this exit to an active member. Match subscription host narrowing and the
+// full inbound roster's expiry cut-off. For R1 there is one direction.
+func (q *Queries) HasGREUserPolicy(ctx context.Context, arg HasGREUserPolicyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasGREUserPolicy,
+		arg.EntryNodeID,
+		arg.EntryProtocol,
+		arg.CascadeID,
+		arg.DirectionID,
+		arg.ExitNodeID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasStoredGRE = `-- name: HasStoredGRE :one
+SELECT EXISTS (
+  SELECT 1 FROM cascade_positions p WHERE p.cascade_id = $1::uuid AND p.link_params->>'underlay' = 'gre'
+  UNION ALL
+  SELECT 1 FROM cascade_directions d WHERE d.cascade_id = $1::uuid AND d.link_params->>'underlay' = 'gre'
+)
+`
+
+func (q *Queries) HasStoredGRE(ctx context.Context, cascadeID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasStoredGRE, cascadeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hops = `-- name: Hops :many
 SELECT id, cascade_id, node_id, position, entry_protocol, link_protocol
 FROM cascade_hops

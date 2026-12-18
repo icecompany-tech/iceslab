@@ -77,6 +77,23 @@ func newGREPostgresFixture(t *testing.T) *pgxpool.Pool {
 	if _, err := db.Exec(ctx, "CREATE TABLE public.cascades (id uuid PRIMARY KEY, name text NOT NULL, enabled boolean NOT NULL DEFAULT true, mode text NOT NULL DEFAULT 'chain', hide_hops_from_sub boolean NOT NULL DEFAULT true, auto_profile boolean NOT NULL DEFAULT false, entry_policy_id uuid, next_direction_tag integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(ctx, `
+CREATE TABLE route_policies (id uuid PRIMARY KEY, name text, ordinal int, direct_domains text[], block_domains text[]);
+CREATE TABLE nodes (id uuid PRIMARY KEY, policy_id uuid, address text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'online', deleted_at timestamptz);
+CREATE TABLE node_policy_rules (policy_id uuid, enabled boolean, action_kind text);
+CREATE TABLE group_route_policies (group_id uuid, policy_id uuid);
+CREATE TABLE group_profiles (group_id uuid, profile_id uuid);
+CREATE TABLE profiles (id uuid PRIMARY KEY, enabled boolean, protocol text);
+CREATE TABLE profile_node_bindings (id uuid PRIMARY KEY, profile_id uuid, node_id uuid, enabled boolean);
+CREATE TABLE hosts (id uuid PRIMARY KEY, binding_id uuid, enabled boolean);
+CREATE TABLE group_hosts (group_id uuid, host_id uuid);
+CREATE TABLE group_cascades_off (group_id uuid, cascade_id uuid);
+CREATE TABLE group_cascade_exits (group_id uuid, cascade_id uuid, direction_id uuid, exit_node_id uuid);
+CREATE TABLE group_members (group_id uuid, user_id uuid);
+CREATE TABLE users (id uuid PRIMARY KEY, status text, expire_at timestamptz, deleted_at timestamptz);
+`); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 

@@ -82,6 +82,22 @@ func (BasicGates) Validate(ctx context.Context, tx cascadeTx, req TopologyMateri
 	if err := checkEntryPolicy(ctx, q, req.EntryPolicyID); err != nil {
 		return err
 	}
+	if GREProductionAdmitted {
+		legs, err := planLegs(req.Positions, req.DirectionPlans)
+		if err != nil {
+			return err
+		}
+		if verifiedGRESS2022(req, legs) {
+			if req.EntryPolicyID != nil {
+				return greEntryPolicyRefusal(map[string]any{"underlay": "gre"})
+			}
+			if req.Enabled {
+				if err := checkGREActivation(ctx, tx, q, req, legs[0]); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if req.Enabled {
 		return checkCascadeExclusivity(ctx, q, req.CascadeID, nodes)
 	}
