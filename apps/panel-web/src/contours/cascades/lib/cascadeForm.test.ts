@@ -1136,6 +1136,9 @@ describe('подложка ноги (фаза 8): underlayFacts, legUnderlay, re
     expect(withUnderlay({ underlay: 'gre', greMtu: 1450 }, 'inherit')).toBeNull();
     expect(withUnderlay({ underlay: 'gre', greMtu: 1450 }, 'direct')).toEqual({ underlay: 'direct' });
     expect(withGreMtu({ congestion: 'bbr' }, 1450)).toEqual({ congestion: 'bbr', underlay: 'gre', greMtu: 1450 });
+    // A legacy application/json response may carry GRE without greMtu. Do not
+    // invent 1400 when the operator merely keeps that underlay.
+    expect(withUnderlay({ underlay: 'gre' }, 'gre')).toEqual({ underlay: 'gre' });
   });
 
   it('GRE apply gate требует отдельный greApplyV1 у каждой стороны', () => {

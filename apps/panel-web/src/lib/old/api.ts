@@ -7,7 +7,7 @@ import { requestLoose } from '@/lib/net/client'
 interface Config {
   params?: object
   timeout?: number
-  headers?: object
+  headers?: Record<string, string>
 }
 
 function clean(params?: object) {
@@ -20,7 +20,7 @@ function clean(params?: object) {
 }
 
 async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: unknown, config?: Config): Promise<{ data: T }> {
-  const data = await requestLoose(path, { method, body, params: clean(config?.params), timeoutMs: config?.timeout })
+  const data = await requestLoose(path, { method, body, params: clean(config?.params), timeoutMs: config?.timeout, headers: config?.headers })
   return { data: data as T }
 }
 

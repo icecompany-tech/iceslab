@@ -1135,13 +1135,14 @@ export function legUnderlay(
  */
 export function withUnderlay(params: NativeLinkParams | null | undefined, choice: UnderlayChoice): NativeLinkParams | null {
   const next: NativeLinkParams = { ...(params ?? {}) };
+  const wasGre = next.underlay === 'gre';
   if (choice === 'inherit') {
     delete next.underlay;
     delete next.greMtu;
   } else {
     next.underlay = choice;
     if (choice !== 'gre') delete next.greMtu;
-    else if (!Number.isInteger(next.greMtu) || (next.greMtu ?? 0) < 1280 || (next.greMtu ?? 0) > 1476) next.greMtu = 1400;
+    else if (!wasGre && (!Number.isInteger(next.greMtu) || (next.greMtu ?? 0) < 1280 || (next.greMtu ?? 0) > 1476)) next.greMtu = 1400;
   }
   return Object.keys(next).length > 0 ? next : null;
 }

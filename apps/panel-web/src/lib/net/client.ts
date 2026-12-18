@@ -42,6 +42,7 @@ interface Send {
   body?: unknown
   params?: Record<string, string | number | boolean | undefined>
   timeoutMs?: number
+  headers?: Record<string, string>
 }
 
 function urlOf(path: string, params: Send['params']): string {
@@ -54,14 +55,16 @@ function urlOf(path: string, params: Send['params']): string {
   return text ? `${path}?${text}` : path
 }
 
-async function send({ method = 'GET', body, params, timeoutMs }: Send, path: string): Promise<Response> {
+async function send({ method = 'GET', body, params, timeoutMs, headers: extraHeaders }: Send, path: string): Promise<Response> {
   let res: Response
   try {
+    const headers = new Headers(extraHeaders)
+    if (body !== undefined && !(body instanceof FormData)) headers.set('Content-Type', 'application/json')
     res = await fetch(urlOf(path, params), {
       method,
       credentials: 'same-origin',
-      // A file upload sets its own boundary.
-      headers: body === undefined || body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+      // A file upload sets its own boundary; negotiated response headers remain safe.
+      headers: headers.has('Content-Type') || [...headers.keys()].length > 0 ? headers : undefined,
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
       signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
     })

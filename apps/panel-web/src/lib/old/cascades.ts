@@ -78,6 +78,11 @@ export interface NativeLinkParams {
   underlay?: NativeLinkUnderlay;
   greMtu?: number;
 }
+
+/** Opt in to the Go GRE response extension while retaining application/json
+ * fallback for older PANEL deployments. */
+export const CASCADE_GRE_ACCEPT = 'application/vnd.iceslab.cascade-gre+json, application/json;q=0.8';
+const CASCADE_GRE_HEADERS = { Accept: CASCADE_GRE_ACCEPT };
 export { DEFAULT_LINK_UNDERLAY, LINK_UNDERLAYS };
 export type { LinkUnderlay, NativeLinkUnderlay };
 
@@ -392,12 +397,12 @@ export function nodeInOtherCascadeWords(r: NodeInOtherCascade, t: (key: string, 
 }
 
 export async function createCascadeV4(input: CreateCascadeV4Input): Promise<Cascade> {
-  const { data } = await api.post<Cascade>('/api/cascades', input);
+  const { data } = await api.post<Cascade>('/api/cascades', input, { headers: CASCADE_GRE_HEADERS });
   return data;
 }
 
 export async function updateCascadeV4(id: string, input: UpdateCascadeV4Input): Promise<Cascade> {
-  const { data } = await api.put<Cascade>(`/api/cascades/${id}`, input);
+  const { data } = await api.put<Cascade>(`/api/cascades/${id}`, input, { headers: CASCADE_GRE_HEADERS });
   return data;
 }
 
@@ -407,7 +412,7 @@ export async function updateCascadeV4(id: string, input: UpdateCascadeV4Input): 
  * ли сервер поле» и при пустом списке каскадов.
  */
 export async function listCascades(): Promise<{ cascades: Cascade[]; fields?: string[] }> {
-  const { data } = await api.get<{ cascades: Cascade[]; fields?: string[] }>('/api/cascades');
+  const { data } = await api.get<{ cascades: Cascade[]; fields?: string[] }>('/api/cascades', { headers: CASCADE_GRE_HEADERS });
   return data;
 }
 
@@ -417,7 +422,7 @@ export async function listCascades(): Promise<{ cascades: Cascade[]; fields?: st
  * it does not edit.
  */
 export async function setCascadeEnabled(id: string, enabled: boolean): Promise<Cascade> {
-  const { data } = await api.put<Cascade>(`/api/cascades/${id}`, { enabled });
+  const { data } = await api.put<Cascade>(`/api/cascades/${id}`, { enabled }, { headers: CASCADE_GRE_HEADERS });
   return data;
 }
 
@@ -451,7 +456,7 @@ export async function rotateCascadeTunnels(
   id: string,
   pair?: { fromNodeId: string; toNodeId: string },
 ): Promise<Cascade> {
-  const { data } = await api.post<Cascade>(`/api/cascades/${id}/tunnels/rotate`, pair ?? {});
+  const { data } = await api.post<Cascade>(`/api/cascades/${id}/tunnels/rotate`, pair ?? {}, { headers: CASCADE_GRE_HEADERS });
   return data;
 }
 

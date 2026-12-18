@@ -3678,6 +3678,53 @@ export interface components {
             /** Format: int32 */
             ordinal: number;
         };
+        TopologyCascadesGreCascade: {
+            autoProfile: boolean;
+            createdAt: string;
+            directions: components["schemas"]["TopologyCascadesGreDirection"][] | null;
+            enabled: boolean;
+            entryPolicy: components["schemas"]["TopologyCascadesEntryPolicy"];
+            hideHopsFromSub: boolean;
+            hops: components["schemas"]["TopologyCascadesHop"][] | null;
+            id: string;
+            mode: string;
+            name: string;
+            /** Format: int32 */
+            nextDirectionTag: number;
+            positions: components["schemas"]["TopologyCascadesGrePosition"][] | null;
+            tunnels: components["schemas"]["TopologyCascadesTunnel"][] | null;
+            updatedAt: string;
+        };
+        TopologyCascadesGreDirection: {
+            countryCode: string | null;
+            id: string;
+            linkParams: components["schemas"]["TopologyCascadesGreLegParams"];
+            /** Format: int32 */
+            linkPort: number | null;
+            linkProtocol: string | null;
+            nodeIds: string[] | null;
+            outboundId: string;
+            /** Format: int32 */
+            tag: number;
+        };
+        TopologyCascadesGreLegParams: {
+            congestion?: string;
+            /** Format: int64 */
+            greMtu?: number;
+            underlay?: string;
+        };
+        TopologyCascadesGreListBody: {
+            cascades: components["schemas"]["TopologyCascadesGreCascade"][] | null;
+            fields: string[] | null;
+        };
+        TopologyCascadesGrePosition: {
+            entryProtocol: string | null;
+            linkParams: components["schemas"]["TopologyCascadesGreLegParams"];
+            linkProtocol: string | null;
+            nodeIds: string[] | null;
+            /** Format: int32 */
+            position: number;
+        };
         TopologyCascadesHop: {
             entryProtocol: string | null;
             id: string;
@@ -3689,8 +3736,6 @@ export interface components {
         };
         TopologyCascadesLegParams: {
             congestion?: string;
-            /** Format: int64 */
-            greMtu?: number;
             underlay?: string;
         };
         TopologyCascadesListBody: {
@@ -5142,10 +5187,12 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TopologyCascadesListBody"];
+                    "application/vnd.iceslab.cascade-gre+json": components["schemas"]["TopologyCascadesGreListBody"];
                 };
             };
             /** @description Error */
@@ -5235,10 +5282,12 @@ export interface operations {
             /** @description Created */
             201: {
                 headers: {
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TopologyCascadesCascade"];
+                    "application/vnd.iceslab.cascade-gre+json": components["schemas"]["TopologyCascadesGreCascade"];
                 };
             };
             /** @description Error */
@@ -5266,10 +5315,12 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TopologyCascadesCascade"];
+                    "application/vnd.iceslab.cascade-gre+json": components["schemas"]["TopologyCascadesGreCascade"];
                 };
             };
             /** @description Error */
@@ -5356,10 +5407,12 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TopologyCascadesCascade"];
+                    "application/vnd.iceslab.cascade-gre+json": components["schemas"]["TopologyCascadesGreCascade"];
                 };
             };
             /** @description Error */

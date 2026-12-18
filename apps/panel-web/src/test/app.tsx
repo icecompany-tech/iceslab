@@ -32,6 +32,7 @@ export interface SentRequest {
   method: string
   path: string
   body: unknown
+  accept: string | null
 }
 
 type Handler = Answer | ((request: SentRequest) => Answer)
@@ -48,7 +49,13 @@ export function stubServer(routes: Record<string, Handler>) {
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, 'http://panel.test')
       const method = init?.method ?? 'GET'
-      const request: SentRequest = { method, path: url.pathname + url.search, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined }
+      const request: SentRequest = {
+        method,
+        path: url.pathname + url.search,
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        accept: null,
+      }
+      Object.defineProperty(request, 'accept', { value: new Headers(init?.headers).get('accept'), enumerable: false })
       sent.push(request)
       const handler = routes[`${method} ${url.pathname}${url.search}`] ?? routes[`${method} ${url.pathname}`]
       if (handler === undefined) {
