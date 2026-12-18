@@ -4279,6 +4279,10 @@
           "congestion": {
             "type": "string"
           },
+          "greMtu": {
+            "format": "int64",
+            "type": "integer"
+          },
           "underlay": {
             "type": "string"
           }
@@ -8417,6 +8421,11 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
+                          "dependentRequired": {
+                            "greMtu": [
+                              "underlay"
+                            ]
+                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8426,10 +8435,17 @@
                               ],
                               "type": "string"
                             },
+                            "greMtu": {
+                              "description": "IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic.",
+                              "maximum": 1476,
+                              "minimum": 1280,
+                              "type": "integer"
+                            },
                             "underlay": {
                               "enum": [
                                 "direct",
-                                "awg"
+                                "awg",
+                                "gre"
                               ],
                               "type": "string"
                             }
@@ -8565,6 +8581,11 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
+                          "dependentRequired": {
+                            "greMtu": [
+                              "underlay"
+                            ]
+                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8574,10 +8595,17 @@
                               ],
                               "type": "string"
                             },
+                            "greMtu": {
+                              "description": "IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic.",
+                              "maximum": 1476,
+                              "minimum": 1280,
+                              "type": "integer"
+                            },
                             "underlay": {
                               "enum": [
                                 "direct",
-                                "awg"
+                                "awg",
+                                "gre"
                               ],
                               "type": "string"
                             }
@@ -8780,6 +8808,11 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
+                          "dependentRequired": {
+                            "greMtu": [
+                              "underlay"
+                            ]
+                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8789,10 +8822,17 @@
                               ],
                               "type": "string"
                             },
+                            "greMtu": {
+                              "description": "IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic.",
+                              "maximum": 1476,
+                              "minimum": 1280,
+                              "type": "integer"
+                            },
                             "underlay": {
                               "enum": [
                                 "direct",
-                                "awg"
+                                "awg",
+                                "gre"
                               ],
                               "type": "string"
                             }
@@ -8925,6 +8965,11 @@
                         },
                         "linkParams": {
                           "additionalProperties": false,
+                          "dependentRequired": {
+                            "greMtu": [
+                              "underlay"
+                            ]
+                          },
                           "properties": {
                             "congestion": {
                               "enum": [
@@ -8934,10 +8979,17 @@
                               ],
                               "type": "string"
                             },
+                            "greMtu": {
+                              "description": "IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic.",
+                              "maximum": 1476,
+                              "minimum": 1280,
+                              "type": "integer"
+                            },
                             "underlay": {
                               "enum": [
                                 "direct",
-                                "awg"
+                                "awg",
+                                "gre"
                               ],
                               "type": "string"
                             }

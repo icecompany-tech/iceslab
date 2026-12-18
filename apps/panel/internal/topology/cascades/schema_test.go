@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,15 @@ func TestCascadeWriteContract(t *testing.T) {
 	for _, schema := range []*huma.Schema{post, put} {
 		if *schema.Properties["positions"].MaxItems != input.MaxPositions || *schema.Properties["hops"].MaxItems != input.MaxHops || len(schema.DependentRequired) != 2 {
 			t.Fatal("cascade limits or paired fields missing")
+		}
+		for _, array := range []string{"positions", "directions"} {
+			params := schema.Properties[array].Items.Properties["linkParams"]
+			mtu := params.Properties["greMtu"]
+			if !slices.Contains(params.Properties["underlay"].Enum, any("gre")) ||
+				mtu == nil || mtu.Type != "integer" || mtu.Minimum == nil || *mtu.Minimum != input.MinGREMTU ||
+				mtu.Maximum == nil || *mtu.Maximum != input.MaxGREMTU {
+				t.Fatalf("%s is missing GRE or its MTU bounds", array)
+			}
 		}
 	}
 	id := uuid.New()

@@ -122,6 +122,10 @@ func RegisterUpdate(api huma.API, updater interface {
 		if err := updater.UpdateFields(ctx, id, patch); errors.Is(err, ErrNoRow) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
 		} else if err != nil {
+			var capability *CapabilityError
+			if errors.As(err, &capability) {
+				return nil, &httpjson.Answer{Status: capability.Status, Body: capability.Body}
+			}
 			return nil, fmt.Errorf("update cascade: %w", err)
 		}
 		cascade, err := reader.Get(ctx, id)

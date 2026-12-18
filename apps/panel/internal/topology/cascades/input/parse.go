@@ -19,6 +19,9 @@ const (
 	MaxHops         = 5
 	MaxDirectionTag = 255
 	MaxLinks        = 64
+	MinGREMTU       = 1280
+	MaxGREMTU       = 1476
+	DefaultGREMTU   = 1400
 )
 
 func EntryProtocols() []string {
@@ -26,7 +29,7 @@ func EntryProtocols() []string {
 }
 func LinkProtocols() []string { return []string{"vless", "shadowsocks", "hy2", "tuic", "xray"} }
 func Congestions() []string   { return []string{"bbr", "cubic", "new_reno"} }
-func Underlays() []string     { return []string{"direct", "awg"} }
+func Underlays() []string     { return []string{"direct", "awg", "gre"} }
 
 type Issue struct {
 	Code     string `json:"code"`
@@ -41,6 +44,7 @@ func (e *ValidationError) Error() string { return "Invalid input" }
 type LinkParams struct {
 	Congestion *string `json:"congestion,omitempty"`
 	Underlay   *string `json:"underlay,omitempty"`
+	GREMTU     *int    `json:"greMtu,omitempty"`
 }
 type Hop struct {
 	NodeID        uuid.UUID `json:"nodeId"`
@@ -189,12 +193,30 @@ func params(es *[]Issue, raw json.RawMessage, path []any) *LinkParams {
 			p.Congestion = str(es, v, append(path, k), Congestions())
 		case "underlay":
 			p.Underlay = str(es, v, append(path, k), Underlays())
+		case "greMtu":
+			mtuPath := append(path, k)
+			if len(v) == 0 || v[0] < '0' || v[0] > '9' {
+				add(es, mtuPath, "invalid_type", "Invalid input: expected integer")
+			} else if mtu, ok := integer(es, v, mtuPath); ok {
+				if !ValidGREMTU(mtu) {
+					add(es, mtuPath, "invalid_value", "GRE MTU must be between 1280 and 1476")
+				} else {
+					p.GREMTU = &mtu
+				}
+			}
 		default:
 			add(es, append(path, k), "unrecognized_keys", "Unrecognized key")
 		}
 	}
+	if p.GREMTU != nil && (p.Underlay == nil || *p.Underlay != "gre") {
+		add(es, append(path, "greMtu"), "invalid_value", "greMtu requires underlay gre")
+	}
 	return p
 }
+
+// ValidGREMTU checks the IPv4 GRE bounds independent of the current path MTU.
+func ValidGREMTU(mtu int) bool { return mtu >= MinGREMTU && mtu <= MaxGREMTU }
+
 func ids(es *[]Issue, raw json.RawMessage, path []any) []uuid.UUID {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		add(es, path, "invalid_type", "Invalid input: expected array")

@@ -16,6 +16,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 )
 
 // Fields are the keys of the answer a screen cannot take for granted, named by the
@@ -39,6 +40,7 @@ func Fields() []string {
 type LegParams struct {
 	Congestion *string `json:"congestion,omitempty"`
 	Underlay   *string `json:"underlay,omitempty"`
+	GREMTU     *int    `json:"greMtu,omitempty"`
 }
 
 // Hop is a node of a cascade stored before positions and directions.
@@ -311,8 +313,11 @@ func legParams(raw []byte) *LegParams {
 	if c, ok := v["congestion"].(string); ok && slices.Contains([]string{"bbr", "cubic", "new_reno"}, c) {
 		out.Congestion = &c
 	}
-	if u, ok := v["underlay"].(string); ok && slices.Contains([]string{"direct", "awg"}, u) {
+	if u, ok := v["underlay"].(string); ok && slices.Contains(input.Underlays(), u) {
 		out.Underlay = &u
+		if mtu, ok := v["greMtu"].(float64); u == "gre" && ok && mtu >= input.MinGREMTU && mtu <= input.MaxGREMTU && mtu == float64(int(mtu)) {
+			out.GREMTU = new(int(mtu))
+		}
 	}
 	if out.Congestion == nil && out.Underlay == nil {
 		return nil

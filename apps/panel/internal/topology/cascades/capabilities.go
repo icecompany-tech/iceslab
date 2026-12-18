@@ -287,6 +287,9 @@ func cellRefusal(conflicts []cellConflict) error {
 }
 
 func (f cascadeCapabilities) checkUnderlay(legs []legPlan) error {
+	if err := f.checkGRE(legs); err != nil {
+		return err
+	}
 	seen := make(map[uuid.UUID]struct{})
 	var names []string
 	for _, leg := range legs {
@@ -307,4 +310,38 @@ func (f cascadeCapabilities) checkUnderlay(legs []legPlan) error {
 	message := "These nodes would raise an AmneziaWG tunnel under a cascade leg and report AmneziaWG as not installed: " +
 		strings.Join(names, ", ") + ". Install it on them (bootstrap-amneziawg.sh) or keep those legs direct."
 	return capabilityRefusal(409, "LINK_UNDERLAY_NOT_ON_NODE", message, map[string]any{"nodeNames": names})
+}
+
+func (f cascadeCapabilities) checkGRE(legs []legPlan) error {
+	peers, err := planGREPairs(legs)
+	if err != nil {
+		return err
+	}
+	for _, peer := range peers {
+		pair := peer.pair
+		fields := map[string]any{"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to}
+		if !f[pair.from].GRETunnelV1 || !f[pair.to].GRETunnelV1 {
+			return capabilityRefusal(409, "LINK_UNDERLAY_NOT_ON_NODE", "Both agents must report GRE support.", fields)
+		}
+	}
+	return refuseGREApply(peers)
+}
+
+// Keep GRE unavailable until the two-ended material and apply contract is wired.
+func requireGREMaterials(legs []legPlan) error {
+	peers, err := planGREPairs(legs)
+	if err != nil {
+		return err
+	}
+	return refuseGREApply(peers)
+}
+
+func refuseGREApply(peers []grePairPlan) error {
+	if len(peers) == 0 {
+		return nil
+	}
+	pair := peers[0].pair
+	return capabilityRefusal(409, "GRE_MATERIAL_UNAVAILABLE", "GRE tunnel material cannot be applied by this panel.", map[string]any{
+		"underlay": "gre", "fromNodeId": pair.from, "toNodeId": pair.to,
+	})
 }

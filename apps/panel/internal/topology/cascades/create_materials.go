@@ -64,6 +64,9 @@ func checkCreateCoverage(req TopologyMaterialRequest, materials TopologyMaterial
 	if err != nil {
 		return err
 	}
+	if err := requireGREMaterials(legs); err != nil {
+		return err
+	}
 	expected := make(map[legKey]legPlan, len(legs))
 	underlay := make(map[nodePair]bool)
 	for _, leg := range legs {

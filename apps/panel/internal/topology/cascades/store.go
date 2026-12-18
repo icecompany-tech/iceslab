@@ -126,6 +126,9 @@ func (StoredMaterialIssuer) Issue(ctx context.Context, tx pgx.Tx, req TopologyMa
 	if err != nil {
 		return TopologyMaterials{}, fmt.Errorf("plan cascade legs: %w", err)
 	}
+	if err := requireGREMaterials(legs); err != nil {
+		return TopologyMaterials{}, err
+	}
 	legacy, err := planLegacyLegs(req.Mode, req.Hops)
 	if err != nil {
 		return TopologyMaterials{}, fmt.Errorf("plan legacy cascade legs: %w", err)

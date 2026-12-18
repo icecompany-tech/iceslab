@@ -3689,6 +3689,8 @@ export interface components {
         };
         TopologyCascadesLegParams: {
             congestion?: string;
+            /** Format: int64 */
+            greMtu?: number;
             underlay?: string;
         };
         TopologyCascadesListBody: {
@@ -5176,8 +5178,10 @@ export interface operations {
                         linkParams?: {
                             /** @enum {string} */
                             congestion?: "bbr" | "cubic" | "new_reno";
+                            /** @description IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic. */
+                            greMtu?: number;
                             /** @enum {string} */
-                            underlay?: "direct" | "awg";
+                            underlay?: "direct" | "awg" | "gre";
                         } | null;
                         /** @enum {string|null} */
                         linkProtocol?: "vless" | "shadowsocks" | "hy2" | "tuic" | "xray" | null;
@@ -5213,8 +5217,10 @@ export interface operations {
                         linkParams?: {
                             /** @enum {string} */
                             congestion?: "bbr" | "cubic" | "new_reno";
+                            /** @description IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic. */
+                            greMtu?: number;
                             /** @enum {string} */
-                            underlay?: "direct" | "awg";
+                            underlay?: "direct" | "awg" | "gre";
                         } | null;
                         /** @enum {string} */
                         linkProtocol?: "vless" | "shadowsocks" | "hy2" | "tuic" | "xray";
@@ -5298,8 +5304,10 @@ export interface operations {
                         linkParams?: {
                             /** @enum {string} */
                             congestion?: "bbr" | "cubic" | "new_reno";
+                            /** @description IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic. */
+                            greMtu?: number;
                             /** @enum {string} */
-                            underlay?: "direct" | "awg";
+                            underlay?: "direct" | "awg" | "gre";
                         } | null;
                         /** @enum {string|null} */
                         linkProtocol?: "vless" | "shadowsocks" | "hy2" | "tuic" | "xray" | null;
@@ -5330,8 +5338,10 @@ export interface operations {
                         linkParams?: {
                             /** @enum {string} */
                             congestion?: "bbr" | "cubic" | "new_reno";
+                            /** @description IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic. */
+                            greMtu?: number;
                             /** @enum {string} */
-                            underlay?: "direct" | "awg";
+                            underlay?: "direct" | "awg" | "gre";
                         } | null;
                         /** @enum {string} */
                         linkProtocol?: "vless" | "shadowsocks" | "hy2" | "tuic" | "xray";

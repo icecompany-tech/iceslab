@@ -21,7 +21,9 @@ func documentCascadeWrite(op *huma.Operation, create bool) *huma.Operation {
 	linkParams := &huma.Schema{Type: "object", Nullable: true, AdditionalProperties: false, Properties: map[string]*huma.Schema{
 		"congestion": cascadeEnum(input.Congestions()),
 		"underlay":   cascadeEnum(input.Underlays()),
-	}}
+		"greMtu": {Type: "integer", Minimum: new(float64(input.MinGREMTU)), Maximum: new(float64(input.MaxGREMTU)),
+			Description: "IPv4 GRE MTU. Requires underlay=gre. Omit to use 1400. GRE does not encrypt traffic."},
+	}, DependentRequired: map[string][]string{"greMtu": {"underlay"}}}
 	entry := cascadeEnum(input.EntryProtocols())
 	link := cascadeEnum(input.LinkProtocols())
 	optionalLink := cascadeEnum(input.LinkProtocols())

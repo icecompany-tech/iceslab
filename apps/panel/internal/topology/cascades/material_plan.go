@@ -20,7 +20,34 @@ type legPlan struct {
 	port             int
 	cell, congestion string
 	awg              bool
+	greMTU           int
 }
+type grePairPlan struct {
+	pair nodePair
+	mtu  int
+}
+
+// planGREPairs groups directions that ride the same physical GRE link.
+func planGREPairs(legs []legPlan) ([]grePairPlan, error) {
+	byPair := make(map[nodePair]int)
+	var peers []grePairPlan
+	for _, leg := range legs {
+		if leg.greMTU == 0 {
+			continue
+		}
+		pair := leg.key.pair
+		if mtu, ok := byPair[pair]; ok {
+			if mtu != leg.greMTU {
+				return nil, fmt.Errorf("%w: inconsistent GRE MTU on the same node pair", ErrInvalidWrite)
+			}
+			continue
+		}
+		byPair[pair] = leg.greMTU
+		peers = append(peers, grePairPlan{pair: pair, mtu: leg.greMTU})
+	}
+	return peers, nil
+}
+
 type legacyLeg struct {
 	pair  nodePair
 	owner input.Hop
@@ -68,7 +95,7 @@ func reservePool(used map[uuid.UUID]bool, pool []uuid.UUID) error {
 	return nil
 }
 
-func legOptions(position, direction *input.LinkParams) (congestion string, awg bool, err error) {
+func legOptions(position, direction *input.LinkParams) (congestion string, awg bool, greMTU int, err error) {
 	var underlay string
 	for _, params := range []*input.LinkParams{position, direction} {
 		if params == nil {
@@ -77,20 +104,33 @@ func legOptions(position, direction *input.LinkParams) (congestion string, awg b
 		if params.Congestion != nil {
 			congestion = *params.Congestion
 		}
+		if params.GREMTU != nil && materialString(params.Underlay) != "gre" {
+			return "", false, 0, fmt.Errorf("%w: greMtu requires underlay gre", ErrInvalidWrite)
+		}
 		if params.Underlay != nil {
 			underlay = *params.Underlay
+			greMTU = 0
+			if underlay == "gre" {
+				greMTU = input.DefaultGREMTU
+				if params.GREMTU != nil {
+					greMTU = *params.GREMTU
+				}
+				if !input.ValidGREMTU(greMTU) {
+					return "", false, 0, fmt.Errorf("%w: invalid GRE MTU", ErrInvalidWrite)
+				}
+			}
 		}
 	}
 	switch congestion {
 	case "", "bbr", "cubic", "new_reno":
 	default:
-		return "", false, fmt.Errorf("%w: unknown congestion control", ErrInvalidWrite)
+		return "", false, 0, fmt.Errorf("%w: unknown congestion control", ErrInvalidWrite)
 	}
 	switch underlay {
-	case "", "direct", "awg":
-		return congestion, underlay == "awg", nil
+	case "", "direct", "awg", "gre":
+		return congestion, underlay == "awg", greMTU, nil
 	default:
-		return "", false, fmt.Errorf("%w: unknown link underlay", ErrInvalidWrite)
+		return "", false, 0, fmt.Errorf("%w: unknown link underlay", ErrInvalidWrite)
 	}
 }
 
@@ -136,6 +176,9 @@ func planLegs(positions []input.Position, directions []DirectionPlan) ([]legPlan
 		}
 		tags[d.Tag], directionIDs[d.ID] = true, true
 		if id := d.Input.OutboundID; id != nil {
+			if d.Input.LinkParams != nil && materialString(d.Input.LinkParams.Underlay) == "gre" {
+				return nil, fmt.Errorf("%w: GRE requires a receiving node", ErrInvalidWrite)
+			}
 			if *id == uuid.Nil || outbounds[*id] || len(d.Input.NodeIDs) > 0 {
 				return nil, fmt.Errorf("%w: invalid outbound direction", ErrInvalidWrite)
 			}
@@ -171,12 +214,12 @@ func planLegs(positions []input.Position, directions []DirectionPlan) ([]legPlan
 						}
 					}
 				}
-				congestion, awg, err := legOptions(p.LinkParams, override)
+				congestion, awg, greMTU, err := legOptions(p.LinkParams, override)
 				if err != nil {
 					return nil, err
 				}
 				for _, target := range to {
-					plans = append(plans, legPlan{key: legKey{pair: nodePair{from, target}, tag: d.Tag}, port: linkPortBase + i, cell: cell, congestion: congestion, awg: awg})
+					plans = append(plans, legPlan{key: legKey{pair: nodePair{from, target}, tag: d.Tag}, port: linkPortBase + i, cell: cell, congestion: congestion, awg: awg, greMTU: greMTU})
 				}
 			}
 		}

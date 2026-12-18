@@ -97,13 +97,13 @@ type topoTunnel struct {
 	t        chainconfig.Tunnel
 }
 
-// underlayOf is storedLinkParams' underlay: awg, direct, or "" when not set.
+// underlayOf is the stored underlay, or "" when not set.
 func underlayOf(raw []byte) string {
 	var v map[string]any
 	if json.Unmarshal(raw, &v) != nil {
 		return ""
 	}
-	if u, ok := v["underlay"].(string); ok && (u == "awg" || u == "direct") {
+	if u, ok := v["underlay"].(string); ok && (u == "awg" || u == "direct" || u == "gre") {
 		return u
 	}
 	return ""
@@ -137,6 +137,27 @@ func legUnderlay(t *topology.ChainTopology, from, to uuid.UUID, tag int) string 
 	return "direct"
 }
 
+// A pre-existing GRE topology may come from a newer panel. Block both render
+// paths before either can address the far end by its public address.
+func hasGREUnderlay(t *topology.ChainTopology) bool {
+	for i := 0; i+1 < len(t.Positions); i++ {
+		if underlayOf(t.Positions[i].LinkParams) == "gre" {
+			return true
+		}
+	}
+	var last string
+	if len(t.Positions) > 0 {
+		last = underlayOf(t.Positions[len(t.Positions)-1].LinkParams)
+	}
+	for _, dir := range t.Directions {
+		selected := underlayOf(dir.LinkParams)
+		if selected == "gre" || (selected == "" && last == "gre" && len(dir.NodeIDs) != 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // linkHost is linkHostOf: the address without the agent's port, unbracketed.
 func linkHost(address string) string {
 	h := hostFromAddress(address)
@@ -156,6 +177,9 @@ func (r *Renderer) readTopology(ctx context.Context, node uuid.UUID) (*topo, err
 	}
 	if t == nil {
 		return nil, nil
+	}
+	if hasGREUnderlay(t) {
+		return nil, fmt.Errorf("node %s: GRE cascade cannot be rendered without tunnel material", node)
 	}
 	var outIDs []uuid.UUID
 	for _, d := range t.Directions {
