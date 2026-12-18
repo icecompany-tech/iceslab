@@ -64,7 +64,7 @@ type panelWebRoute struct{ Method, Path string }
 
 // Compare methods and path shapes. A renamed parameter does not change a URL.
 // Body and authorization checks are exercised by the native HTTP fixtures.
-func checkOperatorInventory(t *testing.T, routes []panelWebRoute) {
+func checkOperatorInventory(t *testing.T, routes []panelWebRoute, stand http.Handler) {
 	t.Helper()
 	raw, err := OperatorOpenAPI("dev")
 	if err != nil {
@@ -111,6 +111,24 @@ func checkOperatorInventory(t *testing.T, routes []panelWebRoute) {
 			t.Errorf("Fastify operation missing from operator OpenAPI: %s", key)
 		}
 		delete(seen, key)
+	}
+	// Bulk hosts shipped only in Go. After matching every Fastify route,
+	// require these exact additions and check the native authorization boundary.
+	// TestBulkHostsHTTPStandRegression covers authenticated preview and apply.
+	for path, id := range map[string]string{
+		"/api/hosts/bulk/preview": "previewBulkHosts",
+		"/api/hosts/bulk":         "createBulkHosts",
+	} {
+		key := http.MethodPost + " " + path
+		if got := seen[key]; got != id {
+			t.Errorf("expected Go-only %s with operationId %q, got %q", key, id, got)
+		}
+		delete(seen, key)
+		reply := httptest.NewRecorder()
+		stand.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, path, nil))
+		if reply.Code != http.StatusUnauthorized {
+			t.Errorf("%s without credentials: got %d, want 401", key, reply.Code)
+		}
 	}
 	for key := range seen {
 		t.Errorf("operator operation absent from Fastify inventory: %s", key)
@@ -600,7 +618,7 @@ func TestPanelWebNativeContract(t *testing.T) {
 	})
 	t.Run("Fastify registrations against standalone role", func(t *testing.T) {
 		routes := panelWebFastifyInventory(t, backend, dsn, r.Addr(), secret)
-		checkOperatorInventory(t, routes)
+		checkOperatorInventory(t, routes, stand)
 		native, absent, other := 0, 0, 0
 		apiNative, apiAbsent, apiOther := 0, 0, 0
 		showMatrix := os.Getenv("ICESLAB_FRONT_CONTRACT_MATRIX") == "1"
