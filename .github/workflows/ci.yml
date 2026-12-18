@@ -246,7 +246,7 @@ jobs:
           POSTGRES_DB: iceslab_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U ice"
+          --health-cmd "pg_isready -U ice -d iceslab_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -822,7 +822,7 @@ jobs:
           POSTGRES_DB: iceslab_panel_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U ice"
+          --health-cmd "pg_isready -U ice -d iceslab_panel_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -843,6 +843,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
         run: |
           set -euo pipefail
+          # After a history rewrite the previous tip can be unreachable from all
+          # advertised refs. Compare against that exact commit or fail closed.
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git cat-file -e "$BASE_SHA^{commit}"
+            fi
+          fi
           GOWORK=off GOBIN="$RUNNER_TEMP" go install github.com/oasdiff/oasdiff@v1.44.0
           python3 -I apps/panel/api/check-compatibility.py --base "$BASE_SHA" --oasdiff "$RUNNER_TEMP/oasdiff"
 
