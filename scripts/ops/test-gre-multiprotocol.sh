@@ -126,6 +126,7 @@ HY2_OBFS_PASSWORD="$hy2_obfs_password" TUIC_PASSWORD="$tuic_password" \
 VLESS_UUID="$VLESS_UUID" TUIC_UUID="$TUIC_UUID" \
 python3 - "$server_cert" "$server_key" "$server_config" "$client_config" <<'PY'
 import json
+import os
 import sys
 
 cert_path, key_path, server_path, client_path = sys.argv[1:]
