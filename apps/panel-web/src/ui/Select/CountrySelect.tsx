@@ -3,10 +3,9 @@ import { Dialog, DialogTrigger, Popover } from 'react-aria-components'
 import { SearchList, SearchTrigger } from '@/ui/Select/SearchList'
 import { useDialogPortal } from '@/ui/Dialog/useDialogPortal'
 import { useLocale } from '@/lib/i18n'
-import { countryFlag, localizedCountries } from '@/lib/old/countries'
+import { localizedCountries } from '@/lib/old/countries'
 import { Field } from '@/ui/Field/Field'
 import { Flag } from '@/ui/Flag/Flag'
-import { FLAGS } from '@/ui/Flag/flags'
 import { Icon } from '@/ui/Icon/Icon'
 import styles from '@/ui/Select/CountrySelect.module.css'
 
@@ -14,9 +13,7 @@ const UNSET = '-'
 
 function CountryFlag({ code }: { code: string }) {
   if (code === UNSET) return null
-  const flag = countryFlag(code)
-  if (!FLAGS[code] && !flag) return null
-  return <span aria-hidden="true">{FLAGS[code] ? <Flag code={code} /> : flag}</span>
+  return <span aria-hidden="true"><Flag code={code} /></span>
 }
 
 interface CountrySelectProps {

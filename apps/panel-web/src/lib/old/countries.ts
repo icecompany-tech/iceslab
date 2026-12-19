@@ -82,7 +82,7 @@ export const COUNTRIES: Country[] = [
 /** Mantine Select-friendly options: `{value, label}` with flag prefix. */
 export const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({
   value: c.code,
-  label: `${c.flag} ${c.name} (${c.code})`,
+  label: `${c.name} (${c.code})`,
 }));
 
 export function countryFlag(code: string | null | undefined): string {
