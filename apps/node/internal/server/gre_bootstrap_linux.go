@@ -26,7 +26,8 @@ func DetectGREStartup(ctx context.Context, stateDir, binary string) (*GREStartup
 	if err := checkGREStartup(ctx, stateDir, binary, chain.CheckGREKernel, exec.LookPath, greRunStartupCheck); err != nil {
 		return nil, err
 	}
-	return &GREStartup{StateDir: stateDir, Authority: NewGREProofAuthority(), compatible: true}, nil
+	return &GREStartup{StateDir: stateDir, Authority: NewGREProofAuthority(), compatible: true,
+		multiProtocol: checkGREMultiProtocol(ctx, binary, greRunStartupCheck)}, nil
 }
 
 func checkGREStartup(ctx context.Context, stateDir, binary string, kernel func(context.Context) error, lookPath func(string) (string, error), run func(context.Context, string, string, ...string) ([]byte, error)) error {

@@ -28,11 +28,11 @@ const (
 
 func TestGREEngineDrawingRejectsFallbackAndWrongBinding(t *testing.T) {
 	m := wire.ChainGRETunnel{Iface: "gre-l3", LocalInnerCIDR: "172.23.197.1/32", RemoteInner: "172.23.197.2"}
-	if err := checkGREEngineDrawing([]byte(greEntryDrawing), m, false); err != nil {
+	if err := checkGREEngineDrawing([]byte(greEntryDrawing), m, false, false); err != nil {
 		t.Fatal(err)
 	}
 	const terminal = `{"inbounds":[{"type":"shadowsocks","tag":"leg-in","listen":"172.23.197.1","listen_port":27003,"method":"2022-blake3-aes-256-gcm","password":"` + greDrawingServerKey + `","users":[{"name":"synthetic","password":"` + greDrawingUserKey + `"}]}],"outbounds":[{"type":"direct","tag":"exit"}],"route":{"final":"exit"}}`
-	if err := checkGREEngineDrawing([]byte(terminal), m, true); err != nil {
+	if err := checkGREEngineDrawing([]byte(terminal), m, true, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, old, replacement string }{
@@ -51,12 +51,12 @@ func TestGREEngineDrawingRejectsFallbackAndWrongBinding(t *testing.T) {
 		{"additional identity", greDrawingUserKey, greDrawingUserKey + `:` + greDrawingUserKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := checkGREEngineDrawing([]byte(strings.Replace(greEntryDrawing, tc.old, tc.replacement, 1)), m, false); err == nil {
+			if err := checkGREEngineDrawing([]byte(strings.Replace(greEntryDrawing, tc.old, tc.replacement, 1)), m, false, false); err == nil {
 				t.Fatal("unsafe drawing was admitted")
 			}
 		})
 	}
-	if err := checkGREEngineDrawing([]byte(strings.Replace(terminal, "172.23.197.1", "0.0.0.0", 1)), m, true); err == nil {
+	if err := checkGREEngineDrawing([]byte(strings.Replace(terminal, "172.23.197.1", "0.0.0.0", 1)), m, true, false); err == nil {
 		t.Fatal("terminal exposed a wildcard listener")
 	}
 	for _, tc := range []struct{ name, drawing string }{
@@ -66,7 +66,7 @@ func TestGREEngineDrawingRejectsFallbackAndWrongBinding(t *testing.T) {
 		{"reused server key", strings.Replace(terminal, greDrawingUserKey, greDrawingServerKey, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := checkGREEngineDrawing([]byte(tc.drawing), m, true); err == nil {
+			if err := checkGREEngineDrawing([]byte(tc.drawing), m, true, false); err == nil {
 				t.Fatal("invalid terminal identity was admitted")
 			}
 		})

@@ -17,12 +17,14 @@ func TestGRERenewalHealthMatchesApplyCapability(t *testing.T) {
 		name                      string
 		configured, compatible    bool
 		control, drawing, wantGRE bool
+		multiProtocol, wantMulti  bool
 	}{
 		{name: "disabled"},
 		{name: "incompatible", configured: true, control: true, drawing: true},
 		{name: "missing control", configured: true, compatible: true, drawing: true},
-		{name: "missing drawing", configured: true, compatible: true, control: true},
+		{name: "missing drawing", configured: true, compatible: true, control: true, multiProtocol: true},
 		{name: "ready", configured: true, compatible: true, control: true, drawing: true, wantGRE: true},
+		{name: "all profiles checked", configured: true, compatible: true, control: true, drawing: true, wantGRE: true, multiProtocol: true, wantMulti: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := New(Config{Logger: slog.New(slog.DiscardHandler), Payload: &payload.Payload{}})
@@ -30,7 +32,7 @@ func TestGRERenewalHealthMatchesApplyCapability(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.configured {
-				s.cfg.GRE = &GREStartup{compatible: tc.compatible}
+				s.cfg.GRE = &GREStartup{compatible: tc.compatible, multiProtocol: tc.multiProtocol}
 			}
 			if tc.control {
 				s.greControl = http.NotFoundHandler()
@@ -51,6 +53,9 @@ func TestGRERenewalHealthMatchesApplyCapability(t *testing.T) {
 				if present != tc.wantGRE || present && string(value) != "true" {
 					t.Errorf("%s present=%v value=%q, want true field=%v", key, present, value, tc.wantGRE)
 				}
+			}
+			if value, present := health["greMultiProtocolV1"]; present != tc.wantMulti || present && string(value) != "true" {
+				t.Errorf("greMultiProtocolV1 present=%v value=%q, want true field=%v", present, value, tc.wantMulti)
 			}
 		})
 	}

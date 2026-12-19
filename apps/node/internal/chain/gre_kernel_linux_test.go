@@ -73,6 +73,7 @@ func TestGREKernelFenceOwnedAtomicBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(batch, "delete table inet "+table+"\ncreate table inet ") || strings.Count(batch, "@lease meta time <") != 2 ||
+		strings.Count(batch, "ip protocol { tcp, udp }") != 2 ||
 		!strings.Contains(batch, `172.23.197.2 timeout `) || strings.Contains(batch, "ct state") {
 		t.Fatalf("wrong atomic leased fence:\n%s", batch)
 	}

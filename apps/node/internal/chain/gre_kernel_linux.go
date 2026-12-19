@@ -309,7 +309,7 @@ func (g *GREKernelGate) batch(name, owner string, exists bool, permit string, du
 		pair := fmt.Sprintf("ip saddr %s ip daddr %s", direction.from, direction.to)
 		fmt.Fprintf(&b, "%s %s %s icmp type { echo-request, echo-reply } return\n", prefix, onLink, pair)
 		if permit != "" {
-			fmt.Fprintf(&b, "%s %s %s ip %s @lease %s return\n", prefix, onLink, pair, direction.field, permit)
+			fmt.Fprintf(&b, "%s %s %s ip protocol { tcp, udp } ip %s @lease %s return\n", prefix, onLink, pair, direction.field, permit)
 		}
 		fmt.Fprintf(&b, "%s %s drop\n%s %s drop\n", prefix, onLink, prefix, pair)
 	}

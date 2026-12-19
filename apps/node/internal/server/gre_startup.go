@@ -26,9 +26,10 @@ type GREApplyAuthority interface {
 // GREStartup is supplied by trusted process assembly. It has no runtime HTTP
 // or environment toggle. The resolver binds proofs to the registered peer.
 type GREStartup struct {
-	StateDir   string
-	Authority  GREAuthority
-	compatible bool
+	StateDir      string
+	Authority     GREAuthority
+	compatible    bool
+	multiProtocol bool
 }
 
 type GREAuthority interface {

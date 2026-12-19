@@ -43,16 +43,17 @@ type registeredGREIntent struct {
 }
 
 type greIntentService struct {
-	boot      wire.GREGeneration
-	resolve   resolveGRE
-	clock     func() time.Time
-	mu        sync.Mutex
-	commands  sync.Mutex
-	byLink    map[uuid.UUID]registeredGREIntent
-	staged    map[uuid.UUID]registeredGREIntent
-	bySlot    map[int]uuid.UUID
-	runtime   *chain.Manager
-	authority *greProofAuthority
+	boot          wire.GREGeneration
+	resolve       resolveGRE
+	clock         func() time.Time
+	mu            sync.Mutex
+	commands      sync.Mutex
+	byLink        map[uuid.UUID]registeredGREIntent
+	staged        map[uuid.UUID]registeredGREIntent
+	bySlot        map[int]uuid.UUID
+	runtime       *chain.Manager
+	authority     *greProofAuthority
+	multiProtocol bool
 }
 
 // installGREEndpoints is for startup assembly before routes are published.
@@ -98,6 +99,7 @@ func (s *Server) installGREEndpointsWithClock(resolve resolveGRE, clock func() t
 	mux.Handle(wire.GREIntentPath, service.serialize(http.HandlerFunc(guard(http.MethodPost, service.handleIntent))))
 	mux.Handle(wire.GREControlPath, service.serialize(s.greControlHandlerWithClock(service.admitted, clock)))
 	if s.cfg.GRE != nil {
+		service.multiProtocol = s.cfg.GRE.compatible && s.cfg.GRE.multiProtocol
 		if authority, ok := s.cfg.GRE.Authority.(*greProofAuthority); ok {
 			if err := authority.attach(service.boot); err != nil {
 				return err

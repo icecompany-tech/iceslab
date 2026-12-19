@@ -67,7 +67,7 @@ func (s *greIntentService) authorizeDrawing(authority GREApplyAuthority) greDraw
 			!validGREPeerACK(identity, end.Peer, registered.wire, s.clock()) || proof.ValidUntil.After(*end.Peer.ExpiresAt) {
 			return greDrawingLease{}, chain.ErrGREUnverified
 		}
-		if err := checkGREEngineDrawing(req.Chain.Config, material, end.Terminal); err != nil {
+		if err := checkGREEngineDrawing(req.Chain.Config, material, end.Terminal, s.multiProtocol); err != nil {
 			return greDrawingLease{}, err
 		}
 		verify := func(ctx context.Context) error {
@@ -99,27 +99,26 @@ func (s *greIntentService) authorizeDrawing(authority GREApplyAuthority) greDraw
 }
 
 type greEngineEndpoint struct {
-	Type       string `json:"type"`
-	Tag        string `json:"tag"`
-	Listen     string `json:"listen,omitempty"`
-	ListenPort int    `json:"listen_port,omitempty"`
-	Server     string `json:"server,omitempty"`
-	ServerPort int    `json:"server_port,omitempty"`
-	Device     string `json:"bind_interface,omitempty"`
-	Source     string `json:"inet4_bind_address,omitempty"`
-	Method     string `json:"method,omitempty"`
-	Password   string `json:"password,omitempty"`
-	Users      []struct {
-		Name     string `json:"name,omitempty"`
-		Username string `json:"username,omitempty"`
-		Password string `json:"password"`
-	} `json:"users,omitempty"`
+	Type       string          `json:"type"`
+	Tag        string          `json:"tag"`
+	Listen     string          `json:"listen,omitempty"`
+	ListenPort int             `json:"listen_port,omitempty"`
+	Server     string          `json:"server,omitempty"`
+	ServerPort int             `json:"server_port,omitempty"`
+	Device     string          `json:"bind_interface,omitempty"`
+	Source     string          `json:"inet4_bind_address,omitempty"`
+	Method     string          `json:"method,omitempty"`
+	Password   string          `json:"password,omitempty"`
+	Users      []greEngineUser `json:"users,omitempty"`
+	TLS        json.RawMessage `json:"tls,omitempty"`
+	UUID       json.RawMessage `json:"uuid,omitempty"`
+	Obfs       json.RawMessage `json:"obfs,omitempty"`
+	Congestion json.RawMessage `json:"congestion_control,omitempty"`
 }
 
-// checkGREEngineDrawing permits the single-leg SS2022 shape as a first R1
-// admission. There is exactly one possible egress. It is the GRE peer, or
-// the terminal exit explicitly confirmed by the controller.
-func checkGREEngineDrawing(raw []byte, m wire.ChainGRETunnel, terminal bool) error {
+// checkGREEngineDrawing only accepts a single GRE peer or an explicitly
+// authorized terminal exit. Additional protocols require checked runtime support.
+func checkGREEngineDrawing(raw []byte, m wire.ChainGRETunnel, terminal, multiProtocol bool) error {
 	if len(raw) == 0 || len(raw) > 128<<10 || !validGREJSON(json.NewDecoder(bytes.NewReader(raw)), 0, true) {
 		return chain.ErrGREInvalid
 	}
@@ -147,29 +146,42 @@ func checkGREEngineDrawing(raw []byte, m wire.ChainGRETunnel, terminal bool) err
 	}
 	const ss2022 = "2022-blake3-aes-256-gcm"
 	if terminal {
-		if in.Type != "shadowsocks" || in.Listen != local.Addr().String() || in.Method != ss2022 || !greSS2022Key(in.Password) || len(in.Users) != 1 ||
-			out.Type != "direct" || out.Server != "" || out.ServerPort != 0 || out.Device != "" || out.Source != "" || out.Method != "" || out.Password != "" {
+		if in.Listen != local.Addr().String() || out.Type != "direct" || out.Server != "" || out.ServerPort != 0 ||
+			out.Device != "" || out.Source != "" || out.Method != "" || out.Password != "" || out.hasTLSOptions() {
+			return chain.ErrGREInvalid
+		}
+		if in.Type != "shadowsocks" {
+			if multiProtocol && validGRETLSLeg(in, true) {
+				return nil
+			}
+			return chain.ErrGREInvalid
+		}
+		if in.hasTLSOptions() || in.Method != ss2022 || !greSS2022Key(in.Password) || len(in.Users) != 1 {
 			return chain.ErrGREInvalid
 		}
 		user := in.Users[0]
-		if user.Name == "" || user.Username != "" || !greSS2022Key(user.Password) || user.Password == in.Password {
+		if user.Name == "" || user.Username != "" || user.UUID != nil || !greSS2022Key(user.Password) || user.Password == in.Password {
 			return chain.ErrGREInvalid
 		}
 		return nil
 	}
-	if len(in.Users) == 0 {
+	if in.Type != "socks" || in.Listen != "127.0.0.1" || in.Method != "" || in.Password != "" || in.hasTLSOptions() || len(in.Users) == 0 ||
+		out.Server != m.RemoteInner || out.ServerPort < 1 || out.ServerPort > 65535 || out.Device != m.Iface || out.Source != local.Addr().String() {
 		return chain.ErrGREInvalid
 	}
 	for _, user := range in.Users {
-		if user.Password == "" || user.Username == "" || user.Name != "" {
+		if user.Password == "" || user.Username == "" || user.Name != "" || user.UUID != nil {
 			return chain.ErrGREInvalid
 		}
 	}
+	if out.Type != "shadowsocks" {
+		if multiProtocol && validGRETLSLeg(out, false) {
+			return nil
+		}
+		return chain.ErrGREInvalid
+	}
 	serverKey, userKey, hasUser := strings.Cut(out.Password, ":")
-	if in.Type != "socks" || in.Listen != "127.0.0.1" || in.Method != "" || in.Password != "" ||
-		out.Type != "shadowsocks" || out.Method != ss2022 || !hasUser || !greSS2022Key(serverKey) || !greSS2022Key(userKey) ||
-		serverKey == userKey || out.Server != m.RemoteInner ||
-		out.ServerPort < 1 || out.ServerPort > 65535 || out.Device != m.Iface || out.Source != local.Addr().String() {
+	if out.hasTLSOptions() || out.Method != ss2022 || !hasUser || !greSS2022Key(serverKey) || !greSS2022Key(userKey) || serverKey == userKey {
 		return chain.ErrGREInvalid
 	}
 	return nil

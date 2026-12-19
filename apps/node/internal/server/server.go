@@ -824,17 +824,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	greReady := s.cfg.GRE != nil && s.cfg.GRE.compatible && s.greControl != nil && s.greAuthorize != nil
 	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
-		GRETunnelV1:       greReady,
-		GREApplyV1:        greReady,
-		GRERenewalV1:      greReady,
-		CoreInstallations: installations,
-		Status:            status,
-		Cores:             cores,
-		Chain:             chainStatus,
-		Arch:              core.MachineArch(),
-		Geo:               s.geoStatus(),
-		GeoRestorePending: s.geoRestorePendingStatus(),
-		Reason:            reason,
+		GRETunnelV1:        greReady,
+		GREApplyV1:         greReady,
+		GRERenewalV1:       greReady,
+		GREMultiProtocolV1: greReady && s.cfg.GRE.multiProtocol,
+		CoreInstallations:  installations,
+		Status:             status,
+		Cores:              cores,
+		Chain:              chainStatus,
+		Arch:               core.MachineArch(),
+		Geo:                s.geoStatus(),
+		GeoRestorePending:  s.geoRestorePendingStatus(),
+		Reason:             reason,
 		// The cores the env declares, read now: a bootstrap run or a --remove
 		// since the agent started shows on the next healthcheck (E42).
 		DeclaredEngines: declaredEngines(s.cfg.EnvFile),

@@ -835,12 +835,13 @@ type CoreInstallations struct {
 }
 
 type HealthcheckResponse struct {
-	GRETunnelV1       bool               `json:"greTunnelV1,omitempty"`
-	GREApplyV1        bool               `json:"greApplyV1,omitempty"`
-	GRERenewalV1      bool               `json:"greRenewalV1,omitempty"`
-	CoreInstallations *CoreInstallations `json:"coreInstallations,omitempty"`
-	Status            string             `json:"status"`
-	Cores             []CoreStatus       `json:"cores"`
+	GRETunnelV1        bool               `json:"greTunnelV1,omitempty"`
+	GREApplyV1         bool               `json:"greApplyV1,omitempty"`
+	GRERenewalV1       bool               `json:"greRenewalV1,omitempty"`
+	GREMultiProtocolV1 bool               `json:"greMultiProtocolV1,omitempty"`
+	CoreInstallations  *CoreInstallations `json:"coreInstallations,omitempty"`
+	Status             string             `json:"status"`
+	Cores              []CoreStatus       `json:"cores"`
 	// The chain process, absent when this node has none. A pointer so absence
 	// is a state: nil means "no chain here", which is every node until the
 	// panel starts sending the chain block, and stays true afterwards for
