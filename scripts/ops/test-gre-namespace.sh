@@ -205,7 +205,7 @@ ping_status "$NS_A" 198.18.0.2 32 || failed 'FAIL: A recovery ping failed'
 ping_status "$NS_B" 198.18.0.1 32 || failed 'FAIL: B recovery ping failed'
 
 export NS_A NS_B SINGBOX_BIN GRE_SINGBOX_LOG_DIR
-bash scripts/ops/test-gre-singbox.sh "$NS_A" "$NS_B"
+bash scripts/ops/test-gre-multiprotocol.sh "$NS_A" "$NS_B"
 
 ip netns del "$NS_B"
 NS_B_CREATED=0

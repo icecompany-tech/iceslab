@@ -7,6 +7,7 @@ on:
     paths:
       - scripts/ops/test-gre-namespace.sh
       - scripts/ops/test-gre-singbox.sh
+      - scripts/ops/test-gre-multiprotocol.sh
       - scripts/ops/test-gre-proof-namespace.sh
       - .github/workflows/gre-smoke.yml
       - apps/node/internal/chain/gre*.go
@@ -49,6 +50,7 @@ jobs:
           command -v ping
           command -v mount
           command -v iptables
+          command -v openssl
 
       - name: Set up Go 1.27.3
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
