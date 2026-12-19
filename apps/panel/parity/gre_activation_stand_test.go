@@ -29,6 +29,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -67,6 +68,7 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 	released := newGREActivationAgent(t, pki, true)
 	legacy := newGREActivationAgent(t, pki, true)
 	legacy.renewal.Store(false)
+	legacy.multi.Store(false)
 	released.released.Store(true)
 	for _, agent := range []*greActivationAgent{left, right, wrongReady, released, legacy} {
 		t.Cleanup(agent.Close)
@@ -117,6 +119,8 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 		}
 	})
 	call := greR2WaitForStand(t, ctx, origin, fullToken)
+	var gatedCascadeID uuid.UUID
+	var gatedDirectionID uuid.UUID
 	transport := fleet.NewUserTransport(fleet.NewNodes(db))
 	t.Cleanup(transport.CloseIdleConnections)
 
@@ -228,6 +232,11 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 		if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
 			t.Fatalf("positive response omitted cascade id: %s", body)
 		}
+		var parseIDErr error
+		gatedCascadeID, parseIDErr = uuid.Parse(created.ID)
+		if parseIDErr != nil {
+			t.Fatal("positive response cascade id: ", parseIDErr)
+		}
 		var linkID uuid.UUID
 		if err := db.QueryRow(ctx, "SELECT link_id FROM panel.gre_links WHERE cascade_id=$1::uuid", created.ID).Scan(&linkID); err != nil {
 			t.Fatal("read durable GRE link id: ", err)
@@ -243,6 +252,84 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 		}
 		if left.intents.Load() < 1 || right.intents.Load() < 1 || left.controls.Load() < 3 || right.controls.Load() < 3 {
 			t.Fatalf("worker did not drive both synthetic agents: intents=%d/%d controls=%d/%d", left.intents.Load(), right.intents.Load(), left.controls.Load(), right.controls.Load())
+		}
+	})
+
+	t.Run("VLESS hy2 and TUIC require the multi-protocol capability", func(t *testing.T) {
+		status, body := call(http.MethodGet, "/api/nodes", fullToken, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET /api/nodes status=%d body=%s", status, body)
+		}
+		for _, node := range []uuid.UUID{left.node, right.node} {
+			found, tunnel, apply, renewal := greActivationNodeFlags(body, node)
+			multi := greActivationMultiProtocolFlag(body, node)
+			if !found || !tunnel || !apply || !renewal || !multi {
+				t.Fatalf("node %s is not multi-protocol GRE ready: found=%v tunnel=%v apply=%v renewal=%v multi=%v", node, found, tunnel, apply, renewal, multi)
+			}
+		}
+		if err := db.QueryRow(ctx, "SELECT id FROM cascade_directions WHERE cascade_id=$1 ORDER BY tag LIMIT 1", gatedCascadeID).Scan(&gatedDirectionID); err != nil {
+			t.Fatal("read durable GRE direction id: ", err)
+		}
+		for _, protocol := range []string{"vless", "hy2", "tuic"} {
+			status, response := call(http.MethodPut, "/api/cascades/"+gatedCascadeID.String(), fullToken, greActivationProtocolUpdateBody(gatedDirectionID, left.node, right.node, protocol))
+			if status != http.StatusOK {
+				t.Fatalf("%s GRE rotation status=%d error=%q body=%s", protocol, status, greR2Error(response), response)
+			}
+			var linkID uuid.UUID
+			if err := db.QueryRow(ctx, "SELECT link_id FROM panel.gre_links WHERE cascade_id=$1::uuid", gatedCascadeID).Scan(&linkID); err != nil {
+				t.Fatal(protocol, " durable GRE link: ", err)
+			}
+			var rawMaterial []byte
+			if queryErr := db.QueryRow(ctx, "SELECT config FROM cascade_links WHERE cascade_id=$1 ORDER BY direction_tag LIMIT 1", gatedCascadeID).Scan(&rawMaterial); queryErr != nil {
+				t.Fatal(protocol, " read rotated link protocol: ", queryErr)
+			}
+			cred := linkmaterial.ParseLinkCred(rawMaterial)
+			if cred == nil || cred.Protocol != protocol || cred.Underlay != "gre" || cred.TLS == nil || (protocol == "vless" && cred.Reality != nil) {
+				t.Fatalf("%s material is not GRE pinned TLS credential", protocol)
+			}
+			var progress cascades.GREProgress
+			var err error
+			activated := false
+			for attempt := 0; attempt < 3; attempt++ {
+				effects := &greActivationEffects{}
+				progress, err = cascades.NewWriter(db, cascades.WriterDependencies{Effects: effects}).RunGRELinkWithProof(ctx, transport, linkID)
+				if err != nil {
+					t.Fatalf("%s worker/reconcile: %v", protocol, err)
+				}
+				if progress.Phase == wire.GREActivated && progress.Ready {
+					if effects.deliveries.Load() != 2 {
+						t.Fatalf("%s activation effects deliveries=%d want 2", protocol, effects.deliveries.Load())
+					}
+					activated = true
+					break
+				}
+				if progress.Phase != wire.GRERemoved {
+					t.Fatalf("%s worker/reconcile phase=%s ready=%v", protocol, progress.Phase, progress.Ready)
+				}
+			}
+			if !activated {
+				t.Fatalf("%s worker/reconcile did not return to activated", protocol)
+			}
+			if !left.verified.Load() || !right.verified.Load() {
+				t.Fatalf("%s lost mTLS verification on both synthetic agents", protocol)
+			}
+		}
+	})
+
+	t.Run("mixed multi-protocol versions fail closed before any effect", func(t *testing.T) {
+		if _, err := db.Exec(ctx, `UPDATE nodes SET cores=jsonb_set(cores,'{greMultiProtocolV1}','false'::jsonb,true) WHERE id=$1`, right.node); err != nil {
+			t.Fatal("downgrade synthetic right node: ", err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.Exec(context.Background(), `UPDATE nodes SET cores=jsonb_set(cores,'{greMultiProtocolV1}','true'::jsonb,true) WHERE id=$1`, right.node)
+		})
+		beforeJobs := greR2JobCount(t, ctx, db, []uuid.UUID{left.node, right.node})
+		status, response := call(http.MethodPut, "/api/cascades/"+gatedCascadeID.String(), fullToken, greActivationProtocolUpdateBody(gatedDirectionID, left.node, right.node, "vless"))
+		if status != http.StatusConflict || greR2Error(response) != "GRE_PROTOCOL_NOT_ON_NODE" {
+			t.Fatalf("mixed-version VLESS GRE status=%d error=%q body=%s", status, greR2Error(response), response)
+		}
+		if after := greR2JobCount(t, ctx, db, []uuid.UUID{left.node, right.node}); after != beforeJobs {
+			t.Fatalf("mixed-version refusal changed jobs: before=%d after=%d", beforeJobs, after)
 		}
 	})
 
@@ -283,6 +370,7 @@ type greActivationAgent struct {
 	released   atomic.Bool
 	verified   atomic.Bool
 	renewal    atomic.Bool
+	multi      atomic.Bool
 	expires    atomic.Int64
 	intents    atomic.Int32
 	controls   atomic.Int32
@@ -305,6 +393,7 @@ func newGREActivationAgent(t *testing.T, pki greR2PKI, ready bool) *greActivatio
 	a := &greActivationAgent{node: uuid.New(), generation: uuid.New()}
 	a.ready.Store(ready)
 	a.renewal.Store(true)
+	a.multi.Store(true)
 	a.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 			http.Error(w, "mTLS required", http.StatusUnauthorized)
@@ -314,7 +403,7 @@ func newGREActivationAgent(t *testing.T, pki greR2PKI, ready bool) *greActivatio
 		switch r.URL.Path {
 		case "/healthz":
 			apply := a.renewal.Load()
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "greTunnelV1": true, "greApplyV1": apply, "greRenewalV1": a.renewal.Load(), "arch": "amd64", "chainEngine": "singbox", "cores": []map[string]any{{"name": "xray", "engine": "xray", "version": "26.3.27", "running": true, "installed": true}, {"name": "singbox", "engine": "singbox", "version": "1.12.0", "running": true, "installed": true}, {"name": "amneziawg", "engine": "amneziawg", "version": "1.0.0", "running": true, "installed": true}}, "chain": map[string]any{"running": true, "reservedPorts": []any{}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "greTunnelV1": true, "greApplyV1": apply, "greRenewalV1": a.renewal.Load(), "greMultiProtocolV1": a.multi.Load(), "arch": "amd64", "chainEngine": "singbox", "cores": []map[string]any{{"name": "xray", "engine": "xray", "version": "26.3.27", "running": true, "installed": true}, {"name": "singbox", "engine": "singbox", "version": "1.12.0", "running": true, "installed": true}, {"name": "amneziawg", "engine": "amneziawg", "version": "1.0.0", "running": true, "installed": true}}, "chain": map[string]any{"running": true, "reservedPorts": []any{}}})
 		case wire.GREGenerationPath:
 			if !a.ready.Load() {
 				http.Error(w, "generation unavailable", http.StatusServiceUnavailable)
@@ -416,7 +505,11 @@ func greActivationSeed(t *testing.T, ctx context.Context, db *pgxpool.Pool, pki 
 		if agent.renewal.Load() {
 			apply, renewal = "true", "true"
 		}
-		cores := `{"greTunnelV1":true,"greApplyV1":` + apply + `,"greRenewalV1":` + renewal + `,"chainEngine":"singbox","cores":[{"name":"xray","engine":"xray","version":"26.3.27","running":true,"installed":true},{"name":"singbox","engine":"singbox","version":"1.12.0","running":true,"installed":true},{"name":"amneziawg","engine":"amneziawg","version":"1.0.0","running":true,"installed":true}],"arch":"amd64"}`
+		multi := "false"
+		if agent.multi.Load() {
+			multi = "true"
+		}
+		cores := `{"greTunnelV1":true,"greApplyV1":` + apply + `,"greRenewalV1":` + renewal + `,"greMultiProtocolV1":` + multi + `,"chainEngine":"singbox","cores":[{"name":"xray","engine":"xray","version":"26.3.27","running":true,"installed":true},{"name":"singbox","engine":"singbox","version":"1.12.0","running":true,"installed":true},{"name":"amneziawg","engine":"amneziawg","version":"1.0.0","running":true,"installed":true}],"arch":"amd64"}`
 		if _, err := db.Exec(ctx, `INSERT INTO nodes(id,name,address,status,heartbeat_secret,cores,updated_at) VALUES($1,$2,$3,'online',decode(repeat('01',32),'hex'),$4::jsonb,now())`, agent.node, "gre-activation-"+agent.node.String()[:8], agent.server.Listener.Addr().String(), cores); err != nil {
 			t.Fatal(err)
 		}
@@ -494,12 +587,45 @@ func greActivationFindBool(value map[string]any, key string) bool {
 	return false
 }
 
+func greActivationMultiProtocolFlag(body []byte, id uuid.UUID) bool {
+	var value any
+	if json.Unmarshal(body, &value) != nil {
+		return false
+	}
+	return greActivationWalkMultiProtocolFlag(value, id.String())
+}
+
+func greActivationWalkMultiProtocolFlag(value any, id string) bool {
+	switch node := value.(type) {
+	case []any:
+		for _, item := range node {
+			if greActivationWalkMultiProtocolFlag(item, id) {
+				return true
+			}
+		}
+	case map[string]any:
+		if nodeID, ok := node["id"].(string); ok && nodeID == id {
+			return greActivationFindBool(node, "greMultiProtocolV1")
+		}
+		for _, item := range node {
+			if greActivationWalkMultiProtocolFlag(item, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func greActivationCapabilityReady(tunnel, apply, renewal bool) bool {
 	return tunnel && apply && renewal
 }
 
 func greActivationCascadeBody(name string, from, to uuid.UUID) string {
 	return fmt.Sprintf(`{"name":%q,"enabled":true,"mode":"chain","positions":[{"position":0,"nodeIds":[%q],"entryProtocol":"xray","linkProtocol":"shadowsocks","linkParams":{"underlay":"gre","greMtu":1400}}],"directions":[{"nodeIds":[%q],"linkProtocol":"shadowsocks","linkParams":{"underlay":"gre","greMtu":1400}}]}`, name, from, to)
+}
+
+func greActivationProtocolUpdateBody(directionID, from, to uuid.UUID, protocol string) string {
+	return fmt.Sprintf(`{"positions":[{"position":0,"nodeIds":[%q],"entryProtocol":"xray","linkProtocol":%q,"linkParams":{"underlay":"gre","greMtu":1400}}],"directions":[{"id":%q,"nodeIds":[%q],"linkProtocol":%q,"linkParams":{"underlay":"gre","greMtu":1400}}]}`, from, protocol, directionID, to, protocol)
 }
 
 func greActivationAssertFresh(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
