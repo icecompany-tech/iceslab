@@ -14,23 +14,13 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestGREHandoverWorkerPostgres(t *testing.T) {
 	db := newGREPostgresFixture(t)
 	ctx := t.Context()
-	_, err := db.Exec(ctx, `
-CREATE TABLE cascade_hops(id uuid, cascade_id uuid, node_id uuid, position integer, entry_protocol text, link_protocol text);
-CREATE TABLE cascade_positions(id uuid, cascade_id uuid, position integer, entry_protocol text, link_protocol text, link_params jsonb);
-CREATE TABLE cascade_position_nodes(position_id uuid, node_id uuid);
-CREATE TABLE cascade_directions(id uuid, cascade_id uuid, tag integer, country_code text, outbound_id uuid, link_protocol text, link_params jsonb, link_port integer);
-CREATE TABLE cascade_direction_nodes(direction_id uuid, node_id uuid);
-CREATE TABLE cascade_tunnels(cascade_id uuid, from_node_id uuid, to_node_id uuid, "index" integer, port integer);
-CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, direction_tag integer);
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seedGRECascadeTables(t, db)
 	w := NewWriter(db, WriterDependencies{})
 	q := sqlcgen.New(db)
 	for index, name := range []string{
@@ -393,4 +383,20 @@ func (a *greHandoverAgents) SendGRECommand(_ context.Context, node uuid.UUID, co
 	}
 	ack.ExpiresAt = &expires
 	return ack, nil
+}
+
+func seedGRECascadeTables(t *testing.T, db *pgxpool.Pool) {
+	t.Helper()
+	_, err := db.Exec(t.Context(), `
+CREATE TABLE cascade_hops(id uuid, cascade_id uuid, node_id uuid, position integer, entry_protocol text, link_protocol text);
+CREATE TABLE cascade_positions(id uuid, cascade_id uuid, position integer, entry_protocol text, link_protocol text, link_params jsonb);
+CREATE TABLE cascade_position_nodes(position_id uuid, node_id uuid);
+CREATE TABLE cascade_directions(id uuid, cascade_id uuid, tag integer, country_code text, outbound_id uuid, link_protocol text, link_params jsonb, link_port integer);
+CREATE TABLE cascade_direction_nodes(direction_id uuid, node_id uuid);
+CREATE TABLE cascade_tunnels(cascade_id uuid, from_node_id uuid, to_node_id uuid, "index" integer, port integer);
+CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, direction_tag integer);
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
 }

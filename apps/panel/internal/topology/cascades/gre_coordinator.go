@@ -55,10 +55,11 @@ type greAttemptState struct {
 	Prepared        [2]*wire.GREACK
 	Probed          [2]*wire.GREACK
 	Restart         bool
-	Handover        *greHandover `json:",omitempty"`
-	RevisionFloor   int64        `json:",omitempty"`
-	TopologyVersion time.Time    `json:",omitzero"`
-	Protocol        string       `json:",omitempty"`
+	InitialRetry    *greInitialRetry `json:",omitempty"`
+	Handover        *greHandover     `json:",omitempty"`
+	RevisionFloor   int64            `json:",omitempty"`
+	TopologyVersion time.Time        `json:",omitzero"`
+	Protocol        string           `json:",omitempty"`
 }
 
 // Attempts written before multiprotocol admission could only carry SS2022.
@@ -243,18 +244,29 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 			}
 			return w.enqueueGREActivationDrawings(ctx, tx, a)
 		}
-		if before != s.Phase && s.Phase == wire.GRERemoved && s.Restart && a.Withdrawn && a.Revision == s.Revision {
+		retry := s.InitialRetry != nil && s.InitialRetry.Revision == 0
+		if before != s.Phase && s.Phase == wire.GRERemoved && (s.Restart || retry) && a.Withdrawn && a.Revision == s.Revision {
 			// A replacement can start only after both agents have fenced
 			// the old material. Recheck the latest topology before rearming.
-			eligible, err := stillDesiredGRE(ctx, tx, a)
+			retry = retry && !s.Restart
+			var eligible bool
+			var err error
+			if retry {
+				eligible, err = checkGREInitialRetryPlan(ctx, tx, q, a, *s)
+			} else {
+				eligible, err = stillDesiredGRE(ctx, tx, a)
+			}
 			if err != nil {
 				return err
 			}
 			s.Restart = false
 			if !eligible {
+				if retry {
+					s.InitialRetry = nil
+				}
 				return nil
 			}
-			_, err = q.ReviseGREPair(ctx, sqlcgen.ReviseGREPairParams{
+			row, err := q.ReviseGREPair(ctx, sqlcgen.ReviseGREPairParams{
 				LinkID: a.LinkID, ExpectedRevision: a.Revision, FromOuter: a.FromOuter, ToOuter: a.ToOuter, Mtu: a.MTU,
 			})
 			if cascadeNoRows(err) {
@@ -262,6 +274,9 @@ func (w *Writer) AcceptGREACK(ctx context.Context, authenticatedNode uuid.UUID, 
 			}
 			if err != nil {
 				return fmt.Errorf("reserve GRE renewal revision: %w", err)
+			}
+			if retry {
+				s.InitialRetry.Revision = row.Revision
 			}
 		}
 		return nil
@@ -285,6 +300,10 @@ func (s *greAttemptState) observe(ctx context.Context, q *sqlcgen.Queries, a GRE
 		return nil
 	}
 	refreshRemoval := s.Phase == wire.GRERemove
+	if s.InitialRetry != nil && s.InitialRetry.Revision == 0 &&
+		(s.Generations != observed || !a.Withdrawn && a.Revision > s.Revision) {
+		s.InitialRetry = nil
+	}
 	if s.Handover != nil && !s.Handover.matches(a, *s, observed, now) {
 		s.invalidateHandover(now)
 	}
@@ -492,11 +511,7 @@ func (w *Writer) editGREAttemptTx(ctx context.Context, link uuid.UUID, now time.
 // activation must never fence a later attempt for the same allocation.
 func (w *Writer) abortDispatchedGRE(ctx context.Context, dispatch GREDispatch, now time.Time) (GREProgress, error) {
 	return w.editGREAttempt(ctx, dispatch.LinkID, now, func(ctx context.Context, q *sqlcgen.Queries, a GREAllocation, s *greAttemptState) error {
-		side := 0
-		if dispatch.NodeID == s.Allocation.To {
-			side = 1
-		}
-		if s.identity(side) != dispatch.GREIdentity {
+		if !s.matchesGREDispatch(dispatch) {
 			return ErrGREMaterialChanged
 		}
 		if s.IntentUntil.IsZero() {
@@ -505,4 +520,12 @@ func (w *Writer) abortDispatchedGRE(ctx context.Context, dispatch GREDispatch, n
 		s.Deadline = now
 		return s.observe(ctx, q, a, s.Generations, now)
 	})
+}
+
+func (s greAttemptState) matchesGREDispatch(dispatch GREDispatch) bool {
+	side := 0
+	if dispatch.NodeID == s.Allocation.To {
+		side = 1
+	}
+	return s.identity(side) == dispatch.GREIdentity
 }

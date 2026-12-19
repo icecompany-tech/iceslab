@@ -3,6 +3,7 @@ package cascades
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -13,7 +14,7 @@ import (
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
-// GREProofPlane is the production transport for the pinned PANEL→NODE protocol.
+// GREProofPlane is the production transport for the pinned PANELв†’NODE protocol.
 type GREProofPlane interface {
 	GREControlPlane
 	AdmitGREProof(context.Context, uuid.UUID, wire.GREProofBundle, time.Time) error
@@ -31,7 +32,7 @@ func (w *Writer) RunGRELinkWithProof(ctx context.Context, transport GREProofPlan
 	return w.runGRELink(ctx, transport, link, GREProductionAdmitted, func() time.Time { return time.Now().UTC() })
 }
 
-func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, link uuid.UUID) error {
+func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, link uuid.UUID) (startErr error) {
 	q := sqlcgen.New(w.db)
 	row, err := q.FindGREAllocation(ctx, link)
 	if err != nil {
@@ -41,9 +42,17 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 	if a.Withdrawn {
 		return nil // a pending attempt still needs its remove barrier
 	}
-	required, err := w.greStartRequired(ctx, q, a)
-	if err != nil || !required {
+	previous, err := readGREStartState(ctx, q, a.LinkID)
+	if err != nil || previous.ID != uuid.Nil && (previous.Phase != wire.GRERemoved || a.Revision <= previous.Revision) {
 		return err
+	}
+	retry := previous.InitialRetry != nil && previous.InitialRetry.Revision == a.Revision
+	if retry {
+		defer func() {
+			if startErr != nil {
+				startErr = errors.Join(startErr, w.cancelGREInitialRetry(ctx, a, previous))
+			}
+		}()
 	}
 	facts, err := transport.GRECascadeCapabilities(ctx, []uuid.UUID{a.From, a.To})
 	if err != nil {
@@ -72,15 +81,40 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 			return ErrGREMaterialChanged
 		}
 	}
+	if retry {
+		ownership, ok := transport.(greEntryOwnership)
+		if !ok {
+			return ErrGREMaterialChanged
+		}
+		if err := checkGREInboundOwnership(ctx, ownership, pair, map[string]any{"underlay": "gre"}); err != nil {
+			return err
+		}
+	}
 	generations, _, err := observeGREPair(ctx, transport, a.From, a.To)
 	if err != nil {
 		return err
+	}
+	if retry && generations != previous.Generations {
+		return ErrGREMaterialChanged
 	}
 	attempt := uuid.New()
 	now := time.Now().UTC()
 	_, err = w.editGREAttemptTx(ctx, link, now, func(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, current GREAllocation, s *greAttemptState) error {
 		if s.ID != uuid.Nil && s.Phase != wire.GRERemoved {
 			return nil // another worker claimed it first
+		}
+		if retry {
+			if s.ID != previous.ID || s.Revision != previous.Revision || s.InitialRetry == nil ||
+				s.InitialRetry.Revision != current.Revision || current != a || s.Generations != generations {
+				return ErrGREMaterialChanged
+			}
+			eligible, err := checkGREInitialRetryPlan(ctx, tx, q, current, *s)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return ErrGREMaterialChanged
+			}
 		}
 		if err := s.start(current, attempt, a.Revision, generations, now); err != nil {
 			return err
@@ -103,24 +137,30 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 			return ErrGREMaterialChanged
 		}
 		s.Protocol, s.TopologyVersion = protocol, version
+		if retry {
+			s.InitialRetry = previous.InitialRetry
+		}
 		return nil
 	})
 	return err
 }
 
-func (w *Writer) greStartRequired(ctx context.Context, q *sqlcgen.Queries, a GREAllocation) (bool, error) {
-	raw, err := q.ReadGREAttempt(ctx, a.LinkID)
+func readGREStartState(ctx context.Context, q *sqlcgen.Queries, link uuid.UUID) (greAttemptState, error) {
+	var state greAttemptState
+	raw, err := q.ReadGREAttempt(ctx, link)
 	if cascadeNoRows(err) {
-		return true, nil
+		return state, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read GRE attempt before start: %w", err)
+		return state, fmt.Errorf("read GRE attempt before start: %w", err)
 	}
-	var s greAttemptState
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return false, fmt.Errorf("decode GRE attempt before start: %w", err)
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return state, fmt.Errorf("decode GRE attempt before start: %w", err)
 	}
-	return s.Phase == wire.GRERemoved && a.Revision > s.Revision, nil
+	if state.ID == uuid.Nil {
+		return state, ErrGREMaterialChanged
+	}
+	return state, nil
 }
 
 // Older persisted attempts predate peer proof storage. Withdraw them rather

@@ -73,6 +73,9 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 			if proof, ok := transport.(GREProofPlane); !ok {
 				return w.fenceGREWithoutObservation(ctx, link, now(), ErrGREMaterialChanged)
 			} else if err := greRenewalCapabilities(ctx, proof, from, to, progress.protocol); err != nil {
+				if initialGREPhase(progress.Phase) && retryableGREInterruption(err) && len(progress.Commands) != 0 {
+					return w.failInitialGRE(ctx, progress.Commands[0], now(), progress, err)
+				}
 				return w.fenceGREWithoutObservation(ctx, link, now(), err)
 			}
 		}
@@ -109,7 +112,7 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 					cancel()
 					return next, errors.Join(err, fenceErr)
 				}
-				return progress, err
+				return w.failInitialGRE(ctx, dispatch, now(), progress, err)
 			}
 			next, err := w.DispatchGRE(ctx, transport, dispatch)
 			if err != nil {
@@ -117,7 +120,7 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 					removalFailures = append(removalFailures, err)
 					continue
 				}
-				return next, err
+				return w.failInitialGRE(ctx, dispatch, now(), next, err)
 			}
 			progress = next
 			if next.Phase == wire.GRERemove && dispatch.Command != wire.GRERemove {
