@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
 type greSweepCall struct {
@@ -25,6 +26,20 @@ type greSweepWriterStub struct {
 	calls     []greSweepCall
 	active    int
 	maxActive int
+}
+
+// The worker deadline covers several serial mTLS and SQL steps. Keep it at
+// 10s for real RTTs while leaving most of the 30s traffic lease for fencing.
+func TestGRESweepTimingPreservesTrafficLease(t *testing.T) {
+	if greSweepLinkTimeout != 10*time.Second {
+		t.Fatalf("link timeout = %s, want 10s", greSweepLinkTimeout)
+	}
+	if greSweepLinkTimeout >= wire.GREProofLifetime {
+		t.Fatalf("link timeout = %s, must remain below traffic lease %s", greSweepLinkTimeout, wire.GREProofLifetime)
+	}
+	if remaining := wire.GREProofLifetime - greSweepLinkTimeout; remaining < 2*time.Second {
+		t.Fatalf("traffic lease headroom = %s, want at least 2s", remaining)
+	}
 }
 
 func (s *greSweepWriterStub) PendingGRELinks(context.Context) ([]uuid.UUID, error) {

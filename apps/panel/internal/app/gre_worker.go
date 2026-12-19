@@ -20,7 +20,7 @@ import (
 const (
 	greJobQueue         = "gre_control"
 	greSweepListTimeout = time.Second
-	greSweepLinkTimeout = 2 * time.Second
+	greSweepLinkTimeout = 10 * time.Second
 	greSweepConcurrency = 4
 	// Admission remains disabled until external selection and fail-closed
 	// behavior pass independent acceptance. Do not expose a config override.
