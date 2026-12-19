@@ -47,9 +47,20 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 	}
 	facts, err := transport.GRECascadeCapabilities(ctx, []uuid.UUID{a.From, a.To})
 	if err != nil {
-		return fmt.Errorf("read GRE node capabilities: %w", err)
+		return fmt.Errorf("read GRE start capabilities: %w", err)
 	}
-	if !NodeCanApplyGRE(facts[a.From]) || !NodeCanApplyGRE(facts[a.To]) {
+	pair := nodePair{a.From, a.To}
+	if !grePairCanApply(facts, pair, "shadowsocks") {
+		return ErrGREMaterialChanged
+	}
+	protocol := "shadowsocks"
+	if GREProductionAdmitted {
+		protocol, err = desiredGRELinkProtocol(ctx, w.db, a)
+		if err != nil {
+			return err
+		}
+	}
+	if !grePairCanApply(facts, pair, protocol) {
 		return ErrGREMaterialChanged
 	}
 	if GREProductionAdmitted {
@@ -84,7 +95,14 @@ func (w *Writer) startPendingGRE(ctx context.Context, transport GREProofPlane, l
 		if version.IsZero() {
 			return ErrGREMaterialChanged
 		}
-		s.TopologyVersion = version
+		lockedProtocol, err := desiredGRELinkProtocol(ctx, tx, current)
+		if err != nil {
+			return err
+		}
+		if lockedProtocol != protocol {
+			return ErrGREMaterialChanged
+		}
+		s.Protocol, s.TopologyVersion = protocol, version
 		return nil
 	})
 	return err

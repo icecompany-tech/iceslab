@@ -127,22 +127,23 @@ type PollInstaller struct {
 	WebVersion string `json:"webVersion,omitempty"`
 }
 type PollHealth struct {
-	GRETunnelV1       bool           `json:"greTunnelV1,omitempty"`
-	GREApplyV1        bool           `json:"greApplyV1,omitempty"`
-	GRERenewalV1      bool           `json:"greRenewalV1,omitempty"`
-	GeoRestorePending bool           `json:"geoRestorePending,omitempty"`
-	Status            string         `json:"status"`
-	Reason            string         `json:"reason,omitempty"`
-	Cores             []PollAdapter  `json:"cores"`
-	Chain             *PollChain     `json:"chain,omitempty"`
-	Geo               *PollGeo       `json:"geo,omitempty"`
-	Policy            *PollPolicy    `json:"policy,omitempty"`
-	Arch              string         `json:"arch,omitempty"`
-	ChainEngine       string         `json:"chainEngine,omitempty"`
-	CoreInstallations *PollInstaller `json:"coreInstallations,omitempty"`
-	DeclaredEngines   *[]string      `json:"declaredEngines,omitempty"`
-	CertNotAfter      string         `json:"certNotAfter,omitempty"`
-	presentedUntil    time.Time
+	GRETunnelV1        bool           `json:"greTunnelV1,omitempty"`
+	GREApplyV1         bool           `json:"greApplyV1,omitempty"`
+	GRERenewalV1       bool           `json:"greRenewalV1,omitempty"`
+	GREMultiProtocolV1 bool           `json:"greMultiProtocolV1,omitempty"`
+	GeoRestorePending  bool           `json:"geoRestorePending,omitempty"`
+	Status             string         `json:"status"`
+	Reason             string         `json:"reason,omitempty"`
+	Cores              []PollAdapter  `json:"cores"`
+	Chain              *PollChain     `json:"chain,omitempty"`
+	Geo                *PollGeo       `json:"geo,omitempty"`
+	Policy             *PollPolicy    `json:"policy,omitempty"`
+	Arch               string         `json:"arch,omitempty"`
+	ChainEngine        string         `json:"chainEngine,omitempty"`
+	CoreInstallations  *PollInstaller `json:"coreInstallations,omitempty"`
+	DeclaredEngines    *[]string      `json:"declaredEngines,omitempty"`
+	CertNotAfter       string         `json:"certNotAfter,omitempty"`
+	presentedUntil     time.Time
 }
 
 func (p PollHealth) State(chainExpected bool) string {
@@ -274,18 +275,20 @@ func (p PollStats) validate() bool {
 func (p PollHealth) inventory() ([]byte, error) {
 	// Fleet stores inventory independently of instantaneous running state and the restart tally.
 	type inventory struct {
-		GRETunnelV1  bool             `json:"greTunnelV1,omitempty"`
-		GREApplyV1   bool             `json:"greApplyV1,omitempty"`
-		GRERenewalV1 bool             `json:"greRenewalV1,omitempty"`
-		Arch         string           `json:"arch,omitempty"`
-		ChainEngine  string           `json:"chainEngine,omitempty"`
-		Installer    *PollInstaller   `json:"coreInstallations,omitempty"`
-		Cores        []map[string]any `json:"cores"`
+		GRETunnelV1        bool             `json:"greTunnelV1,omitempty"`
+		GREApplyV1         bool             `json:"greApplyV1,omitempty"`
+		GRERenewalV1       bool             `json:"greRenewalV1,omitempty"`
+		GREMultiProtocolV1 bool             `json:"greMultiProtocolV1,omitempty"`
+		Arch               string           `json:"arch,omitempty"`
+		ChainEngine        string           `json:"chainEngine,omitempty"`
+		Installer          *PollInstaller   `json:"coreInstallations,omitempty"`
+		Cores              []map[string]any `json:"cores"`
 	}
 	i := inventory{
 		GRETunnelV1: p.GRETunnelV1, GREApplyV1: p.GRETunnelV1 && p.GREApplyV1,
-		GRERenewalV1: p.GRETunnelV1 && p.GREApplyV1 && p.GRERenewalV1,
-		Cores:        make([]map[string]any, 0, len(p.Cores)),
+		GRERenewalV1:       p.GRETunnelV1 && p.GREApplyV1 && p.GRERenewalV1,
+		GREMultiProtocolV1: p.GRETunnelV1 && p.GREApplyV1 && p.GRERenewalV1 && p.GREMultiProtocolV1,
+		Cores:              make([]map[string]any, 0, len(p.Cores)),
 	}
 	if slices.Contains([]string{"amd64", "arm64", "armv7"}, p.Arch) {
 		i.Arch = p.Arch

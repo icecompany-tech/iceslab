@@ -56,8 +56,8 @@ func TestPlannedGRELegRequiresCurrentTopology(t *testing.T) {
 			LinkParams: []byte(`{"underlay":"gre","greMtu":1420}`)}},
 		Links: []StoredLink{{FromNodeID: from, ToNodeID: to, DirectionTag: 2}},
 	}
-	if mtu, err := plannedGRELeg(parts, key); err != nil || mtu != 1420 {
-		t.Fatalf("current GRE leg: mtu=%d, err=%v", mtu, err)
+	if leg, err := plannedGRELeg(parts, key); err != nil || leg.greMTU != 1420 || leg.cell != "vless" {
+		t.Fatalf("current GRE leg: mtu=%d, cell=%s, err=%v", leg.greMTU, leg.cell, err)
 	}
 	parts.Directions[0].LinkParams = []byte(`{"underlay":"direct"}`)
 	if _, err := plannedGRELeg(parts, key); !errors.Is(err, ErrGREMaterialChanged) {

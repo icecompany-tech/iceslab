@@ -11,16 +11,17 @@ import (
 // CascadeCapability projects the facts needed to admit a cascade on a node.
 // Engines is nil when the inventory is absent or cannot name every engine.
 type CascadeCapability struct {
-	Name         string
-	Engines      []string
-	ChainEngine  string
-	ChainKnown   bool
-	ChainRunning bool
-	XrayVersion  string
-	AWGMissing   bool
-	GRETunnelV1  bool
-	GREApplyV1   bool
-	GRERenewalV1 bool
+	Name               string
+	Engines            []string
+	ChainEngine        string
+	ChainKnown         bool
+	ChainRunning       bool
+	XrayVersion        string
+	AWGMissing         bool
+	GRETunnelV1        bool
+	GREApplyV1         bool
+	GRERenewalV1       bool
+	GREMultiProtocolV1 bool
 }
 
 // CascadeCapabilities should be read through the transaction that locked the
@@ -46,11 +47,12 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 		f.ChainKnown, f.ChainRunning = true, chain.Running
 	}
 	var report struct {
-		GRETunnelV1  bool   `json:"greTunnelV1"`
-		GREApplyV1   bool   `json:"greApplyV1"`
-		GRERenewalV1 bool   `json:"greRenewalV1"`
-		ChainEngine  string `json:"chainEngine"`
-		Cores        []struct {
+		GRETunnelV1        bool   `json:"greTunnelV1"`
+		GREApplyV1         bool   `json:"greApplyV1"`
+		GRERenewalV1       bool   `json:"greRenewalV1"`
+		GREMultiProtocolV1 bool   `json:"greMultiProtocolV1"`
+		ChainEngine        string `json:"chainEngine"`
+		Cores              []struct {
 			Name      string  `json:"name"`
 			Engine    *string `json:"engine"`
 			Version   string  `json:"version"`
@@ -64,6 +66,7 @@ func cascadeCapability(name string, cores, chainStatus []byte) CascadeCapability
 	f.GRETunnelV1 = report.GRETunnelV1
 	f.GREApplyV1 = report.GRETunnelV1 && report.GREApplyV1
 	f.GRERenewalV1 = f.GREApplyV1 && report.GRERenewalV1
+	f.GREMultiProtocolV1 = f.GRERenewalV1 && report.GREMultiProtocolV1
 	var xrayKnown, hasAWG, hasUsableAWG bool
 	for _, core := range report.Cores {
 		if !xrayKnown && ((core.Engine != nil && *core.Engine == "xray") || (core.Engine == nil && core.Name == "xray")) {

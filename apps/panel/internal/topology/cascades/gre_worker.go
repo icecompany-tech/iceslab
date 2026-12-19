@@ -69,10 +69,10 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 			return progress, err
 		}
 		progress, err = w.ResumeGREAttempt(ctx, link, generations, now())
-		if err == nil && renew && step == 0 && !progress.renewing && (progress.Phase == wire.GREPrepare || progress.Phase == wire.GREProbe || progress.Phase == wire.GREActivate) {
+		if err == nil && renew && (step == 0 || progress.protocol != "shadowsocks") && !progress.renewing && (progress.Phase == wire.GREPrepare || progress.Phase == wire.GREProbe || progress.Phase == wire.GREActivate) {
 			if proof, ok := transport.(GREProofPlane); !ok {
 				return w.fenceGREWithoutObservation(ctx, link, now(), ErrGREMaterialChanged)
-			} else if err := greRenewalCapabilities(ctx, proof, from, to); err != nil {
+			} else if err := greRenewalCapabilities(ctx, proof, from, to, progress.protocol); err != nil {
 				return w.fenceGREWithoutObservation(ctx, link, now(), err)
 			}
 		}
@@ -81,7 +81,7 @@ func (w *Writer) runGREPair(ctx context.Context, transport GREControlPlane, allo
 			if !ok || !renew {
 				return w.fenceGREWithoutObservation(ctx, link, now(), ErrGREMaterialChanged)
 			}
-			if err := greRenewalCapabilities(ctx, proof, from, to); err != nil {
+			if err := greRenewalCapabilities(ctx, proof, from, to, progress.protocol); err != nil {
 				return w.fenceGREWithoutObservation(ctx, link, now(), err)
 			}
 			progress, err = w.stageGREHandover(ctx, link, generations, now())

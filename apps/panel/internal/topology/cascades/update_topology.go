@@ -67,7 +67,7 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		}); err != nil {
 			return fmt.Errorf("update cascade fields: %w", err)
 		}
-		if err := reconcileEditedGRE(ctx, tx, q, req); err != nil {
+		if err := reconcileEditedGRE(ctx, tx, q, req, parts[id]); err != nil {
 			return err
 		}
 		for _, n := range updatedTopologyMembers(parts[id], req) {

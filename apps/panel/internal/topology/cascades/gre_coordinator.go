@@ -30,6 +30,7 @@ type GREProgress struct {
 	Ready    bool
 	Commands []GREDispatch
 	renewing bool
+	protocol string
 }
 
 // GREDispatch separates the phase command from agent admission material.
@@ -57,6 +58,15 @@ type greAttemptState struct {
 	Handover        *greHandover `json:",omitempty"`
 	RevisionFloor   int64        `json:",omitempty"`
 	TopologyVersion time.Time    `json:",omitzero"`
+	Protocol        string       `json:",omitempty"`
+}
+
+// Attempts written before multiprotocol admission could only carry SS2022.
+func (s greAttemptState) linkProtocol() string {
+	if s.Protocol == "" {
+		return "shadowsocks"
+	}
+	return s.Protocol
 }
 
 func (s greAttemptState) intentDeadline() time.Time {
@@ -95,7 +105,7 @@ func (s *greAttemptState) progress(now time.Time) (GREProgress, error) {
 	if s.Handover != nil {
 		return s.Handover.progress(now)
 	}
-	out := GREProgress{Phase: s.Phase, Ready: s.Phase == wire.GREActivated && s.current(now)}
+	out := GREProgress{Phase: s.Phase, Ready: s.Phase == wire.GREActivated && s.current(now), protocol: s.linkProtocol()}
 	if s.Phase == wire.GREActivated || s.Phase == wire.GRERemoved {
 		return out, nil
 	}

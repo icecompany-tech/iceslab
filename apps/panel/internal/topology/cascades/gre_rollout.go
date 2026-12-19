@@ -17,9 +17,9 @@ import (
 // Change it only after the release's independent Linux/agent acceptance.
 const GREProductionAdmitted = true
 
-func verifiedGRESS2022(req TopologyMaterialRequest, legs []legPlan) bool {
+func verifiedGREPair(req TopologyMaterialRequest, legs []legPlan) bool {
 	return req.Mode == "chain" && len(legs) == 1 && legs[0].greMTU > 0 &&
-		legs[0].cell == "shadowsocks" && len(req.Positions) == 1 && len(req.DirectionPlans) == 1 &&
+		validGREProtocol(legs[0].cell) && len(req.Positions) == 1 && len(req.DirectionPlans) == 1 &&
 		req.DirectionPlans[0].Input.OutboundID == nil
 }
 
@@ -27,6 +27,21 @@ func verifiedGRESS2022(req TopologyMaterialRequest, legs []legPlan) bool {
 func NodeCanApplyGRE(f fleet.CascadeCapability) bool {
 	return f.GRETunnelV1 && f.GREApplyV1 && f.GRERenewalV1 && (f.ChainEngine == "singbox" || f.ChainEngine == "sing-box") &&
 		slices.Contains(f.Engines, "singbox")
+}
+
+func validGREProtocol(protocol string) bool {
+	switch protocol {
+	case "shadowsocks", "vless", "hy2", "tuic":
+		return true
+	default:
+		return false
+	}
+}
+
+func grePairCanApply(f map[uuid.UUID]fleet.CascadeCapability, pair nodePair, protocol string) bool {
+	left, right := f[pair.from], f[pair.to]
+	return validGREProtocol(protocol) && NodeCanApplyGRE(left) && NodeCanApplyGRE(right) &&
+		(protocol == "shadowsocks" || left.GREMultiProtocolV1 && right.GREMultiProtocolV1)
 }
 
 func greOuterAddr(value string) (netip.Addr, bool) {
@@ -39,7 +54,7 @@ func greOuterAddr(value string) (netip.Addr, bool) {
 
 // syncTopologyGRE records desired GRE allocations alongside the topology and
 // inbound jobs. The worker obtains live generations after this commit.
-func syncTopologyGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest) error {
+func syncTopologyGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest, previous *Parts) error {
 	if !GREProductionAdmitted {
 		return nil
 	}
@@ -53,7 +68,7 @@ func syncTopologyGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req 
 		}
 		return nil
 	}
-	if !verifiedGRESS2022(req, legs) {
+	if !verifiedGREPair(req, legs) {
 		peers, err := planGREPairs(legs)
 		if err != nil {
 			return err
@@ -83,16 +98,28 @@ func syncTopologyGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req 
 	if err != nil {
 		return err
 	}
-	return syncGREPairs(ctx, q, req.CascadeID, saved, []GREPairIntent{intent}, map[nodePair]GREPairIntent{pair: intent})
+	var revise nodePair
+	if previous != nil {
+		// The old lease is for the previous listener, even when the tunnel
+		// addresses, pair and MTU remain the same.
+		old, err := plannedGRELeg(*previous, l.key)
+		if err != nil && !errors.Is(err, ErrGREMaterialChanged) {
+			return err
+		}
+		if err != nil || old.cell != l.cell || old.port != l.port {
+			revise = pair
+		}
+	}
+	return syncGREPairs(ctx, q, req.CascadeID, saved, []GREPairIntent{intent}, map[nodePair]GREPairIntent{pair: intent}, revise)
 }
 
 func hasGRELeg(legs []legPlan) bool {
 	return slices.ContainsFunc(legs, func(l legPlan) bool { return l.greMTU > 0 })
 }
 
-func reconcileEditedGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest) error {
+func reconcileEditedGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, req TopologyMaterialRequest, previous Parts) error {
 	if GREProductionAdmitted {
-		return syncTopologyGRE(ctx, tx, q, req)
+		return syncTopologyGRE(ctx, tx, q, req, &previous)
 	}
 	if err := q.WithdrawCascadeGRE(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("withdraw replaced cascade GRE links: %w", err)
@@ -125,14 +152,14 @@ func stillDesiredGRE(ctx context.Context, tx cascadeTx, allocation GREAllocation
 		return false, nil
 	}
 	pair := nodePair{allocation.From, allocation.To}
-	mtu, err := plannedGRELeg(parts, legKey{pair: pair, tag: int(l.DirectionTag)})
+	leg, err := plannedGRELeg(parts, legKey{pair: pair, tag: int(l.DirectionTag)})
 	if errors.Is(err, ErrGREMaterialChanged) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if mtu != int(allocation.MTU) {
+	if leg.greMTU != int(allocation.MTU) {
 		return false, nil
 	}
 	if GREProductionAdmitted {

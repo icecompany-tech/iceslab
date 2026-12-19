@@ -3,6 +3,7 @@ package cascades
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strconv"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/input"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
@@ -34,6 +36,7 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 	for index, name := range []string{
 		"promotes after restart", "refuses old agent", "prepare refusal preserves incumbent", "lost activation reply fences both ends",
 		"late optional grant renews plain", "late cascade entry policy prevents renewal", "late endpoint policy prevents renewal",
+		"multiprotocol renews", "refuses missing multiprotocol", "switch protocol removes before restart",
 	} {
 		t.Run(name, func(t *testing.T) {
 			cascade, from, to, position, direction := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -41,11 +44,15 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			if err := db.QueryRow(ctx, "INSERT INTO cascades (id, name) VALUES ($1, $2) RETURNING updated_at", cascade, cascade.String()).Scan(&version); err != nil {
 				t.Fatal(err)
 			}
+			protocol := "shadowsocks"
+			if name == "multiprotocol renews" || name == "refuses missing multiprotocol" {
+				protocol = "vless"
+			}
 			seeds := []struct {
 				sql  string
 				args []any
 			}{
-				{"INSERT INTO cascade_positions VALUES ($1,$2,0,'xray','shadowsocks',NULL)", []any{position, cascade}},
+				{"INSERT INTO cascade_positions VALUES ($1,$2,0,'xray',$3,NULL)", []any{position, cascade, protocol}},
 				{"INSERT INTO cascade_position_nodes VALUES ($1,$2)", []any{position, from}},
 				{"INSERT INTO cascade_directions (id,cascade_id,tag,link_params) VALUES ($1,$2,1,'{\"underlay\":\"gre\",\"greMtu\":1400}')", []any{direction, cascade}},
 				{"INSERT INTO cascade_direction_nodes VALUES ($1,$2)", []any{direction, to}},
@@ -68,6 +75,9 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			until := at.Add(10 * time.Second)
 			active := greAttemptState{ID: uuid.New(), Allocation: a, Revision: a.Revision, Generations: ids,
 				Phase: wire.GREActivated, Deadline: until, IntentUntil: until, TopologyVersion: version}
+			if protocol != "shadowsocks" {
+				active.Protocol = protocol
+			}
 			for i := range active.Acks {
 				active.Acks[i] = &wire.GREACK{GREIdentity: active.identity(i), Phase: wire.GREActivated, ExpiresAt: &until}
 			}
@@ -104,6 +114,13 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			if name == "refuses old agent" {
 				agents.oldNode = to
 			}
+			if name == "refuses missing multiprotocol" {
+				agents.noMulti = from
+			}
+			if name == "switch protocol removes before restart" {
+				checkGREProtocolReplacement(t, w, cascade, a, position, direction, active, agents)
+				return
+			}
 			if name == "prepare refusal preserves incumbent" {
 				agents.fail = wire.GREPrepare
 			}
@@ -136,7 +153,7 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 			}
 			candidate := a.Revision + 1
 			switch name {
-			case "promotes after restart", "late optional grant renews plain":
+			case "promotes after restart", "late optional grant renews plain", "multiprotocol renews":
 				if err != nil || !progress.Ready || progress.renewing || row.Withdrawn || row.Revision != candidate || len(agents.commands) != 6 {
 					t.Fatalf("renewal barrier: commands=%d ready=%t revision=%d err=%v", len(agents.commands), progress.Ready, row.Revision, err)
 				}
@@ -164,7 +181,7 @@ CREATE TABLE cascade_links(cascade_id uuid, from_node_id uuid, to_node_id uuid, 
 				if err != nil || readErr != nil || removed.Phase != wire.GRERemoved || removed.Ready || !row.Withdrawn || len(agents.serving) != 0 {
 					t.Fatalf("mandatory policy allowed reopening after expiry: phase=%s withdrawn=%t err=%v read=%v", removed.Phase, row.Withdrawn, err, readErr)
 				}
-			case "refuses old agent":
+			case "refuses old agent", "refuses missing multiprotocol":
 				if !errors.Is(err, ErrGREMaterialChanged) || progress.Ready || !row.Withdrawn || len(agents.commands) != 0 {
 					t.Fatalf("changed capability admitted traffic work: ready=%t err=%v", progress.Ready, err)
 				}
@@ -222,11 +239,70 @@ type greHandoverAgents struct {
 	now       time.Time
 	incumbent greAttemptState
 	oldNode   uuid.UUID
+	noMulti   uuid.UUID
 	fail      wire.GREPhase
 	serving   map[uuid.UUID]wire.ChainGRETunnel
 	admitted  map[uuid.UUID]wire.GREAdmittedIntent
 	proofs    map[uuid.UUID]wire.GREProofBundle
 	commands  []wire.GRECommand
+}
+
+func checkGREProtocolReplacement(t *testing.T, w *Writer, cascade uuid.UUID, a GREAllocation, position, direction uuid.UUID, active greAttemptState, agents *greHandoverAgents) {
+	t.Helper()
+	ctx := t.Context()
+	err := beginCascadeTx(ctx, w.db, func(tx cascadeTx) error {
+		q := sqlcgen.New(tx)
+		if _, err := q.LockCascade(ctx, cascade); err != nil {
+			return fmt.Errorf("lock fixture cascade: %w", err)
+		}
+		parts, err := NewDBStore(tx).Parts(ctx, []uuid.UUID{cascade})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO nodes (id, address) VALUES ($1, $2), ($3, $4)", a.From, a.FromOuter, a.To, a.ToOuter); err != nil {
+			return fmt.Errorf("seed fixture addresses: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cascade_positions SET link_protocol='tuic' WHERE id=$1", position); err != nil {
+			return fmt.Errorf("edit fixture transport: %w", err)
+		}
+		req := TopologyMaterialRequest{CascadeID: cascade, Mode: "chain", Enabled: true,
+			Positions: []input.Position{{NodeIDs: []uuid.UUID{a.From}, EntryProtocol: new("xray"), LinkProtocol: new("tuic")}},
+			DirectionPlans: []DirectionPlan{{ID: direction, Tag: 1, Input: input.Direction{NodeIDs: []uuid.UUID{a.To},
+				LinkParams: &input.LinkParams{Underlay: new("gre")}}}},
+		}
+		return reconcileEditedGRE(ctx, tx, q, req, parts[cascade])
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := sqlcgen.New(w.db)
+	next, err := q.FindGREAllocation(ctx, a.LinkID)
+	if err != nil || next.Revision <= a.Revision || next.Withdrawn || next.Mtu != a.MTU {
+		t.Fatalf("protocol edit did not reserve a higher revision: %v", err)
+	}
+	if _, _, err := NewDBStore(w.db).ActiveGREEndpoint(ctx, cascade, a.From, a.To, a.From, 1, active.Generations, agents.now); !errors.Is(err, ErrGREMaterialChanged) {
+		t.Fatalf("protocol edit exposed old activated proof: %v", err)
+	}
+	removed, err := w.runGRELink(ctx, agents, a.LinkID, true, func() time.Time { return agents.now })
+	if err != nil || removed.Phase != wire.GRERemoved || len(agents.commands) != 2 ||
+		agents.commands[0].Command != wire.GRERemove || agents.commands[1].Command != wire.GRERemove {
+		t.Fatalf("protocol edit did not remove both old ends: commands=%d err=%v", len(agents.commands), err)
+	}
+	agents.noMulti = a.To
+	if err := w.startPendingGRE(ctx, agents, a.LinkID); !errors.Is(err, ErrGREMaterialChanged) {
+		t.Fatalf("replacement admitted one old agent: %v", err)
+	}
+	agents.noMulti = uuid.Nil
+	if err := w.startPendingGRE(ctx, agents, a.LinkID); err != nil {
+		t.Fatalf("replacement did not start with two compatible agents: %v", err)
+	}
+	progress, err := w.ResumeGREAttempt(ctx, a.LinkID, active.Generations, agents.now)
+	if err != nil || progress.Phase != wire.GREPrepare || progress.protocol != "tuic" || len(progress.Commands) != 2 {
+		t.Fatalf("replacement attempt failed to pin the new transport: %v", err)
+	}
+	if progress.Commands[0].Intent.Predecessor != nil || progress.Commands[0].Revision == agents.commands[0].Revision {
+		t.Fatal("replacement reused the removed attempt")
+	}
 }
 
 func (a *greHandoverAgents) ReadGREGeneration(_ context.Context, node uuid.UUID) (wire.GREGeneration, error) {
@@ -243,7 +319,7 @@ func (a *greHandoverAgents) identity(node uuid.UUID) wire.GREIdentity {
 func (a *greHandoverAgents) GRECascadeCapabilities(_ context.Context, nodes []uuid.UUID) (map[uuid.UUID]fleet.CascadeCapability, error) {
 	facts := make(map[uuid.UUID]fleet.CascadeCapability, len(nodes))
 	for _, node := range nodes {
-		facts[node] = fleet.CascadeCapability{GRETunnelV1: true, GREApplyV1: true, GRERenewalV1: node != a.oldNode, Engines: []string{"singbox"}, ChainEngine: "singbox"}
+		facts[node] = fleet.CascadeCapability{GRETunnelV1: true, GREApplyV1: true, GRERenewalV1: node != a.oldNode, GREMultiProtocolV1: node != a.noMulti, Engines: []string{"singbox"}, ChainEngine: "singbox"}
 	}
 	return facts, nil
 }

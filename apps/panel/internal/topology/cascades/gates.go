@@ -87,7 +87,7 @@ func (BasicGates) Validate(ctx context.Context, tx cascadeTx, req TopologyMateri
 		if err != nil {
 			return err
 		}
-		if verifiedGRESS2022(req, legs) {
+		if verifiedGREPair(req, legs) {
 			if req.EntryPolicyID != nil {
 				return greEntryPolicyRefusal(map[string]any{"underlay": "gre"})
 			}

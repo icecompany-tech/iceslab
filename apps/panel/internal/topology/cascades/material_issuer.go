@@ -43,14 +43,12 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 		if !ok || old.Port != p.port || old.Protocol != p.cell {
 			continue
 		}
-		if p.cell == "shadowsocks" {
-			_, _, greCredential := linkmaterial.GRESS2022Identities(old)
-			if greCredential != (p.greMTU > 0) {
-				continue
-			}
+		gre := linkmaterial.IsGRELinkCred(old)
+		if gre != (p.greMTU > 0) || old.Underlay != "" && !gre {
+			continue
 		}
 		receiver := p.receiver()
-		if p.cell == "vless" {
+		if p.cell == "vless" && p.greMTU == 0 {
 			if old.Reality != nil {
 				if _, exists := reality[receiver]; !exists {
 					r := *old.Reality
@@ -76,7 +74,7 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 		var cred linkmaterial.LinkCred
 		var err error
 		receiver := p.receiver()
-		if p.cell == "vless" {
+		if p.cell == "vless" && p.greMTU == 0 {
 			r, exists := reality[receiver]
 			if !exists {
 				r, err = linkmaterial.NewRealityReceiver()
@@ -89,8 +87,8 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 		} else if saved, ok := shared[receiver]; ok {
 			cred = saved
 		} else {
-			if p.greMTU > 0 && p.cell == "shadowsocks" {
-				cred, err = linkmaterial.NewGRESS2022LinkCred(p.port)
+			if p.greMTU > 0 {
+				cred, err = linkmaterial.NewGRELinkCred(p.cell, p.port, p.congestion)
 			} else {
 				cred, err = linkmaterial.NewLinkCred(p.cell, p.port, p.congestion, nil)
 			}
@@ -112,7 +110,7 @@ func issueLinkMaterials(plans []legPlan, stored map[legKey]linkmaterial.LinkCred
 }
 
 func issueVLESSLeg(port int, receiver linkmaterial.Reality, old linkmaterial.LinkCred) (linkmaterial.LinkCred, error) {
-	if old.Protocol != "vless" || old.Port != port {
+	if old.Protocol != "vless" || old.Port != port || old.Underlay != "" || old.TLS != nil {
 		cred, err := linkmaterial.NewLinkCred("vless", port, "", &receiver)
 		if err != nil {
 			return linkmaterial.LinkCred{}, fmt.Errorf("issue VLESS material: %w", err)
@@ -192,7 +190,7 @@ func usableLinkMaterial(cred *linkmaterial.LinkCred) bool {
 	}
 	switch cred.Protocol {
 	case "vless":
-		return cred.UUID != ""
+		return cred.UUID != "" && (cred.Underlay == "" || linkmaterial.IsGRELinkCred(*cred))
 	case "shadowsocks":
 		return cred.Psk != "" && cred.Method != ""
 	case "hy2":

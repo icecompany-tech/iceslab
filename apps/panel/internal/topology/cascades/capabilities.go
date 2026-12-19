@@ -195,7 +195,7 @@ func (f cascadeCapabilities) checkLegs(req TopologyMaterialRequest) error {
 	if err := f.checkCellCarriage(req, legs); err != nil {
 		return err
 	}
-	if err := f.checkUnderlayFor(legs, GREProductionAdmitted && verifiedGRESS2022(req, legs)); err != nil {
+	if err := f.checkUnderlayFor(legs, GREProductionAdmitted && verifiedGREPair(req, legs)); err != nil {
 		return err
 	}
 	entry := entryPosition(req)
@@ -329,14 +329,21 @@ func (f cascadeCapabilities) checkGRE(legs []legPlan, admitted bool) error {
 			return capabilityRefusal(409, "LINK_UNDERLAY_NOT_ON_NODE", "Both agents must report GRE support.", fields)
 		}
 	}
-	if admitted {
-		return nil
+	if !admitted {
+		return refuseGREApply(peers)
 	}
-	return refuseGREApply(peers)
+	for _, leg := range legs {
+		if leg.greMTU > 0 && !grePairCanApply(f, leg.key.pair, leg.cell) {
+			pair := leg.key.pair
+			return capabilityRefusal(409, "GRE_PROTOCOL_NOT_ON_NODE", "Both agents must report GRE multiprotocol support for this link protocol.",
+				map[string]any{"underlay": "gre", "linkProtocol": leg.cell, "fromNodeId": pair.from, "toNodeId": pair.to})
+		}
+	}
+	return nil
 }
 
 func requireGREMaterials(req TopologyMaterialRequest, legs []legPlan) error {
-	if GREProductionAdmitted && verifiedGRESS2022(req, legs) {
+	if GREProductionAdmitted && verifiedGREPair(req, legs) {
 		return nil
 	}
 	peers, err := planGREPairs(legs)

@@ -107,7 +107,7 @@ func (w *Writer) ReconcileGREMaterials(ctx context.Context, cascade uuid.UUID, t
 		if !slices.Equal(saved, expected) {
 			return ErrGREMaterialChanged
 		}
-		if err := syncGREPairs(ctx, q, cascade, saved, desired, intents); err != nil {
+		if err := syncGREPairs(ctx, q, cascade, saved, desired, intents, nodePair{}); err != nil {
 			return err
 		}
 		result, err = store.GREAllocations(ctx, cascade)
@@ -148,7 +148,7 @@ func sameGREIntent(saved []GREAllocation, intents map[nodePair]GREPairIntent) bo
 	return count == len(intents)
 }
 
-func syncGREPairs(ctx context.Context, q *sqlcgen.Queries, cascade uuid.UUID, saved []GREAllocation, desired []GREPairIntent, intents map[nodePair]GREPairIntent) error {
+func syncGREPairs(ctx context.Context, q *sqlcgen.Queries, cascade uuid.UUID, saved []GREAllocation, desired []GREPairIntent, intents map[nodePair]GREPairIntent, revise nodePair) error {
 	existing := make(map[nodePair]GREAllocation, len(saved))
 	for _, row := range saved {
 		key := nodePair{row.From, row.To}
@@ -166,7 +166,7 @@ func syncGREPairs(ctx context.Context, q *sqlcgen.Queries, cascade uuid.UUID, sa
 	for _, pair := range desired {
 		row, exists := existing[nodePair{pair.From, pair.To}]
 		if exists {
-			if matchesGREIntent(row, pair) {
+			if matchesGREIntent(row, pair) && (nodePair{pair.From, pair.To}) != revise {
 				continue
 			}
 			if _, err := q.ReviseGREPair(ctx, sqlcgen.ReviseGREPairParams{

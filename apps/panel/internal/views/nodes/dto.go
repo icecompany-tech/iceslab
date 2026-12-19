@@ -145,8 +145,13 @@ func coresWithNeededBy(stored []byte, counts map[string]int) any {
 	}
 	// The agent report never sets the panel's admission bit.
 	delete(cores, "greApplyV1")
-	if topology.GREApplyAvailable(fleet.ParseCascadeCapability(stored)) {
+	delete(cores, "greMultiProtocolV1")
+	facts := fleet.ParseCascadeCapability(stored)
+	if topology.GREApplyAvailable(facts) {
 		cores["greApplyV1"] = true
+		if facts.GREMultiProtocolV1 {
+			cores["greMultiProtocolV1"] = true
+		}
 	}
 	rows, _ := cores["cores"].([]any)
 	for _, row := range rows {

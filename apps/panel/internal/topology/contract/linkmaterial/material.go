@@ -20,7 +20,7 @@ type Reality struct {
 	Dest       string `json:"dest"`
 }
 
-// LinkTLS is the pair a QUIC leg's receiving end presents and its dialling end pins.
+// LinkTLS is the pair a leg's receiving end presents and its dialling end pins.
 type LinkTLS struct {
 	CertPem string `json:"certPem"`
 	KeyPem  string `json:"keyPem"`
@@ -31,6 +31,7 @@ type LinkTLS struct {
 type LinkCred struct {
 	Protocol     string   `json:"protocol"`
 	Port         int      `json:"port"`
+	Underlay     string   `json:"underlay,omitempty"`
 	UUID         string   `json:"uuid,omitempty"`
 	Reality      *Reality `json:"reality,omitempty"`
 	Psk          string   `json:"psk,omitempty"`
@@ -85,7 +86,8 @@ func ParseLinkCred(raw []byte) *LinkCred {
 		s, ok := m[k].(string)
 		return s, ok
 	}
-	c := &LinkCred{Port: int(port)}
+	underlay, _ := str(o, "underlay")
+	c := &LinkCred{Port: int(port), Underlay: underlay}
 	tlsOf := func() *LinkTLS {
 		t, ok := o["tls"].(map[string]any)
 		if !ok {
@@ -135,6 +137,19 @@ func ParseLinkCred(raw []byte) *LinkCred {
 		return nil
 	}
 	c.Protocol, c.UUID = "vless", uuid
+	if _, marked := o["underlay"]; marked || o["tls"] != nil {
+		if c.Underlay != "gre" || o["protocol"] != "vless" {
+			return nil
+		}
+		if _, present := o["reality"]; present {
+			return nil
+		}
+		c.TLS = tlsOf()
+		if c.TLS == nil {
+			return nil
+		}
+		return c
+	}
 	if r, ok := o["reality"].(map[string]any); ok {
 		priv, a := str(r, "privateKey")
 		pub, b := str(r, "publicKey")

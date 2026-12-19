@@ -19,7 +19,7 @@ func (s *DBStore) ActiveGREEndpoint(ctx context.Context, cascade, from, to, node
 		(node != from && node != to) || tag < 1 || !observed.valid() || at.IsZero() {
 		return wire.ChainGRETunnel{}, time.Time{}, ErrInvalidWrite
 	}
-	mtu, err := s.currentGRELeg(ctx, cascade, from, to, tag)
+	leg, err := s.currentGRELeg(ctx, cascade, from, to, tag)
 	if err != nil {
 		return wire.ChainGRETunnel{}, time.Time{}, err
 	}
@@ -28,7 +28,7 @@ func (s *DBStore) ActiveGREEndpoint(ctx context.Context, cascade, from, to, node
 		return wire.ChainGRETunnel{}, time.Time{}, err
 	}
 	for _, a := range allocations {
-		if a.From != from || a.To != to || a.Withdrawn || a.MTU != int32(mtu) {
+		if a.From != from || a.To != to || a.Withdrawn || a.MTU != int32(leg.greMTU) {
 			continue
 		}
 		raw, err := s.queries.ReadGREAttempt(ctx, a.LinkID)
@@ -42,43 +42,46 @@ func (s *DBStore) ActiveGREEndpoint(ctx context.Context, cascade, from, to, node
 		if err := json.Unmarshal(raw, &attempt); err != nil {
 			return wire.ChainGRETunnel{}, time.Time{}, fmt.Errorf("decode GRE lease: %w", err)
 		}
+		if attempt.linkProtocol() != leg.cell {
+			return wire.ChainGRETunnel{}, time.Time{}, ErrGREMaterialChanged
+		}
 		return activeGREEndpoint(a, attempt, node, observed, at)
 	}
 	return wire.ChainGRETunnel{}, time.Time{}, ErrGREMaterialChanged
 }
 
-func (s *DBStore) currentGRELeg(ctx context.Context, cascade, from, to uuid.UUID, tag int32) (int, error) {
+func (s *DBStore) currentGRELeg(ctx context.Context, cascade, from, to uuid.UUID, tag int32) (legPlan, error) {
 	row, err := s.queries.CascadeByID(ctx, cascade)
 	if cascadeNoRows(err) || (err == nil && !row.Enabled) {
-		return 0, ErrGREMaterialChanged
+		return legPlan{}, ErrGREMaterialChanged
 	}
 	if err != nil {
-		return 0, fmt.Errorf("read GRE cascade: %w", err)
+		return legPlan{}, fmt.Errorf("read GRE cascade: %w", err)
 	}
 	parts, err := s.Parts(ctx, []uuid.UUID{cascade})
 	if err != nil {
-		return 0, err
+		return legPlan{}, err
 	}
 	return plannedGRELeg(parts[cascade], legKey{pair: nodePair{from, to}, tag: int(tag)})
 }
 
-func plannedGRELeg(parts Parts, key legKey) (int, error) {
+func plannedGRELeg(parts Parts, key legKey) (legPlan, error) {
 	// Also require a concrete persisted forwarding leg with this direction.
 	for _, l := range parts.Links {
 		if (legKey{pair: nodePair{l.FromNodeID, l.ToNodeID}, tag: int(l.DirectionTag)}) == key {
-			return plannedGRELegMTU(parts, key)
+			return planStoredGRELeg(parts, key)
 		}
 	}
-	return 0, ErrGREMaterialChanged
+	return legPlan{}, ErrGREMaterialChanged
 }
 
-func plannedGRELegMTU(parts Parts, key legKey) (int, error) {
+func planStoredGRELeg(parts Parts, key legKey) (legPlan, error) {
 	positions := make([]input.Position, 0, len(parts.Positions))
 	for _, p := range parts.Positions {
 		var params *input.LinkParams
 		if len(p.LinkParams) != 0 {
 			if err := json.Unmarshal(p.LinkParams, &params); err != nil {
-				return 0, fmt.Errorf("decode GRE position parameters: %w", err)
+				return legPlan{}, fmt.Errorf("decode GRE position parameters: %w", err)
 			}
 		}
 		positions = append(positions, input.Position{NodeIDs: p.NodeIDs, Position: int(p.Position),
@@ -89,7 +92,7 @@ func plannedGRELegMTU(parts Parts, key legKey) (int, error) {
 		var params *input.LinkParams
 		if len(d.LinkParams) != 0 {
 			if err := json.Unmarshal(d.LinkParams, &params); err != nil {
-				return 0, fmt.Errorf("decode GRE direction parameters: %w", err)
+				return legPlan{}, fmt.Errorf("decode GRE direction parameters: %w", err)
 			}
 		}
 		directions = append(directions, DirectionPlan{ID: d.ID, Tag: int(d.Tag), Input: input.Direction{
@@ -98,14 +101,14 @@ func plannedGRELegMTU(parts Parts, key legKey) (int, error) {
 	}
 	legs, err := planLegs(positions, directions)
 	if err != nil {
-		return 0, err
+		return legPlan{}, err
 	}
 	for _, l := range legs {
-		if l.key == key && l.greMTU > 0 {
-			return l.greMTU, nil
+		if l.key == key && l.greMTU > 0 && validGREProtocol(l.cell) {
+			return l, nil
 		}
 	}
-	return 0, ErrGREMaterialChanged
+	return legPlan{}, ErrGREMaterialChanged
 }
 
 func activeGREEndpoint(a GREAllocation, s greAttemptState, node uuid.UUID, observed GREGenerations, at time.Time) (wire.ChainGRETunnel, time.Time, error) {

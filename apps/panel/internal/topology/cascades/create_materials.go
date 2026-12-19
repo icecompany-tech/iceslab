@@ -81,11 +81,10 @@ func checkCreateCoverage(req TopologyMaterialRequest, materials TopologyMaterial
 		if !ok || leg.port != l.Port || leg.cell != l.Protocol || !matchesCred(l.Config, leg.cell, leg.port) {
 			return fmt.Errorf("%w: link material does not match planned leg", ErrInvalidWrite)
 		}
-		if leg.greMTU > 0 {
-			cred := linkmaterial.ParseLinkCred(l.Config)
-			if _, _, ok := linkmaterial.GRESS2022Identities(*cred); !ok {
-				return fmt.Errorf("%w: invalid GRE Shadowsocks 2022 material", ErrInvalidWrite)
-			}
+		cred := linkmaterial.ParseLinkCred(l.Config)
+		if (leg.greMTU > 0 && !linkmaterial.IsGRELinkCred(*cred)) ||
+			(leg.greMTU == 0 && (cred.Underlay != "" || linkmaterial.IsGRELinkCred(*cred))) {
+			return fmt.Errorf("%w: link material does not match planned underlay", ErrInvalidWrite)
 		}
 		delete(expected, k)
 	}

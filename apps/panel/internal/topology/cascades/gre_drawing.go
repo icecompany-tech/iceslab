@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades/sqlcgen"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
-// GREGenerationReader is backed by the registered PANEL→NODE mTLS transport.
+// GREGenerationReader is backed by the registered PANELв†’NODE mTLS transport.
 // Generation values from the persisted attempt are never accepted as proof.
 type GREGenerationReader interface {
 	ReadGREGeneration(context.Context, uuid.UUID) (wire.GREGeneration, error)
@@ -58,10 +59,13 @@ func (s *DBStore) ActiveGREDrawingProof(ctx context.Context, node uuid.UUID, lin
 	if err != nil {
 		return wire.GREDrawingProof{}, fmt.Errorf("read GRE drawing topology: %w", err)
 	}
+	protocols := make(map[uuid.UUID]string, len(allocations))
 	for _, allocation := range allocations {
-		if !hasCurrentGRELink(parts[cascade], allocation) {
+		protocol := currentGRELinkProtocol(parts[cascade], allocation)
+		if protocol == "" {
 			return wire.GREDrawingProof{}, ErrGREMaterialChanged
 		}
+		protocols[allocation.LinkID] = protocol
 	}
 
 	nodeIDs := make([]uuid.UUID, 0, len(allocations)+1)
@@ -113,6 +117,9 @@ func (s *DBStore) ActiveGREDrawingProof(ctx context.Context, node uuid.UUID, lin
 		if err := json.Unmarshal(raw, &attempt); err != nil {
 			return wire.GREDrawingProof{}, fmt.Errorf("decode GRE drawing lease: %w", err)
 		}
+		if attempt.linkProtocol() != protocols[allocation.LinkID] {
+			return wire.GREDrawingProof{}, ErrGREMaterialChanged
+		}
 		observedPair := GREGenerations{From: observed[allocation.From], To: observed[allocation.To]}
 		_, expires, err := activeGREEndpoint(allocation, attempt, node, observedPair, at)
 		if err != nil {
@@ -140,14 +147,27 @@ func (s *DBStore) ActiveGREDrawingProof(ctx context.Context, node uuid.UUID, lin
 	return proof, nil
 }
 
-func hasCurrentGRELink(parts Parts, allocation GREAllocation) bool {
+// Resolve the desired protocol from the durable topology, never from an agent.
+func desiredGRELinkProtocol(ctx context.Context, db sqlcgen.DBTX, allocation GREAllocation) (string, error) {
+	parts, err := NewDBStore(db).Parts(ctx, []uuid.UUID{allocation.CascadeID})
+	if err != nil {
+		return "", fmt.Errorf("read GRE link protocol: %w", err)
+	}
+	protocol := currentGRELinkProtocol(parts[allocation.CascadeID], allocation)
+	if protocol == "" {
+		return "", ErrGREMaterialChanged
+	}
+	return protocol, nil
+}
+
+func currentGRELinkProtocol(parts Parts, allocation GREAllocation) string {
 	for _, link := range parts.Links {
 		if link.FromNodeID != allocation.From || link.ToNodeID != allocation.To {
 			continue
 		}
-		if mtu, err := plannedGRELegMTU(parts, legKey{pair: nodePair{allocation.From, allocation.To}, tag: int(link.DirectionTag)}); err == nil && int32(mtu) == allocation.MTU {
-			return true
+		if leg, err := planStoredGRELeg(parts, legKey{pair: nodePair{allocation.From, allocation.To}, tag: int(link.DirectionTag)}); err == nil && int32(leg.greMTU) == allocation.MTU {
+			return leg.cell
 		}
 	}
-	return false
+	return ""
 }

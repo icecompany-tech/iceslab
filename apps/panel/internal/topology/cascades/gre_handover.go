@@ -47,7 +47,7 @@ func planGREHandover(a GREAllocation, current greAttemptState, observed GREGener
 	return greHandover{
 		PredecessorID: current.ID, PredecessorRevision: a.Revision, PredecessorUntil: until,
 		Candidate: greAttemptState{ID: attemptID, Allocation: next, Revision: next.Revision, Generations: observed,
-			Phase: wire.GREPrepare, Deadline: deadline, IntentUntil: deadline},
+			Phase: wire.GREPrepare, Deadline: deadline, IntentUntil: deadline, Protocol: current.Protocol},
 	}, nil
 }
 

@@ -110,7 +110,7 @@ func randomString(n int, encoding *base64.Encoding) string {
 func newLinkTLS(now time.Time) (*LinkTLS, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		return nil, fmt.Errorf("issue QUIC leg key: %w", err)
+		return nil, fmt.Errorf("issue cascade link TLS key: %w", err)
 	}
 	var serialBytes [16]byte
 	_, _ = rand.Read(serialBytes[:])
@@ -131,11 +131,11 @@ func newLinkTLS(now time.Time) (*LinkTLS, error) {
 	}
 	cert, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
-		return nil, fmt.Errorf("issue QUIC leg certificate: %w", err)
+		return nil, fmt.Errorf("issue cascade link TLS certificate: %w", err)
 	}
 	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, fmt.Errorf("encode QUIC leg key: %w", err)
+		return nil, fmt.Errorf("encode cascade link TLS key: %w", err)
 	}
 	return &LinkTLS{
 		CertPem: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})),

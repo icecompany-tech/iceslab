@@ -15,21 +15,22 @@ import (
 
 func TestGRECapabilitiesPollCurrentAgentOverMTLS(t *testing.T) {
 	pki := newTransportTestPKI(t)
-	var renewal atomic.Bool
+	var renewal, multi atomic.Bool
 	addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.Path != "/healthz" || r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"status":"ok","greTunnelV1":true,"greApplyV1":true,"greRenewalV1":%t,"chainEngine":"singbox","cores":[{"name":"singbox","engine":"singbox"}]}`, renewal.Load())
+		_, _ = fmt.Fprintf(w, `{"status":"ok","greTunnelV1":true,"greApplyV1":true,"greRenewalV1":%t,"greMultiProtocolV1":%t,"chainEngine":"singbox","cores":[{"name":"singbox","engine":"singbox"}]}`, renewal.Load(), multi.Load())
 	})
 	transport, db := pki.transport(t, addr)
-	for _, want := range []bool{true, false} {
-		renewal.Store(want)
+	for _, tc := range []struct{ renewal, multi bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
+		renewal.Store(tc.renewal)
+		multi.Store(tc.multi)
 		facts, err := transport.GRECascadeCapabilities(t.Context(), []uuid.UUID{db.id})
 		f := facts[db.id]
-		if err != nil || !f.GRETunnelV1 || !f.GREApplyV1 || f.GRERenewalV1 != want {
-			t.Fatalf("GRE facts did not reflect the current agent: renewal=%t err=%v", f.GRERenewalV1, err)
+		if err != nil || !f.GRETunnelV1 || !f.GREApplyV1 || f.GRERenewalV1 != tc.renewal || f.GREMultiProtocolV1 != (tc.renewal && tc.multi) {
+			t.Fatalf("GRE facts did not reflect the current agent: renewal=%t multi=%t err=%v", f.GRERenewalV1, f.GREMultiProtocolV1, err)
 		}
 	}
 }

@@ -38,7 +38,7 @@ func (w *Writer) enableStoredGRE(ctx context.Context, tx cascadeTx, q *sqlcgen.Q
 	if err := w.deps.Gates.Validate(ctx, tx, req); err != nil {
 		return fmt.Errorf("validate GRE enable: %w", err)
 	}
-	return syncTopologyGRE(ctx, tx, q, req)
+	return syncTopologyGRE(ctx, tx, q, req, nil)
 }
 
 // Check the constraints of the R1 drawing and its inbound delivery before
@@ -54,6 +54,12 @@ func checkGREActivation(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, r
 	}
 	transport := fleet.NewUserTransport(fleet.NewNodes(tx))
 	defer transport.CloseIdleConnections()
+	if leg.cell != "shadowsocks" {
+		if err := greRenewalCapabilities(ctx, transport, pair.from, pair.to, leg.cell); err != nil {
+			fields["linkProtocol"] = leg.cell
+			return capabilityRefusal(409, "GRE_PROTOCOL_NOT_ON_NODE", "Both agents must confirm GRE multiprotocol support over mTLS.", fields)
+		}
+	}
 	return checkGREInboundOwnership(ctx, transport, pair, fields)
 }
 

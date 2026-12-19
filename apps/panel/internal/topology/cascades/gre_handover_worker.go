@@ -9,12 +9,12 @@ import (
 	"github.com/google/uuid"
 )
 
-func greRenewalCapabilities(ctx context.Context, transport GREProofPlane, from, to uuid.UUID) error {
+func greRenewalCapabilities(ctx context.Context, transport GREProofPlane, from, to uuid.UUID, protocol string) error {
 	facts, err := transport.GRECascadeCapabilities(ctx, []uuid.UUID{from, to})
 	if err != nil {
 		return fmt.Errorf("read GRE renewal capabilities: %w", err)
 	}
-	if !NodeCanApplyGRE(facts[from]) || !NodeCanApplyGRE(facts[to]) {
+	if !grePairCanApply(facts, nodePair{from, to}, protocol) {
 		return ErrGREMaterialChanged
 	}
 	return nil

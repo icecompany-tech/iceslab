@@ -142,3 +142,22 @@ func TestTheAgentReportNamesTheRulesBehindEachExit(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", blob, want)
 	}
 }
+
+func TestOperatorGREMultiProtocolCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		want         bool
+	}{
+		{"both", `,"greRenewalV1":true,"greMultiProtocolV1":true`, true},
+		{"old", `,"greRenewalV1":true`, false},
+		{"no renewal", `,"greMultiProtocolV1":true`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"greTunnelV1":true,"greApplyV1":true,"chainEngine":"singbox","cores":[{"name":"singbox","engine":"singbox"}]` + tc.fields + `}`)
+			cores := coresWithNeededBy(data, nil).(map[string]any)
+			if (cores["greMultiProtocolV1"] == true) != tc.want {
+				t.Fatal("operator cores misreported GRE multiprotocol")
+			}
+		})
+	}
+}

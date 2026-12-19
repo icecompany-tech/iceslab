@@ -19,7 +19,7 @@ func TestGRESS2022RolloutScopeAndCredentials(t *testing.T) {
 		DirectionPlans: []DirectionPlan{{ID: uuid.New(), Tag: 1, Input: input.Direction{NodeIDs: []uuid.UUID{to}}}},
 	}
 	legs, err := planLegs(req.Positions, req.DirectionPlans)
-	if err != nil || !verifiedGRESS2022(req, legs) {
+	if err != nil || !verifiedGREPair(req, legs) {
 		t.Fatalf("single SS2022 GRE leg rejected: %v", err)
 	}
 	materials, err := issueLinkMaterials(legs, nil)
@@ -45,10 +45,6 @@ func TestGRESS2022RolloutScopeAndCredentials(t *testing.T) {
 	}
 	if _, _, ok := linkmaterial.GRESS2022Identities(*plain); ok {
 		t.Fatal("direct link received GRE-specific multi-user material")
-	}
-	legs[0].cell = "vless"
-	if verifiedGRESS2022(req, legs) {
-		t.Fatal("non-SS2022 GRE link admitted")
 	}
 	node := fleet.CascadeCapability{GRETunnelV1: true, ChainEngine: "singbox", Engines: []string{"singbox"}}
 	if NodeCanApplyGRE(node) {
@@ -81,5 +77,77 @@ func TestGRESS2022RolloutScopeAndCredentials(t *testing.T) {
 	node.Engines = nil
 	if NodeCanApplyGRE(node) {
 		t.Fatal("unknown installed engine was treated as GRE-capable")
+	}
+}
+
+func TestGREProtocolRequiresBothAgents(t *testing.T) {
+	pair := nodePair{uuid.New(), uuid.New()}
+	ready := fleet.CascadeCapability{
+		GRETunnelV1: true, GREApplyV1: true, GRERenewalV1: true, GREMultiProtocolV1: true,
+		ChainEngine: "singbox", Engines: []string{"singbox"},
+	}
+	older := ready
+	older.GREMultiProtocolV1 = false
+	for _, protocol := range []string{"shadowsocks", "vless", "hy2", "tuic"} {
+		t.Run(protocol, func(t *testing.T) {
+			legs := []legPlan{{key: legKey{pair: pair}, cell: protocol, greMTU: 1400}}
+			if err := (cascadeCapabilities{pair.from: ready, pair.to: ready}).checkGRE(legs, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, facts := range []cascadeCapabilities{{pair.from: older, pair.to: ready}, {pair.from: ready, pair.to: older}} {
+				err := facts.checkGRE(legs, true)
+				if protocol == "shadowsocks" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				var refusal *CapabilityError
+				if !errors.As(err, &refusal) || refusal.Status != 409 || refusal.Body["error"] != "GRE_PROTOCOL_NOT_ON_NODE" {
+					t.Fatalf("old endpoint admitted %s: %v", protocol, err)
+				}
+			}
+		})
+	}
+}
+
+func TestGRETransportMaterialDoesNotCrossUnderlays(t *testing.T) {
+	for _, protocol := range []string{"vless", "hy2", "tuic"} {
+		t.Run(protocol, func(t *testing.T) {
+			issue := func(p legPlan, old *linkmaterial.LinkCred) *linkmaterial.LinkCred {
+				t.Helper()
+				var stored map[legKey]linkmaterial.LinkCred
+				if old != nil {
+					stored = map[legKey]linkmaterial.LinkCred{p.key: *old}
+				}
+				materials, err := issueLinkMaterials([]legPlan{p}, stored)
+				if err != nil || len(materials) != 1 {
+					t.Fatalf("issue leg material: %v", err)
+				}
+				c := linkmaterial.ParseLinkCred(materials[0].Config)
+				if c == nil {
+					t.Fatal("could not parse issued material")
+				}
+				return c
+			}
+			p := legPlan{key: legKey{pair: nodePair{uuid.New(), uuid.New()}, tag: 1}, port: 8443, cell: protocol}
+			old := issue(p, nil)
+			p.greMTU = 1400
+			gre := issue(p, old)
+			if !linkmaterial.IsGRELinkCred(*gre) || gre.TLS == nil || gre.Reality != nil ||
+				(old.TLS != nil && old.TLS.CertPem == gre.TLS.CertPem) || (old.UUID != "" && old.UUID == gre.UUID) {
+				t.Fatal("GRE did not issue separate pinned TLS material")
+			}
+			if saved := issue(p, gre); saved.TLS == nil || *saved.TLS != *gre.TLS {
+				t.Fatal("GRE edit replaced a compatible TLS identity")
+			}
+			p.greMTU = 0
+			p.awg = true
+			awg := issue(p, gre)
+			if linkmaterial.IsGRELinkCred(*awg) || (awg.TLS != nil && awg.TLS.CertPem == gre.TLS.CertPem) ||
+				(protocol == "vless" && (awg.Reality == nil || awg.TLS != nil)) {
+				t.Fatal("AWG reused GRE TLS material")
+			}
+		})
 	}
 }
