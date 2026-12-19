@@ -207,7 +207,6 @@ PY
 
 python3 - "$server_config" "$client_config" "$server_cert" <<'PY'
 import json
-import os
 import sys
 
 server_path, client_path, cert_path = sys.argv[1:]
@@ -296,17 +295,33 @@ probe() {
     "http://$INNER_B:$ECHO_PORT/" 2>>"$tmp/$name-curl.log"
 }
 
+assert_socks_listener() {
+  local name=$1 port=$2
+  if ! ip netns exec "$NETNS_A" python3 - "$port" <<'PY'
+import socket
+import sys
+
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=1):
+    pass
+PY
+  then
+    die "$name SOCKS listener is not accepting TCP"
+  fi
+}
+
 expect_probe_fail() {
   local name=$1 port=$2
   local rc
   wait_for_alive
+  assert_socks_listener "$name-before" "$port"
   set +e
   probe "$name" "$port" >/dev/null
   rc=$?
   set -e
   wait_for_alive
+  assert_socks_listener "$name-after" "$port"
   case "$rc" in
-    5|6|7|28|35|52|55|56) ;;
+    5|6|7|28|35|52|55|56|97) ;;
     0) die "$name crossed GRE while the tunnel was intentionally unavailable (Direct bypass)" ;;
     *) die "$name returned unexpected curl execution/status code $rc" ;;
   esac
