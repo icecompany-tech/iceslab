@@ -50,6 +50,7 @@ describe('delivery settings', () => {
     expect(s.linkShape).toBe('per-exit');
     expect(s.deadTexts).toBeNull();
     expect(s.publicHost).toBeNull();
+    expect(s.publicHost).toBeNull();
   });
 
   it('round-trips the four writable ones', async () => {
@@ -74,6 +75,35 @@ describe('delivery settings', () => {
     expect((await getSubscriptionSettings()).publicHost).toBe('nw.example.com');
   });
 
+
+  it.each(['HTTP://nw.example.com:1', 'HTTPS://nw.example.com:65535'])('normalizes %s for delivery', async (input) => {
+    await put({ subscriptionPublicHost: input });
+    expect((await getSubscriptionSettings()).publicHost).toBe(input.split('://')[1]);
+  });
+
+  it.each(['nw.example.com:0', 'nw.example.com:65536', 'HTTPS://nw.example.com/sub'])('refuses invalid host %s', async (input) => {
+    await put({ subscriptionPublicHost: 'good.example.com' });
+    await put({ subscriptionPublicHost: input }, 400);
+    expect((await getSubscriptionSettings()).publicHost).toBe('good.example.com');
+  });
+
+  it.each(['https://support.example.test/help', 'http://support.example.test/help', 'tg://resolve?domain=sample'])('allows Support-URL %s', async (input) => {
+    await put({ subscriptionSupportUrl: input });
+    expect((await getSubscriptionSettings()).supportUrl).toBe(input);
+  });
+
+  it('rejects an unsupported Support-URL scheme and drops it on read from old settings', async () => {
+    const value = 'ftp://support.example.test/help';
+    await put({ subscriptionSupportUrl: value }, 400);
+    await prisma.appSetting.upsert({
+      where: { key: 'subscriptionSupportUrl' },
+      create: { key: 'subscriptionSupportUrl', value },
+      update: { value },
+    });
+    invalidateSubscriptionSettingsCache();
+    expect((await getSubscriptionSettings()).supportUrl).toBeNull();
+  });
+
   it('refuses a host with a path, which would be a broken link on every device', async () => {
     await put({ subscriptionPublicHost: 'nw.example.com/sub' }, 400);
   });
@@ -85,6 +115,7 @@ describe('delivery settings', () => {
       ['subscriptionDefaultFormat', 'yaml-ish'],
       ['subscriptionLinkShape', 'per-continent'],
       ['subscriptionDeadTexts', 'not an object'],
+      ['subscriptionPublicHost', 'old.example.com:65536'],
     ] as const) {
       await prisma.appSetting.upsert({
         where: { key },
@@ -97,6 +128,7 @@ describe('delivery settings', () => {
     expect(s.defaultFormat).toBe('plain');
     expect(s.linkShape).toBe('per-exit');
     expect(s.deadTexts).toBeNull();
+    expect(s.publicHost).toBeNull();
   });
 
   it('drops empty wording instead of rendering a blank line', async () => {

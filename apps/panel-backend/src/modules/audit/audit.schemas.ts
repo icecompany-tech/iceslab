@@ -9,6 +9,8 @@ export const AuditListQuerySchema = z.object({
     .max(64)
     .regex(/^[a-zA-Z]+(\.[a-zA-Z]+)*\.?$/)
     .optional(),
+  search: z.string().trim().max(160).optional(),
+  outcome: z.enum(['ok','refused','failed']).optional(),
   targetKind: z.enum(ADMIN_AUDIT_TARGET_KINDS).optional(),
   targetId: z.uuid().optional(),
   actorId: z.uuid().optional(),

@@ -84,3 +84,15 @@ func TestEachAdapterReportsItsOwnTotalAndAMissedPollIsNoData(t *testing.T) {
 		t.Errorf("users %+v, want u on xray, u and w on awg", resp.Users)
 	}
 }
+
+func TestMixedStatsWithOnlyDeltaUsers(t *testing.T) {
+	s := newServerWith(t, &fakeAdapter{name: "xray", engine: "xray", stats: &core.Stats{Cumulative: true}}, statsDeliveryAdapter(core.Stats{Users: []core.UserStats{{UserID: "delta", BytesIn: 17, BytesOut: 5}}}))
+	status, _, body := statsDeliveryRequest(t, s, "")
+	var wire struct {
+		Cumulative bool
+		Users      []struct{ Cumulative *bool }
+	}
+	if status != 200 || json.Unmarshal(body, &wire) != nil || !wire.Cumulative || len(wire.Users) != 1 || wire.Users[0].Cumulative == nil || *wire.Users[0].Cumulative {
+		t.Fatal("mixed response must identify the delta when the cumulative core has no users")
+	}
+}

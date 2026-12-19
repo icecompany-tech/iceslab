@@ -194,7 +194,9 @@ export async function nodeGeoFor(
 
   const files: IntendedFile[] = [];
   for (const set of sets) {
-    let v = set.pins[0]?.version ?? null;
+    // Named rule lists follow their editable contents immediately. Ordinary geo sets keep rollout pins.
+    const followsCurrent = set.sourceType.startsWith('rule-');
+    let v = followsCurrent ? set.current : set.pins[0]?.version ?? null;
     if (!v && set.current) {
       v = set.current;
       if (opts.pinMissing) {

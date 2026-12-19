@@ -1,0 +1,11 @@
+go 1.27.0
+
+// The toolchain of every module here, exactly: in workspace mode Go takes the
+// toolchain from this file, not from the modules (apps/panel/internal/workspace_test.go).
+toolchain go1.27.3
+
+use (
+	./apps/node
+	./apps/panel
+	./packages/contract
+)

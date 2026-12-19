@@ -1,0 +1,11 @@
+response-non-success-status-removed err
+response-optional-property-removed err
+response-body-one-of-removed err
+response-property-one-of-removed err
+response-body-any-of-removed err
+response-property-any-of-removed err
+response-property-became-not-nullable err
+response-body-became-not-nullable err
+response-property-enum-value-removed err
+response-mediatype-enum-value-removed err
+optional-response-header-removed err

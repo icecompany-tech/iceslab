@@ -17,7 +17,7 @@ import {
   DEFAULT_TEMPLATE_BODIES,
   DEFAULT_TEMPLATE_IDS,
   DEFAULT_TEMPLATES_REVISION,
-} from '../subscription-templates/templates.defaults.js';
+} from '@iceslab/shared/templates.defaults';
 import { invalidateTemplateCache } from '../subscription-templates/templates.service.js';
 import { DRY_RUN_NODES } from '../subscription-templates/templates.dryrun.js';
 import { goldenCases } from './templates-golden.cases.js';
@@ -334,7 +334,7 @@ function check(bin: string, args: (f: string) => string[], config: string): stri
     return execFileSync(bin, args(file), { encoding: 'utf8', stdio: 'pipe' });
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string };
-    throw new Error(`${e.stdout ?? ''}${e.stderr ?? ''}`);
+    throw new Error(`${e.stdout ?? ''}${e.stderr ?? ''}`, { cause: err });
   }
 }
 

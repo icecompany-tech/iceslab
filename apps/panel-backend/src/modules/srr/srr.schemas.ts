@@ -50,11 +50,13 @@ const UaPatternField = z
 
 const TemplateNameField = z.string().trim().min(1).max(64);
 
+export const MAX_SRR_PRIORITY = 10000;
+
 export const CreateSrrSchema = z.object({
   name: z.string().min(1).max(64),
   uaPattern: UaPatternField,
   format: SrrFormat,
-  priority: z.number().int().min(0).max(10000).optional().default(100),
+  priority: z.number().int().min(0).max(MAX_SRR_PRIORITY).optional().default(100),
   enabled: z.boolean().optional().default(true),
   /** A-236: the operator template the matched clients are framed by, of the
    *  type the format is framed by; null or absent = the Default. Checked
@@ -68,7 +70,7 @@ export const UpdateSrrSchema = z.object({
   name: z.string().min(1).max(64).optional(),
   uaPattern: UaPatternField.optional(),
   format: SrrFormat.optional(),
-  priority: z.number().int().min(0).max(10000).optional(),
+  priority: z.number().int().min(0).max(MAX_SRR_PRIORITY).optional(),
   enabled: z.boolean().optional(),
   // Absent = not an edit; null = back to the Default.
   templateName: TemplateNameField.nullable().optional(),
@@ -89,3 +91,14 @@ export const TestSrrSchema = z.object({
 });
 
 export type TestSrrInput = z.infer<typeof TestSrrSchema>;
+
+const OrderIds = z.array(z.uuid().transform((id) => id.toLowerCase())).max(MAX_SRR_PRIORITY + 1)
+  .refine(ids => new Set(ids).size === ids.length, 'Rule IDs must be unique');
+
+export const ReorderSrrSchema = z.object({ expectedIds: OrderIds, ids: OrderIds }).refine(
+  ({ expectedIds, ids }) => {
+    const expected = new Set(expectedIds);
+    return expected.size === ids.length && ids.every(id => expected.has(id));
+  },
+  { message: 'Both orders must contain the same rule IDs', path: ['ids'] },
+);

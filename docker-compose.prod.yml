@@ -194,12 +194,17 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: apps/panel-frontend/Dockerfile
+      dockerfile: apps/panel-web/Dockerfile
       args:
         # Empty → Vite issues same-origin requests, which the frontend's
         # own nginx layer reverse-proxies to the backend service.
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
-    image: iceslab-frontend:latest
+        VITE_TELEGRAM_URL: ${VITE_TELEGRAM_URL:-}
+        VITE_DISCORD_URL: ${VITE_DISCORD_URL:-}
+        VITE_GITHUB_URL: ${VITE_GITHUB_URL:-}
+        VITE_DOCS_URL: ${VITE_DOCS_URL:-}
+        VITE_SUPPORT_URL: ${VITE_SUPPORT_URL:-}
+    image: iceslab-panel-web:latest
     container_name: iceslab-prod-frontend
     logging: *default-logging
     mem_limit: 96m
@@ -207,6 +212,7 @@ services:
       # The same value the backend gets: nginx proxies subscriptions at this
       # prefix and serves the SPA everywhere else (A-137).
       SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      SUBSCRIPTION_GO_HOST: ${SUBSCRIPTION_GO_HOST:-}
     depends_on:
       backend:
         condition: service_healthy

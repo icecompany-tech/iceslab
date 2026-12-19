@@ -161,24 +161,68 @@ const DTO_GO = join(
   '../../../../../apps/node/internal/dto/dto.go',
 );
 
-/** JSON keys of one Go struct, in declaration order, `omitempty` stripped. */
-function jsonKeysOf(struct: string): string[] {
-  const src = readFileSync(DTO_GO, 'utf8');
-  const body = new RegExp(`type ${struct} struct \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1];
+const SHARED_TRANSPORT_TS = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../../packages/shared/src/transport.ts',
+);
+
+const CONTRACT_GO = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../../packages/contract/contract.go',
+);
+
+type JsonField = { key: string; optional: boolean };
+
+function goStructBody(file: string, struct: string): string | undefined {
+  const src = readFileSync(file, 'utf8');
+  return new RegExp(`type ${struct} struct \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1];
+}
+
+function jsonFieldsOf(struct: string, file = DTO_GO): JsonField[] {
+  const body = goStructBody(file, struct);
   if (body === undefined) return [];
-  return [...body.matchAll(/`json:"([^",]+)(?:,omitempty)?"`/g)].map((m) => m[1]!);
+  return [...body.matchAll(/`json:"([^",]+)(?:,([^"]+))?"`/g)].map((m) => ({
+    key: m[1]!,
+    optional: m[2]?.split(',').includes('omitempty') ?? false,
+  }));
+}
+
+/** JSON keys of one Go struct, in declaration order, `omitempty` stripped. */
+function jsonKeysOf(struct: string, file = DTO_GO): string[] {
+  return jsonFieldsOf(struct, file).map(({ key }) => key);
+}
+
+function tsInterfaceBody(name: string): string | undefined {
+  const src = readFileSync(SHARED_TRANSPORT_TS, 'utf8');
+  return new RegExp(`(?:export\\s+)?interface\\s+${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1];
+}
+
+function tsFieldsOf(name: string): JsonField[] {
+  const body = tsInterfaceBody(name);
+  if (body === undefined) return [];
+  return [...body.matchAll(/^\s*([A-Za-z_]\w*)(\?)?\s*:/gm)].map((m) => ({
+    key: m[1]!,
+    optional: m[2] === '?',
+  }));
 }
 
 describe('the chain block against the agent that will decode it', () => {
-  it('carries the same seven keys on both sides', () => {
-    const keys = jsonKeysOf('NodeChain');
+  it('carries the seven legacy keys plus optional GRE on every decoder', () => {
+    const legacyKeys = ['engine', 'config', 'socks', 'socksPassword', 'userCore', 'tunnels', 'linkIngress'];
+    // GRE was added beside the existing tunnel fields; linkIngress remains the
+    // final legacy field. Compare this exact declaration order on every side.
+    const expectedKeys = ['engine', 'config', 'socks', 'socksPassword', 'userCore', 'tunnels', 'greTunnels', 'linkIngress'];
+    const shared = tsFieldsOf('NodeChain');
+    const dto = jsonFieldsOf('NodeChain');
+    const contract = jsonFieldsOf('NodeChain', CONTRACT_GO);
+
     // Fails rather than passes empty: if the struct is renamed or the file
     // moves, this test has to say so instead of checking nothing.
     expect(
-      keys.length,
+      dto.length,
       'NodeChain was not found in dto.go, so this test is checking nothing. ' +
         'Fix the pattern or the struct name, do not delete the test.',
-    ).toBe(7);
+    ).toBe(expectedKeys.length);
     // `userCore` joined in К6 and is the reason this guard earns its keep: it
     // carries the drawing the user's core renders while the chain process holds
     // the chain, and it ships before anything reads it, so a rename on either
@@ -186,7 +230,35 @@ describe('the chain block against the agent that will decode it', () => {
     // quietly egressed from its own country. `tunnels` joined in Ф8.1 the same
     // way, ahead of the agent that raises them. `linkIngress` in A-111: a port
     // decoded into 0 there is a leg the firewall never opens.
-    expect(keys).toEqual(['engine', 'config', 'socks', 'socksPassword', 'userCore', 'tunnels', 'linkIngress']);
+    expect(shared.map(({ key }) => key)).toEqual(expectedKeys);
+    expect(dto.map(({ key }) => key)).toEqual(expectedKeys);
+    expect(contract.map(({ key }) => key)).toEqual(expectedKeys);
+    expect(dto.filter(({ key }) => key !== 'greTunnels').map(({ key }) => key)).toEqual(legacyKeys);
+    expect(contract.filter(({ key }) => key !== 'greTunnels').map(({ key }) => key)).toEqual(legacyKeys);
+    expect(shared).toEqual(dto);
+    expect(contract).toEqual(dto);
+    expect(shared.find(({ key }) => key === 'greTunnels')?.optional).toBe(true);
+    expect(dto.find(({ key }) => key === 'greTunnels')?.optional).toBe(true);
+    expect(contract.find(({ key }) => key === 'greTunnels')?.optional).toBe(true);
+
+    // GRE is an optional decoder-side addition (`?`/`omitempty`), not a new
+    // legacy Fastify request permission. The exact element shape is guarded so
+    // an agent can accept the field without silently dropping any GRE value.
+    const gre = tsFieldsOf('ChainGreTunnel');
+    const expectedGreKeys = [
+      'linkId',
+      'revision',
+      'iface',
+      'localOuter',
+      'remoteOuter',
+      'localInnerCidr',
+      'remoteInner',
+      'mtu',
+    ];
+    expect(gre.map(({ key }) => key)).toEqual(expectedGreKeys);
+    expect(gre.some(({ optional }) => optional)).toBe(false);
+    expect(jsonFieldsOf('ChainGRETunnel')).toEqual(gre);
+    expect(jsonFieldsOf('ChainGRETunnel', CONTRACT_GO)).toEqual(gre);
     expect(jsonKeysOf('ChainLinkIngress')).toEqual(['port', 'transports', 'allowFrom']);
   });
 

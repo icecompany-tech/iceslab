@@ -1,0 +1,13 @@
+[Unit]
+Description=Recover Iceslab subscriptions and web UI after Docker startup (%i)
+After=docker.service
+ConditionPathExists=/opt/%i/installed
+ConditionPathExists=/opt/%i/src/scripts/ops/go-recover.py
+
+[Service]
+Type=oneshot
+TimeoutStartSec=240
+ExecStart=/usr/bin/env python3 -I /opt/%i/src/scripts/ops/go-recover.py
+
+[Install]
+WantedBy=docker.service

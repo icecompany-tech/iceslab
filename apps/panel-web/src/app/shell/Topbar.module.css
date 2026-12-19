@@ -1,0 +1,204 @@
+.topbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: var(--spacing-6);
+  height: var(--size-topbar);
+  padding-inline: var(--spacing-6);
+  /* Paper AS2-0: a clear hairline under the bar, the edge gradient is drawn into it. */
+  border-bottom: var(--border-hairline) solid transparent;
+  background: var(--topbar-fill) border-box;
+}
+
+.topbar::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: calc(-1 * var(--border-hairline));
+  left: 0;
+  height: var(--border-hairline);
+  background: var(--topbar-edge);
+}
+
+@container (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: var(--spacing-2);
+    height: auto;
+    min-height: var(--size-topbar);
+    padding: var(--spacing-2) var(--spacing-4);
+  }
+
+  .topbar :is(.left, .right, .links) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+.left,
+.right,
+.brand,
+.links,
+.checked {
+  display: flex;
+  align-items: center;
+}
+
+.left {
+  gap: var(--spacing-3-5);
+}
+
+.brand {
+  gap: var(--spacing-2-5);
+}
+
+.mark {
+  width: var(--size-icon-brand);
+  height: var(--size-icon-brand);
+}
+
+.markEdge {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: var(--stroke-icon);
+}
+
+.markCore {
+  fill: var(--color-accent);
+}
+
+.brandName {
+  color: var(--color-text);
+  font-size: var(--text-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-brand);
+  letter-spacing: var(--tracking-tight);
+}
+
+.divider {
+  flex-shrink: 0;
+  width: var(--border-hairline);
+  height: var(--size-divider);
+  background: var(--color-topbar-divider);
+}
+
+/* Paper AS2-0: the divider among the right controls is the plain border colour, quieter than the left one. */
+.dividerQuiet {
+  background: var(--color-border);
+}
+
+.title {
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-base);
+}
+
+.checked {
+  gap: var(--spacing-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
+}
+
+.refresh {
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.refresh:hover {
+  color: var(--color-text);
+}
+
+.refresh:focus-visible,
+.chip:focus-visible {
+  outline: var(--border-check) solid var(--color-accent);
+  outline-offset: var(--spacing-half);
+}
+
+.right {
+  gap: var(--spacing-2-5);
+}
+
+.links {
+  gap: var(--spacing-1-5);
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--spacing-px-7);
+  height: var(--size-topbar-control);
+  padding-inline: var(--spacing-3);
+  border: var(--border-hairline) solid color-mix(in srgb, var(--color-text) 24%, transparent);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  text-decoration: none;
+}
+
+.square {
+  justify-content: center;
+  width: var(--size-topbar-control);
+  padding: 0;
+}
+
+.buildVersion {
+  justify-content: center;
+  min-width: var(--size-topbar-version);
+}
+
+.support {
+  justify-content: center;
+  min-width: var(--size-topbar-support);
+}
+
+.version {
+  font-family: var(--font-mono);
+}
+
+.update {
+  border-color: var(--color-notice-warn-edge);
+  color: var(--color-amber);
+}
+
+.telegram {
+  color: var(--color-telegram);
+}
+
+.discord {
+  color: var(--color-discord);
+}
+
+.github {
+  padding-inline: var(--spacing-px-11);
+  color: var(--color-accent-text);
+}
+
+.stars {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  color: var(--color-text);
+}
+
+/* Paper AS2-0 draws the star at 13, between the icon sizes. */
+.stars svg {
+  width: var(--size-icon-star);
+  height: var(--size-icon-star);
+}
+
+.heart {
+  display: flex;
+  color: var(--color-danger);
+}
+
+.discord[aria-disabled="true"] { opacity: var(--opacity-closed); cursor: help; }

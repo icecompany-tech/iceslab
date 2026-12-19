@@ -361,6 +361,7 @@ describe('the detail of a row', () => {
     'admin.2fa.enable': null,
     'admin.2fa.disable': null,
     'apiToken.create': { scopes: ['users:read'] },
+    'apiToken.update': { changed: ['scopes', 'operations'] },
     'apiToken.revoke': { scopes: ['*'] },
     'settings.update': { changed: ['brandName'] },
     'users.bulk': {
@@ -374,6 +375,7 @@ describe('the detail of a row', () => {
     'user.delete': { erasedAfter: '2026-11-25T10:00:00.000Z' },
     'user.credentials.reissue': null,
     'node.connLog.clear': { outcome: [{ source: 'journal', state: 'cleared' }] },
+    'node.sessions.restart': null,
     'node.cert.rotate': { notAfter: '2027-10-26T10:00:00.000Z' },
     'cascade.create': { directions: 1, nodes: 2 },
     'cascade.update': { directions: 1, nodes: 2 },

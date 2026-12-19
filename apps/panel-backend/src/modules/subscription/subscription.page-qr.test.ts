@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import QRCode from 'qrcode-svg';
-import { QRCODEGEN_MIN } from './subscription.page-qrcodegen.js';
+import { QRCODEGEN_MIN } from '@iceslab/shared/subpage/subscription.page-qrcodegen';
 import {
   qrBox,
   qrSidePx,
@@ -9,7 +9,7 @@ import {
   QR_MIN_PX,
   QR_PX_PER_MODULE,
   QR_SCRIPT,
-} from './subscription.page-qr.js';
+} from '@iceslab/shared/subpage/subscription.page-qr';
 
 /**
  * The vendored encoder against the one it replaces.
@@ -130,6 +130,20 @@ describe('the inline QR encoder', () => {
 
   it('never goes past the ceiling, whatever the payload', () => {
     expect(qrSidePx(177 + 2, QR_PX_PER_MODULE, QR_MIN_PX, QR_MAX_PX)).toBe(QR_MAX_PX);
+  });
+
+  it('keeps the drawer size rule at floor, ceil, and ceiling boundaries', () => {
+    const cases: [number, number][] = [
+      [-1, QR_MIN_PX],
+      [80, QR_MIN_PX],
+      [80.01, 241],
+      [173, 519],
+      [174, QR_MAX_PX],
+      [1000, QR_MAX_PX],
+    ];
+    for (const [side, expected] of cases) {
+      expect(qrSidePx(side, QR_PX_PER_MODULE, QR_MIN_PX, QR_MAX_PX)).toBe(expected);
+    }
   });
 
   it('draws in the browser at the size the rule gives, not at a copy of it', () => {

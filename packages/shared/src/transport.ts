@@ -9,6 +9,7 @@
  * may eventually need string encoding; revisit when quotas exceed ~8 PB.
  */
 
+import transportCatalog from './transport-catalog.json' with { type: 'json' };
 import type { CoreArch } from './core-versions.js';
 
 /**
@@ -21,20 +22,18 @@ import type { CoreArch } from './core-versions.js';
  * to be, so a name the agent sends and this list omits is simply mistyped and
  * nobody notices. See contract-mirror.test.ts.
  */
-export const PROTOCOL_NAMES = [
-  'hysteria',
-  'xray',
-  'amneziawg',
-  'naive',
-  'shadowsocks',
-  'mtproto',
-  'mieru',
-  'tuic',
-  'anytls',
-  'shadowtls',
-] as const;
-
-export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
+export type ProtocolName =
+  | 'hysteria'
+  | 'xray'
+  | 'amneziawg'
+  | 'naive'
+  | 'shadowsocks'
+  | 'mtproto'
+  | 'mieru'
+  | 'tuic'
+  | 'anytls'
+  | 'shadowtls';
+export const PROTOCOL_NAMES = transportCatalog.protocolNames as readonly ProtocolName[];
 
 // The template types and what each one carries (TEMPLATE_TYPES,
 // TEMPLATE_FORMATS, the door and transport matrix) moved to transport-support.ts
@@ -187,23 +186,22 @@ export type SubscriptionFormat = (typeof FORMAT_NAMES)[number];
  * Surge takes vmess and trojan and nothing else of xray's, and "plain carries
  * everything", while plain has no link to give for AmneziaWG or ShadowTLS.
  */
-export const DOORS = [
-  'vless',
-  'vmess',
-  'trojan',
-  'socks',
-  'http',
-  'hysteria',
-  'shadowsocks',
-  'tuic',
-  'anytls',
-  'shadowtls',
-  'mieru',
-  'naive',
-  'mtproto',
-  'amneziawg',
-] as const;
-export type Door = (typeof DOORS)[number];
+export type Door =
+  | 'vless'
+  | 'vmess'
+  | 'trojan'
+  | 'socks'
+  | 'http'
+  | 'hysteria'
+  | 'shadowsocks'
+  | 'tuic'
+  | 'anytls'
+  | 'shadowtls'
+  | 'mieru'
+  | 'naive'
+  | 'mtproto'
+  | 'amneziawg';
+export const DOORS = transportCatalog.doors as readonly Door[];
 
 /** The door of an endpoint or a profile: its xray subprotocol (vless when the
  *  config names none, as every builder reads it), or its protocol. */
@@ -243,48 +241,6 @@ export type FormatDoor =
     }
   | { carried: false; why: FormatGap };
 
-const YES: FormatDoor = { carried: true };
-const YES_NO_REALITY: FormatDoor = { carried: true, exceptReality: true };
-const LACKS: FormatDoor = { carried: false, why: 'client-lacks-protocol' };
-const NO_URI: FormatDoor = { carried: false, why: 'no-uri-standard' };
-const NOT_YET: FormatDoor = { carried: false, why: 'not-yet' };
-
-/** Every door not named in `cells` is one the clients cannot speak. */
-function formatTable(cells: Partial<Record<Door, FormatDoor>>): Record<Door, FormatDoor> {
-  return Object.fromEntries(DOORS.map((d) => [d, cells[d] ?? LACKS])) as Record<Door, FormatDoor>;
-}
-
-const XRAY_DOORS = { vless: YES, vmess: YES, trojan: YES, socks: YES, http: YES } as const;
-
-/** mihomo, the core of the `clash` answer and its own `mihomo` one. */
-const MIHOMO_DOORS = formatTable({
-  ...XRAY_DOORS,
-  hysteria: YES,
-  shadowsocks: YES,
-  tuic: YES,
-  anytls: YES,
-  shadowtls: YES,
-  mieru: YES,
-  // mihomo's wireguard proxy takes `amnezia-wg-option` (jc, jmin, jmax, s1,
-  // s2, h1-h4 for 1.x): wiki.metacubex.one/en/config/proxies/wg/. No naive.
-  amneziawg: NOT_YET,
-});
-
-/** The share links: what `plain` wraps in base64 and `raw` hands out as is.
- *  One object for both, so the two cannot drift. */
-const LINK_DOORS = formatTable({
-  ...XRAY_DOORS,
-  hysteria: YES,
-  shadowsocks: YES,
-  tuic: YES,
-  anytls: YES,
-  mieru: YES,
-  naive: YES,
-  mtproto: YES,
-  shadowtls: NO_URI,
-  amneziawg: NO_URI,
-});
-
 /**
  * Which door each format carries, and why not where it does not.
  *
@@ -300,108 +256,12 @@ const LINK_DOORS = formatTable({
  *
  * `json` is this panel's own dump and carries every door by construction.
  */
+/** Canonical neutral table shared by TS and Go generators. */
+const catalogFormatDoors = transportCatalog.formatDoors as unknown as Record<SubscriptionFormat, Record<Door, FormatDoor>>;
+/** `raw` is the unwrapped form of `plain`; both must share one cell table. */
 export const FORMAT_DOORS: Record<SubscriptionFormat, Record<Door, FormatDoor>> = {
-  plain: LINK_DOORS,
-  // The same links as plain, unwrapped.
-  raw: LINK_DOORS,
-  json: formatTable(Object.fromEntries(DOORS.map((d) => [d, YES]))),
-  // `clash` is the alias of `mihomo` (A-236 step 4): one table for both.
-  clash: MIHOMO_DOORS,
-  mihomo: MIHOMO_DOORS,
-  // stash.wiki/en/proxy-protocols/proxy-types, read 2026-10-24: ss (with the
-  // shadow-tls plugin, versions 2 and 3), socks5, http, vmess, trojan, vless,
-  // hysteria2, tuic, anytls, mieru; no NaiveProxy, no MTProto; wireguard
-  // without the AmneziaWG obfuscation.
-  stash: formatTable({
-    ...XRAY_DOORS,
-    hysteria: YES,
-    shadowsocks: YES,
-    tuic: YES,
-    anytls: YES,
-    shadowtls: YES,
-    mieru: YES,
-  }),
-  // clash.wiki/configuration/outbound.html, read 2026-10-24: ss, ssr, vmess,
-  // socks5, http, snell, trojan. No vless, no REALITY (the transport table
-  // holds trojan to TLS), nothing newer; no 2022-blake3 cipher in the open
-  // core.
-  'clash-legacy': formatTable({
-    vmess: YES_NO_REALITY,
-    trojan: YES_NO_REALITY,
-    socks: YES,
-    http: YES,
-    shadowsocks: { carried: true, exceptSs2022: true },
-  }),
-  singbox: formatTable({
-    ...XRAY_DOORS,
-    hysteria: YES,
-    shadowsocks: YES,
-    tuic: YES,
-    anytls: YES,
-    shadowtls: YES,
-    // Outbound `naive` since sing-box 1.13.0, not on every platform build:
-    // sing-box.sagernet.org/configuration/outbound/naive/
-    naive: NOT_YET,
-  }),
-  wgconf: formatTable({ amneziawg: YES }),
-  amneziavpn: formatTable({ amneziawg: YES }),
-  // Only the array form builds hysteria (buildXrayJsonArray); the single
-  // config and xkeen take xray endpoints only, although xray-core has the
-  // hysteria outbound the array uses. The old protocol table promised it for
-  // all three.
-  xrayjson: formatTable({ ...XRAY_DOORS, hysteria: NOT_YET, shadowsocks: NOT_YET }),
-  'xrayjson-array': formatTable({ ...XRAY_DOORS, hysteria: YES, shadowsocks: NOT_YET }),
-  xkeen: formatTable({ ...XRAY_DOORS, hysteria: NOT_YET, shadowsocks: NOT_YET }),
-  // One Shadowsocks server as an Outline dynamic key, picked with `&node=`.
-  // No 2022-blake3: the Outline SDK knows chacha20-ietf-poly1305 and
-  // aes-128/192/256-gcm and nothing else (outline-sdk
-  // transport/shadowsocks/cipher.go, cipherByName), and the app fails the key
-  // with "invalid cipher" (outline-apps configregistry/config_shadowsocks.go:209-211).
-  outline: formatTable({ shadowsocks: { carried: true, exceptSs2022: true } }),
-  surge: formatTable({
-    vmess: YES_NO_REALITY,
-    trojan: YES_NO_REALITY,
-    hysteria: YES,
-    shadowsocks: YES,
-    // Checked against manual.nssurge.com/policies/ on 2026-09-23: `socks5` and
-    // `http` with a login, `tuic-v5`, `anytls` (iOS 5.17.0+, Mac 6.4.3+),
-    // ShadowTLS v3 as `shadow-tls-*` parameters on a proxy line. No vless, so
-    // no REALITY, and no route of a balancer-cascade entry either: a route is
-    // VLESS by definition (A-262), Surge hands out none of them. Left out of
-    // the builder (the Telegram doors by decision of 23.09).
-    socks: NOT_YET,
-    http: NOT_YET,
-    tuic: NOT_YET,
-    shadowtls: NOT_YET,
-    anytls: NOT_YET,
-  }),
-  // github.com/crossutility/Quantumult-X sample.conf, 2026-09-23: `socks5` and
-  // `http` with username/password, `anytls`; no hysteria2, tuic or wireguard.
-  quantumultx: formatTable({
-    vless: YES,
-    vmess: YES,
-    trojan: YES,
-    shadowsocks: YES,
-    socks: NOT_YET,
-    http: NOT_YET,
-    anytls: NOT_YET,
-  }),
-  // nsloon.app/en/docs/Node/, 2026-09-23: `socks5` and `http` with a login,
-  // `anytls`, ShadowTLS v3 on Shadowsocks; no TUIC.
-  loon: formatTable({
-    vless: YES,
-    vmess: YES,
-    trojan: YES,
-    hysteria: {
-      carried: true,
-      notYet: 'port hopping: Loon takes server-ports and hop-interval (nsloon.app/en/docs/Node/), loon.ts does not write them',
-    },
-    shadowsocks: YES,
-    socks: NOT_YET,
-    http: NOT_YET,
-    anytls: NOT_YET,
-    shadowtls: NOT_YET,
-  }),
+  ...catalogFormatDoors,
+  raw: catalogFormatDoors.plain,
 };
 
 /** What a format answers about one door over one security layer. The
@@ -473,8 +333,8 @@ export type ChainEntryProtocol = (typeof CHAIN_ENTRY_PROTOCOLS)[number];
  * only security 'none', only network 'raw'; XRAY_PLAIN_SUBPROTOCOLS names them
  * so both sides refuse the same combinations.
  */
-export const XRAY_SUBPROTOCOLS = ['vless', 'trojan', 'vmess', 'socks', 'http'] as const;
-export type XraySubprotocol = (typeof XRAY_SUBPROTOCOLS)[number];
+export type XraySubprotocol = 'vless' | 'trojan' | 'vmess' | 'socks' | 'http';
+export const XRAY_SUBPROTOCOLS = transportCatalog.xraySubprotocols as readonly XraySubprotocol[];
 
 /** Subprotocols with no TLS and no transport of their own: Telegram's clients
  *  dial them as plain SOCKS5 / HTTP CONNECT over TCP. */
@@ -750,6 +610,13 @@ export interface XrayInboundCfg {
   xhttpPaddingBytes?: string;
   /** gRPC multiMode: multiplex several streams per connection. */
   grpcMultiMode?: boolean;
+  /** Bk-170: the inbound's socket options, on any transport. Absent = as the
+   *  core does (on an inbound: keepalive off). TCP_USER_TIMEOUT in milliseconds. */
+  tcpUserTimeout?: number;
+  /** Keepalive idle threshold in seconds. */
+  tcpKeepAliveIdle?: number;
+  /** Seconds between keepalive probes. */
+  tcpKeepAliveInterval?: number;
   /** Subprotocol carried by the xray inbound. `vless` (default) → per-user
    *  UUID with optional Vision flow; `trojan` → per-user password (we reuse
    *  user.xrayUuid); `vmess` → per-user UUID, AEAD (no flow). VMess pairs with
@@ -1122,6 +989,21 @@ export const LINK_UNDERLAYS = ['direct', 'awg'] as const;
 export type LinkUnderlay = (typeof LINK_UNDERLAYS)[number];
 export const DEFAULT_LINK_UNDERLAY: LinkUnderlay = 'direct';
 
+// The native panel owns GRE admission. Keep LINK_UNDERLAYS for the Fastify schema.
+export const NATIVE_LINK_UNDERLAYS = [...LINK_UNDERLAYS, 'gre'] as const;
+export type NativeLinkUnderlay = (typeof NATIVE_LINK_UNDERLAYS)[number];
+export const GRE_MIN_MTU = 1280;
+export const GRE_MAX_MTU = 1476;
+export const GRE_DEFAULT_MTU = 1400;
+
+/** Link options accepted by the Go operator API. */
+export type NativeLinkParams = {
+  congestion?: LinkCongestion;
+} & (
+  | { underlay?: LinkUnderlay; greMtu?: never }
+  | { underlay: 'gre'; greMtu?: number }
+);
+
 /**
  * The interface name prefix of a leg's AWG tunnel: `awg-l<index>`, the index
  * being the tunnel's panel-wide number. The agent refuses a tunnel whose name
@@ -1427,6 +1309,8 @@ export interface NodeChain {
    * mean the same thing, "no tunnels on this node".
    */
   tunnels?: ChainTunnel[];
+  /** Node-local halves of IPv4 GRE links, carried separately from AWG. */
+  greTunnels?: ChainGreTunnel[];
   /**
    * A-111: the ports this node's chain RECEIVES legs on over the internet, for
    * the agent's firewall. One per listener port, with every previous hop that
@@ -1461,6 +1345,18 @@ export interface ChainLinkIngress {
  * end. No PostUp and no PostDown: nothing is forwarded or NATed through it, the
  * leg goes inside it to the tunnel's inner address and nowhere else.
  */
+/** One end of a GRE leg. Both ends share identity and revision. */
+export interface ChainGreTunnel {
+  linkId: string;
+  revision: string;
+  iface: string;
+  localOuter: string;
+  remoteOuter: string;
+  localInnerCidr: string;
+  remoteInner: string;
+  mtu: number;
+}
+
 export interface ChainTunnel {
   /** `awg-l<index>`, always starting with LINK_TUNNEL_IFACE_PREFIX. */
   iface: string;
@@ -1865,6 +1761,13 @@ export interface CoreStatus {
    */
   rendersPolicy?: boolean;
   rendersDns?: boolean;
+  /**
+   * This core draws an inbound's tcpUserTimeout and TCP keepalive options. Only
+   * xray reports it. ⚠ Absent means the agent predates the field, which is NOT
+   * false: an old agent drops the options without a word, so the screen says
+   * "unknown" there, never "does not render them".
+   */
+  rendersSockopt?: boolean;
   /** See CoreRestarts. Absent = this core/agent doesn't report it. */
   restarts?: CoreRestarts;
   /** T7: underlying core binary version (e.g. "26.3.27" from `xray version`),
@@ -2019,6 +1922,10 @@ export interface ChainStatus {
 }
 
 export interface HealthcheckResponse {
+  /** True only after the agent can apply and recover IPv4 GRE locally. */
+  greTunnelV1?: boolean;
+  // WEB is a kit without an inbound adapter. It has its own installation receipt.
+  coreInstallations?: { version: 1; webVersion?: string };
   status: 'ok' | 'degraded';
   cores: CoreStatus[];
   /**
@@ -2147,6 +2054,11 @@ export const RESOLVER_DOWN_REASON = 'system resolver not answering';
  * as a node with no cores.
  */
 export interface NodeCores {
+  /** Last observed agent support. This does not indicate that a link is up. */
+  greTunnelV1?: boolean;
+  /** Server permission and confirmed agent support, never link readiness. */
+  greApplyV1?: true;
+  coreInstallations?: HealthcheckResponse['coreInstallations'];
   observedAt: string;
   /** See HealthcheckResponse.arch. Inventory like the cores: kept per node. */
   arch?: CoreArch;
@@ -2180,6 +2092,8 @@ export interface NodeCoreInfo {
   installed?: boolean;
   rendersPolicy?: boolean;
   rendersDns?: boolean;
+  /** See CoreStatus.rendersSockopt. Inventory: it changes with the agent. */
+  rendersSockopt?: boolean;
   /** See CoreStatus.countsUsers. Inventory: it changes with the core build. */
   countsUsers?: boolean;
   /** See CoreStatus.error: the fault as of the last report, for the node

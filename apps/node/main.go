@@ -22,6 +22,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/shadowsocks"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/singbox"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/xray"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/firewall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/heartbeat"
@@ -54,8 +55,33 @@ const (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "core-installer" || os.Args[1] == "core-installer-enroll") {
+		var err error
+		if os.Args[1] == "core-installer-enroll" {
+			err = coreinstall.Enroll(os.Stdin)
+		} else {
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+			err = coreinstall.Run(ctx)
+		}
+		if err == coreinstall.ErrLegacyEnrollment {
+			os.Exit(3)
+		}
+		if err != nil {
+			slog.Error("local core installer", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	// `iceslab-node core-env`: the installer's question, answered before the
 	// agent runs as a service. See runCoreEnv.
+	if len(os.Args) > 1 && os.Args[1] == "core-file" {
+		if err := coreFile(os.Args[2:]); err != nil {
+			slog.Error("core-file", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "core-env" {
 		os.Exit(runCoreEnv(os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -93,8 +119,9 @@ func main() {
 
 	// Start every adapter before the HTTPS server, we want auth callbacks
 	// listening before any addUser request can arrive.
+	inboundsStorePath := getenv("NODE_INBOUNDS_STORE", defaultInboundsStorePath)
 	for _, a := range adapters {
-		if err := a.Start(ctx); err != nil {
+		if err := server.StartStoredAdapter(ctx, a, inboundsStorePath, logger); err != nil {
 			logger.Error("start adapter", "name", a.Name(), "err", err)
 			stopAdapters(adapters, logger)
 			os.Exit(1)
@@ -140,13 +167,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv, err := server.New(server.Config{
+	gre, greErr := server.DetectGREStartup(ctx, os.Getenv("NODE_GRE_STATE_DIR"), os.Getenv("SINGBOX_BINARY"))
+	if greErr != nil {
+		logger.Warn("GRE startup unavailable", "err", greErr)
+	}
+	serverCfg := server.Config{
+		GRE:               gre,
 		Host:              getenv("NODE_HOST", defaultHost),
 		Port:              getenv("NODE_PORT", defaultPort),
 		Payload:           pld,
 		Logger:            logger,
 		Adapters:          adapters,
-		InboundsStorePath: getenv("NODE_INBOUNDS_STORE", defaultInboundsStorePath),
+		AWGAbsent:         func() bool { return amneziawg.ManagedInterfacesAbsent(getenv("AMNEZIAWG_INTERFACE", "awg0")) },
+		InboundsStorePath: inboundsStorePath,
 		Chain:             chainMgr,
 		Geo:               geo.NewStore(geoDir),
 		ResolverProbe:     server.SystemResolverProbe,
@@ -158,7 +191,13 @@ func main() {
 			Units: connlog.Units(os.Getenv("HYSTERIA_SERVICE_UNIT")),
 			Tags:  []string{"iceslab-node", "hysteria"},
 		}),
-	})
+	}
+	srv, err := server.New(serverCfg)
+	if err != nil && serverCfg.GRE != nil {
+		logger.Warn("GRE control unavailable", "err", err)
+		serverCfg.GRE = nil
+		srv, err = server.New(serverCfg)
+	}
 	if err != nil {
 		logger.Error("build server", "err", err)
 		stopAdapters(adapters, logger)

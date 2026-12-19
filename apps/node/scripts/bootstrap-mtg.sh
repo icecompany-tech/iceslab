@@ -16,7 +16,8 @@
 #
 # Env overrides (both or neither: a version nobody checked has no checksum):
 #   MTG_VERSION   release to install instead of the pin, e.g. 2.2.8
-#   MTG_SHA256    sha256 of mtg-<version>-linux-<arch>.tar.gz for this machine
+#   MTG_SHA256    sha256 of the selected tar.gz for this machine
+#   MTG_CATALOG_URL  GitHub release asset for a catalogue assignment
 set -euo pipefail
 
 log()  { printf '\033[1;34m[bootstrap]\033[0m %s\n' "$*"; }
@@ -30,6 +31,9 @@ node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
 INSTALL_PATH=/usr/local/bin/mtg
+RECEIPT="${INSTALL_PATH}.iceslab-sha256"
+exec 9>/run/lock/iceslab-bootstrap-mtg.lock
+flock -x 9
 
 # Port, stats port and the Fake-TLS domain have defaults in the agent and come
 # from the panel's push; only what registers the adapter is written here.
@@ -49,7 +53,7 @@ remove_core() {
   local config
   config="$(node_env_keep MTG_CONFIG /etc/mtg/config.toml)"
   node_env_refuse_if_running mtg "$(node_env_pids mtg)"
-  rm -f "$INSTALL_PATH" "$config"
+  rm -f "$INSTALL_PATH" "$config" "$RECEIPT"
   unwire_env
   log "mtg removed"
 }
@@ -85,6 +89,8 @@ declare -A MTG_PINNED_SHA256=(
 )
 # <<< core-pins:mtg <<<
 
+node_catalog_selection MTG "$RECEIPT"
+
 if [[ -n "${MTG_VERSION:-}" && -z "${MTG_SHA256:-}" ]] || [[ -z "${MTG_VERSION:-}" && -n "${MTG_SHA256:-}" ]]; then
   fail "MTG_VERSION and MTG_SHA256 go together: a version without its checksum is not installed"
 fi
@@ -95,74 +101,184 @@ MTG_VERSION="${MTG_VERSION#v}"
 # "2.2.8 (go1.26.1: ...)". awk reads to the end so pipefail cannot kill the
 # script on an early SIGPIPE.
 version_of() {
-  "$1" --version 2>/dev/null | awk 'NR == 1 { v = $1 } END { print v }'
+  timeout -k 5s 15s "$1" --version 2>/dev/null | awk 'NR == 1 { v = $1 } END { print v }'
 }
 
 # ───── 1. Already on the wanted version? ─────
-if [[ -x "$INSTALL_PATH" ]]; then
-  CURRENT=$(version_of "$INSTALL_PATH" || true)
-  if [[ "$CURRENT" == "$MTG_VERSION" ]]; then
-    log "mtg $CURRENT is already installed, which is the wanted version"
-    node_env_own_by_root "$INSTALL_PATH"
-    wire_env
-    node_env_done mtproto
-    exit 0
-  fi
-  log "mtg ${CURRENT:-unknown} is installed, moving it to $MTG_VERSION"
-fi
-
-# ───── 2. Detect arch ─────
 ARCH=$(uname -m)
 case "$ARCH" in
-  x86_64)  MTG_ARCH="amd64" ;;
-  aarch64) MTG_ARCH="arm64" ;;
+  x86_64|amd64)  MTG_ARCH="amd64" ;;
+  aarch64|arm64) MTG_ARCH="arm64" ;;
   armv7l)  MTG_ARCH="armv7" ;;
   *)       fail "Unsupported architecture: $ARCH" ;;
 esac
 log "Detected arch: $ARCH → $MTG_ARCH"
 WANT_SHA="${MTG_SHA256:-${MTG_PINNED_SHA256[$MTG_ARCH]:-}}"
 [[ -n "$WANT_SHA" ]] || fail "no pinned checksum for mtg $MTG_VERSION on $MTG_ARCH"
-# The pinned file for this arch, with the version swapped in for an override:
-# upstream's naming, arch spelling included, comes from the manifest.
+[[ "$MTG_VERSION" =~ ^[0-9][0-9A-Za-z.+-]{0,63}$ && "$WANT_SHA" =~ ^[a-f0-9]{64}$ ]] || fail "invalid mtg version or SHA-256"
+origin=release
+if [[ -n "${MTG_CATALOG_URL:-}" ]]; then
+  node_catalog_file supports-mtg-release || fail "use a current node checkout for MTProto catalogue releases"
+  origin=catalog
+fi
+
+# mtg is a child of iceslab-node. An unprovisioned adapter can be healthy
+# without a child. A proxy that served before an explicit restart must return.
+agent_pid() {
+  local pid
+  pid=$(systemctl show iceslab-node.service --property=MainPID --value 2>/dev/null) || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$pid"
+}
+agent_uses_build() {
+  local need_child="$1" pid children child
+  pid=$(agent_pid) || return 1
+  grep -Fxz -- "MTG_BINARY=$INSTALL_PATH" "/proc/$pid/environ" >/dev/null 2>&1 || return 1
+  grep -Fxz -- "MTG_CONFIG=$config" "/proc/$pid/environ" >/dev/null 2>&1 || return 1
+  children=$(pgrep -P "$pid" -x mtg) || children=""
+  if [[ "$need_child" == 1 && -z "$children" ]]; then return 1; fi
+  for child in $children; do
+    [[ "/proc/$child/exe" -ef "$INSTALL_PATH" ]] || return 1
+  done
+  return 0
+}
+wait_for_proxy() {
+  local i
+  for ((i=0; i<20; i++)); do
+    if agent_uses_build 1; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+previous_binary_env=$(node_env_value MTG_BINARY)
+previous_config_env=$(node_env_value MTG_CONFIG)
+config="${previous_config_env:-/etc/mtg/config.toml}"
+binary_sha() { sha256sum <"$1" | awk '{print $1}'; }
+
+stage=$(mktemp -d -- "$(dirname -- "$INSTALL_PATH")/.iceslab-mtg.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+write_receipt() {
+  printf '%s %s %s %s %s\n' "$origin" "$MTG_VERSION" "$MTG_ARCH" "$WANT_SHA" "$1" >"$stage/receipt"
+  chmod 0644 "$stage/receipt"
+  mv -fT -- "$stage/receipt" "$RECEIPT"
+}
+
+# A previous invocation may have staged a build without activating it. Keep the
+# executable actually serving this node before restarting the agent in that case.
+had_proxy=0
+had_agent=0
+prepare_restart() {
+  [[ $NODE_ENV_RESTART_AGENT == 1 ]] || return 0
+  local pid child proc_path children
+  pid=$(agent_pid) || pid=""
+  if [[ -n "$pid" ]]; then
+    had_agent=1
+    children=$(pgrep -P "$pid" -x mtg) || children=""
+    for child in $children; do
+      proc_path=$(readlink -- "/proc/$child/exe") || continue
+      had_proxy=1
+      if [[ "$proc_path" == "$INSTALL_PATH (deleted)" && ! "/proc/$child/exe" -ef "$INSTALL_PATH" ]]; then
+        install -m 0755 -o root -g root "/proc/$child/exe" "$stage/previous"
+        return
+      fi
+    done
+  fi
+  if [[ -e "$INSTALL_PATH" || -L "$INSTALL_PATH" ]]; then ln -P -- "$INSTALL_PATH" "$stage/previous"; fi
+}
+
+restore_env() {
+  node_env_unblock mtproto MTG_BINARY MTG_CONFIG
+  local -a old_env=()
+  if [[ -n "$previous_binary_env" ]]; then old_env+=("MTG_BINARY=$previous_binary_env"); fi
+  if [[ -n "$previous_config_env" ]]; then old_env+=("MTG_CONFIG=$previous_config_env"); fi
+  if (( ${#old_env[@]} )); then node_env_block mtproto "${old_env[@]}"; fi
+}
+
+activate() {
+  if [[ $NODE_ENV_RESTART_AGENT != 1 ]]; then
+    node_env_done mtproto
+    return
+  fi
+  if node_env_done mtproto && { [[ $had_proxy == 0 ]] || wait_for_proxy; }; then return 0; fi
+  if [[ -e "$stage/previous" || -L "$stage/previous" ]]; then
+    if [[ ! "$stage/previous" -ef "$INSTALL_PATH" ]]; then
+      mv -fT -- "$stage/previous" "$INSTALL_PATH"
+    fi
+  else
+    rm -f -- "$INSTALL_PATH"
+  fi
+  restore_env
+  if [[ $had_agent == 1 ]]; then
+    systemctl restart iceslab-node || fail "restored the previous mtg installation; the node service still needs attention"
+    if [[ $had_proxy == 1 && "$previous_binary_env" == "$INSTALL_PATH" && -n "$previous_config_env" ]] && ! wait_for_proxy; then
+      fail "restored the previous mtg installation; its process did not return"
+    fi
+  fi
+  fail "could not activate the selected mtg; restored the previous installation"
+}
+
+if [[ -x "$INSTALL_PATH" && -f "$RECEIPT" ]] &&
+   read -r saved_origin saved_version saved_arch saved_archive saved_binary extra <"$RECEIPT" &&
+   [[ "$saved_origin" =~ ^(release|catalog)$ && -z "$extra" &&
+      "$saved_version $saved_arch $saved_archive" == "$MTG_VERSION $MTG_ARCH $WANT_SHA" &&
+      "$saved_binary" == "$(binary_sha "$INSTALL_PATH")" ]]; then
+  if [[ "$origin" == catalog ]]; then
+    node_catalog_file check-elf "$INSTALL_PATH" || fail "installed mtg is incompatible with this node"
+  fi
+  CURRENT=$(version_of "$INSTALL_PATH") || fail "cannot read installed mtg version"
+  [[ "$CURRENT" == "$MTG_VERSION" ]] || fail "installed mtg does not report the assigned version"
+  log "mtg $CURRENT is already installed, which is the wanted version"
+  node_env_own_by_root "$INSTALL_PATH"
+  if [[ "$NODE_ENV_RESTART_AGENT" == 1 ]] && agent_uses_build 0; then
+    wire_env
+    log "the running node agent already uses this mtg build"
+  else
+    prepare_restart
+    wire_env
+    activate
+  fi
+  if [[ "$saved_origin" != "$origin" ]]; then write_receipt "$saved_binary"; fi
+  exit 0
+fi
+
 TARBALL="${MTG_PINNED_FILE[$MTG_ARCH]:-}"
 [[ -n "$TARBALL" ]] || fail "upstream ships no mtg for $MTG_ARCH"
 TARBALL="${TARBALL//"$MTG_PINNED_VERSION"/$MTG_VERSION}"
+tag="${MTG_PINNED_TAG//"$MTG_PINNED_VERSION"/$MTG_VERSION}"
+url="${MTG_CATALOG_URL:-https://github.com/9seconds/mtg/releases/download/$tag/$TARBALL}"
+BIN="$stage/member"
+if [[ "$origin" == catalog ]] || { [[ -x /usr/local/bin/iceslab-node ]] && node_catalog_file supports-mtg-release >/dev/null 2>&1; }; then
+  node_catalog_file fetch mtg "$url" "$WANT_SHA" "$stage" || fail "could not verify the selected mtg release"
+else
+  # The pinned bootstrap can also run by itself, before an agent is installed.
+  # Only stream the one regular binary; never unpack archive paths on the host.
+  archive="$stage/archive.tar.gz"
+  curl -q --proto '=https' --proto-redir '=https' -fsSL "$url" -o "$archive" || fail "download failed: $TARBALL"
+  [[ "$(binary_sha "$archive")" == "$WANT_SHA" ]] || fail "checksum mismatch for $TARBALL"
+  member=$(tar --list --gzip --quoting-style=escape --file="$archive" | awk '
+    { parts=split($0, path, "/"); if(path[parts]=="mtg") { count++; member=$0 } }
+    END { if(count!=1) exit 1; print member }') || fail "archive must contain one mtg executable"
+  (ulimit -f 262144; tar -xzOf "$archive" -- "$member" >"$BIN") || fail "could not read the packaged mtg"
+  header=$(od -An -tx1 -N6 "$BIN" | tr -d ' \n')
+  machine=$(od -An -tx1 -j18 -N2 "$BIN" | tr -d ' \n')
+  case "$MTG_ARCH:$header:$machine" in
+    amd64:7f454c460201:3e00|arm64:7f454c460201:b700|armv7:7f454c460101:2800) ;;
+    *) fail "mtg is incompatible with Linux/$MTG_ARCH" ;;
+  esac
+fi
 
-# ───── 3. Download and check ─────
-DOWNLOAD_URL="https://github.com/9seconds/mtg/releases/download/${MTG_PINNED_TAG//"$MTG_PINNED_VERSION"/$MTG_VERSION}/${TARBALL}"
-log "Downloading $DOWNLOAD_URL"
-
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
-
-curl -fsSL --progress-bar "$DOWNLOAD_URL" -o "$TMPDIR/$TARBALL" || fail "download failed: $DOWNLOAD_URL"
-GOT_SHA=$(sha256sum "$TMPDIR/$TARBALL" | awk '{print $1}')
-[[ "$GOT_SHA" == "$WANT_SHA" ]] || fail "checksum mismatch for $TARBALL: got $GOT_SHA, expected $WANT_SHA"
-log "Checksum OK ($GOT_SHA)"
-tar -xzf "$TMPDIR/$TARBALL" -C "$TMPDIR"
-
-# Find the mtg binary inside the extracted tree (release layout has changed).
-BIN=$(find "$TMPDIR" -type f -name mtg -perm -u+x | head -1)
-[[ -n "$BIN" ]] || fail "mtg binary not found in extracted tarball"
-
-# ───── 4. Smoke-test ─────
-# It has to say it is the version we asked for, or it does not get installed.
-VERSION=$(version_of "$BIN" || true)
-[[ "$VERSION" == "$MTG_VERSION" ]] || fail "downloaded binary reports '${VERSION:-nothing}', expected $MTG_VERSION"
-log "Smoke-test passed: mtg $VERSION"
-
-# ───── 5. Install ─────
-# install, not mv: the tarball's file carries its builder's owner (501:staff
-# on the stand, 24.09), and mv would keep it on a binary root runs.
-install -m 0755 -o root -g root "$BIN" "$INSTALL_PATH"
-log "Installed to $INSTALL_PATH"
-
-# ───── 6. /etc/mtg dir ─────
+install -m 0755 -o root -g root "$BIN" "$stage/mtg"
+[[ "$(version_of "$stage/mtg")" == "$MTG_VERSION" ]] || fail "the archive does not report mtg $MTG_VERSION"
+new_sha=$(binary_sha "$stage/mtg")
+prepare_restart
 mkdir -p /etc/mtg
 chmod 0700 /etc/mtg
-log "Created /etc/mtg (mode 0700; node-agent will populate config.toml on ApplyInbound)"
-
-# ───── 7. Agent env ─────
 wire_env
-node_env_done mtproto
-log "mtg $VERSION is ready at $INSTALL_PATH"
+if ! mv -fT -- "$stage/mtg" "$INSTALL_PATH"; then
+  restore_env
+  fail "could not replace the mtg executable"
+fi
+activate
+write_receipt "$new_sha"
+log "mtg $MTG_VERSION ready at $INSTALL_PATH"

@@ -1,0 +1,7 @@
+# Compared byte by byte, or generated and compared with what CI generates.
+testdata/** text eol=lf
+**/testdata/** text eol=lf
+api/** text eol=lf
+db/** text eol=lf
+**/*.sql text eol=lf
+features/**/*.feature text eol=lf

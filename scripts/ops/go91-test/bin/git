@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'git %s\n' "$*" >>"${GO91_MOCK_LOG:?}"
+if [[ ${GO91_POST_SYNC:-0} == 1 && ! -e "${GO_INSTALL_ROOT:?}/installed" ]]; then
+    mkdir -p "$GO_INSTALL_ROOT/src"
+    printf 'go91-post-sync\n' >"$GO_INSTALL_ROOT/installed"
+    printf 'GO_PROJECT=go91\n' >"$GO_INSTALL_ROOT/go.env"
+fi
+case ${1:-} in
+    rev-parse) printf 'aaaaaaaa\n' ;;
+    symbolic-ref) printf 'main\n' ;;
+esac
+exit 0

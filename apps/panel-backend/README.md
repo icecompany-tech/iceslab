@@ -1,6 +1,6 @@
-# Panel Backend
+# Iceslab 0.3.x backend (Fastify)
 
-Fastify-based control-plane API for Iceslab. Runs the admin REST endpoints, the subscription generator, the panel→node mTLS transport, and the BullMQ worker pool that fans user-mutations out to the node-agents.
+This package serves the admin API and subscriptions for Iceslab 0.3.x. BullMQ workers send user changes to node agents over mTLS. The [Go panel](../panel/) runs its own API and workers. Both implementations share [acceptance scenarios](../panel/features/README.md).
 
 ## Stack
 

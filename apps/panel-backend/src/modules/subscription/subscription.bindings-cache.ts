@@ -24,9 +24,8 @@ import { eventBus } from '../../lib/infra/event-bus.js';
  * hot path. The panel runs single-instance today; revisit if it ever scales
  * horizontally (then a Redis mirror or pub/sub bust would be needed).
  *
- * Callers MUST treat the returned array as read-only or shallow-copy it before
- * mutating - generateSubscription sorts and topN-filters in place, so it works
- * on `[...cached]`.
+ * The cached bindings and squad grants belong to the same database snapshot.
+ * Callers build their own filtered lists and leave all cached rows untouched.
  */
 const TTL_MS = 60_000;
 const MAX_ENTRIES = 500;

@@ -1,0 +1,103 @@
+[
+  {
+    "type": "singbox",
+    "body": "{",
+    "message": "line 1: not valid JSON: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    "line": 1,
+    "column": 2
+  },
+  {
+    "type": "singbox",
+    "body": "[",
+    "message": "line 1: not valid JSON: Unexpected end of JSON input",
+    "line": 1,
+    "column": 2
+  },
+  {
+    "type": "singbox",
+    "body": "{bad:1}",
+    "message": "line 1: not valid JSON: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    "line": 1,
+    "column": 2
+  },
+  {
+    "type": "singbox",
+    "body": "{\"a\":}",
+    "message": "not valid JSON: Unexpected token '}', \"{\"a\":}\" is not valid JSON"
+  },
+  {
+    "type": "singbox",
+    "body": "{} 1",
+    "message": "line 1: not valid JSON: Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)",
+    "line": 1,
+    "column": 4
+  },
+  {
+    "type": "singbox",
+    "body": "{\"ice\":1,}",
+    "message": "line 1: not valid JSON: Expected double-quoted property name in JSON at position 9 (line 1 column 10)",
+    "line": 1,
+    "column": 10
+  },
+  {
+    "type": "singbox",
+    "body": "x",
+    "message": "not valid JSON: Unexpected token 'x', \"x\" is not valid JSON"
+  },
+  {
+    "type": "singbox",
+    "body": "undefined",
+    "message": "not valid JSON: \"undefined\" is not valid JSON"
+  },
+  {
+    "type": "singbox",
+    "body": "{\"ok\":\nfalse\n,\"bad\":}",
+    "message": "not valid JSON: Unexpected token '}', ...\"se"
+  },
+  {
+    "type": "singbox",
+    "body": "!",
+    "message": "not valid JSON: Unexpected token '!', \"!\" is not valid JSON"
+  },
+  {
+    "type": "singbox",
+    "body": "\r\n{\"🧊\":2,}",
+    "message": "line 2: not valid JSON: Expected double-quoted property name in JSON at position 10 (line 2 column 9)",
+    "line": 2,
+    "column": 9
+  },
+  {
+    "type": "singbox",
+    "body": "{\"iceslab\":{\"includeHiddenHosts\":1}}",
+    "message": "line 1: iceslab.includeHiddenHosts is true or false",
+    "line": 1,
+    "column": 13
+  },
+  {
+    "type": "mihomo",
+    "body": "a: 1\na: 2\n",
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "type": "mihomo",
+    "body": "iceslab: nope",
+    "message": "line 1: iceslab: takes keys (routing, includeHiddenHosts)",
+    "line": 1
+  },
+  {
+    "type": "mihomo",
+    "body": "iceslab:\n  extra: true",
+    "message": "line 2: iceslab.extra is not a key the panel reads here; known: routing, includeHiddenHosts",
+    "line": 2,
+    "column": 3
+  },
+  {
+    "type": "mihomo",
+    "body": "proxy-groups:\n  - iceslab:\n      include-proxies: 2",
+    "message": "line 3: iceslab.include-proxies is true or false",
+    "line": 3,
+    "column": 7
+  }
+]

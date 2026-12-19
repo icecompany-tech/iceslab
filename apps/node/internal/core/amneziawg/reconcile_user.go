@@ -1,0 +1,277 @@
+package amneziawg
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"errors"
+	"net/netip"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+)
+
+// CoversAWGSelection binds the address fields to the actual applied IDs on
+// the corresponding generation. A 3.1-only adapter cannot attest to 1.x.
+func (a *Adapter) CoversAWGSelection(ids []string, want1, want3 bool) bool {
+	if a.v3 == nil {
+		return false
+	}
+	selected := func(x *Adapter) bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return x.inboundID != "" && slices.Contains(ids, x.inboundID)
+	}
+	if selected(a) != want1 || selected(a.v3) != want3 {
+		return false
+	}
+	count := 0
+	if want1 {
+		count++
+	}
+	if want3 {
+		count++
+	}
+	return count == len(ids)
+}
+
+// One kernel interface per generation, one /32 per user. A successful write
+// includes the disk snapshot and a fresh read of the interface's public state.
+func (a *Adapter) SetUserAccess(user core.User, ids []string, recover bool) error {
+	selected := 0
+	var failed error
+	for _, x := range a.both() {
+		on, err := x.reconcilePeer(user, ids, recover, false)
+		if on {
+			selected++
+		}
+		failed = errors.Join(failed, err)
+	}
+	if selected != len(ids) {
+		failed = errors.Join(failed, errors.New("unknown WireGuard binding"))
+	}
+	return failed
+}
+
+// UserAccessMatches is the read-only check for an existing revision receipt.
+func (a *Adapter) UserAccessMatches(user core.User, ids []string) bool {
+	selected := 0
+	for _, x := range a.both() {
+		on, err := x.reconcilePeer(user, ids, false, true)
+		if err != nil {
+			return false
+		}
+		if on {
+			selected++
+		}
+	}
+	return selected == len(ids)
+}
+
+func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly bool) (bool, error) {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.mu.Lock()
+	in := a.cfg.Inbound
+	on := a.inboundID != "" && slices.Contains(ids, a.inboundID)
+	if in.PrivateKey == "" {
+		a.mu.Unlock()
+		err := a.reconcileRetiredPeer(user.UserID, checkOnly)
+		if on {
+			return true, errors.Join(err, errRetiredState)
+		}
+		return false, err
+	}
+	var desired Peer
+	var invalid error
+	if on {
+		raw := user.AmneziaWGAllowedIP
+		if in.Interface == V3Interface {
+			raw = user.AmneziaWGAllowedIP3
+		}
+		desired, invalid = allocatedPeer(in, user.AmneziaWGPublicKey, raw)
+		if invalid == nil {
+			invalid = peerConflict(a.peers, user.UserID, desired)
+		}
+		if a.inboundUnconfirmed {
+			invalid = errors.New("WireGuard binding is not confirmed")
+		}
+	}
+	current, had := a.peers[user.UserID]
+	wanted := on && invalid == nil
+	changed := had != wanted || wanted && current != desired
+	if checkOnly && (invalid != nil || changed) {
+		a.mu.Unlock()
+		return on, errors.New("WireGuard peer scope changed")
+	}
+	if changed && had && sharedPeerKey(a.peers, user.UserID, current.PublicKey) {
+		// A legacy shared key would still authenticate as the other user.
+		// Keep its ownership evidence until the operator rotates the keys.
+		a.mu.Unlock()
+		return on, errors.New("WireGuard peer key has multiple owners")
+	}
+	if changed {
+		if wanted {
+			a.peers[user.UserID] = desired
+		} else {
+			delete(a.peers, user.UserID)
+		}
+	}
+	peers := sortedPeers(a.peers)
+	a.mu.Unlock()
+
+	iface := in.withDefaults().Interface
+	managed := a.cfg.AwgBin != "" && a.cfg.AwgQuickBin != ""
+	if !checkOnly && (changed || recover) {
+		// Persist even a down interface's revocation for its next bring-up.
+		if err := a.writeConfigSnapshot(in, peers); err != nil {
+			return on, err
+		}
+		if managed {
+			// A peer-only failure must not bounce all the other subscribers.
+			if err := a.syncconf(context.Background(), iface); err != nil {
+				if wanted || !peerInterfaceAbsent(iface) {
+					return on, errors.New("WireGuard peer synchronization failed")
+				}
+			} else {
+				a.interfaceChanged()
+			}
+		}
+	}
+	if !managed {
+		if !wanted && peerInterfaceAbsent(iface) {
+			return on, invalid
+		}
+		return on, errors.New("WireGuard management tools unavailable")
+	}
+	err := a.verifyPeerDevice(in, peers, wanted)
+	return on, errors.Join(err, invalid)
+}
+
+func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	iface := in.withDefaults().Interface
+	read := func(field string) (string, error) {
+		out, err := a.cfg.runCmd(ctx, a.cfg.AwgBin, "show", iface, field)
+		if err != nil {
+			return "", errors.New("cannot read WireGuard interface state")
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	if granted {
+		key, err := base64.StdEncoding.DecodeString(in.PrivateKey)
+		if err != nil {
+			return errors.New("invalid WireGuard interface key")
+		}
+		secret, err := ecdh.X25519().NewPrivateKey(key)
+		if err != nil {
+			return errors.New("invalid WireGuard interface key")
+		}
+		publicKey, err := read("public-key")
+		if err != nil || publicKey != base64.StdEncoding.EncodeToString(secret.PublicKey().Bytes()) {
+			return errors.New("WireGuard interface key does not match the binding")
+		}
+		port, err := read("listen-port")
+		if err != nil || port != strconv.Itoa(in.withDefaults().ListenPort) {
+			return errors.New("WireGuard interface port does not match the binding")
+		}
+	}
+	rows, err := read("allowed-ips")
+	if err != nil {
+		if !granted && peerInterfaceAbsent(iface) {
+			return nil
+		}
+		return err
+	}
+	if !peerTableMatches(rows, peers) {
+		return errors.New("WireGuard peer table does not match the requested scope")
+	}
+	return nil
+}
+
+// An unreadable or unmounted sysfs cannot establish that a peer is gone.
+var peerInterfaceAbsent = func(iface string) bool {
+	if _, err := os.Stat("/sys/class/net/lo"); err != nil {
+		return false
+	}
+	_, err := os.Stat("/sys/class/net/" + iface)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func allocatedPeer(in InboundConfig, key, address string) (Peer, error) {
+	p := Peer{PublicKey: key, AllowedIP: ensureCIDR(address)}
+	encoded, err := base64.StdEncoding.Strict().DecodeString(key)
+	if in.PrivateKey == "" || validatePeer(p) != nil || err != nil || base64.StdEncoding.EncodeToString(encoded) != key {
+		return Peer{}, errors.New("missing or invalid WireGuard peer credentials")
+	}
+	host, err := netip.ParsePrefix(p.AllowedIP)
+	subnet, subnetErr := netip.ParsePrefix(in.Address)
+	if err != nil || subnetErr != nil || !host.Addr().Is4() || host.Bits() != 32 || !subnet.Contains(host.Addr()) || host.Addr() == subnet.Addr() || host.Addr() == subnet.Masked().Addr() || !subnet.Contains(host.Addr().Next()) {
+		return Peer{}, errors.New("address is not an allocatable WireGuard /32 in this binding")
+	}
+	return p, nil
+}
+
+func sharedPeerKey(peers map[string]Peer, id, key string) bool {
+	decoded, err := base64.StdEncoding.DecodeString(key)
+	if err != nil {
+		return true
+	}
+	for owner, peer := range peers {
+		if owner == id {
+			continue
+		}
+		other, err := base64.StdEncoding.DecodeString(peer.PublicKey)
+		if err != nil || bytes.Equal(decoded, other) {
+			return true
+		}
+	}
+	return false
+}
+
+func peerConflict(peers map[string]Peer, id string, p Peer) error {
+	host, err := netip.ParsePrefix(p.AllowedIP)
+	if err != nil {
+		return errors.New("invalid WireGuard peer address")
+	}
+	if sharedPeerKey(peers, id, p.PublicKey) {
+		return errors.New("WireGuard peer key already in use")
+	}
+	for owner, other := range peers {
+		if owner == id {
+			continue
+		}
+		otherIP, err := netip.ParsePrefix(other.AllowedIP)
+		if err != nil || otherIP.Overlaps(host) {
+			return errors.New("WireGuard peer key or address already in use")
+		}
+	}
+	return nil
+}
+
+func peerTableMatches(rows string, peers []Peer) bool {
+	pending := make(map[string]string, len(peers))
+	for _, p := range peers {
+		if _, dup := pending[p.PublicKey]; dup {
+			return false
+		}
+		pending[p.PublicKey] = p.AllowedIP
+	}
+	for line := range strings.SplitSeq(rows, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 || fields[1] != pending[fields[0]] {
+			return false
+		}
+		delete(pending, fields[0])
+	}
+	return len(pending) == 0
+}

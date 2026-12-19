@@ -21,7 +21,7 @@ import { buildOutlineJson, outlineAccessKey } from './formats/outline.js';
 import { buildSurgeConf } from './formats/surge.js';
 import { buildQuantumultXConf } from './formats/quantumultx.js';
 import { buildLoonConf } from './formats/loon.js';
-import { buildSubscriptionPage } from './subscription.page.js';
+import { buildSubscriptionPage, missingSubscriptionPage } from './subscription.page.js';
 import { subscriptionUrl } from './subscription.link.js';
 import { linkWithDescription } from './subscription.description.js';
 import { endpointsForFormat, isPlainXray, withoutDescription, type SubscriptionEndpoint } from './subscription.formats.js';
@@ -30,12 +30,14 @@ import { matchRuleForUserAgent } from '../srr/srr.service.js';
 import type { ResolvedPreset } from '../routing-presets/routing-presets.resolve.js';
 import { frameFor, templateTypeForFormat } from '../subscription-templates/templates.service.js';
 import { frameIncludesHidden, type Frame } from './subscription.frames.js';
+import { DeviceListLimitError, expandDeviceLists } from '../rule-sets/rule-sets.device.js';
 import type { DeviceRouteRule } from '../routing-presets/routing-presets.builtins.js';
 import {
   formatBytes,
   getSubscriptionSettings,
   renderAnnounce,
 } from '../settings/settings.service.js';
+import { classifyClient } from '../dashboard/clients.js';
 import { effectiveHwidLimit, enforceHwid } from '../hwid/hwid.service.js';
 import { prisma } from '../../prisma.js';
 import { config } from '../../config.js';
@@ -43,7 +45,6 @@ import { subscriptionRequests } from '../../lib/infra/metrics.js';
 import { notifyTelegramAsync, escapeMarkdown } from '../../lib/notify/telegram-notify.js';
 import { redis } from '../../lib/infra/redis.js';
 import { isPublicRoutableIp } from '../../lib/util/ip.js';
-import { headerSafeUrl } from '../../lib/util/header-url.js';
 
 const TokenParamSchema = z.object({
   token: z.string().min(8).max(128),
@@ -215,8 +216,7 @@ async function applySubscriptionHeaders(
   // /sub down for every user; one that cannot be made safe is left out.
   // The other operator-set headers are base64 (Profile-Title, Announce) or a
   // number (Profile-Update-Interval).
-  const supportUrl = headerSafeUrl(settings.supportUrl);
-  if (supportUrl) reply.header('Support-URL', supportUrl);
+  if (settings.supportUrl) reply.header('Support-URL', settings.supportUrl);
 
   // Subscription-Userinfo. `upload+download === used`. We don't track
   // upload separately yet (per-user xray stats sum both directions),
@@ -299,8 +299,21 @@ function wantsHtmlPage(
   return acceptHeader.toLowerCase().includes('text/html');
 }
 
-function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' {
-  return (acceptLanguage ?? '').toLowerCase().includes('ru') ? 'ru' : 'en';
+function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' | null {
+  let selected: 'ru' | 'en' | null = null;
+  let bestQuality = 0;
+  for (const entry of (acceptLanguage ?? '').split(',')) {
+    const [range = '', weight = 'q=1'] = entry.trim().toLowerCase().split(';', 2);
+    const lang = /^(ru|en)(?:-[a-z0-9]{1,8})*$/.exec(range.trim())?.[1];
+    const quality = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(weight.trim());
+    if (!quality || (lang !== 'ru' && lang !== 'en')) continue;
+    const q = Number(quality[1]);
+    if (q > bestQuality) {
+      selected = lang;
+      bestQuality = q;
+    }
+  }
+  return selected;
 }
 
 /**
@@ -319,6 +332,15 @@ function pickLang(acceptLanguage: string | undefined): 'ru' | 'en' {
  * deleted user): the caller then falls back to the JSON, because a page about
  * nobody is worse than an error object.
  */
+function pageLanguage(
+  explicit: 'ru' | 'en' | undefined,
+  settings: { defaultLocale: 'ru' | 'en' | null; pageLocale: 'ru' | 'en' | null },
+  header: string | undefined,
+): 'ru' | 'en' {
+  if (explicit) return explicit;
+  const browser = pickLang(header);
+  return settings.pageLocale ? browser ?? settings.pageLocale : settings.defaultLocale ?? browser ?? 'en';
+}
 async function refusalPage(
   token: string,
   reason: 'REVOKED' | 'DISABLED' | 'EXPIRED' | 'LIMITED',
@@ -338,10 +360,7 @@ async function refusalPage(
   const settings = await getSubscriptionSettings();
   return buildSubscriptionPage({
     brandTitle: settings.profileTitle ?? settings.brandName ?? 'Iceslab',
-    lang:
-      query.lang ??
-      settings.defaultLocale ??
-      pickLang(request.headers['accept-language'] as string | undefined),
+    lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
     subUrl: await subscriptionUrl(token),
     supportUrl: settings.supportUrl,
     user: {
@@ -357,6 +376,7 @@ async function refusalPage(
     // Именно эта страница и читает тексты оператора: сюда попадает тот, кому
     // отказали, и строка под его именем это единственное, что ему скажут.
     deadTexts: settings.deadTexts,
+    appIds: settings.pageApps,
   });
 }
 
@@ -604,7 +624,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           userMin.hwidDeviceLimit,
           userMin.groupMembers.map((m) => m.group.hwidDeviceLimit),
         );
-        const hwidResult = await enforceHwid(userMin.id, hwid, hwidLimit);
+        const hwidResult = await enforceHwid(userMin.id, hwid, hwidLimit, userAgent ? classifyClient(userAgent) : undefined);
         // Always emit the gauge header so the client can render "2/3" in
         // its profile detail UI, even on success, even when no limit set.
         // HTTP headers are ISO-8859-1; use ASCII-only "unlimited" instead
@@ -646,6 +666,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
         cfCountry,
         // A-167: a client's fetch is history; the page in a browser is not,
         // nothing there carries a config to a client.
+        format,
         recordFetch: !wantsHtmlPage(query, (request.headers.accept ?? '').toString()),
       });
       // ?protocols=: narrowed HERE, once, on what the subscription hands out,
@@ -783,7 +804,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             uri: (e as { uri?: string }).uri ?? '',
             tmeUri: (e as { tmeUri?: string }).tmeUri ?? '',
           }))
-          .filter((n) => n.uri !== '');
+          .filter((n) => n.uri !== '' || n.tmeUri !== '');
         // SOCKS5 / HTTP for Telegram: one row per endpoint, not per node, and
         // no dedupe, because the login in each is this person's own.
         const telegramProxies = filtered.filter(isPlainXray).map((e) => ({
@@ -817,10 +838,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             // Language priority: in-page ?lang selector (per visitor) > panel
             // default (mirrored from the operator's UI language) > the visitor's
             // Accept-Language guess.
-            lang:
-              query.lang ??
-              settings.defaultLocale ??
-              pickLang(request.headers['accept-language'] as string | undefined),
+            lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
             subUrl,
             supportUrl: settings.supportUrl,
             user: result.json.user,
@@ -841,6 +859,7 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
             telegramProxies,
             outlineNodes,
             deadTexts: settings.deadTexts,
+            appIds: settings.pageApps,
           }),
         );
       }
@@ -882,7 +901,13 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
           result.squadPreset ??
           { kind: 'builtin', id: settings.routingPreset };
         routingPreset = preset.kind === 'builtin' ? preset.id : 'proxy-all';
-        ownPresetRules = preset.kind === 'custom' ? preset.rules : undefined;
+        if (preset.kind === 'custom') {
+          try { ownPresetRules = await expandDeviceLists(preset.rules); }
+          catch (err) {
+            if (err instanceof DeviceListLimitError) return reply.code(422).send({ error: 'DEVICE_RULE_LIST_UNAVAILABLE', message: err.message });
+            throw err;
+          }
+        }
         // R3-b custom rules apply only to xray-routing formats (xray/xkeen).
         customRoutingRules = settings.customRoutingRules ?? undefined;
         // R3 custom domain lists apply to xray/xkeen + clash.
@@ -1106,6 +1131,15 @@ export async function subscriptionRoutes(app: FastifyInstance): Promise<void> {
       }
     } catch (err) {
       if (err instanceof service.SubscriptionNotFoundError) {
+        if (wantsHtmlPage(query, (request.headers.accept ?? '').toString())) {
+          const settings = await getSubscriptionSettings();
+          const html = missingSubscriptionPage({
+            brandTitle: settings.profileTitle ?? settings.brandName ?? 'Iceslab',
+            lang: pageLanguage(query.lang, settings, request.headers['accept-language'] as string | undefined),
+            supportUrl: settings.supportUrl,
+          });
+          return reply.code(404).type('text/html; charset=utf-8').header('referrer-policy','no-referrer').send(html);
+        }
         return reply.code(404).send({ error: 'NOT_FOUND', message: err.message });
       }
       if (err instanceof service.SubscriptionForbiddenError) {

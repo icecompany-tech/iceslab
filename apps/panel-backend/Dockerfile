@@ -50,6 +50,7 @@ RUN --mount=type=cache,id=pnpm,target=/root/.pnpm-store \
 
 # Now bring in source.
 COPY apps/panel-backend apps/panel-backend
+COPY apps/panel/db/migrations apps/panel/db/migrations
 COPY packages/shared packages/shared
 
 # Generate Prisma client + compile TS to dist/.

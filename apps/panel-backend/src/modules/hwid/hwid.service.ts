@@ -61,6 +61,7 @@ export async function enforceHwid(
   userId: string,
   hwid: string | null,
   limit: number | null,
+  clientFamily?: string,
 ): Promise<HwidCheckResult> {
   if (!hwid) {
     // No header → no enforcement, no row. Return `active=0` for the
@@ -78,7 +79,7 @@ export async function enforceHwid(
   if (existing) {
     await prisma.hwidUserDevice.update({
       where: { id: existing.id },
-      data: { lastSeenAt: new Date() },
+      data: { lastSeenAt: new Date(), ...(clientFamily && { clientFamily }) },
     });
     // For the unlimited (audit-only) path `active` stays cosmetic (0/unlimited);
     // otherwise report the real device count for the X-Hwid-Active gauge.
@@ -103,7 +104,15 @@ export async function enforceHwid(
   const ceiling = effectiveDeviceCeiling(limit, config.HWID_MAX_DEVICES_PER_USER);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
-    const current = await tx.hwidUserDevice.count({ where: { userId } });
+    // Another request may have enrolled this exact device while we waited.
+    const touched = await tx.hwidUserDevice.updateMany({
+      where: { userId, hwid },
+      data: { lastSeenAt: new Date(), ...(clientFamily && { clientFamily }) },
+    });
+    const current = limit === null && touched.count > 0
+      ? 0
+      : await tx.hwidUserDevice.count({ where: { userId } });
+    if (touched.count > 0) return { status: 'allowed' as const, active: current, limit };
 
     if (current >= ceiling) {
       // At the ceiling, DO NOT insert. A real per-user limit reports the
@@ -115,7 +124,7 @@ export async function enforceHwid(
       return { status: 'denied' as const, active: current, limit };
     }
 
-    await tx.hwidUserDevice.create({ data: { userId, hwid } });
+    await tx.hwidUserDevice.create({ data: { userId, hwid, ...(clientFamily && { clientFamily }) } });
     return {
       status: 'allowed' as const,
       active: limit === null ? 0 : current + 1,

@@ -1,0 +1,184 @@
+.panel {
+  min-width: 0;
+  container-type: inline-size;
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  overflow: clip;
+}
+
+.intro {
+  display: grid;
+  gap: var(--spacing-1);
+  padding: var(--spacing-6) var(--spacing-6) var(--spacing-3-5);
+}
+
+.intro h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-xl);
+}
+
+.intro p, .empty {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.tools, .filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.tools { margin-top: var(--spacing-2); }
+.tools input { flex: 1 1 var(--size-host-search); min-width: 0; height: var(--size-row); }
+.filters button {
+  min-height: var(--size-row);
+  padding: 0 var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+.filters button[aria-pressed="true"] { border-color: var(--color-accent-edge); background: var(--color-accent-soft); }
+.filters span, .disclosure code { color: var(--color-text-muted); }
+.filters span { margin-left: var(--spacing-1); font-weight: var(--font-weight-regular); }
+.empty { padding: var(--spacing-4) var(--spacing-6); }
+.tableBox { overflow-x: auto; }
+.tableBox table {
+  table-layout: fixed;
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.countCol { width: var(--size-node-col); }
+.accessCol { width: var(--size-col-users); }
+.tableBox :is(th, td) {
+  padding: 0;
+  border-top: var(--border-hairline) solid var(--color-border);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.tableBox thead th, .band th {
+  height: var(--size-row);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-regular);
+}
+.tableBox thead th:first-child { padding-left: var(--spacing-11); text-align: left; }
+.band th { padding-left: var(--spacing-4); background: var(--color-inset); color: var(--color-text-muted); text-align: left; }
+.groupRow th, .operation th { text-align: left; }
+.disclosure {
+  display: flex;
+  width: 100%;
+  min-height: calc(var(--size-field-lg) - var(--border-hairline));
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-1) var(--spacing-4);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+.disclosure svg { flex-shrink: 0; color: var(--color-text-muted); }
+.disclosure code, .count, .request code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.disclosure code { font-weight: var(--font-weight-regular); }
+.count { font-weight: var(--font-weight-semibold); }
+.operation { background: var(--color-inset); }
+.operation:hover, .groupRow:hover { background: var(--color-row-hover); }
+.request {
+  display: grid;
+  min-height: var(--size-field);
+  grid-template-columns: var(--size-code-cell) minmax(0, 3fr) minmax(0, 2fr);
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-11);
+}
+.request code { font-weight: var(--font-weight-semibold); }
+.method { color: var(--color-accent); }
+.method[data-method="POST"] { color: var(--color-profile-string); }
+.method:is([data-method="PUT"], [data-method="PATCH"]) { color: color-mix(in srgb, var(--color-danger) 40%, var(--color-text)); }
+.method[data-method="DELETE"] { color: var(--color-danger); }
+.description { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); }
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--size-row);
+  min-width: var(--size-row);
+  cursor: pointer;
+}
+.toggle input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: var(--spacing-7);
+  height: var(--size-check);
+  margin: 0;
+  padding-inline: var(--spacing-half);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-segment-on);
+  cursor: pointer;
+}
+.toggle input::before {
+  content: '';
+  width: var(--size-switch-knob);
+  height: var(--size-switch-knob);
+  border-radius: var(--radius-full);
+  background: var(--color-text-hint);
+}
+.toggle input:checked { background: var(--color-accent); }
+.toggle input:checked::before { justify-self: end; background: var(--color-check-ink); }
+.toggle input:indeterminate { background: var(--color-accent-edge); }
+.toggle input:indeterminate::before { justify-self: center; background: var(--color-text); }
+.panel :is(button, input):focus-visible { outline: var(--border-check) solid var(--color-accent); outline-offset: var(--spacing-half); }
+.disclosure:focus-visible { outline-offset: calc(-1 * var(--spacing-half)); }
+
+@container (min-width: 581px) {
+  .tableBox :is(th, td):last-child:not(:only-child) { padding-right: var(--spacing-3); }
+  .accessCol { width: calc(var(--size-col-users) + var(--spacing-1)); }
+}
+
+@container (max-width: 580px) {
+  .intro { padding: var(--spacing-4); }
+  .request {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--spacing-2);
+    row-gap: var(--spacing-half);
+    padding: var(--spacing-2) var(--spacing-1) var(--spacing-2) var(--spacing-3);
+  }
+  .description { grid-column: 1 / -1; }
+  .disclosure { gap: var(--spacing-1); padding-inline: var(--spacing-2); }
+  .tableBox thead th:first-child { padding-left: var(--spacing-3); }
+  .countCol { width: var(--size-code-cell); }
+  .accessCol { width: var(--spacing-12); }
+}
+
+@container (max-width: 275px) {
+  .tableBox table { min-width: var(--size-calendar); }
+  .tools input { flex-basis: 100%; }
+  .filters { gap: var(--spacing-1); }
+  .filters button { padding-inline: var(--spacing-1-5); }
+}
+
+@media (forced-colors: active) {
+  .toggle input { appearance: auto; }
+  .toggle input::before { content: none; }
+}

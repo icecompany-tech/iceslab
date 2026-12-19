@@ -117,7 +117,7 @@ jobs:
           for pass in a b; do
             go clean -cache
             mkdir -p "$RUNNER_TEMP/$pass"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
+            GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
               -ldflags="-s -w -buildid= -X main.version=${TAG}" \
               -o "$RUNNER_TEMP/$pass/$name" .
           done

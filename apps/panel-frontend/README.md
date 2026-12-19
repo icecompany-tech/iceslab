@@ -1,6 +1,6 @@
-# Iceslab Admin Frontend
+# Iceslab 0.3.x admin interface
 
-React 19 + Vite 8 SPA for the Iceslab admin UI.
+This React app works with the [Fastify backend](../panel-backend/). The Go preview uses [panel-web](../panel-web/).
 
 ## Stack
 

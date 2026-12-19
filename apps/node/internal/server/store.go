@@ -2,8 +2,10 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -32,7 +34,7 @@ import (
 // rollout restores nothing, which is exactly the situation being fixed.
 func readPushStore(path string) (dto.ApplyInboundsRequest, error) {
 	st, err := readStored(path)
-	return st.ApplyInboundsRequest, err
+	return st.bootPush(), err
 }
 
 // storeFile is the file: the push as the cores took it, plus the policy and
@@ -40,10 +42,39 @@ func readPushStore(path string) (dto.ApplyInboundsRequest, error) {
 // contract: the wire never carries the two maps.
 type storeFile struct {
 	dto.ApplyInboundsRequest
+	AWGRetirementPending bool            `json:"awgRetirementPending,omitempty"`
+	AWGRetiringBindings  map[string]bool `json:"awgRetiringBindings,omitempty"`
+	Entry                *entryFence     `json:"entryFence,omitempty"`
 	// By coreKey: the block a core runs on when it refused the push's one.
 	// A JSON null is "none", which is what it ran before it had one.
 	PolicyByCore map[string]json.RawMessage `json:"policyByCore,omitempty"`
 	DnsByCore    map[string]json.RawMessage `json:"dnsByCore,omitempty"`
+}
+
+// StartStoredAdapter is called before the management listener starts. A pending
+// withdrawal takes precedence over the AWG adapter's older local keys/roster.
+func StartStoredAdapter(ctx context.Context, a core.CoreAdapter, path string, logger *slog.Logger) error {
+	awg, ok := a.(interface {
+		StartWithBindings(context.Context, []string) error
+	})
+	if !ok || a.Name() != "amneziawg" || path == "" {
+		return a.Start(ctx)
+	}
+	st, err := readStored(path)
+	if os.IsNotExist(err) || err == nil && !st.AWGRetirementPending {
+		return a.Start(ctx)
+	}
+	if err != nil {
+		logger.Error("AWG start deferred until stored withdrawals can be read", "err", err)
+		return nil
+	}
+	var ids []string
+	for _, ib := range st.bootPush().Inbounds {
+		if ib.Protocol == "amneziawg" {
+			ids = append(ids, ib.ID)
+		}
+	}
+	return awg.StartWithBindings(ctx, ids)
 }
 
 // coreKey names a core in the stored maps: the protocol and the engine, which
@@ -81,19 +112,92 @@ func readStored(path string) (storeFile, error) {
 // persistAccepted writes what the cores took from this push over the stored
 // one (see acceptedPush), and says the inbounds the cores ran before it and
 // run after it, for the firewall (closeDroppedPorts).
-func (s *Server) persistAccepted(req dto.ApplyInboundsRequest, o pushOutcome) (before, after []dto.InboundDto, err error) {
+func (s *Server) persistAccepted(req dto.ApplyInboundsRequest, o *pushOutcome) (before, after []dto.InboundDto, err error) {
 	s.storeMu.Lock()
 	defer s.storeMu.Unlock()
 	// No store yet, or one this agent cannot read: nothing to fall back to, so
 	// a refused part is simply not stored.
 	prev, _ := readStored(s.cfg.InboundsStorePath)
-	out := storeFile{ApplyInboundsRequest: acceptedPush(prev.ApplyInboundsRequest, req, o)}
+	if prev.AWGRetirementPending {
+		s.checkAWGRetirement(o)
+	}
+	out := storeFile{ApplyInboundsRequest: acceptedPush(prev.bootPush(), req, *o), Entry: prev.Entry, AWGRetirementPending: o.awgRetirementPending}
 	out.Policy, out.PolicyByCore = acceptedBlock(prev.Policy, prev.PolicyByCore, req.Policy, o.policyRefusedBy, o.policyTaken)
 	out.Dns, out.DnsByCore = acceptedBlock(prev.Dns, prev.DnsByCore, req.Dns, o.dnsRefusedBy, o.dnsTaken)
 	if err := writeStored(s.cfg.InboundsStorePath, out); err != nil {
 		return nil, nil, err
 	}
 	return prev.Inbounds, out.Inbounds, nil
+}
+
+// Record only withdrawals before touching the adapters. An interruption between
+// stopping a device and saving the accepted push must not revive its old binding.
+func (s *Server) stageAWGWithdrawals(desired []dto.InboundDto) error {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	st, err := readStored(s.cfg.InboundsStorePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool)
+	for _, ib := range desired {
+		if ib.Protocol == "amneziawg" {
+			keep[ib.ID] = true
+		}
+	}
+	changed := false
+	for _, ib := range st.Inbounds {
+		if ib.Protocol != "amneziawg" || keep[ib.ID] || st.AWGRetiringBindings[ib.ID] {
+			continue
+		}
+		if st.AWGRetiringBindings == nil {
+			st.AWGRetiringBindings = make(map[string]bool)
+		}
+		st.AWGRetiringBindings[ib.ID] = true
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	st.AWGRetirementPending = true
+	return writeStored(s.cfg.InboundsStorePath, st)
+}
+
+func (st storeFile) bootPush() dto.ApplyInboundsRequest {
+	req := st.ApplyInboundsRequest
+	if len(st.AWGRetiringBindings) == 0 {
+		return req
+	}
+	req.Inbounds = make([]dto.InboundDto, 0, len(st.Inbounds))
+	for _, ib := range st.Inbounds {
+		if ib.Protocol != "amneziawg" || !st.AWGRetiringBindings[ib.ID] {
+			req.Inbounds = append(req.Inbounds, ib)
+		}
+	}
+	return req
+}
+
+func (s *Server) checkAWGRetirement(o *pushOutcome) {
+	if !o.entryRefused && !o.chainRefused && !o.userCoreRefused && s.hasAWGReconciler() {
+		return
+	}
+	if s.cfg.AWGAbsent == nil || !s.cfg.AWGAbsent() {
+		o.awgRetirementPending = true
+	}
+}
+
+func (s *Server) hasAWGReconciler() bool {
+	for _, adapter := range s.cfg.Adapters {
+		if adapter.Name() == "amneziawg" && !core.IsAbsent(adapter) {
+			if _, ok := adapter.(core.InboundReconciler); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 /*

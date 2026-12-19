@@ -1,0 +1,1303 @@
+package contract
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	userAgentTimeout = 10 * time.Second
+	maxUserAckBytes  = 8 << 10
+)
+
+var (
+	ErrAgentUnavailable         = errors.New("node or panel-client identity unavailable")
+	ErrAgentUnsupported         = errors.New("node does not support the user operation")
+	ErrAgentAWGUnsupported      = fmt.Errorf("%w: node has no AWG membership endpoint", ErrAgentUnsupported)
+	ErrAgentLegacyReceipt       = errors.New("node acknowledged membership without confirming the AWG check")
+	ErrAgentUnconfirmed         = errors.New("node did not confirm the user operation")
+	ErrAgentAWGCheckUnavailable = fmt.Errorf("%w: node cannot verify WireGuard state", ErrAgentUnconfirmed)
+	ErrAgentEntryStateConflict  = fmt.Errorf("%w: entry drawing state conflict", ErrAgentUnconfirmed)
+	errInvalidUserCommand       = errors.New("invalid node user command")
+)
+
+// UserTransport sends worker commands to the agent using Fleet's registered address.
+// Acknowledgements match the exact user and revision that the worker requested.
+type UserTransport struct {
+	nodes    *Nodes
+	mu       sync.Mutex
+	material panelClientMaterial
+	client   *http.Client
+	pinned   *inboundAgentTarget
+}
+
+type RotateCertificateResponse struct {
+	OK          bool   `json:"ok"`
+	Fingerprint string `json:"fingerprint"`
+	ConfirmBy   string `json:"confirmBy"`
+}
+
+// PresentedCertificate returns the leaf observed on a live mTLS connection.
+// The certificate is returned in memory only; callers must not persist it.
+func (t *UserTransport) PresentedCertificate(ctx context.Context, nodeID uuid.UUID) (*x509.Certificate, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/healthz", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
+		return nil, ErrAgentUnconfirmed
+	}
+	leaf := res.TLS.PeerCertificates[0]
+	copyLeaf := *leaf
+	return &copyLeaf, nil
+}
+
+// RotateCertificate asks an agent to stage a new server certificate. The
+// caller must confirm it over a fresh mTLS connection before ConfirmBy.
+func (t *UserTransport) RotateCertificate(ctx context.Context, nodeID uuid.UUID, certPEM, keyPEM string) (RotateCertificateResponse, error) {
+	if certPEM == "" || keyPEM == "" {
+		return RotateCertificateResponse{}, errInvalidUserCommand
+	}
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/rotateCert", struct {
+		CertPEM string `json:"certPem"`
+		KeyPEM  string `json:"keyPem"`
+	}{certPEM, keyPEM})
+	if err != nil {
+		return RotateCertificateResponse{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusNotFound {
+		return RotateCertificateResponse{}, ErrAgentUnsupported
+	}
+	if res.StatusCode != http.StatusOK {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	var out RotateCertificateResponse
+	if json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&out) != nil || !out.OK || len(out.Fingerprint) != 64 || strings.Trim(out.Fingerprint, "0123456789abcdef") != "" || out.ConfirmBy == "" {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	if _, err := time.Parse(time.RFC3339, out.ConfirmBy); err != nil {
+		return RotateCertificateResponse{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func (t *UserTransport) ConfirmCertificate(ctx context.Context, nodeID uuid.UUID, fingerprint string) error {
+	if len(fingerprint) != 64 || strings.Trim(fingerprint, "0123456789abcdef") != "" {
+		return errInvalidUserCommand
+	}
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/rotateCert/confirm", struct {
+		Fingerprint string `json:"fingerprint"`
+	}{fingerprint})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusNotFound {
+		return ErrAgentUnsupported
+	}
+	if res.StatusCode != http.StatusOK {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+type panelClientMaterial struct{ ca, cert, key string }
+
+type inboundAgentTarget struct {
+	node     uuid.UUID
+	host     string
+	material panelClientMaterial
+}
+
+// NewInboundTransport pins all HTTP legs to the address in the render snapshot.
+func NewInboundTransport(ctx context.Context, nodes *Nodes, node uuid.UUID, address string) (*UserTransport, error) {
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := nodes.transportTarget(ctx, node, &address)
+	if err != nil {
+		return nil, err
+	}
+	return &UserTransport{nodes: nodes, pinned: target}, nil
+}
+
+func NewUserTransport(nodes *Nodes) *UserTransport { return &UserTransport{nodes: nodes} }
+
+// AddUser grants the exact, nonempty scope. Revocations use RemoveUser explicitly.
+func (t *UserTransport) AddUser(ctx context.Context, nodeID uuid.UUID, user wire.AddUserRequest, revision int64) error {
+	command, err := userCommand(user.UserID, revision, &user)
+	if err != nil {
+		return err
+	}
+	return t.reconcile(ctx, nodeID, command)
+}
+
+func (t *UserTransport) RemoveUser(ctx context.Context, nodeID uuid.UUID, userID string, revision int64) error {
+	command, err := userCommand(userID, revision, nil)
+	if err != nil {
+		return err
+	}
+	return t.reconcile(ctx, nodeID, command)
+}
+
+type reconcileUserCommand struct {
+	UserID   string               `json:"userId"`
+	Revision int64                `json:"revision"`
+	Add      *wire.AddUserRequest `json:"add,omitempty"`
+}
+
+func userCommand(rawID string, revision int64, add *wire.AddUserRequest) (reconcileUserCommand, error) {
+	id, err := uuid.Parse(rawID)
+	if len(rawID) != 36 || err != nil || revision <= 0 {
+		return reconcileUserCommand{}, errInvalidUserCommand
+	}
+	cmd := reconcileUserCommand{id.String(), revision, add}
+	if add == nil {
+		return cmd, nil
+	}
+	if add.InboundIDs == nil || len(*add.InboundIDs) == 0 {
+		return reconcileUserCommand{}, errInvalidUserCommand
+	}
+	for _, inbound := range *add.InboundIDs {
+		if strings.TrimSpace(inbound) == "" || strings.Contains(inbound, ",") {
+			return reconcileUserCommand{}, errInvalidUserCommand
+		}
+	}
+	add.UserID = cmd.UserID
+	return cmd, nil
+}
+
+func (t *UserTransport) reconcile(ctx context.Context, nodeID uuid.UUID, cmd reconcileUserCommand) error {
+	return t.sendMembership(ctx, nodeID, "/reconcileUser", cmd, cmd, "")
+}
+
+// EntryState returns the agent's CAS token for its current entry drawing.
+func (t *UserTransport) EntryState(ctx context.Context, nodeID uuid.UUID) (string, error) {
+	b, err := t.exchange(ctx, nodeID, http.MethodGet, "/entryDrawingState", nil)
+	if err != nil {
+		return "", err
+	}
+	fields, ok := agentFields(b.body, true, "mode", "stateDigest")
+	mode, digest := agentString(fields["mode"]), agentString(fields["stateDigest"])
+	if !ok || (mode != "legacy" && mode != "handover") || !validEntryDigest(digest) {
+		return "", ErrAgentUnconfirmed
+	}
+	return digest, nil
+}
+
+// EntryRosterEpoch identifies one agent process and its current ownership
+// of the entry. It stays stable as individual subscribers are reconciled.
+func (t *UserTransport) EntryRosterEpoch(ctx context.Context, nodeID uuid.UUID) (string, bool, error) {
+	reply, err := t.exchange(ctx, nodeID, http.MethodGet, "/entryRosterEpoch", nil)
+	if err != nil {
+		return "", false, err
+	}
+	fields, ok := agentFields(reply.body, true, "epoch", "owned")
+	epoch := agentString(fields["epoch"])
+	if !ok || !validEntryDigest(epoch) {
+		return "", false, ErrAgentUnconfirmed
+	}
+	switch string(fields["owned"]) {
+	case "true":
+		return epoch, true, nil
+	case "false":
+		return epoch, false, nil
+	default:
+		return "", false, ErrAgentUnconfirmed
+	}
+}
+
+type reconcileEntryCommand struct {
+	reconcileUserCommand
+	ExpectedState       string            `json:"expectedState"`
+	Drawing             wire.EntryDrawing `json:"drawing"`
+	DrawingDigest       string            `json:"drawingDigest"`
+	RequiredRosterEpoch string            `json:"requiredRosterEpoch,omitempty"`
+}
+
+// AddEntryUser applies a drawing and grant together, conditional on the state previously read.
+func (t *UserTransport) AddEntryUser(ctx context.Context, nodeID uuid.UUID, user wire.AddUserRequest, revision int64, expectedState string, drawing wire.EntryDrawing, digest string) error {
+	return t.sendEntryUser(ctx, nodeID, user, revision, expectedState, drawing, digest, "")
+}
+
+// RestoreEntryUser only repairs a roster for the same agent process and
+// ownership generation that triggered recovery. The agent checks this under
+// its push lock before changing either the drawing or the user's fence.
+func (t *UserTransport) RestoreEntryUser(ctx context.Context, nodeID uuid.UUID, user wire.AddUserRequest, revision int64, expectedState string, drawing wire.EntryDrawing, digest, epoch string) error {
+	if !validEntryDigest(epoch) {
+		return errInvalidUserCommand
+	}
+	return t.sendEntryUser(ctx, nodeID, user, revision, expectedState, drawing, digest, epoch)
+}
+
+func (t *UserTransport) sendEntryUser(ctx context.Context, nodeID uuid.UUID, user wire.AddUserRequest, revision int64, expectedState string, drawing wire.EntryDrawing, digest, epoch string) error {
+	command, err := userCommand(user.UserID, revision, &user)
+	if err != nil {
+		return err
+	}
+	if !validEntryDigest(expectedState) || !validEntryDigest(digest) {
+		return errInvalidUserCommand
+	}
+	actual, err := wire.EntryDrawingDigest(drawing)
+	if err != nil || actual != digest {
+		return errInvalidUserCommand
+	}
+	entry := reconcileEntryCommand{reconcileUserCommand: command, ExpectedState: expectedState, Drawing: drawing, DrawingDigest: digest, RequiredRosterEpoch: epoch}
+	return t.sendMembership(ctx, nodeID, "/reconcileEntryUser", command, entry, digest)
+}
+
+// Positive AWG grants must reach an endpoint that an older node cannot apply.
+// Other operations retain their old routes, but an older receipt cannot confirm
+// that a revoked or omitted AWG peer was actually removed.
+func (t *UserTransport) sendMembership(ctx context.Context, nodeID uuid.UUID, path string, cmd reconcileUserCommand, payload any, digest string) error {
+	if cmd.Add != nil && (cmd.Add.Credentials.AmneziaWGAllowedIP != "" || cmd.Add.Credentials.AmneziaWGAllowedIP3 != "") {
+		path = "/v2" + path
+	}
+	reply, err := t.exchange(ctx, nodeID, http.MethodPost, path, payload)
+	if err != nil {
+		return err
+	}
+	if !userAcknowledged(reply.body, cmd, digest) {
+		return ErrAgentUnconfirmed
+	}
+	if !reply.awgChecked {
+		return ErrAgentLegacyReceipt
+	}
+	return nil
+}
+
+func validEntryDigest(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// agentAddress follows nodes.schemas.ts AddressSchema: IPv4 or DNS, optionally
+// followed by a decimal port. The hostname used in TLS comes from this address.
+func agentAddress(address string) (string, error) {
+	if len(address) < 3 || len(address) > 255 {
+		return "", ErrAgentUnavailable
+	}
+	host, port, found := strings.Cut(address, ":")
+	if host == "" || strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != "" {
+		return "", ErrAgentUnavailable
+	}
+	if !found {
+		port = "1337"
+	} else {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || len(port) > 5 || n == 0 {
+			return "", ErrAgentUnavailable
+		}
+		port = strconv.FormatUint(n, 10)
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+type agentReply struct {
+	body       []byte
+	awgChecked bool
+}
+
+// exchange applies one deadline to lookup, mTLS, and the entire bounded response.
+func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, path string, command any) (*agentReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, nodeID, method, path, command)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if method == http.MethodPost && path == wire.GREControlPath && greRefusalStatus(resp.StatusCode) {
+		return nil, greAgentResponseError(resp, "control")
+	}
+	awgPost := method == http.MethodPost && (path == "/v2/reconcileUser" || path == "/v2/reconcileEntryUser")
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		if resp.StatusCode == http.StatusNotFound && awgPost {
+			return nil, ErrAgentAWGUnsupported
+		}
+		return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnsupported, resp.StatusCode)
+	case http.StatusOK:
+	case http.StatusServiceUnavailable:
+		if !awgPost {
+			return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnconfirmed, resp.StatusCode)
+		}
+	case http.StatusConflict:
+		if method != http.MethodPost {
+			return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnconfirmed, resp.StatusCode)
+		}
+	default:
+		return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnconfirmed, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("reconcile node user: %w", ctx.Err())
+	}
+	if err != nil || len(body) > maxUserAckBytes {
+		return nil, ErrAgentUnconfirmed
+	}
+	if resp.StatusCode != http.StatusOK {
+		fields, ok := agentFields(body, false, "error")
+		if ok {
+			code := agentString(fields["error"])
+			switch {
+			case resp.StatusCode == http.StatusConflict && code == "ENTRY_STATE_CONFLICT":
+				return nil, ErrAgentEntryStateConflict
+			case resp.StatusCode == http.StatusServiceUnavailable && code == "AWG_CHECK_UNAVAILABLE" && utf8.Valid(body):
+				return nil, ErrAgentAWGCheckUnavailable
+			}
+		}
+		return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnconfirmed, resp.StatusCode)
+	}
+	markers := resp.Header.Values("X-IceSlab-AWG-Check")
+	return &agentReply{body: body, awgChecked: len(markers) == 1 && markers[0] == "1"}, nil
+}
+
+// requestAgent uses the registered node address and client-only identity.
+func (t *UserTransport) requestAgent(ctx context.Context, nodeID uuid.UUID, method, path string, command any) (*http.Response, error) {
+	return t.requestWithStatsAck(ctx, nodeID, method, path, command, "")
+}
+
+func (t *UserTransport) requestWithStatsAck(ctx context.Context, nodeID uuid.UUID, method, path string, command any, ack string) (*http.Response, error) {
+	if nodeID == uuid.Nil {
+		return nil, errInvalidUserCommand
+	}
+	target := t.pinned
+	if target == nil {
+		var err error
+		target, err = t.nodes.transportTarget(ctx, nodeID, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if target.node != nodeID {
+		return nil, ErrAgentUnavailable
+	}
+	client, err := t.httpClient(target.material)
+	if err != nil {
+		return nil, err
+	}
+	var payload io.Reader
+	if command != nil {
+		b, err := json.Marshal(command)
+		if err != nil {
+			return nil, errInvalidUserCommand
+		}
+		payload = bytes.NewReader(b)
+	}
+	endpoint := url.URL{Scheme: "https", Host: target.host, Path: path}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), payload)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if ack != "" {
+		req.Header.Set("X-Iceslab-Stats-Ack", ack)
+	}
+	// A stats reader can drain delta counters. Never let net/http replay its GET
+	// after a reused idle connection fails before returning response headers.
+	if path == "/stats" || path == "/healthz" || path == "/rotateCert/confirm" {
+		base, ok := client.Transport.(*http.Transport)
+		if !ok {
+			return nil, ErrAgentUnavailable
+		}
+		one := base.Clone()
+		one.DisableKeepAlives = true
+		client = &http.Client{Transport: one, CheckRedirect: client.CheckRedirect}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("reconcile node user: %w", ctx.Err())
+		}
+		return nil, ErrAgentUnconfirmed
+	}
+	return resp, nil
+}
+
+func (n *Nodes) transportTarget(ctx context.Context, nodeID uuid.UUID, expected *string) (*inboundAgentTarget, error) {
+	target, err := n.store.queries.UserTransportTarget(ctx, nodeID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("read agent transport target: %w", ctx.Err())
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrAgentUnavailable
+		}
+		return nil, errors.New("read node user transport target failed")
+	}
+	if target.PanelClientCertPem == nil || target.PanelClientKeyPem == nil || (expected != nil && *expected != target.Address) {
+		return nil, ErrAgentUnavailable
+	}
+	host, err := agentAddress(target.Address)
+	if err != nil {
+		return nil, err
+	}
+	return &inboundAgentTarget{node: nodeID, host: host,
+		material: panelClientMaterial{ca: target.CertPem, cert: *target.PanelClientCertPem, key: *target.PanelClientKeyPem}}, nil
+}
+
+// agentFields rejects duplicate required fields, missing keys and extra JSON.
+// The legacy ACK allows additive metadata; the entry protocol has a closed schema.
+// Never propagate a remote message or a JSON decoder error containing its body.
+func agentFields(b []byte, strict bool, keys ...string) (map[string]json.RawMessage, bool) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	first, err := d.Token()
+	if err != nil || first != json.Delim('{') {
+		return nil, false
+	}
+	out := make(map[string]json.RawMessage, len(keys))
+	for d.More() {
+		key, err := d.Token()
+		k, ok := key.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil, false
+		}
+		if !slices.Contains(keys, k) {
+			if strict {
+				return nil, false
+			}
+			continue
+		}
+		if _, dup := out[k]; dup {
+			return nil, false
+		}
+		out[k] = value
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') || len(out) != len(keys) {
+		return nil, false
+	}
+	_, err = d.Token()
+	return out, err == io.EOF
+}
+
+func agentString(v json.RawMessage) string {
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+func userAcknowledged(b []byte, cmd reconcileUserCommand, digest string) bool {
+	keys := []string{"ok", "userId", "revision"}
+	if digest != "" {
+		keys = append(keys, "drawingDigest")
+	}
+	fields, ok := agentFields(b, digest != "", keys...)
+	return ok && string(fields["ok"]) == "true" && agentString(fields["userId"]) == cmd.UserID &&
+		string(fields["revision"]) == strconv.FormatInt(cmd.Revision, 10) &&
+		(digest == "" || agentString(fields["drawingDigest"]) == digest)
+}
+
+// The CA public certificate and panel client's clientAuth-only leaf are shared
+// across this panel's nodes. New material gets its own connection pool, so a
+// rotated credential is used on the next call. Never present the CA as a leaf.
+func (t *UserTransport) httpClient(m panelClientMaterial) (*http.Client, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client != nil && t.material == m {
+		return t.client, nil
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(m.ca)) {
+		return nil, ErrAgentUnavailable
+	}
+	pair, err := tls.X509KeyPair([]byte(m.cert), []byte(m.key))
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || leaf.IsCA || leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+		return nil, ErrAgentUnavailable
+	}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			RootCAs:      roots,
+			Certificates: []tls.Certificate{pair},
+		},
+		IdleConnTimeout:        30 * time.Second,
+		MaxIdleConns:           32,
+		MaxIdleConnsPerHost:    2,
+		MaxResponseHeaderBytes: 32 << 10,
+		DisableCompression:     true,
+	}
+	if t.client != nil {
+		t.client.CloseIdleConnections()
+	}
+	t.material = m
+	t.client = &http.Client{
+		Transport:     tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return t.client, nil
+}
+
+// ConnLog reads the node's summary of connection log sources.
+func (t *UserTransport) ConnLog(ctx context.Context, address string) (json.RawMessage, error) {
+	var report json.RawMessage
+	if err := t.readNode(ctx, address, "/connLog", time.Minute, &report); err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+// ClearConnLog asks a recent agent to remove the connection lines it found.
+func (t *UserTransport) ClearConnLog(ctx context.Context, address string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	host, err := agentAddress(address)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := t.nodes.operatorIdentity(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	client, err := t.httpClient(identity)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := url.URL{Scheme: "https", Host: host, Path: "/connLog/clear"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), nil)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &AgentError{Status: resp.StatusCode, Message: fmt.Sprintf("Node %s returned %d: %s", address, resp.StatusCode, http.StatusText(resp.StatusCode))}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+	if err != nil || len(body) > 4<<20 || !json.Valid(body) {
+		return nil, ErrAgentUnconfirmed
+	}
+	return json.RawMessage(body), nil
+}
+
+// UfwPorts reads the installed firewall's published rules.
+func (t *UserTransport) UfwPorts(ctx context.Context, address string) (UfwPorts, error) {
+	var ports UfwPorts
+	if err := t.readNode(ctx, address, "/ufwPorts", 5*time.Second, &ports); err != nil {
+		return UfwPorts{}, err
+	}
+	return ports, nil
+}
+
+func (t *UserTransport) readNode(ctx context.Context, address, path string, timeout time.Duration, dst any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	host, err := agentAddress(address)
+	if err != nil {
+		return err
+	}
+	identity, err := t.nodes.operatorIdentity(ctx, address)
+	if err != nil {
+		return err
+	}
+	client, err := t.httpClient(identity)
+	if err != nil {
+		return err
+	}
+	endpoint := url.URL{Scheme: "https", Host: host, Path: path}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return ErrAgentUnavailable
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ErrAgentUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &AgentError{Status: resp.StatusCode, Message: fmt.Sprintf("Node %s returned %d: %s", address, resp.StatusCode, http.StatusText(resp.StatusCode))}
+	}
+	const maxReadBytes = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReadBytes+1))
+	if err != nil || len(body) > maxReadBytes || json.Unmarshal(body, dst) != nil {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+// CloseIdleConnections releases pooled node connections when the worker stops.
+func (t *UserTransport) CloseIdleConnections() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client != nil {
+		t.client.CloseIdleConnections()
+	}
+}
+
+// InboundReceipt proves only the adapters named by the agent after an
+// incomplete WireGuard retirement. It is never persisted or logged.
+type InboundReceipt struct {
+	InboundIDs []string
+	Token      string
+}
+
+type InboundACK struct {
+	Applied, Skipped  int
+	RetirementPending bool
+	Confirmed         *InboundReceipt
+}
+
+var ErrInboundAdapterFailed = errors.New("node adapter refused the inbound configuration")
+var ErrInboundGeo = errors.New("node refused Geo assets")
+var ErrInboundOwnership = errors.New("node requires a reconciled entry ownership handback")
+
+func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req wire.ApplyInboundsRequest) (InboundACK, error) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, "/applyInbounds", req)
+	if err != nil {
+		return InboundACK{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil || len(body) == 64<<10 {
+		return InboundACK{}, ErrAgentUnconfirmed
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		fields, ok := agentFields(body, false, "ok", "applied", "skipped")
+		applied, e1 := strconv.Atoi(string(fields["applied"]))
+		skipped, e2 := strconv.Atoi(string(fields["skipped"]))
+		if ok && string(fields["ok"]) == "true" && e1 == nil && e2 == nil && applied >= 0 && skipped >= 0 &&
+			applied <= len(req.Inbounds) && skipped == len(req.Inbounds)-applied {
+			return InboundACK{Applied: applied, Skipped: skipped}, nil
+		}
+	case http.StatusServiceUnavailable:
+		fields, ok := agentFields(body, false, "error")
+		if ok && agentString(fields["error"]) == "AWG_RETIREMENT_PENDING" {
+			return InboundACK{RetirementPending: true, Confirmed: confirmedFromAgent(body, req.Inbounds)}, nil
+		}
+	case http.StatusInternalServerError:
+		fields, ok := agentFields(body, false, "error")
+		if ok && agentString(fields["error"]) == "ADAPTER_FAILED" {
+			return InboundACK{}, ErrInboundAdapterFailed
+		}
+	case http.StatusConflict:
+		fields, ok := agentFields(body, false, "error")
+		if ok {
+			if code := agentString(fields["error"]); code == "GEO_MISSING" || code == "GEO_UNSUPPORTED" {
+				return InboundACK{}, fmt.Errorf("%w: %s", ErrInboundGeo, code)
+			}
+		}
+		return InboundACK{}, ErrInboundOwnership
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		return InboundACK{}, ErrAgentUnsupported
+	}
+	return InboundACK{}, ErrAgentUnconfirmed
+}
+
+func confirmedFromAgent(body []byte, inbounds []wire.InboundDto) *InboundReceipt {
+	fields, ok := agentFields(body, false, "rosterReceipt", "confirmedInboundIds")
+	token := agentString(fields["rosterReceipt"])
+	var ids []string
+	if !ok || strings.TrimSpace(token) == "" || len(token) > 256 || json.Unmarshal(fields["confirmedInboundIds"], &ids) != nil ||
+		len(ids) == 0 || len(ids) > len(inbounds) {
+		return nil
+	}
+	requested := make(map[string]bool, len(inbounds))
+	for _, in := range inbounds {
+		if in.Protocol != "amneziawg" {
+			requested[in.ID] = true
+		}
+	}
+	for _, id := range ids {
+		if !requested[id] || id == "" {
+			return nil
+		}
+		delete(requested, id)
+	}
+	return &InboundReceipt{InboundIDs: ids, Token: token}
+}
+
+// AddInboundRoster confirms one exact batch. A receipt switches to the
+// bounded agent operation; there is no fallback to the ordinary endpoint.
+func (t *UserTransport) AddInboundRoster(ctx context.Context, node uuid.UUID, users []wire.AddUserRequest, receipt *InboundReceipt) error {
+	if len(users) == 0 || len(users) > 250 {
+		return errInvalidUserCommand
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	path := "/addUsers"
+	base := wire.AddUsersRequest{Users: users}
+	var request any = base
+	if receipt != nil {
+		path = "/v2/addConfirmedUsers"
+		request = struct {
+			wire.AddUsersRequest
+			IDs     []string `json:"onlyInboundIds"`
+			Receipt string   `json:"rosterReceipt"`
+		}{base, receipt.InboundIDs, receipt.Token}
+	}
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, path, request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return ErrAgentUnsupported
+		}
+		return ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	if err != nil || len(body) == 128<<10 {
+		return ErrAgentUnconfirmed
+	}
+	fields, valid := agentFields(body, false, "results")
+	var results []json.RawMessage
+	if !valid || json.Unmarshal(fields["results"], &results) != nil || len(results) != len(users) {
+		return ErrAgentUnconfirmed
+	}
+	for i, row := range results {
+		fields, ok := agentFields(row, false, "userId", "ok")
+		if !ok || string(fields["ok"]) != "true" || agentString(fields["userId"]) != users[i].UserID {
+			return ErrAgentUnconfirmed
+		}
+	}
+	return nil
+}
+
+// PollHealth verifies the server leaf and uses the client identity pinned by the installed agent.
+func (t *UserTransport) PollHealth(ctx context.Context, nodeID uuid.UUID) (PollHealth, error) {
+	var h PollHealth
+	cert, e := t.pollRead(ctx, nodeID, "/healthz", 2<<20, &h)
+	if e != nil {
+		return PollHealth{}, e
+	}
+	if !h.validate() {
+		return PollHealth{}, ErrAgentUnconfirmed
+	}
+	h.presentedUntil = cert
+	return h, nil
+}
+
+// PollStats reads once. Hold the metering lease before calling, even on an idle node.
+func (t *UserTransport) PollStats(ctx context.Context, nodeID uuid.UUID) (PollStats, error) {
+	var s pollStatsWire
+	_, e := t.pollRead(ctx, nodeID, "/stats", 64<<20, &s)
+	if e != nil {
+		return PollStats{}, e
+	}
+	return s.stats()
+}
+
+// ConfirmStats releases the agent journal after the receipt is durable.
+// A failed confirmation is harmless: the next GET carries the same receipt.
+func (t *UserTransport) ConfirmStats(ctx context.Context, id, observation uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := t.requestWithStatsAck(ctx, id, http.MethodPost, "/stats", nil, hex.EncodeToString(observation[:]))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+// PollStatsAfter acknowledges only a committed observation. A legacy node or a
+// read with no destructive counters supplies no ID; the lease remains the receipt.
+func (t *UserTransport) PollStatsAfter(ctx context.Context, id uuid.UUID, previous *uuid.UUID) (PollStats, uuid.UUID, error) {
+	ack := "initial"
+	if previous != nil {
+		ack = hex.EncodeToString(previous[:])
+	}
+	var wire pollStatsWire
+	var observation uuid.UUID
+	_, err := t.pollReadWithAck(ctx, id, "/stats", 64<<20, &wire, ack, &observation)
+	if err != nil {
+		return PollStats{}, uuid.Nil, err
+	}
+	stats, err := wire.stats()
+	if err != nil {
+		return PollStats{}, uuid.Nil, err
+	}
+	return stats, observation, nil
+}
+
+func (t *UserTransport) pollRead(ctx context.Context, id uuid.UUID, path string, limit int64, dst any) (time.Time, error) {
+	return t.pollReadWithAck(ctx, id, path, limit, dst, "", nil)
+}
+
+func (t *UserTransport) pollReadWithAck(ctx context.Context, id uuid.UUID, path string, limit int64, dst any, ack string, observation *uuid.UUID) (time.Time, error) {
+	var end time.Time
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	res, e := t.requestWithStatsAck(ctx, id, http.MethodGet, path, nil, ack)
+	if e != nil {
+		return end, e
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return end, &AgentError{Status: res.StatusCode, Message: fmt.Sprintf("HTTP %d %s", res.StatusCode, http.StatusText(res.StatusCode))}
+	}
+	if versions := res.Header.Values("X-Iceslab-Stats-Delivery"); observation != nil && len(versions) > 0 {
+		if len(versions) != 1 || versions[0] != "journal-v1" || res.Header.Get("X-Iceslab-Stats-Id") == "" {
+			return end, ErrAgentUnconfirmed
+		}
+	}
+	if values := res.Header.Values("X-Iceslab-Stats-Id"); observation != nil && len(values) > 0 {
+		value := values[0]
+		if len(values) != 1 || len(value) != 32 || value == ack {
+			return end, ErrAgentUnconfirmed
+		}
+		if _, err := hex.Decode(observation[:], []byte(value)); err != nil || *observation == uuid.Nil || value != hex.EncodeToString(observation[:]) {
+			return end, ErrAgentUnconfirmed
+		}
+	}
+	if res.ContentLength > limit {
+		return end, ErrAgentUnconfirmed
+	}
+	data, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if ctx.Err() != nil {
+		return end, fmt.Errorf("poll node: %w", ctx.Err())
+	}
+	budget := 16384
+	if path == "/stats" {
+		budget = 1 << 20
+	}
+	if e != nil || int64(len(data)) > limit || !utf8.Valid(data) || !withinPollBudget(data, budget) || json.Unmarshal(data, dst) != nil {
+		return end, ErrAgentUnconfirmed
+	}
+	if res.TLS == nil || len(res.TLS.VerifiedChains) == 0 || len(res.TLS.PeerCertificates) == 0 {
+		return end, ErrAgentUnconfirmed
+	}
+	return res.TLS.PeerCertificates[0].NotAfter, nil
+}
+
+// PollMetrics reads host counters over the registered mTLS connection. A slow
+// metrics endpoint has its own three-second budget independent of /stats and /healthz.
+func (t *UserTransport) PollMetrics(ctx context.Context, nodeID uuid.UUID) (HostMetrics, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var wire metricsWire
+	if _, e := t.pollRead(ctx, nodeID, "/metrics", 64<<10, &wire); e != nil {
+		return HostMetrics{}, e
+	}
+	return HostMetrics(wire), nil
+}
+
+// ListAssets reads GET /assets over the pinned/registered mTLS transport.
+func (t *UserTransport) ListAssets(ctx context.Context, nodeID uuid.UUID) ([]AssetFile, error) {
+	resp, err := t.requestAsset(ctx, nodeID, http.MethodGet, "/assets", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrAgentUnsupported
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAssetBytes+1))
+	if err != nil || len(body) > maxAssetBytes {
+		return nil, ErrAgentUnconfirmed
+	}
+	var out assetListResponse
+	if !decodeAssetJSON(body, &out) || out.Files == nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	seen := make(map[string]struct{}, len(out.Files))
+	for i := range out.Files {
+		if !validAssetFile(out.Files[i]) {
+			return nil, ErrAgentUnconfirmed
+		}
+		if _, ok := seen[out.Files[i].Name]; ok {
+			return nil, ErrAgentUnconfirmed
+		}
+		seen[out.Files[i].Name] = struct{}{}
+	}
+	return out.Files, nil
+}
+
+// PutAsset writes one complete asset using PUT /assets/{name}. The hash is
+// checked before any network request and again against the agent's response.
+func (t *UserTransport) PutAsset(ctx context.Context, nodeID uuid.UUID, name string, body []byte, sha256Hex string) (AssetFile, error) {
+	if !ValidAssetName(name) || len(body) > maxAssetBytes || !validAssetSHA(sha256Hex) {
+		return AssetFile{}, errInvalidAssetCommand
+	}
+	hash := sha256.Sum256(body)
+	got := hex.EncodeToString(hash[:])
+	if strings.ToLower(sha256Hex) != got {
+		return AssetFile{}, errInvalidAssetCommand
+	}
+	path := "/assets/" + name
+	resp, err := t.requestAsset(ctx, nodeID, http.MethodPut, path, body, got)
+	if err != nil {
+		return AssetFile{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return AssetFile{}, ErrAgentUnsupported
+	}
+	if resp.StatusCode != http.StatusOK {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10+1))
+	if err != nil || len(reply) > 16<<10 {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	var out AssetFile
+	if !decodeAssetJSON(reply, &out) || out.Name != name || out.Sha256 != got || out.Size != int64(len(body)) {
+		return AssetFile{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+// requestAsset is the raw-body sibling of requestAgent. Keeping it separate
+// prevents []byte from being JSON/base64 encoded while preserving the same
+// registered-address and client-certificate selection rules.
+func (t *UserTransport) requestAsset(ctx context.Context, nodeID uuid.UUID, method, path string, body []byte, sha256Hex string) (*http.Response, error) {
+	if nodeID == uuid.Nil {
+		return nil, errInvalidAssetCommand
+	}
+	target := t.pinned
+	if target == nil {
+		var err error
+		target, err = t.nodes.transportTarget(ctx, nodeID, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if target.node != nodeID {
+		return nil, ErrAgentUnavailable
+	}
+	client, err := t.httpClient(target.material)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := url.URL{Scheme: "https", Host: target.host, Path: path}
+	isPut := method == http.MethodPut
+	var reader io.Reader
+	if isPut {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), reader)
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	if isPut {
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-Content-Sha256", sha256Hex)
+	}
+	if path == "/assets" {
+		if tr, ok := client.Transport.(*http.Transport); ok {
+			one := tr.Clone()
+			one.DisableKeepAlives = true
+			client = &http.Client{Transport: one, CheckRedirect: client.CheckRedirect, Timeout: client.Timeout}
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("read node assets: %w", ctx.Err())
+		}
+		return nil, ErrAgentUnconfirmed
+	}
+	return resp, nil
+}
+
+func (t *UserTransport) CoreInstallation(ctx context.Context, nodeID, jobID uuid.UUID) (CoreInstallation, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/core-installations/"+jobID.String(), nil)
+	if err != nil {
+		return CoreInstallation{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == http.StatusNotFound {
+			body, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+			if readErr == nil && len(body) <= 1<<20 && coreInstallationFailureCode(body) == "INSTALL_NOT_FOUND" {
+				return CoreInstallation{}, fmt.Errorf("%w (HTTP 404)", ErrCoreInstallationNotFound)
+			}
+		}
+		return CoreInstallation{}, fmt.Errorf("core installation status HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || len(body) > 1<<20 {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	var out CoreInstallation
+	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() || out.Engine == "" || out.Status == "" {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func coreInstallationFailureCode(body []byte) string {
+	var failure struct {
+		Error string `json:"error"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&failure) != nil || dec.Decode(new(any)) != io.EOF {
+		return ""
+	}
+	return failure.Error
+}
+
+func (t *UserTransport) SubmitCoreInstallation(ctx context.Context, nodeID, jobID uuid.UUID, in SubmitCoreInstallationInput) (CoreInstallation, error) {
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPut, "/core-installations/"+jobID.String(), in)
+	if err != nil {
+		return CoreInstallation{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed {
+			return CoreInstallation{}, fmt.Errorf("%w (HTTP %d)", ErrAgentUnsupported, res.StatusCode)
+		}
+		return CoreInstallation{}, fmt.Errorf("submit core installation HTTP %d", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || len(body) > 1<<20 {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	var out CoreInstallation
+	if json.Unmarshal(body, &out) != nil || out.ID != jobID.String() || out.Engine == "" || out.Status == "" {
+		return CoreInstallation{}, ErrAgentUnconfirmed
+	}
+	return out, nil
+}
+
+func (t *UserTransport) LiveSessions(ctx context.Context, nodeID uuid.UUID) (LiveSessions, error) {
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var out LiveSessions
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodGet, "/sessions", nil)
+	if err != nil {
+		return LiveSessions{}, fmt.Errorf("read live sessions: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return LiveSessions{}, SessionHTTPError{Status: resp.StatusCode}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20+1))
+	if err != nil {
+		return LiveSessions{}, fmt.Errorf("read sessions response: %w", err)
+	}
+	if len(raw) > 8<<20 {
+		return LiveSessions{}, fmt.Errorf("sessions response too large")
+	}
+	if err := validateLiveSessionsEnvelope(raw); err != nil {
+		return LiveSessions{}, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return LiveSessions{}, fmt.Errorf("decode sessions response: %w", err)
+	}
+	return out, nil
+}
+
+func (t *UserTransport) RestartSession(ctx context.Context, nodeID uuid.UUID, in RestartSessionInput) (RestartSessionResult, error) {
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var out RestartSessionResult
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/sessions/restart", in)
+	if err != nil {
+		return RestartSessionResult{}, fmt.Errorf("restart sessions: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return RestartSessionResult{}, SessionHTTPError{Status: resp.StatusCode}
+	}
+	if err := readRestartResult(resp.Body, &out); err != nil {
+		return RestartSessionResult{}, err
+	}
+	return out, nil
+}
+
+// PollTorrentObservations reads the node's bounded torrent report. Validation
+// is deliberately strict because these values become durable metering rows.
+func (t *UserTransport) PollTorrentObservations(ctx context.Context, nodeID uuid.UUID, recording bool) (TorrentObservation, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	res, err := t.requestAgent(ctx, nodeID, http.MethodPost, "/torrent-observations", struct {
+		Recording bool `json:"recording"`
+	}{recording})
+	if err != nil {
+		return TorrentObservation{}, time.Time{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.ContentLength > 2<<20 || res.TLS == nil || len(res.TLS.PeerCertificates) == 0 {
+		return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+	}
+	var out TorrentObservation
+	dec := json.NewDecoder(io.LimitReader(res.Body, 2<<20))
+	if err := dec.Decode(&out); err != nil || len(out.Samples) > 8192 {
+		return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+	}
+	now := time.Now().Unix()
+	for _, s := range out.Samples {
+		if len(s.ID) != 32 || strings.TrimSpace(s.ID) != s.ID {
+			return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+		}
+		if _, err := hex.DecodeString(s.ID); err != nil || s.UserID == uuid.Nil || s.Count < 1 || s.Count > 2147483647 || s.At < now-180 || s.At > now+2 {
+			return TorrentObservation{}, time.Time{}, ErrAgentUnconfirmed
+		}
+	}
+	return out, res.TLS.PeerCertificates[0].NotAfter, nil
+}
+
+// SendGRECommand uses the registered mTLS identity for precisely node.
+// It verifies the echo before returning it to the persisted pair barrier.
+func (t *UserTransport) SendGRECommand(ctx context.Context, node uuid.UUID, command wire.GRECommand, deadline time.Time) (wire.GREACK, error) {
+	var ack wire.GREACK
+	if node == uuid.Nil || node != command.NodeID || deadline.IsZero() {
+		return ack, ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	reply, err := t.exchange(ctx, node, http.MethodPost, wire.GREControlPath, command)
+	if err != nil {
+		return ack, err
+	}
+	keys := []string{"linkId", "revision", "attemptId", "nodeId", "peerNodeId", "generation", "peerGeneration", "phase"}
+	if command.Command != wire.GRERemove {
+		keys = append(keys, "expiresAt")
+	}
+	if _, ok := agentFields(reply.body, true, keys...); !ok || json.Unmarshal(reply.body, &ack) != nil || ack.GREIdentity != command.GREIdentity {
+		return wire.GREACK{}, ErrAgentUnconfirmed
+	}
+	return ack, nil
+}
+
+// ReadGREGeneration checks the generation of the registered mTLS endpoint.
+func (t *UserTransport) ReadGREGeneration(ctx context.Context, node uuid.UUID) (wire.GREGeneration, error) {
+	var g wire.GREGeneration
+	reply, err := t.exchange(ctx, node, http.MethodGet, wire.GREGenerationPath, nil)
+	if err != nil {
+		return g, err
+	}
+	if _, ok := agentFields(reply.body, true, "nodeId", "generation"); !ok ||
+		json.Unmarshal(reply.body, &g) != nil || g.NodeID != node || g.Generation == uuid.Nil {
+		return wire.GREGeneration{}, ErrAgentUnconfirmed
+	}
+	return g, nil
+}
+
+// AdmitGREIntent installs the frozen local intent. The request is safe to
+// retry with the same identity, material and lease cap.
+func (t *UserTransport) AdmitGREIntent(ctx context.Context, node uuid.UUID, intent wire.GREAdmittedIntent, deadline time.Time) error {
+	if node == uuid.Nil || intent.NodeID != node || deadline.IsZero() {
+		return ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, wire.GREIntentPath, intent)
+	if err != nil {
+		return fmt.Errorf("send GRE intent: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return greAgentResponseError(resp, "intent")
+	}
+	return nil
+}
+
+// AdmitGREProof delivers short-lived evidence over the registered node's
+// authenticated mTLS connection. The agent must match its boot generation.
+func (t *UserTransport) AdmitGREProof(ctx context.Context, node uuid.UUID, bundle wire.GREProofBundle, deadline time.Time) error {
+	if node == uuid.Nil || node != bundle.NodeID || bundle.Generation == uuid.Nil || !time.Now().Before(deadline) {
+		return ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, wire.GREProofPath, bundle)
+	if err != nil {
+		return fmt.Errorf("send GRE proof: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		return greAgentResponseError(resp, "proof")
+	}
+	return nil
+}
+
+// ErrGREAgentRefused marks a recognized negative response from the authenticated GRE endpoint.
+// A missing response or invalid ACK is still only ErrAgentUnconfirmed.
+var ErrGREAgentRefused = fmt.Errorf("%w: GRE operation refused", ErrAgentUnconfirmed)
+
+func greRefusalStatus(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+func greAgentResponseError(resp *http.Response, operation string) error {
+	cause := ErrAgentUnconfirmed
+	if greRefusalStatus(resp.StatusCode) {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+		if err == nil && len(body) <= maxUserAckBytes {
+			if fields, ok := agentFields(body, false, "error"); ok &&
+				greRefusalCode(resp.StatusCode, operation, agentString(fields["error"])) {
+				cause = ErrGREAgentRefused
+			}
+		}
+	}
+	return fmt.Errorf("%w: GRE %s HTTP %d", cause, operation, resp.StatusCode)
+}
+
+func greRefusalCode(status int, operation, code string) bool {
+	switch status {
+	case http.StatusBadRequest:
+		return code == "GRE_INVALID"
+	case http.StatusUnauthorized:
+		return code == "GRE_UNAUTHORIZED"
+	case http.StatusForbidden:
+		return code == "GRE_IDENTITY_MISMATCH"
+	case http.StatusConflict:
+		switch operation {
+		case "control":
+			return code == "GRE_NOT_ADMITTED" || code == "GRE_STALE" || code == "GRE_REFUSED"
+		case "intent":
+			return code == "GRE_NOT_ADMITTED" || code == "GRE_STALE"
+		case "proof":
+			return code == "GRE_UNVERIFIED"
+		}
+	}
+	return false
+}

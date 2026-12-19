@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import QRCode from 'qrcode-svg';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { endSessionsBefore, revokeToken } from './revoked-tokens.js';
 import { requireAuth, requireSession } from './auth.hook.js';
@@ -11,6 +12,7 @@ import { mapAdminToPublic } from '../admin/admin.mapper.js';
 import { notifyTelegramAsync, escapeMarkdown, redactIp, redactUsername } from '../../lib/notify/telegram-notify.js';
 import { loginAttempts } from '../../lib/infra/metrics.js';
 import { config } from '../../config.js';
+import { prisma } from '../../prisma.js';
 import { subscriptionLinkOrigin } from '../subscription/subscription.link.js';
 import { audit } from '../audit/audit.hook.js';
 import { signInTarget } from '../audit/audit.targets.js';
@@ -269,7 +271,19 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (!admin) {
         return reply.code(404).send({ error: 'NOT_FOUND', message: 'Admin not found' });
       }
-      return reply.send(mapAdminToPublic(admin));
+      const account = mapAdminToPublic(admin);
+      if (request.apiToken) return reply.send(account);
+      try {
+        const login = await prisma.adminAuditEvent.findFirst({
+          where: { action: 'auth.login', outcome: 'ok', actorKind: 'admin', actorId: admin.id, targetKind: 'admin', targetId: admin.id },
+          orderBy: { at: 'desc' },
+          select: { at: true },
+        });
+        return reply.send({ ...account, lastSuccessfulLoginAt: login?.at.toISOString() ?? null });
+      } catch (err) {
+        request.log.warn({ err }, 'Could not read the last successful sign-in');
+        return reply.send(account);
+      }
     },
   );
 
@@ -326,7 +340,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     sessionAuth,
     async (request, reply) => {
       try {
-        return reply.send(await twofa.setupTotp(request.admin!.id));
+        const setup = await twofa.setupTotp(request.admin!.id);
+        const svg = new QRCode({content:setup.uri, padding:4, width:124, height:124, join:true}).svg();
+        return reply.header('Cache-Control', 'no-store').send({...setup, qr: Buffer.from(svg).toString('base64')});
       } catch (err) {
         return twofaError(reply, err) ?? Promise.reject(err);
       }

@@ -202,9 +202,9 @@ export async function portClaimsOnNode(
  * exist, so the presence of its block IS the answer and its list can never be
  * the empty-or-silent pair the cores have to be read through.
  */
-function certaintyOf(inventory: NodeCores | null): PortCertainty {
+export function certaintyOf(inventory: NodeCores | null): PortCertainty {
   if (!inventory || inventory.cores.length === 0) return 'partial';
-  return inventory.cores.every((c) => c.reservedPorts !== undefined) ? 'full' : 'partial';
+  return inventory.cores.every((c) => Array.isArray(c.reservedPorts)) ? 'full' : 'partial';
 }
 
 /**

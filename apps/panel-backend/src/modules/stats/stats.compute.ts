@@ -98,10 +98,11 @@ export interface NodeStatsInput {
   nodeTotals?: { upload: bigint; download: bigint };
 }
 
-/** One per-user `user_traffic` increment (used+lifetime). Never 0 (A-121). */
+/** One per-user billing increment and its unscaled activity evidence. */
 export interface UserTrafficRow {
   userId: string;
   scaled: bigint;
+  hasActivity: boolean;
 }
 
 /** One per-user `node_user_usage_history` daily-bucket increment. */
@@ -235,6 +236,55 @@ export interface CoreTotalEntry {
 }
 
 /**
+ * Split users for a response whose top-level cumulative bit is true.
+ *
+ * New agents tag each user explicitly.  Older mixed-node agents omitted that
+ * field, however, while still reporting protocol/engine on both the user and
+ * core rows.  In that narrow case the matching core is the authoritative
+ * counter mode.  If no unambiguous match exists, retain the historical
+ * all-users-cumulative fallback.
+ */
+export function classifyCumulativeUsers(
+  users: StatsUserEntry[],
+  cores: CoreTotalEntry[],
+): { cumulative: StatsUserEntry[]; delta: StatsUserEntry[] } {
+  if (users.some((u) => u.cumulative !== undefined)) {
+    return {
+      cumulative: users.filter((u) => u.cumulative),
+      delta: users.filter((u) => !u.cumulative),
+    };
+  }
+
+  const modes = new Map<string, boolean>();
+  const conflicted = new Set<string>();
+  for (const core of cores) {
+    if (core.noData || !core.protocol || !core.engine) continue;
+    const key = `${core.protocol}|${core.engine}`;
+    if (conflicted.has(key)) continue;
+    const previous = modes.get(key);
+    if (previous !== undefined && previous !== core.cumulative) {
+      modes.delete(key);
+      conflicted.add(key);
+      continue;
+    }
+    modes.set(key, core.cumulative);
+  }
+
+  const modeOf = (u: StatsUserEntry): boolean | undefined => {
+    if (!u.protocol || !u.engine) return undefined;
+    const key = `${u.protocol}|${u.engine}`;
+    return modes.has(key) ? modes.get(key) : undefined;
+  };
+  if (!users.some((u) => modeOf(u) !== undefined)) {
+    return { cumulative: users, delta: [] };
+  }
+  return {
+    cumulative: users.filter((u) => modeOf(u) !== false),
+    delta: users.filter((u) => modeOf(u) === false),
+  };
+}
+
+/**
  * A-152: the node's raw bytes this poll, adapter by adapter. A cumulative
  * adapter is deltaed against its own snapshot (first sight baselines to 0, a
  * drop below the snapshot is a restart and re-baselines to 0); a delta adapter
@@ -257,7 +307,12 @@ export function computeNodeTotalsFromCores(
     if (c.noData) continue;
     const inB = BigInt(c.bytesIn || 0);
     const outB = BigInt(c.bytesOut || 0);
-    if (!c.cumulative) {
+    // mtg exposes Prometheus counters.  The node wire leaves the generic
+    // cumulative bit false for this single-counter adapter, but these totals
+    // still represent lifetime values and must be deltaed against their own
+    // adapter snapshot.
+    const cumulative = c.cumulative || (c.protocol === 'mtproto' && c.engine === 'mtproto');
+    if (!cumulative) {
       upload += inB;
       download += outB;
       continue;
@@ -289,7 +344,7 @@ export function computeNodeStatsWrites(input: NodeStatsInput): NodeStatsWrites {
   // the same target row twice in one statement (Postgres error 21000). Summing
   // each entry's scaled bytes here matches the old per-user loop exactly (it ran
   // one increment per entry) and keeps userIds unique in the unnest array.
-  const usedByUser = new Map<string, bigint>();
+  const usedByUser = new Map<string, UserTrafficRow>();
   const histByUser = new Map<string, { in: bigint; out: bigint }>();
   const clamped: { userId: string; bytesIn: number; bytesOut: number }[] = [];
   const ceiling =
@@ -322,17 +377,17 @@ export function computeNodeStatsWrites(input: NodeStatsInput): NodeStatsWrites {
     // A user who moved nothing is not written: no row, no online touch, on
     // every protocol (A-121, see above).
     if (delta === 0n) continue;
-    usedByUser.set(u.userId, (usedByUser.get(u.userId) ?? 0n) + scale(delta));
+    const traffic = usedByUser.get(u.userId) ?? { userId: u.userId, scaled: 0n, hasActivity: false };
+    traffic.scaled += scale(delta);
+    traffic.hasActivity ||= inB >= 0n && outB >= 0n && delta > 0n;
+    usedByUser.set(u.userId, traffic);
     const h = histByUser.get(u.userId) ?? { in: 0n, out: 0n };
     h.in += scale(inB);
     h.out += scale(outB);
     histByUser.set(u.userId, h);
   }
 
-  const userTrafficRows: UserTrafficRow[] = [];
-  for (const [userId, scaled] of usedByUser) {
-    userTrafficRows.push({ userId, scaled });
-  }
+  const userTrafficRows = [...usedByUser.values()];
   const historyRows: UserHistoryRow[] = [];
   for (const [userId, h] of histByUser) {
     historyRows.push({ userId, bytesIn: h.in, bytesOut: h.out });

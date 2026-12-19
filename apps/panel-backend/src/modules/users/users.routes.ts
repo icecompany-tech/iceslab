@@ -11,6 +11,7 @@ import {
 } from './users.schemas.js';
 import * as usersService from './users.service.js';
 import { mapUserToPublic } from './users.mapper.js';
+import { USER_TRAFFIC_INCLUDE } from './users.repository.js';
 import { getUserDelivery } from './users.delivery.js';
 import { userLiveAfterRemoval } from '../stats/lingering.js';
 import { prisma } from '../../prisma.js';
@@ -232,7 +233,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   ): Promise<unknown> => {
     const users = await prisma.user.findMany({
       where: { ...where, deletedAt: null },
-      include: { traffic: { include: { lastConnectedNode: { select: { id: true, name: true } } } } },
+      include: { traffic: { include: USER_TRAFFIC_INCLUDE } },
       // Stable order, oldest first: without it the same request can come back
       // in a different order and a caller that takes "the first one" behaves
       // differently on identical data.
@@ -250,7 +251,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   ): Promise<unknown> => {
     const user = await prisma.user.findFirst({
       where: { ...where, deletedAt: null },
-      include: { traffic: { include: { lastConnectedNode: { select: { id: true, name: true } } } } },
+      include: { traffic: { include: USER_TRAFFIC_INCLUDE } },
     });
     if (!user) return reply.code(404).send({ error: 'USER_NOT_FOUND' });
     return reply.send(mapUserToPublic(user, user.traffic));

@@ -925,3 +925,8 @@ func (a *Adapter) ReservedPorts() []core.ReservedPort {
 func (a *Adapter) CoreVersion() string {
 	return a.versions.Version(a.cfg.BinaryPath, []string{"version"}, nil)
 }
+
+// SyncUserState reapplies the roster after a revision whose outcome was uncertain.
+func (a *Adapter) SyncUserState(userID string) error {
+	return a.kick(userID)
+}

@@ -1,7 +1,10 @@
 package singbox
 
 import (
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -254,6 +257,50 @@ func TestRenderXrayFamilyConfigVmessTrojan(t *testing.T) {
 	}
 }
 
+func TestHysteriaPrefersPushedPair(t *testing.T) {
+	s := httptest.NewTLSServer(nil)
+	defer s.Close()
+	c := s.TLS.Certificates[0]
+	key, err := x509.MarshalPKCS8PrivateKey(c.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]}))
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
+	wire, err := json.Marshal(map[string]string{"tlsCertPem": certPEM, "tlsKeyPem": keyPEM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Adapter{protocol: "hysteria"}
+	in, err := a.parseInbound(443, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := renderHysteria2Config("fallback.pem", "fallback.key", "", in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc sbConfig
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Inbounds) != 1 || doc.Inbounds[0].TLS == nil {
+		t.Fatal("missing TLS")
+	}
+	pair := doc.Inbounds[0].TLS
+	if pair.CertificatePath != "" || pair.KeyPath != "" || strings.Join(pair.Certificate, "\n") != strings.TrimSpace(certPEM) || strings.Join(pair.Key, "\n") != strings.TrimSpace(keyPEM) {
+		t.Fatal("unexpected TLS source")
+	}
+}
+
+func TestHysteriaRejectsIncompleteNodePair(t *testing.T) {
+	for _, in := range []InboundConfig{{TLSKeyPEM: "fixture"}, {TLSCertPEM: "fixture"}, {TLSCertPEM: "wrong", TLSKeyPEM: "fixture"}} {
+		if _, err := renderHysteria2Config("fallback.pem", "fallback.key", "", in, nil); err == nil || strings.Contains(err.Error(), "fixture") {
+			t.Fatal("invalid node pair accepted or exposed")
+		}
+	}
+}
+
 func TestRenderHysteria2Config(t *testing.T) {
 	users := map[string]userEntry{"u1": {Password: "hp1"}}
 	blob, err := renderHysteria2Config("/c.pem", "/k.pem", "127.0.0.1:8085", InboundConfig{
@@ -349,6 +396,24 @@ func TestRenderShadowsocksConfig(t *testing.T) {
 	// The raw JSON must not carry a "tls" key.
 	if strings.Contains(string(blob), `"tls"`) {
 		t.Error("shadowsocks config should not contain a tls field")
+	}
+}
+
+func TestShadowTLSWithdrawsBothListenersWithoutUsers(t *testing.T) {
+	const secret = "fixture-inner-key"
+	cfg := InboundConfig{ListenPort: 443, ShadowtlsHandshake: "test.invalid", ServerPSK: secret}
+	for _, stats := range []string{"", "127.0.0.1:8087"} {
+		blob, err := renderShadowtlsConfig(stats, cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Inbounds []json.RawMessage }
+		if err := json.Unmarshal(blob, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Inbounds == nil || len(doc.Inbounds) != 0 || strings.Contains(string(blob), secret) {
+			t.Fatal("empty roster kept a listener or server key")
+		}
 	}
 }
 

@@ -1,18 +1,22 @@
 import {
   CORE_COMPONENTS,
   checkCoreVersionIntent,
+  type CoreArch,
   type CoreComponent,
   type NodeCoreVersions,
 } from '@iceslab/shared';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { prisma } from '../../prisma.js';
+import { adapterSchema, managedComponent } from '../core-releases/managed-adapters.js';
+import { allowed, CatalogError, hysteriaAssets, catalogComponents, managedSelection, published } from '../core-releases/catalog.js';
 
 /**
  * Node.coreVersions: which core versions the operator wants on one node.
  *
  * An intent, not a report (that is `cores`). Stored as { component: version };
- * a missing key is the pin, so '{}' follows the manifest when the pin moves.
- * Every write is checked against the manifest: a component it knows, and a
- * version it lists, because the manifest is where a version gets its sha256 and
- * a version without one is not installed.
+ * a missing key follows the configured catalogue default or the built-in pin.
+ * Managed pins can identify a custom catalogue as UUID@version. An assignment requires
+ * an asset URL and digest for the node architecture. Mieru uses the server component mita.
  */
 
 /**
@@ -59,6 +63,7 @@ export function readCoreVersions(raw: unknown): NodeCoreVersions {
 export function applyCoreVersionsPatch(
   stored: NodeCoreVersions,
   patch: CoreVersionsPatch | null,
+  catalogSelections: NodeCoreVersions = {},
 ): NodeCoreVersions {
   const next: NodeCoreVersions = patch === null ? {} : { ...stored };
   if (patch) {
@@ -69,7 +74,58 @@ export function applyCoreVersionsPatch(
       else next[component] = value;
     }
   }
-  const problems = checkCoreVersionIntent(next);
+  const validated = { ...next };
+  for (const component of catalogComponents) {
+    if (catalogSelections[component] === validated[component]) delete validated[component];
+  }
+  const problems = checkCoreVersionIntent(validated);
   if (problems.length) throw new CoreVersionIntentError(problems);
   return next;
+}
+
+
+export async function applyCatalogPatch(
+  stored: NodeCoreVersions, patch: CoreVersionsPatch | null, arch?: CoreArch, db: Prisma.TransactionClient = prisma,
+) {
+  const label = patch && ('hysteria' in patch ? patch.hysteria : stored.hysteria);
+  const valid: NodeCoreVersions = {};
+  if (label && checkCoreVersionIntent({ hysteria: label }).length) {
+    const release = await published(label, db);
+    const assets = release && hysteriaAssets(release);
+    if (release && allowed(release.version) && (label === stored.hysteria || (release.issue !== 'UPSTREAM_CHANGED' && assets?.length && assets.every(a => a.verified) && (!arch || assets.some(a => a.arch === arch))))) {
+      valid.hysteria = label;
+    }
+  }
+  for (const adapter of adapterSchema.options) {
+    const component = managedComponent(adapter);
+    const pin = patch && (component in patch ? patch[component] : stored[component]);
+    if (arch && stored[component] && (patch === null || patch[component] === null)) {
+      const { managedChoices } = await import('../core-releases/xray-catalog.js');
+      if (!(await managedChoices(adapter, arch, db, adapter)).recommended) {
+        throw new CoreVersionIntentError([component + ': the catalogue default has no verified release for ' + arch]);
+      }
+    }
+    if (!pin) continue;
+    const { managedCatalog } = await import('../core-releases/xray-catalog.js');
+    try {
+      const { catalogId, version } = managedSelection(adapter, pin);
+      const { releases } = await managedCatalog(catalogId, db, adapter);
+      const release = releases.find(r => r.version === version && r.compatible);
+      // Existing pins survive hiding. New assignments require a visible, verified file.
+      const usable = release && (stored[component] === pin
+        ? release.assets.some(a => a.verified)
+        : arch ? release.visibleArches.includes(arch) : release.visibleArches.length > 0);
+      if (!usable) {
+        const problems = checkCoreVersionIntent({ [component]: pin });
+        throw new CoreVersionIntentError(!release && problems.length ? problems : [component + ': release unavailable for this node']);
+      }
+      valid[component] = pin;
+    } catch (err) {
+      if (err instanceof CatalogError && (err.status === 400 || err.status === 404)) {
+        throw new CoreVersionIntentError([component + ': unknown catalogue']);
+      }
+      throw err;
+    }
+  }
+  return applyCoreVersionsPatch(stored, patch, valid);
 }

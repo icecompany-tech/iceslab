@@ -1,3 +1,4 @@
+import { patchRecipes, payloadRecipes } from '../core-releases/install-recipes.js';
 import { randomBytes } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.js';
 import { bootstrapUsable, buildNodePayload } from './node-payload.js';
@@ -5,6 +6,7 @@ import { eventBus } from '../../lib/infra/event-bus.js';
 import { prisma } from '../../prisma.js';
 import { anyChanged } from '../../lib/util/same-value.js';
 import { NODE_LINK_FIELDS } from '../hosts/hosts.freshness.js';
+import { isDeepStrictEqual } from 'node:util';
 import * as repo from './nodes.repository.js';
 import { getPanelPublicIp } from './panel-ip.js';
 import { issueBootstrapToken } from './bootstrap.service.js';
@@ -26,8 +28,9 @@ import type {
   ListNodesQuery,
   HardeningInput,
 } from './nodes.schemas.js';
-import { resolveCoreVersions, type EngineName } from '@iceslab/shared';
-import { applyCoreVersionsPatch, readCoreVersions } from './node-core-versions.js';
+import type { EngineName, NodeCores } from '@iceslab/shared';
+import { resolveNodeCatalog } from '../core-releases/catalog.js';
+import { applyCatalogPatch, readCoreVersions } from './node-core-versions.js';
 import { hostsByEngine, withNeededBy } from './node-core-gate.js';
 import { cascadeNeedsByNode, type CascadeEngineNeed } from './node-cascade-needs.js';
 import { engineSet, resolveNodeEngines } from './node-intended-engines.js';
@@ -134,10 +137,11 @@ export async function createNode(
   if (byAddress) throw new NodeAlreadyExistsError('address', input.address);
 
   // Checked before the row exists: a refused version creates nothing.
-  const coreVersions = applyCoreVersionsPatch({}, input.coreVersions ?? {});
+  const coreVersions = await applyCatalogPatch({}, input.coreVersions ?? {});
   // The set of cores, the label derived from it and the sing-box flag, in step.
   const engines = resolveNodeEngines(input);
 
+  const installVersions = await resolveNodeCatalog(coreVersions, engines.intendedEngines);
   let node;
   try {
     node = await repo.create({
@@ -161,6 +165,7 @@ export async function createNode(
       singboxEngine: engines.singboxEngine,
       // Which core versions to install; '{}' (every pin) when none were chosen.
       coreVersions,
+      coreRecipes: patchRecipes({}, input.coreRecipes ?? {}),
       // Slice 38: heartbeat-self-destruct secret. 32 bytes of entropy is
       // overkill for HMAC-SHA256 keying, but stays well under the 64-byte
       // block size and matches our convention for symmetric secrets.
@@ -173,13 +178,13 @@ export async function createNode(
   // A-295: the payload the bootstrap redeem hands out, built by the same
   // function, for the operator who pastes or downloads it instead of using
   // the token. Only here: the panel keeps no node key to issue it again.
-  const payload = await buildNodePayload(node, resolveCoreVersions(coreVersions));
+  const payload = await buildNodePayload(node, installVersions);
 
   const tokenInfo = await issueBootstrapToken(node.id);
   const bootstrap: BootstrapInfo = {
     token: tokenInfo.token,
     expiresAt: tokenInfo.expiresAt.toISOString(),
-    ...(await installOf(ctx.panelUrl, tokenInfo.token, node.address, input.hardening, intendedEngines(node))),
+    ...(await installOf(ctx.panelUrl, tokenInfo.token, node.address, input.hardening, intendedEngines(node), Boolean(payloadRecipes(node.coreRecipes)['tproxy-server']))),
   };
 
   // Trigger backfill so existing active users land on this fresh node.
@@ -235,8 +240,10 @@ export function appendHardeningFlags(lines: string[], hardening?: HardeningInput
  * In the order of ENGINE_NAMES, so one set is always one line. null for the
  * empty set: no flag, and the installer puts the agent alone.
  */
-export function enginesFlag(engines: readonly EngineName[]): string | null {
-  return engines.length > 0 ? `--engines ${engineSet(engines).join(',')}` : null;
+export function enginesFlag(engines: readonly EngineName[], includeWeb = false): string | null {
+  const selected: string[] = engineSet(engines);
+  if (includeWeb) selected.push('tproxy-server');
+  return selected.length > 0 ? `--engines ${selected.join(',')}` : null;
 }
 
 export interface InstallCommandInput {
@@ -248,6 +255,7 @@ export interface InstallCommandInput {
   nodeAddress?: string;
   hardening?: HardeningInput | null;
   engines: readonly EngineName[];
+  includeWeb?: boolean;
   /** The panel's public IP, or null when every probe failed. */
   panelIp: string | null;
   /** ACME_DEFAULT_EMAIL, trimmed; empty when unset. */
@@ -293,8 +301,16 @@ export function buildInstallCommand(input: InstallCommandInput): string {
   const flags = input.payloadFile
     ? [`--payload-file ${input.payloadFile}`]
     : [`--panel-url ${input.panelUrl}`, `--bootstrap ${input.token}`];
-  const engines = enginesFlag(input.engines);
+  const engines = enginesFlag(input.engines, input.includeWeb);
   if (engines) flags.push(engines);
+  // An HTTPS ticket resolves the current recommendation when the node redeems it.
+  // Older installers must stop before silently substituting their built-in pin.
+  if (input.engines.some(engine => engine === 'xray' || engine === 'singbox' || engine === 'hysteria'))
+    flags.push('--require-github-releases');
+  if (input.engines.includes('mieru')) flags.push('--require-mieru-release');
+  if (input.engines.includes('mtproto')) flags.push('--require-mtg-release');
+  if (input.includeWeb || input.engines.some(engine => engine === 'naive' || engine === 'amneziawg'))
+    flags.push('--require-core-recipes');
 
   // Slice S7: the panel's egress IP locks the agent's UFW to it. When every
   // probe failed (offline egress?) the operator substitutes it by hand.
@@ -370,6 +386,7 @@ export async function installOf(
   nodeAddress: string | undefined,
   hardening: HardeningInput | null | undefined,
   engines: readonly EngineName[],
+  includeWeb = false,
 ): Promise<{ command: string; payloadOnly: boolean }> {
   const payloadOnly = !bootstrapUsable(panelUrl);
   const command = panelInstallCommand({
@@ -379,6 +396,7 @@ export async function installOf(
     nodeAddress,
     hardening,
     engines,
+    includeWeb,
     panelIp: await getPanelPublicIp(),
     acmeEmail: (process.env.ACME_DEFAULT_EMAIL ?? '').trim(),
   });
@@ -529,11 +547,6 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
     data.hardening =
       (input.hardening as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
   }
-  // Э3 F: the node's resolver. Prisma.JsonNull for the same reason as hardening
-  // above: clearing a jsonb column needs JsonNull, not raw null.
-  if (input.dns !== undefined) {
-    data.dns = (input.dns as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
-  }
   // Э3: attaching or detaching the node-level policy. Checked BEFORE the write,
   // so a policy this node cannot carry out (a WARP rule with no WARP here, a
   // cascade direction this node does not dial) is refused on the screen where
@@ -542,16 +555,6 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
     if (input.policyId) await assertPolicyFitsNode(input.policyId, id);
     data.policyId = input.policyId;
   }
-  // Which core versions the operator wants. `'coreVersions' in input`, not
-  // `??`: an absent key is no edit, null is "every pin", and a map patches per
-  // component. Checked against the manifest on the merged result.
-  if ('coreVersions' in input && input.coreVersions !== undefined) {
-    data.coreVersions = applyCoreVersionsPatch(
-      readCoreVersions(existing.coreVersions),
-      input.coreVersions,
-    );
-  }
-
   // Three fields feed the config we push to the agent, so editing any of them
   // has to re-push it. Detect them before the write, otherwise the live config
   // drifts until an unrelated binding/profile edit or an agent restart happens
@@ -570,7 +573,13 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
   //             Compared by rendered form, the value carries arrays.
   const dnsChanged =
     input.dns !== undefined &&
-    JSON.stringify(input.dns ?? null) !== JSON.stringify(existing.dns ?? null);
+    !isDeepStrictEqual(input.dns ?? null, existing.dns ?? null);
+  if (dnsChanged) {
+    // The registry and editor must see a pending revision as soon as new DNS is stored.
+    data.dns = (input.dns as Prisma.InputJsonValue | null) ?? Prisma.JsonNull;
+    data.desiredRevision = { increment: 1 };
+    data.configChangedAt = new Date();
+  }
 
   // Attaching, swapping or detaching a policy changes what this node does with
   // traffic, so it has to reach the node. Detaching counts: the config must be
@@ -585,13 +594,26 @@ export async function updateNode(id: string, input: UpdateNodeInput): Promise<Pu
 
   let updated;
   try {
-    updated = await repo.updateById(id, data);
+    const patch = input.coreVersions;
+    if (patch === undefined && input.coreRecipes === undefined) {
+      updated = await repo.updateById(id, data);
+    } else {
+      updated = await prisma.$transaction(async tx => {
+        // Two independent component assignments must merge even when both dialogs started on the same node.
+        await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id}::uuid FOR UPDATE`;
+        const current = await tx.node.findFirst({ where: { id, deletedAt: null }, select: { coreVersions: true, coreRecipes: true, cores: true } });
+        if (!current) throw new NodeNotFoundError(id);
+        if (input.coreRecipes) data.coreRecipes = patchRecipes(current.coreRecipes, input.coreRecipes);
+        if (patch !== undefined) data.coreVersions = await applyCatalogPatch(readCoreVersions(current.coreVersions), patch, (current.cores as NodeCores | null)?.arch, tx);
+        return tx.node.update({ where: { id }, data });
+      });
+    }
   } catch (err) {
     throw nodeClashOf(err, input) ?? err;
   }
 
   if (domainChanged || addressChanged || dnsChanged) {
-    eventBus.emit('node.updated', { nodeId: id, nodeName: updated.name });
+    eventBus.emit('node.updated', { nodeId: id, nodeName: updated.name, ...(dnsChanged ? { revisionRecorded: true } : {}) });
   }
   if (policyChanged) {
     eventBus.emit('policy.changed', {

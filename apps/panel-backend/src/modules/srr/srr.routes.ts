@@ -4,10 +4,11 @@ import { prisma } from '../../prisma.js';
 import {
   CreateSrrSchema,
   UpdateSrrSchema,
+  ReorderSrrSchema,
   SrrIdParamSchema,
   TestSrrSchema,
 } from './srr.schemas.js';
-import { matchFormatForUserAgent, invalidateSrrCache } from './srr.service.js';
+import { matchFormatForUserAgent, invalidateSrrCache, reorderSrr, srrOrder } from './srr.service.js';
 import { FORMAT_NAMES, type SubscriptionFormat } from '@iceslab/shared';
 import { findTemplate, templateTypeForFormat } from '../subscription-templates/templates.service.js';
 
@@ -18,7 +19,7 @@ export async function srrRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/srr: list rules in evaluation order (priority ASC)
   app.get('/api/srr', auth, async (_request, reply) => {
     const rules = await prisma.subscriptionResponseRule.findMany({
-      orderBy: { priority: 'asc' },
+      orderBy: srrOrder,
     });
     return reply.send({ rules });
   });
@@ -43,6 +44,14 @@ export async function srrRoutes(app: FastifyInstance): Promise<void> {
       }
       throw err;
     }
+  });
+
+  app.put('/api/srr/reorder', auth, async (request, reply) => {
+    const { expectedIds, ids } = ReorderSrrSchema.parse(request.body);
+    const result = await reorderSrr(expectedIds, ids);
+    if (result.error === 'SRR_ORDER_CONFLICT') return reply.code(409).send(result);
+    if (result.error === 'SRR_FALLBACK_LAST') return reply.code(400).send(result);
+    return reply.send(result);
   });
 
   // PUT /api/srr/:id

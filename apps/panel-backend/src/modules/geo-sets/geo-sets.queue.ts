@@ -1,3 +1,4 @@
+import { refreshRuleSet } from '../rule-sets/rule-sets.service.js';
 import { Queue, Worker, type Job } from 'bullmq';
 import { GEO_BUILTIN, GEO_SET_KINDS, type GeoSetKind } from '@iceslab/shared';
 import { redis } from '../../lib/infra/redis.js';
@@ -48,11 +49,15 @@ export async function enqueueUrlFetch(setId: string): Promise<void> {
  */
 export async function queueDueUrlFetches(now = new Date()): Promise<number> {
   const sets = await prisma.geoSet.findMany({
-    where: { sourceType: 'url' },
-    select: { id: true, status: true, checkedAt: true, refreshHours: true },
+    where: { OR: [{ sourceType: 'url' }, { sourceType: 'rule-url', url: { not: null } }] },
+    select: { id: true, sourceType: true, status: true, checkedAt: true, refreshHours: true },
   });
   const due = sets.filter((s) => urlSetDue(s, now));
-  for (const s of due) await enqueueUrlFetch(s.id);
+  for (const s of due) {
+    if (s.sourceType === 'rule-url') {
+      await geoSetsQueue.add('refreshRuleSet', { setId: s.id }, { jobId: 'rule-' + s.id });
+    } else await enqueueUrlFetch(s.id);
+  }
   return due.length;
 }
 
@@ -76,6 +81,9 @@ export function startGeoSetsWorker(): Worker<GeoSetsJobData> {
         case 'fetchBuiltin':
           await fetchBuiltin((job.data as { kind: GeoSetKind }).kind);
           break;
+        case 'refreshRuleSet':
+          await refreshRuleSet((job.data as { setId: string }).setId);
+          break;
         case 'fetchUrl':
           await fetchUrl((job.data as { setId: string }).setId);
           break;
@@ -84,7 +92,7 @@ export function startGeoSetsWorker(): Worker<GeoSetsJobData> {
       }
     },
     // One at a time: each job holds a whole file in memory.
-    { connection: redis, concurrency: 1 },
+    { connection: redis, metrics: { maxDataPoints: 1440 }, concurrency: 1 },
   ).on('failed', (job, err) => {
     getLogger().info(`[worker:geo-sets] ${job?.name} ${JSON.stringify(job?.data)} FAILED: ${err.message}`);
   });

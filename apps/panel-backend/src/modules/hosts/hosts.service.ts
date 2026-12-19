@@ -179,7 +179,7 @@ export async function listHosts(q: ListHostsQuery): Promise<PublicHostDto[]> {
     // The two rows under the host are part of its config: an operator who moved
     // the port edited the BINDING, and every client's link changed with it.
     include: { binding: { select: LINK_STAMPS } },
-    orderBy: [{ bindingId: 'asc' }, { priority: 'asc' }, { createdAt: 'asc' }],
+    orderBy: [{ priority: 'asc' }, { bindingId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
   });
   const [reach, hidden] = await Promise.all([reachByHost(rows.map((r) => r.id)), getHiddenCascadeNodes()]);
   return rows.map((r) =>
@@ -377,7 +377,7 @@ async function planHostCreate(input: CreateHostInput): Promise<{
   // A second host on a binding that already exists is still a host put on this
   // node, and the node's core is what serves it.
   if (existing) {
-    assertCoreOnNode(node, profile);
+    await assertCoreOnNode(node, profile);
     return { bindingId: existing.id, profile };
   }
 
@@ -666,8 +666,8 @@ export async function deleteHost(id: string): Promise<void> {
 
 /**
  * Bulk-rewrite priority based on the order of the supplied host IDs. Hosts
- * outside the list are untouched. Used by the drag-and-drop UI which sends
- * the full ordered list of a binding's hosts in one request.
+ * outside the list are untouched. The drag-and-drop UI sends
+ * the full panel inventory in the desired order.
  */
 export async function reorderHosts(input: ReorderHostsInput): Promise<PublicHostDto[]> {
   const found = await prisma.host.findMany({
@@ -676,25 +676,21 @@ export async function reorderHosts(input: ReorderHostsInput): Promise<PublicHost
   });
   if (found.length !== input.hostIds.length) {
     const seen = new Set(found.map((h) => h.id));
-    const missing = input.hostIds.find((id) => !seen.has(id));
+    const missing = input.hostIds.find((id) => !seen.has(id.toLowerCase()));
     throw new HostNotFoundError(missing ?? '?');
   }
 
-  await prisma.$transaction(
+  const updated = await prisma.$transaction(
     input.hostIds.map((id, i) =>
       prisma.host.update({ where: { id }, data: { priority: i } }),
     ),
   );
 
-  // Return all touched hosts in the new order.
-  const refreshed = await prisma.host.findMany({
-    where: { id: { in: input.hostIds } },
-  });
-  const byId = new Map(refreshed.map((h) => [h.id, h]));
   // Priority decides which endpoint a client tries first, so a reorder changes
   // the subscription even though no field the user typed did.
   eventBus.emit('host.changed', {});
-  return input.hostIds.map((id) => mapHost(byId.get(id)!));
+  // Prisma returns the update results in input order, with canonical UUIDs.
+  return updated.map((host) => mapHost(host));
 }
 
 /**

@@ -3,6 +3,7 @@ import { prisma } from '../../prisma.js';
 import { redis } from '../../lib/infra/redis.js';
 import { collectSystemMetrics, type SystemMetrics } from './system-metrics.js';
 import { readCachedNodeMetrics } from '../nodes/nodes.cron.js';
+import { readCompletedUtc30dTraffic, type CompletedUtc30dTraffic } from './completed-traffic.service.js';
 
 // Dashboard overview is hit by every admin's browser every 10s. The aggregates
 // (groupBy on NodeUsageHistory + UserTraffic counts) cost a few hundred ms
@@ -19,6 +20,8 @@ import { readCachedNodeMetrics } from '../nodes/nodes.cron.js';
 // 30s cron and traffic counters are cumulative.
 const OVERVIEW_CACHE_KEY = 'dashboard:overview:v1';
 const OVERVIEW_CACHE_TTL_SECONDS = 30;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 const TOP_USERS_LIMIT = 5;
 const RECENT_EVENTS_LIMIT = 10;
@@ -48,6 +51,8 @@ export interface DashboardOverview {
     lastCalendarMonthBytes: number;
     lastYearBytes: number;
     last24hHourly: { hour: string; bytes: number }[];
+    recordedUtc24h?: { hour: string; bytes: number | null; previousBytes: number | null }[];
+    completedUtc30d?: CompletedUtc30dTraffic;
   };
   system: {
     onlineNodeCount: number;
@@ -97,8 +102,8 @@ export interface DashboardOverview {
   }[];
 }
 
-function startOfToday(): Date {
-  const d = new Date();
+function startOfToday(now = Date.now()): Date {
+  const d = new Date(now);
   d.setUTCHours(0, 0, 0, 0);
   return d;
 }
@@ -160,20 +165,37 @@ async function sumNodeUsageSince(since: Date, until?: Date): Promise<number> {
   return dl + ul;
 }
 
-async function last24hHourly(): Promise<{ hour: string; bytes: number }[]> {
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+async function hourlyTraffic(now: number, hourStart: number): Promise<
+  Pick<DashboardOverview['traffic'], 'last24hHourly' | 'recordedUtc24h'>
+> {
+  const recordedStart = hourStart - 2 * DAY_MS;
+  const legacyStart = now - DAY_MS;
   const rows = await prisma.nodeUsageHistory.groupBy({
     by: ['hour'],
-    where: { hour: { gte: since } },
+    where: { hour: { gte: new Date(recordedStart) } },
     _sum: { downloadBytes: true, uploadBytes: true },
     orderBy: { hour: 'asc' },
   });
-  return rows.map((r) => ({
-    hour: r.hour.toISOString(),
-    bytes:
-      (r._sum.downloadBytes ? Number(r._sum.downloadBytes) : 0) +
-      (r._sum.uploadBytes ? Number(r._sum.uploadBytes) : 0),
-  }));
+  const last24hHourly: DashboardOverview['traffic']['last24hHourly'] = [];
+  const recorded = new Map<number, number>();
+  for (const row of rows) {
+    const hour = row.hour.getTime();
+    const bytes = Number(row._sum.downloadBytes ?? 0n) + Number(row._sum.uploadBytes ?? 0n);
+    // The legacy cutoff is a rolling timestamp and includes the current hour.
+    if (hour >= legacyStart) last24hHourly.push({ hour: row.hour.toISOString(), bytes });
+    if (hour < hourStart) recorded.set(hour, bytes);
+  }
+  if (recorded.size === 0) return { last24hHourly };
+
+  const recordedUtc24h = Array.from({ length: 24 }, (_, index) => {
+    const hour = hourStart - DAY_MS + index * HOUR_MS;
+    return {
+      hour: new Date(hour).toISOString(),
+      bytes: recorded.get(hour) ?? null,
+      previousBytes: recorded.get(hour - DAY_MS) ?? null,
+    };
+  });
+  return { last24hHourly, recordedUtc24h };
 }
 
 async function userMetrics(): Promise<DashboardOverview['users']> {
@@ -193,7 +215,7 @@ async function userMetrics(): Promise<DashboardOverview['users']> {
         _count: { _all: true },
       }),
       prisma.userTraffic.count({
-        where: { user: { deletedAt: null }, onlineAt: { gte: onlineCutoff } },
+        where: { user: { deletedAt: null }, onlineAt: { gt: onlineCutoff } },
       }),
       prisma.userTraffic.count({
         where: { user: { deletedAt: null }, onlineAt: { gte: todayCutoff } },
@@ -201,8 +223,8 @@ async function userMetrics(): Promise<DashboardOverview['users']> {
       prisma.userTraffic.count({
         where: { user: { deletedAt: null }, onlineAt: { gte: weekCutoff } },
       }),
-      prisma.userTraffic.count({
-        where: { user: { deletedAt: null }, onlineAt: null },
+      prisma.user.count({
+        where: { deletedAt: null, OR: [{ traffic: { is: null } }, { traffic: { onlineAt: null } }] },
       }),
       prisma.user.count({ where: { deletedAt: null } }),
     ]);
@@ -222,8 +244,7 @@ async function userMetrics(): Promise<DashboardOverview['users']> {
   };
 }
 
-async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
-  const today = startOfToday();
+async function trafficMetrics(today: Date, now: number, hourStart: number): Promise<DashboardOverview['traffic']> {
   const yesterday = startOfYesterday();
   const week = startOfWeek();
   const month = startOfMonth();
@@ -242,6 +263,7 @@ async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
     lastCalendarMonthBytes,
     lastYearBytes,
     hourly,
+    completedUtc30d,
   ] = await Promise.all([
     sumNodeUsageSince(today),
     sumNodeUsageSince(yesterday, today),
@@ -254,7 +276,8 @@ async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
     sumNodeUsageSince(daysAgo(60), month),
     sumNodeUsageSince(startOfLastCalendarMonth(), calMonth),
     sumNodeUsageSince(startOfLastYear(), year),
-    last24hHourly(),
+    hourlyTraffic(now, hourStart),
+    readCompletedUtc30dTraffic(today),
   ]);
 
   return {
@@ -268,7 +291,8 @@ async function trafficMetrics(): Promise<DashboardOverview['traffic']> {
     prev30dBytes,
     lastCalendarMonthBytes,
     lastYearBytes,
-    last24hHourly: hourly,
+    ...hourly,
+    ...(completedUtc30d ? { completedUtc30d } : {}),
   };
 }
 
@@ -428,7 +452,8 @@ async function recentEvents(): Promise<DashboardOverview['recentEvents']> {
   }));
 }
 
-async function computeOverview(): Promise<DashboardOverview> {
+async function computeOverview(nowAtRequest: number, hourStart: number): Promise<DashboardOverview> {
+  const today = startOfToday(nowAtRequest);
   const [
     users,
     traffic,
@@ -442,7 +467,7 @@ async function computeOverview(): Promise<DashboardOverview> {
     hostCount,
   ] = await Promise.all([
     userMetrics(),
-    trafficMetrics(),
+    trafficMetrics(today, nowAtRequest, hourStart),
     nodeMetrics(),
     protocolMetrics(),
     topUsersToday(),
@@ -465,10 +490,15 @@ async function computeOverview(): Promise<DashboardOverview> {
     recentEvents: events,
   };
 
-  // Best-effort: never let a Redis hiccup break the dashboard response.
-  await redis
-    .set(OVERVIEW_CACHE_KEY, JSON.stringify(overview), 'EX', OVERVIEW_CACHE_TTL_SECONDS)
-    .catch(() => undefined);
+  // Both completed windows advance at the UTC hour boundary. A late result
+  // can still answer its caller, but must not be cached into the next hour.
+  const now = Date.now();
+  const expiresAt = Math.min(now + OVERVIEW_CACHE_TTL_SECONDS * 1000, hourStart + HOUR_MS);
+  if (expiresAt > now) {
+    await redis
+      .set(OVERVIEW_CACHE_KEY, JSON.stringify(overview), 'PXAT', expiresAt)
+      .catch(() => undefined);
+  }
 
   return overview;
 }
@@ -478,9 +508,11 @@ async function computeOverview(): Promise<DashboardOverview> {
 // await the same in-flight promise instead of each firing their own stampede
 // of aggregates at a 1-vCPU host. In-process (the prod deploy is single
 // instance); cleared in finally so the next post-cache miss recomputes fresh.
-let inflightOverview: Promise<DashboardOverview> | null = null;
+const inflightOverviews = new Map<number, Promise<DashboardOverview>>();
 
 export async function getOverview(): Promise<DashboardOverview> {
+  const now = Date.now();
+  const hourStart = Math.floor(now / HOUR_MS) * HOUR_MS;
   const cached = await redis.get(OVERVIEW_CACHE_KEY).catch(() => null);
   if (cached) {
     try {
@@ -490,9 +522,11 @@ export async function getOverview(): Promise<DashboardOverview> {
     }
   }
 
-  if (inflightOverview) return inflightOverview;
-  inflightOverview = computeOverview().finally(() => {
-    inflightOverview = null;
+  const inflight = inflightOverviews.get(hourStart);
+  if (inflight) return inflight;
+  const overview = computeOverview(now, hourStart).finally(() => {
+    inflightOverviews.delete(hourStart);
   });
-  return inflightOverview;
+  inflightOverviews.set(hourStart, overview);
+  return overview;
 }

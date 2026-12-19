@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+args=$*
+printf 'docker %s\n' "$args" >>"${GO94_LOG:?}"
+if [[ $args == *'exec -T postgres pg_isready'* && ! -e "${GO94_PG_MARKER:?}" ]]; then
+    : >"$GO94_PG_MARKER"
+    mkdir -p "${GO_INSTALL_ROOT:?}/src"
+    if [[ ${GO94_PG_STATE:?} == complete ]]; then
+        printf 'go94-pg-race\n' >"$GO_INSTALL_ROOT/installed"
+        printf 'GO_PROJECT=go94\n' >"$GO_INSTALL_ROOT/go.env"
+    fi
+fi
+exit 0

@@ -64,7 +64,7 @@ type UserRow = { id: string; username: string; status: string };
  * login of a socks/http door, which is the username. Ids first; a username
  * is taken from a live user before a deleted one.
  */
-async function usersOf(emails: string[]): Promise<Map<string, UserRow>> {
+export async function usersOf(emails: string[]): Promise<Map<string, UserRow>> {
   const ids = emails.filter((e) => UUID.test(e));
   const names = emails.filter((e) => !UUID.test(e));
   const [byId, byName] = await Promise.all([

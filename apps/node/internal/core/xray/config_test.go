@@ -697,8 +697,10 @@ func TestRender_Network_KCPEmitsKcpSettings(t *testing.T) {
 		if ss["network"] != "kcp" {
 			t.Errorf("network: got %v", ss["network"])
 		}
-		if _, ok := ss["kcpSettings"].(map[string]any); !ok {
+		if kcp, ok := ss["kcpSettings"].(map[string]any); !ok {
 			t.Errorf("kcpSettings missing")
+		} else if _, present := kcp["header"]; present {
+			t.Fatal("obsolete KCP header")
 		}
 	}
 }

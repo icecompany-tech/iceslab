@@ -1,6 +1,8 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import type {
   AddUserRequest,
+  AddUsersRequest,
+  AddUsersResponse,
   ApplyInboundsRequest,
   DnsCfg,
   InboundDto,
@@ -11,7 +13,7 @@ import { redis } from '../../lib/infra/redis.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../prisma.js';
 import { mtprotoSecret } from '../../core-adapters/mtproto/index.js';
-import { NodeTransport, NodeRequestError } from '../nodes/nodes.transport.js';
+import { type ConfirmedRosterScope, NodeTransport, NodeRequestError } from '../nodes/nodes.transport.js';
 import { inboundSyncJobs } from '../../lib/infra/metrics.js';
 import { allocateAwgAddresses } from '../amneziawg/awg-addresses.js';
 import { reachOfUsers } from '../users/user-reach.js';
@@ -59,14 +61,16 @@ const QUEUE_NAME = 'inbound-sync';
  * attempts, and the revision moved meanwhile, it is queued again from the
  * worker's event, where the old job no longer holds the jobId.
  */
-export async function enqueueNodePush(nodeId: string): Promise<void> {
+export async function enqueueNodePush(nodeId: string, revisionRecorded = false): Promise<void> {
   // The panel's clock, not the database's now(): lastInboundSyncAt beside it
   // is stamped by the panel too, and the node card puts the two side by side.
   // A Postgres in a VM can run seconds off the host (seen locally 22.10, a
   // test reading "changed after it was applied").
-  await prisma.$executeRaw`
-    UPDATE nodes SET desired_revision = desired_revision + 1, config_changed_at = ${new Date()}
-    WHERE id = ${nodeId}::uuid`;
+  if (!revisionRecorded) {
+    await prisma.$executeRaw`
+      UPDATE nodes SET desired_revision = desired_revision + 1, config_changed_at = ${new Date()}
+      WHERE id = ${nodeId}::uuid`;
+  }
   await inboundSyncQueue.add('applyNodeInbounds', { nodeId }, { jobId: `apply-${nodeId}` });
 }
 
@@ -385,13 +389,15 @@ export async function fetchEnabledInbounds(nodeId: string): Promise<InboundDto[]
   }
 
   // WARP egress (feat/warp-native) - if this node has WARP enabled, attach the
-  // registered creds to its xray inbound's config. The node renders a wireguard
-  // outbound to Cloudflare WARP + a routing rule (per-node egress v1). Like
-  // cascade, a node runs one xray config so the first xray inbound carries it.
+  // registered creds to every native xray inbound's config. The agent renders
+  // one route per inbound and de-duplicates identical credentials into one
+  // WireGuard outbound. Foreign engines must not receive an xray-only block.
   // Only the node-relevant subset is sent (NOT the panel-only token/clientId/
   // deviceId/license). Non-WARP nodes: no-op, wire stays byte-identical.
-  const warpXrayInbound = inbounds.find((i) => i.protocol === 'xray');
-  if (warpXrayInbound) {
+  const warpXrayInbounds = inbounds.filter(
+    (i) => i.protocol === 'xray' && (i.engine === undefined || i.engine === 'xray'),
+  );
+  if (warpXrayInbounds.length > 0) {
     const nodeWarp = await prisma.node.findUnique({
       where: { id: nodeId },
       select: { warpEnabled: true, warpAccount: true },
@@ -405,16 +411,18 @@ export async function fetchEnabledInbounds(nodeId: string): Promise<InboundDto[]
         reserved?: number[];
       };
       if (acct.secretKey && acct.address?.length) {
-        warpXrayInbound.config = {
-          ...(warpXrayInbound.config as Record<string, unknown>),
-          warp: {
-            secretKey: acct.secretKey,
-            address: acct.address,
-            publicKey: acct.publicKey,
-            endpoint: acct.endpoint,
-            reserved: acct.reserved,
-          },
-        } as InboundDto['config'];
+        for (const warpXrayInbound of warpXrayInbounds) {
+          warpXrayInbound.config = {
+            ...(warpXrayInbound.config as Record<string, unknown>),
+            warp: {
+              secretKey: acct.secretKey,
+              address: acct.address,
+              publicKey: acct.publicKey,
+              endpoint: acct.endpoint,
+              reserved: acct.reserved,
+            },
+          } as InboundDto['config'];
+        }
       } else {
         getLogger().info(
           `[inbound-sync] node ${nodeId} has warpEnabled but warpAccount is incomplete; WARP egress not applied`,
@@ -541,10 +549,11 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
    * card the same way.
    */
   let req: ApplyInboundsRequest;
-  let built: ApplyInboundsRequest | null = null;
+  let built: ApplyInboundsRequest;
   let inbounds: InboundDto[] = [];
   // A-275: the agent's ADAPTER_FAILED, held until the roster has gone out.
   let partial: NodeRequestError | null = null;
+  let confirmedScope: ConfirmedRosterScope | undefined;
   // Whether the push being tried carries a chain block (E46, see the catch).
   let sentChain = false;
   const transport = new NodeTransport(node);
@@ -569,7 +578,10 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     );
 
     sentChain = req.chain !== undefined;
-    const res = await transport.applyInbounds(req);
+    const res = await transport.applyInbounds(req).catch((err: unknown) => {
+      confirmedScope = confirmedRosterScope(err, inbounds);
+      throw err;
+    });
     if (res.skipped > 0) {
       // The agent answers 200 even for an inbound whose (protocol, engine) pair
       // matches no adapter it has: the config is persisted for a later restart
@@ -635,7 +647,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     }
     // Applied in full: the drawing the node now has, as a sha. A partial push
     // (A-275) goes to the catch and records nothing, so the check asks again.
-    if (built) await recordPushed(nodeId, built).catch(() => null);
+    await recordPushed(nodeId, built).catch(() => null);
   } catch (err) {
     const detail =
       err instanceof NodeRequestError
@@ -704,16 +716,45 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     if (err instanceof NodeRequestError && err.status === 500 && err.body?.error === 'ADAPTER_FAILED') {
       partial = err;
     } else {
+      if (confirmedScope) {
+        try {
+          await deliverRoster(transport, node, inbounds, confirmedScope);
+        } catch (deliveryError) {
+          const status = deliveryError instanceof NodeRequestError ? deliveryError.status : 'unavailable';
+          getLogger().info(`[worker:inbound-sync] confirmed roster to ${node.name} failed: ${status}`);
+        }
+      }
       throw err;
     }
   }
 
-  // Push all active users so protocol servers (xray, hysteria, etc.) have
-  // an up-to-date client list. addUser is idempotent on the node side.
-  if (inbounds.length === 0) {
-    if (partial) throw partial;
+  if (inbounds.length > 0) await deliverRoster(transport, node, inbounds, undefined, partial !== null);
+  if (partial) throw partial;
+}
+
+function confirmedRosterScope(err: unknown, inbounds: InboundDto[]): ConfirmedRosterScope | undefined {
+  if (!(err instanceof NodeRequestError) || err.status !== 503 || err.body?.error !== 'AWG_RETIREMENT_PENDING') {
     return;
   }
+  const { confirmedInboundIds, rosterReceipt } = err.body;
+  if (!Array.isArray(confirmedInboundIds) || confirmedInboundIds.length === 0 ||
+      typeof rosterReceipt !== 'string' || rosterReceipt.trim().length === 0) return;
+
+  const eligible = new Set(inbounds.filter((i) => i.protocol !== 'amneziawg').map((i) => i.id));
+  if (new Set(confirmedInboundIds).size !== confirmedInboundIds.length ||
+      !confirmedInboundIds.every((id): id is string => typeof id === 'string' && eligible.has(id))) return;
+
+  return { onlyInboundIds: confirmedInboundIds, rosterReceipt };
+}
+
+async function deliverRoster(
+  transport: NodeTransport,
+  node: Pick<NodeRow, 'id' | 'name'>,
+  inbounds: InboundDto[],
+  scope?: ConfirmedRosterScope,
+  adapterFailed = false,
+): Promise<void> {
+  const nodeId = node.id;
 
   // Find the AmneziaWG profile bound to this node (at most one, single
   // awg-quick interface per host). When present, every active user with
@@ -732,8 +773,8 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
   // each (amneziawgAllowedIp and amneziawgAllowedIp3). The agent keeps the
   // last AWG inbound of a generation it is pushed, in port order; so does this.
   const is3 = (i: InboundDto) => (i.config as { awgProtocol?: number }).awgProtocol === 3;
-  const awgBinding = inbounds.filter((i) => i.protocol === 'amneziawg' && !is3(i)).at(-1);
-  const awg3Binding = inbounds.filter((i) => i.protocol === 'amneziawg' && is3(i)).at(-1);
+  const awgBinding = scope ? undefined : inbounds.filter((i) => i.protocol === 'amneziawg' && !is3(i)).at(-1);
+  const awg3Binding = scope ? undefined : inbounds.filter((i) => i.protocol === 'amneziawg' && is3(i)).at(-1);
 
   const users = await fetchActiveUsers();
   getLogger().info(
@@ -747,7 +788,11 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
   // Every active user, as a filter (users holds the same set; a list of ids
   // would run past Postgres's bind-parameter cap on a large roster).
   const reach = await reachOfUsers(null, { nodeId });
-  const inboundIdsOf = (userId: string): string[] => reach.get(userId)?.get(nodeId) ?? [];
+  const confirmedIds = scope ? new Set(scope.onlyInboundIds) : undefined;
+  const inboundIdsOf = (userId: string): string[] => {
+    const ids = reach.get(userId)?.get(nodeId) ?? [];
+    return confirmedIds ? ids.filter((id) => confirmedIds.has(id)) : ids;
+  };
   // A-164: an address only for the users who reach that AmneziaWG inbound.
   const awgIpByUser = await allocateAwgAddresses(
     awgBinding?.id,
@@ -766,7 +811,7 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
     credentials: {
       xrayUuid: u.xrayUuid,
       hysteriaPassword: u.hysteriaPassword,
-      amneziawgPublicKey: u.amneziawgPublicKey,
+      amneziawgPublicKey: scope ? undefined : u.amneziawgPublicKey,
       amneziawgAllowedIp: awgIpByUser.get(u.id),
       amneziawgAllowedIp3: awg3IpByUser.get(u.id),
       naivePassword: u.naivePassword,
@@ -776,12 +821,14 @@ export async function applyInboundsForNode(nodeId: string, revision?: bigint | n
       shadowtlsPassword: deriveShadowtlsPassword(u.xrayUuid),
     },
   }));
-  const failed = await sendRoster(transport, node.name, requests);
+  const sendConfirmed = scope
+    ? (batch: AddUsersRequest) => transport.addConfirmedUsers({ ...batch, ...scope })
+    : undefined;
+  const failed = await sendRoster(transport, node.name, requests, sendConfirmed);
   getLogger().info(
     `[worker:inbound-sync] user sync to ${node.name} done (${users.length - failed}/${users.length} ok)` +
-      (partial ? ', after a push some cores refused' : ''),
+      (scope ? ', confirmed inbounds only' : adapterFailed ? ', after a push some cores refused' : ''),
   );
-  if (partial) throw partial;
 }
 
 /**
@@ -805,13 +852,14 @@ export async function sendRoster(
   transport: Pick<NodeTransport, 'addUser' | 'addUsers'>,
   nodeName: string,
   requests: AddUserRequest[],
+  sendConfirmed?: (batch: AddUsersRequest) => Promise<AddUsersResponse>,
 ): Promise<number> {
   let failed = 0;
   let i = 0;
   for (; i < requests.length; i += ADD_USERS_BATCH) {
     const batch = requests.slice(i, i + ADD_USERS_BATCH);
     try {
-      const res = await transport.addUsers({ users: batch });
+      const res = await (sendConfirmed ? sendConfirmed({ users: batch }) : transport.addUsers({ users: batch }));
       for (const r of res.results) {
         if (r.ok) continue;
         failed++;
@@ -820,6 +868,8 @@ export async function sendRoster(
       // An entry the agent did not answer for did not land either.
       failed += Math.max(0, batch.length - res.results.length);
     } catch (err) {
+      // The ordinary roster replaces scope across all adapters.
+      if (sendConfirmed) throw err;
       if (err instanceof NodeRequestError && err.status === 404) break;
       failed += batch.length;
       const detail = err instanceof Error ? err.message : String(err);
@@ -937,6 +987,7 @@ export function startInboundSyncWorker(): Worker<ApplyNodeInboundsJobData> {
       // One node at a time per worker, applyInbounds restarts the protocol
       // server, parallel restarts on the same node would race. Different
       // nodes can still go in parallel because they're distinct job IDs.
+      metrics: { maxDataPoints: 1440 },
       concurrency: 5,
     },
   );

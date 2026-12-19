@@ -1,0 +1,92 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "tag": "socks-in",
+      "port": 10808,
+      "listen": "127.0.0.1",
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "proxy-3b7a8842",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "node-1.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "encryption": "none",
+                "flow": "xtls-rprx-vision"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "raw",
+        "security": "reality",
+        "realitySettings": {
+          "publicKey": "aWNlc2xhYi1kcnlydW4tcmVhbGl0eS1maXh0dXJlLTA",
+          "shortId": "0123abcd",
+          "serverName": "www.example.com",
+          "fingerprint": "chrome",
+          "show": false,
+          "spiderX": ""
+        }
+      }
+    },
+    {
+      "tag": "proxy-23c7bbc3",
+      "protocol": "trojan",
+      "settings": {
+        "servers": [
+          {
+            "address": "node-2.example.com",
+            "port": 443,
+            "password": "11111111-1111-4111-8111-111111111111"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "node-2.example.com",
+          "fingerprint": "chrome"
+        },
+        "wsSettings": {
+          "path": "/ws"
+        }
+      }
+    },
+    {
+      "tag": "direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole"
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "proxy-3b7a8842"
+      }
+    ]
+  }
+}

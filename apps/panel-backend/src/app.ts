@@ -30,15 +30,18 @@ import { regionsRoutes } from './modules/regions/regions.routes.js';
 import { testConnectRoutes } from './modules/test-connect/test-connect.routes.js';
 import { apiTokensRoutes } from './modules/api-tokens/api-tokens.routes.js';
 import { settingsRoutes } from './modules/settings/settings.routes.js';
+import { queuesRoutes } from './modules/queues/queues.routes.js';
 import { bullBoardRoutes } from './modules/admin/bull-board.routes.js';
 import { systemRoutes } from './modules/system/system.routes.js';
 import { recipesRoutes } from './modules/recipes/recipes.routes.js';
+import { ruleSetsRoutes } from './modules/rule-sets/rule-sets.routes.js';
 import { geoSetsRoutes } from './modules/geo-sets/geo-sets.routes.js';
 import { routingPresetsRoutes } from './modules/routing-presets/routing-presets.routes.js';
 import { subscriptionTemplatesRoutes } from './modules/subscription-templates/templates.routes.js';
 import { auditRoutes } from './modules/audit/audit.routes.js';
 import { writeAuditOnSend } from './modules/audit/audit.hook.js';
 import { registerSecurityGate } from './lib/auth/security-gate.js';
+import { registerHttpStats } from './modules/dashboard/http-stats.js';
 import { registry as metricsRegistry, httpRequestDuration, routeLabel } from './lib/infra/metrics.js';
 import { requireAuth } from './modules/auth/auth.hook.js';
 import { enforceScopes } from './modules/auth/scope.hook.js';
@@ -191,6 +194,7 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   // scopes are least-privilege (default-deny on unmapped routes). Added before
   // every route below so it covers /metrics and all plugin routes.
   app.addHook('preHandler', enforceScopes);
+  registerHttpStats(app);
 
   // The admin audit log: a route marks its request (modules/audit audit()),
   // the rows go in as the answer leaves, with the outcome it carries.
@@ -328,9 +332,12 @@ export async function buildApp(opts: { log?: { level: string; stream: { write(li
   await app.register(apiTokensRoutes);
   await app.register(settingsRoutes);
   await app.register(bullBoardRoutes);
+  await app.register(queuesRoutes);
   await app.register(systemRoutes);
+  await app.register((await import('./modules/core-releases/routes.js')).coreReleaseRoutes);
   await app.register(recipesRoutes);
   await app.register(geoSetsRoutes);
+  await app.register(ruleSetsRoutes);
   await app.register(routingPresetsRoutes);
   await app.register(subscriptionTemplatesRoutes);
   await app.register(auditRoutes);

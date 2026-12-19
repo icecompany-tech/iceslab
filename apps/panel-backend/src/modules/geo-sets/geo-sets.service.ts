@@ -114,7 +114,7 @@ const SET_SELECT = {
 type SetRow = NonNullable<Awaited<ReturnType<typeof findSet>>>;
 
 function findSet(id: string) {
-  return prisma.geoSet.findUnique({ where: { id }, select: SET_SELECT });
+  return prisma.geoSet.findFirst({ where: { id, ruleName: null }, select: SET_SELECT });
 }
 
 async function mustFind(id: string): Promise<SetRow> {
@@ -216,7 +216,7 @@ async function toDto(s: SetRow, sites: GeoUseSite[]): Promise<GeoSetDto> {
 export async function listGeoSets(): Promise<GeoSetDto[]> {
   await ensureBuiltinSets();
   const [rows, sites] = await Promise.all([
-    prisma.geoSet.findMany({ select: SET_SELECT, orderBy: [{ sourceType: 'asc' }, { name: 'asc' }] }),
+    prisma.geoSet.findMany({ where: { ruleName: null }, select: SET_SELECT, orderBy: [{ sourceType: 'asc' }, { name: 'asc' }] }),
     collectGeoUses(),
   ]);
   return Promise.all(rows.map((r) => toDto(r, sites)));

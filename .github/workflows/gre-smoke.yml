@@ -1,0 +1,238 @@
+name: GRE R1 namespace smoke
+
+on:
+  push:
+    branches:
+      - blackhole
+    paths:
+      - scripts/ops/test-gre-namespace.sh
+      - scripts/ops/test-gre-singbox.sh
+      - scripts/ops/test-gre-multiprotocol.sh
+      - scripts/ops/test-gre-proof-namespace.sh
+      - .github/workflows/gre-smoke.yml
+      - apps/node/internal/chain/gre*.go
+      - apps/node/internal/server/gre*.go
+      - apps/node/internal/grewire/**
+      - apps/panel/internal/topology/cascades/gre*.go
+      - apps/panel/internal/provisioning/render/chain.go
+      - apps/panel/internal/provisioning/contract/gre*.go
+      - apps/panel/internal/app/gre_worker.go
+      - packages/contract/gre*.go
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gre-r1-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gre-r1:
+    name: Disposable GRE R1 smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact push
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check disposable runner tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v unshare
+          command -v ip
+          command -v ping
+          command -v mount
+          command -v iptables
+          command -v openssl
+
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.27.3'
+          cache: false
+
+      - name: Check nftables on hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v nft >/dev/null 2>&1; then
+            sudo --non-interactive apt-get update
+            sudo --non-interactive apt-get install -y --no-install-recommends nftables
+          fi
+          command -v nft
+
+      - name: Install sing-box from pinned core-builds release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if curl -fsSL --retry 2 --retry-delay 3 -o /tmp/sing-box.tar.gz \
+              https://github.com/icecompany-tech/core-builds/releases/download/core-singbox-v1.13.14/sing-box-1.13.14-iceslab-linux-amd64.tar.gz
+            then break; fi
+            echo "sing-box download failed (attempt ${attempt}/3)"
+            [ "$attempt" = 3 ] && exit 1
+            sleep $(( attempt * 5 ))
+          done
+          echo "8c982dfa05d5d2bf508a3e282fa3cceb22b0d6e7993b845f4e82df32660ae19e  /tmp/sing-box.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/sing-box.tar.gz -C /tmp
+          GRE_RUN_ROOT=$(sudo --non-interactive mktemp -d /tmp/iceslab-gre-smoke.XXXXXX)
+          sudo --non-interactive install -d -o root -g root -m 0755 "$GRE_RUN_ROOT"
+          sudo --non-interactive install -o root -g root -m 0755 \
+            /tmp/sing-box-1.13.14-iceslab-linux-amd64/sing-box \
+            "$GRE_RUN_ROOT/sing-box"
+          echo "GRE_RUN_ROOT=$GRE_RUN_ROOT" >> "$GITHUB_ENV"
+          echo "SINGBOX_BIN=$GRE_RUN_ROOT/sing-box" >> "$GITHUB_ENV"
+          ver=$("$GRE_RUN_ROOT/sing-box" version)
+          head -1 <<<"$ver"
+          case "$ver" in *with_v2ray_api*) ;; *) echo "::error::sing-box without with_v2ray_api"; exit 1 ;; esac
+
+      - name: Load GRE module on hosted runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo --non-interactive modprobe ip_gre
+          test -d /sys/module/ip_gre
+
+      - name: Run isolated two-netns GRE smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo --non-interactive install -d -o root -g root -m 0755 "$GRE_RUN_ROOT/gre-singbox"
+          sudo --non-interactive env \
+            CI="$CI" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            RUNNER_OS="$RUNNER_OS" \
+            SINGBOX_BIN="$SINGBOX_BIN" \
+            GRE_SINGBOX_LOG_DIR="$GRE_RUN_ROOT/gre-singbox" \
+            sh scripts/ops/test-gre-namespace.sh
+
+      - name: Build NODE GRE proof test without sudo
+        working-directory: apps/node
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOWORK=off CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/gre-proof.test" ./internal/server
+          test -x "$RUNNER_TEMP/gre-proof.test"
+
+      - name: Run exact GRE proof in disposable private netns
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v nft
+          sudo --non-interactive install -o root -g root -m 0755 \
+            scripts/ops/test-gre-proof-namespace.sh \
+            "$GRE_RUN_ROOT/test-gre-proof-namespace.sh"
+          sudo --non-interactive install -o root -g root -m 0755 \
+            "$RUNNER_TEMP/gre-proof.test" \
+            "$GRE_RUN_ROOT/gre-proof.test"
+          sudo --non-interactive install -d -o root -g root -m 0755 \
+            "$GRE_RUN_ROOT/log"
+          parent_ns=$(readlink /proc/self/ns/net)
+          test -n "$parent_ns"
+          sudo --non-interactive env \
+            CI="$CI" \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" \
+            RUNNER_OS="$RUNNER_OS" \
+            ICESLAB_GRE_PARENT_NS="$parent_ns" \
+            SINGBOX_BIN="$SINGBOX_BIN" \
+            GRE_SINGBOX_LOG_DIR="$GRE_RUN_ROOT/log" \
+            bash "$GRE_RUN_ROOT/test-gre-proof-namespace.sh" "$GRE_RUN_ROOT/gre-proof.test"
+
+      - name: Cleanup GRE disposable root
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${GRE_RUN_ROOT:-}"
+          if [[ -z "$root" ]]; then
+            exit 0
+          fi
+          if [[ ! "$root" =~ ^/tmp/iceslab-gre-smoke\.[A-Za-z0-9]{6}$ ]]; then
+            echo 'refusing to remove an unexpected GRE temp path' >&2
+            exit 1
+          fi
+          sudo --non-interactive rm -rf -- "$root"
+
+  gre-kernel:
+    name: NODE GRE kernel namespace smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact push
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Go 1.27.3
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.27.3'
+          cache: false
+
+      - name: Check disposable GRE prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ip
+          command -v iptables
+          command -v unshare
+          if ! command -v nft >/dev/null 2>&1; then
+            sudo --non-interactive apt-get update
+            sudo --non-interactive apt-get install -y --no-install-recommends nftables
+          fi
+          command -v nft
+
+      - name: Load ip_gre on hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo --non-interactive modprobe ip_gre
+          test -d /sys/module/ip_gre
+
+      - name: Build NODE GRE test without sudo
+        working-directory: apps/node
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/gre-kernel.test" ./internal/chain
+
+      - name: Run opt-in GRE test in one disposable root netns
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/gre-kernel.log"
+          parent_ns=$(readlink /proc/self/ns/net)
+          test -n "$parent_ns"
+          set +e
+          sudo --non-interactive env \
+            ICESLAB_GRE_PARENT_NS="$parent_ns" \
+            ICESLAB_GRE_KERNEL_NS_TEST=1 \
+            unshare --net -- "$RUNNER_TEMP/gre-kernel.test" \
+              -test.run '^TestGREKernelNamespace$' -test.v -test.timeout=45s \
+              >"$log" 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            cat "$log"
+            exit "$rc"
+          fi
+          if ! grep -F -- '--- PASS: TestGREKernelNamespace (' "$log"; then
+            cat "$log"
+            exit 1
+          fi
+          if grep -F -- '--- SKIP:' "$log"; then
+            echo 'GRE kernel smoke unexpectedly skipped' >&2
+            cat "$log"
+            exit 1
+          fi

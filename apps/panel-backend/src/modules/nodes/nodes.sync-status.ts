@@ -1,3 +1,4 @@
+import { nodeConfigSync } from './nodes.config-sync.js';
 import { prisma } from '../../prisma.js';
 import { adapterSlotConflicts, type AdapterSlotConflict } from './node-adapter-slot.js';
 import { nodeUserScopeGaps, type NodeUserScopeGap } from './node-user-scope.js';
@@ -79,10 +80,7 @@ export async function getNodeSyncStatus(nodeId: string): Promise<NodeSyncStatusD
   if (!node) return null;
 
   return {
-    lastInboundSyncAt: node.lastInboundSyncAt?.toISOString() ?? null,
-    configChangedAt: (node.configChangedAt ?? node.createdAt).toISOString(),
-    applied: node.lastInboundSyncAt !== null && node.appliedRevision >= node.desiredRevision,
-    online: node.status === 'online',
+    ...nodeConfigSync(node),
     slotConflicts: await adapterSlotConflicts(nodeId),
     userScopeGaps: await nodeUserScopeGaps(nodeId),
   };

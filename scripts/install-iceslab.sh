@@ -5,7 +5,7 @@
 #   1. Verifies Docker + Compose plugin (installs them on Ubuntu/Debian if missing)
 #   2. Clones this repo into $ICESLAB_DIR (default /opt/iceslab)
 #   3. Generates `.env.production` with random JWT_SECRET + Postgres password
-#   4. Builds the panel-backend / panel-frontend images locally
+#   4. Builds the panel-backend / panel-web images locally
 #   5. Runs Prisma migrate deploy (one-shot service)
 #   6. Brings up the full stack and waits for health
 #
@@ -23,6 +23,8 @@
 #   ICESLAB_REF        Branch/tag/sha (default v0.3.1, pinned for alpha)
 #   ICESLAB_REF_SHA    Optional commit SHA to verify after checkout. Defeats
 #                      upstream tag re-pointing. Recommended for prod.
+#   ICESLAB_HANDOVER_SCRIPT_SHA256  Required SHA-256 of a non-default installer
+#                      before control is handed to that legacy version.
 #   FRONTEND_PORT        Host port the SPA listens on (default 8080)
 #   CORS_ORIGIN          Allowed origin for the API (default http://<vps-ip>:<FRONTEND_PORT>)
 #   PANEL_DOMAIN         If set (e.g. panel.example.com), install + configure Caddy
@@ -31,6 +33,52 @@
 #                        otherwise Let's Encrypt HTTP-01 challenge will fail.
 
 set -euo pipefail
+
+# The Go installer is the default clean-install path. This large script is
+# retained as an explicit legacy fallback for rollback/maintenance only; it
+# must not be selected accidentally on a fresh host.
+if [[ ${ICESLAB_LEGACY_INSTALL:-0} != 1 ]]; then
+  script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  if [[ -r "$script_dir/install-go.sh" ]]; then
+    exec bash "$script_dir/install-go.sh" "$@"
+  fi
+  printf 'iceslab: legacy installer is disabled by default. Run scripts/install-go.sh from the checked-out release.\n' >&2
+  printf 'For an approved legacy rollback only, set ICESLAB_LEGACY_INSTALL=1 explicitly.\n' >&2
+  exit 2
+fi
+
+# Even the explicit legacy fallback is refused on a clean host or a Go-only
+# host. If both stacks exist, it needs the opposite-direction one-shot rollback
+# gate and the common cutover lock before this script can create writers.
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+legacy_gate_pending=0
+if [[ -r "$script_dir/ops/go-route.sh" ]]; then
+  source "$script_dir/ops/go-route.sh"
+  legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree.\n' >&2; exit 3; }
+  go_root="${GO_INSTALL_ROOT:-/opt/${GO_PROJECT:-iceslab-go}}"
+  cutover_lock=$(go_route_lock_path)
+  exec 8>"$cutover_lock"
+  flock -n 8 || { printf 'iceslab: another Iceslab cutover is running.\n' >&2; exit 3; }
+  route_state=$(go_route_state "$go_root" "$legacy_root")
+  if [[ "$route_state" == legacy ]]; then
+    go_route_require_legacy_compatibility "$go_root" "$legacy_root" "$route_state" || exit 3
+  fi
+  [[ "$route_state" == legacy ]] || { printf 'iceslab: explicit legacy install requires a detected legacy inventory.\n' >&2; exit 3; }
+  go_route_cwd_matches "$legacy_root" || { printf 'iceslab: legacy root does not match the current compose working directory.\n' >&2; exit 3; }
+  legacy_compose_root "$legacy_root" || { printf 'iceslab: legacy compose root is incomplete.\n' >&2; exit 3; }
+  if go_install_present "$go_root" || go_install_partial "$go_root"; then
+    go_recovery_pending "$go_root" && { printf 'iceslab: unfinished Go recovery is pending; complete the explicit recovery path first.\n' >&2; exit 3; }
+    legacy_writers_stopped "$legacy_root" || { printf 'iceslab: legacy writers are not stopped for rollback.\n' >&2; exit 3; }
+    go_writers_stopped "$go_root" "${GO_PROJECT:-iceslab-go}" || { printf 'iceslab: Go writers are not stopped or cannot be inventoried for rollback.\n' >&2; exit 3; }
+    legacy_source_sha=$(go_route_git_sha "$legacy_root") || { printf 'iceslab: legacy source SHA is not verifiable.\n' >&2; exit 3; }
+    go_target_sha=$(cat "$go_root/installed" 2>/dev/null || true)
+    legacy_rollback_gate_valid "${LEGACY_ROLLBACK_GUARD:-}" "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate is not bound to this project, source/target SHA or backup.\n' >&2; exit 3; }
+    legacy_gate_pending=1
+  fi
+else
+  printf 'iceslab: explicit legacy install requires the checked-out router and inventory guard.\n' >&2
+  exit 3
+fi
 
 log()  { printf '\033[1;34m[iceslab]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
@@ -164,7 +212,7 @@ ICESLAB_SCRIPT_REF="v0.3.1"
 # keeps every descriptor. A copy that cannot be fetched stops the install
 # here, in words: running this version over that tree is what this prevents.
 handover_to_ref() {
-  local ref="$1" repo="$2" path="$3" owner_name url tmp
+  local ref="$1" repo="$2" path="$3" owner_name github_repo url tmp expected_sha expected_script_sha actual_script_sha required
   shift 3
   [[ -n "${ICESLAB_HANDOVER:-}" || "$ref" == "$ICESLAB_SCRIPT_REF" ]] && return 0
   owner_name="${repo%/}"
@@ -172,7 +220,15 @@ handover_to_ref() {
   if [[ ! "$owner_name" =~ ^https://github\.com/([^/]+/[^/]+)$ ]]; then
     fail "This installer is $ICESLAB_SCRIPT_REF and you asked for $ref from $repo, which is not a GitHub repository it can fetch $path from. Run $path from $ref of that repository, or set ICESLAB_HANDOVER=off to run this one over it."
   fi
-  url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${ref}/${path}"
+  expected_sha=${ICESLAB_REF_SHA:-}
+  [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    fail "ICESLAB_REF_SHA must pin the handover ref to a full commit SHA before legacy control is transferred."
+  expected_script_sha=${ICESLAB_HANDOVER_SCRIPT_SHA256:-}
+  [[ "$expected_script_sha" =~ ^[0-9a-f]{64}$ ]] ||
+    fail "ICESLAB_HANDOVER_SCRIPT_SHA256 must pin the handover installer bytes before legacy control is transferred."
+  command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required to verify the handover installer before legacy control is transferred"
+  github_repo=${owner_name#https://github.com/}
+  url="https://raw.githubusercontent.com/${github_repo}/${ref}/${path}"
   tmp="$(mktemp "${TMPDIR:-/tmp}/iceslab-installer.XXXXXX")" || fail "cannot create a temp file for the $ref installer"
   if ! curl -fsSL --proto '=https' --retry 3 -o "$tmp" "$url"; then
     rm -f "$tmp"
@@ -182,6 +238,17 @@ handover_to_ref() {
     rm -f "$tmp"
     fail "$url is not an installer script. Nothing was changed."
   fi
+  actual_script_sha=$(sha256sum -- "$tmp" | awk '{print $1}')
+  if [[ "$actual_script_sha" != "$expected_script_sha" ]]; then
+    rm -f "$tmp"
+    fail "$url does not match ICESLAB_HANDOVER_SCRIPT_SHA256; legacy control was not transferred"
+  fi
+  for required in go_route_inventory_root legacy_writers_stopped go_writers_stopped legacy_rollback_gate_valid go_route_consume_gate; do
+    if ! grep -Fq "$required" "$tmp"; then
+      rm -f "$tmp"
+      fail "handover ref $ref lacks the cutover safety contract ($required); legacy control was not transferred"
+    fi
+  done
   log "Handing over to the installer of $ref ($url)"
   export ICESLAB_HANDOVER="$ref"
   exec bash "$tmp" "$@"
@@ -677,6 +744,25 @@ COMPOSE_PARALLEL_LIMIT=1 DOCKER_BUILDKIT=1 \
   docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" build --progress=plain
 
 step "Database migrations"
+if [[ "$legacy_gate_pending" == 1 ]]; then
+  # Consume the one-shot rollback authorization only after any ref handover
+  # and checkout have completed, immediately before the first legacy writer.
+  # The SHA and inventory are deliberately re-read here: an early validation
+  # must not authorize a different checkout later in this process.
+  legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree after checkout.\n' >&2; exit 3; }
+  go_route_cwd_matches "$legacy_root" || { printf 'iceslab: legacy root changed after checkout.\n' >&2; exit 3; }
+  legacy_compose_root "$legacy_root" || { printf 'iceslab: canonical legacy compose root is incomplete after checkout.\n' >&2; exit 3; }
+  go_root="${GO_INSTALL_ROOT:-/opt/${GO_PROJECT:-iceslab-go}}"
+  go_writers_stopped "$go_root" "${GO_PROJECT:-iceslab-go}" || { printf 'iceslab: Go writers became active or cannot be inventoried before legacy migration.\n' >&2; exit 3; }
+  legacy_source_sha=$(go_route_git_sha "$legacy_root") || { printf 'iceslab: legacy source SHA is not verifiable after checkout.\n' >&2; exit 3; }
+  go_target_sha=$(cat "$go_root/installed" 2>/dev/null || true)
+  legacy_writers_stopped "$legacy_root" || { printf 'iceslab: legacy writers are not stopped before rollback migration.\n' >&2; exit 3; }
+  legacy_rollback_gate_valid "${LEGACY_ROLLBACK_GUARD:-}" "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate changed or is not bound to this checkout.\n' >&2; exit 3; }
+  go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || { printf 'iceslab: reverse route changed before rollback-gate consumption; no legacy writers started.\n' >&2; exit 3; }
+  go_route_consume_gate "${LEGACY_ROLLBACK_GUARD:-}" legacy_rollback_gate_valid "${GO_PROJECT:-iceslab-go}" "$legacy_source_sha" "$go_target_sha" || { printf 'iceslab: rollback gate could not be consumed.\n' >&2; exit 3; }
+  legacy_gate_pending=0
+fi
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
 docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" run --rm migrate
 
 step "Launch stack + health check"
@@ -686,7 +772,12 @@ step "Launch stack + health check"
 # is usually one line. Caught live 2026-08-10, where a single mistyped character
 # in the ACME email failed config validation and the install ended in eleven
 # minutes of build followed by a message naming nothing.
-if ! docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d; then
+#
+# Backend first, and the frontend, the only published port, after the first admin
+# exists: a panel with no admin must never be reachable, or whoever gets there
+# first owns it.
+go_route_require_legacy_compatibility "$go_root" "$legacy_root" legacy || exit 3
+if ! docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d backend; then
   printf '\n\033[1;31mThe stack did not come up. The backend says:\033[0m\n' >&2
   docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 backend >&2 || true
   printf '\n' >&2
@@ -707,16 +798,34 @@ for i in $(seq 1 60); do
     warn "Backend didn't reach /health within 60s. Its log:"
     docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 backend >&2 || true
     warn "Full log: docker compose -f $ICESLAB_DIR/docker-compose.prod.yml logs backend"
+    fail "the backend is not healthy, so the panel port was not published"
   fi
 done
+
+first_admin_rc=0
+bash "$ICESLAB_DIR/scripts/ops/first-admin.sh" || first_admin_rc=$?
+case "$first_admin_rc" in
+  0) FIRST_ADMIN_CREATED=1 ;;
+  3) FIRST_ADMIN_CREATED=0 ;;
+  *) fail "the first admin was not created, so the panel port was not published. Fix the cause above and run this installer again" ;;
+esac
+
+if ! docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" up -d; then
+  printf '\n\033[1;31mThe frontend did not come up:\033[0m\n' >&2
+  docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" logs --tail 30 frontend >&2 || true
+  printf '\n' >&2
+  fail "docker compose up failed, see the frontend log above"
+fi
 
 # write_caddyfile <path>: the host Caddy in front of the panel, for
 # PANEL_DOMAIN, proxying to FRONTEND_PORT.
 #
 # Two access logs (A-267). The default one, /var/log/caddy/access.log, is what
 # fail2ban reads (iceslab-auth-bf: /api/auth/login, iceslab-probe-bf: scanner
-# paths), so it keeps every field as it is. The paths that carry a secret in
-# the URL, the subscription (SUB_PREFIX, default /sub), the node bootstrap
+# paths). Ordinary requests and their HTTP redirects retain the full client
+# address, method, URI and status. The paths that carry a secret in
+# the URL, the subscription (SUB_PREFIX, default /sub), the public page data
+# (/v1/subscriptions/<token>), the node bootstrap
 # (/api/internal/bootstrap/<token>) and the two admin routes that take a
 # subscription token in the path (/api/users/by-subscription-token/<token>,
 # /api/settings/subscription/preview/<token>), go to their own log (log_name),
@@ -746,6 +855,20 @@ write_caddyfile() {
   # The backend's own rule for the prefix (config.ts): anything else and the
   # backend refuses to start, so falling back cannot hide a working setup.
   [[ "$prefix" =~ ^/[A-Za-z0-9_-]+$ ]] || prefix=/sub
+  # Path routing normalizes the request, but the log filters see raw path
+  # text. Replace the whole field when the path could change meaning under
+  # normalization. Canonical paths keep their existing per-token masking.
+  local secret="(/v1/subscriptions/|${prefix}/|/api/internal/bootstrap/|/api/internal/core-files/[a-f0-9]+/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?#]+"
+  local ambiguous='/(?:/[^?#]*|[^?#]*(?:[%\x5c]|[^!-~]|//)[^?#]*|(?:[^?#]*/)?[^/?#]*[.](?:/[^?#]*)?)'
+  local tail='(?:[?#].*)?$'
+  local authority='(?:[a-z][a-z0-9+.-]*://[^/?#]+)?'
+  # RequestURI can contain a full request-target. Only origin-form may
+  # retain diagnostic text. An entire unacceptable target becomes a mask.
+  local non_origin='(?s:(?:[^/].*|/[^#]*#.*)?)$'
+  local uri="(?:${non_origin}|${ambiguous}${tail}|${secret})"
+  # Also hide rootless or scheme-relative links, which lack an unambiguous
+  # path in isolation. A normal absolute URL keeps its authority.
+  local reference="(?:${authority}${ambiguous}${tail}|[^/:?#]+(?:/[^?#]*)?${tail}|(${authority})${secret})"
   cat > "$1" <<EOF
 # Caddy's error log (http.log.error, a failed upstream and the like) carries
 # the request, uri and address included, into journald. Not silenced, the
@@ -754,12 +877,24 @@ write_caddyfile() {
 {
   log default {
     exclude http.log.error
+    format filter {
+      wrap json
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+    }
   }
   log iceslab_errors {
     include http.log.error
     format filter {
       wrap json
-      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      request>headers>X-Forwarded-For delete
+      request>headers>Cf-Connecting-Ip delete
+      request>headers>X-Real-Ip delete
+      request>headers>Forwarded delete
       request>client_ip ip_mask 24 48
       request>remote_ip ip_mask 24 48
     }
@@ -780,7 +915,7 @@ write_caddyfile() {
   }
 }
 
-${PANEL_DOMAIN} {
+${PANEL_DOMAIN}, http://${PANEL_DOMAIN} {
   log iceslab_secret_paths {
     output file /var/log/caddy/access-masked.log {
       roll_size 10MiB
@@ -789,20 +924,36 @@ ${PANEL_DOMAIN} {
     }
     format filter {
       wrap json
-      request>uri regexp "^(${prefix}/|/api/internal/bootstrap/|/api/users/by-subscription-token/|/api/settings/subscription/preview/)[^/?]+" "\${1}<token>"
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      request>headers>X-Forwarded-For delete
+      request>headers>Cf-Connecting-Ip delete
+      request>headers>X-Real-Ip delete
+      request>headers>Forwarded delete
       request>client_ip ip_mask 24 48
       request>remote_ip ip_mask 24 48
     }
   }
   log iceslab_access {
     output file /var/log/caddy/access.log
-    format json
+    format filter {
+      wrap json
+      request>uri regexp "(?i)^${uri}" "\${1}<token>"
+      request>headers>Referer regexp "(?i)^${reference}" "\${1}\${2}<token>"
+      resp_headers>Location regexp "(?i)^${reference}" "\${1}\${2}<token>"
+    }
   }
-  @secret_paths path ${prefix}/* /api/internal/bootstrap/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
-  @other_paths not path ${prefix}/* /api/internal/bootstrap/* /api/users/by-subscription-token/* /api/settings/subscription/preview/*
-  log_name @secret_paths iceslab_secret_paths
-  log_name @other_paths iceslab_access
-  reverse_proxy 127.0.0.1:${FRONTEND_PORT}
+  @secret_paths path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/* /v1/subscriptions/*
+  @other_paths not path ${prefix}/* /api/internal/bootstrap/* /api/internal/core-files/* /api/users/by-subscription-token/* /api/settings/subscription/preview/* /v1/subscriptions/*
+  @plain_http protocol http
+  # Route the HTTP redirect through the same access logger as the HTTPS request.
+  route {
+    log_name @secret_paths iceslab_secret_paths
+    log_name @other_paths iceslab_access
+    redir @plain_http https://{http.request.host}{http.request.uri} 308
+    reverse_proxy 127.0.0.1:${FRONTEND_PORT}
+  }
 }
 
 # Anti-probing: bare-IP / unknown hostname requests on :443 get a silent 204
@@ -937,7 +1088,12 @@ printf '  SPA          %s\n' "$SPA_URL"
 printf '  Install dir  %s\n' "$ICESLAB_DIR"
 printf '  Env file     %s  (chmod 600)\n' "$ENV_FILE"
 printf '\n'
-printf '  Next:  open the SPA → click "Create first admin"\n'
+if [[ "$FIRST_ADMIN_CREATED" -eq 1 ]]; then
+  printf '  Next:  open the SPA, sign in as admin. The password is in /root/iceslab-first-admin.txt\n'
+  printf '         (chmod 600). Change it, then delete that file.\n'
+else
+  printf '  Next:  open the SPA and sign in. This panel already had an admin.\n'
+fi
 printf '\n'
 if [[ -z "$PANEL_DOMAIN" ]]; then
   printf '\033[1;33m  ⚠  Plain HTTP on :%s, fine for testing, NOT for production.\033[0m\n' "$FRONTEND_PORT"

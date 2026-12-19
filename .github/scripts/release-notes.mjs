@@ -25,7 +25,7 @@ export const CHANGELOGEN_VERSION = '0.6.2';
 
 // Имена образов, которые публикует job `docker` в ci.yml. Тест держит этот
 // список равным матрице оттуда, чтобы релиз не называл образ, которого нет.
-export const IMAGES = ['iceslab-backend', 'iceslab-frontend', 'iceslab-node'];
+export const IMAGES = ['iceslab-panel', 'iceslab-panel-web', 'iceslab-node'];
 
 const TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$/;
 
@@ -135,7 +135,11 @@ export function stripChangelogenFrame(raw) {
 export function imageBlock(tag, sha, owner) {
   const version = tag.slice(1);
   const short = sha.slice(0, 7);
-  const lines = IMAGES.flatMap((name) => [
+  const { major, minor } = parseTag(tag);
+  const names = major === 0 && minor < 4
+    ? ['iceslab-backend', 'iceslab-frontend', 'iceslab-panel-web', 'iceslab-node']
+    : IMAGES;
+  const lines = names.flatMap((name) => [
     `ghcr.io/${owner}/${name}:${version}`,
     `ghcr.io/${owner}/${name}:sha-${short}`,
   ]);
@@ -216,16 +220,24 @@ function main() {
   const previous = previousTag(tag, cwd);
   // Первый тег в истории: от корневого коммита.
   const from = previous ?? git(['rev-list', '--max-parents=0', tag], cwd).split('\n').at(-1);
-  const { text: changes, folded } = foldDependencyBumps(stripChangelogenFrame(runChangelogen(from, tag, cwd)));
+  // A curated release links to its full diff and skips the generated commit log.
 
   // docs/ в git не ходит, поэтому шапка релиза лежит здесь. Нет файла: релиз
   // выходит с одним автосписком, это не ошибка.
   const headerPath = join(cwd, '.github', 'release-notes', `${tag}.md`);
-  const header = existsSync(headerPath) ? readFileSync(headerPath, 'utf8') : '';
+  const raw = existsSync(headerPath) ? readFileSync(headerPath, 'utf8') : '';
+  const curated = raw.startsWith('<!-- curated -->');
+  const header = raw.replace(/^<!-- curated -->\s*/, '');
+  if (curated && !header.trim()) throw new Error('empty curated release notes');
+  const { text: changes, folded } = curated
+    ? { text: '', folded: 0 }
+    : foldDependencyBumps(stripChangelogenFrame(runChangelogen(from, tag, cwd)));
 
   const repo = process.env.GITHUB_REPOSITORY || 'icecompany-tech/iceslab';
   const images = `${imageBlock(tag, sha, owner)}\n\n${agentBlock(tag, repo)}`;
-  writeFileSync(outFile, assemble({ header, changes, previous, images }), 'utf8');
+  const body = curated ? [header.trim(), images].join('\n\n') : assemble({ header, changes, previous, images });
+  if (body.length > BODY_LIMIT) throw new Error('release notes exceed GitHub limit');
+  writeFileSync(outFile, body, 'utf8');
 
   const allTags = git(['tag', '--list', 'v*'], cwd).split('\n').filter(Boolean);
   const answers = {

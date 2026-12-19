@@ -1,0 +1,470 @@
+[
+  {
+    "currentRevision": 1,
+    "revisions": [
+      {
+        "revision": 1,
+        "createdAt": "2026-12-10T01:02:03.456Z",
+        "kind": "baseline",
+        "restoredFrom": null,
+        "source": null,
+        "actor": null
+      }
+    ],
+    "nextBefore": null
+  },
+  {
+    "currentRevision": 1,
+    "revisions": [],
+    "nextBefore": null
+  },
+  {
+    "currentRevision": 1,
+    "targetRevision": 1,
+    "changes": [],
+    "protectedConfigChanged": false
+  },
+  {
+    "currentRevision": 32,
+    "revisions": [
+      {
+        "revision": 32,
+        "createdAt": "2026-12-10T02:03:36.321Z",
+        "kind": "restored",
+        "restoredFrom": 1,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 31,
+        "createdAt": "2026-12-10T02:03:35.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 30,
+        "createdAt": "2026-12-10T02:03:34.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 29,
+        "createdAt": "2026-12-10T02:03:33.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 28,
+        "createdAt": "2026-12-10T02:03:32.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 27,
+        "createdAt": "2026-12-10T02:03:31.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 26,
+        "createdAt": "2026-12-10T02:03:30.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 25,
+        "createdAt": "2026-12-10T02:03:29.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 24,
+        "createdAt": "2026-12-10T02:03:28.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 23,
+        "createdAt": "2026-12-10T02:03:27.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 22,
+        "createdAt": "2026-12-10T02:03:26.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 21,
+        "createdAt": "2026-12-10T02:03:25.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 20,
+        "createdAt": "2026-12-10T02:03:24.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 19,
+        "createdAt": "2026-12-10T02:03:23.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 18,
+        "createdAt": "2026-12-10T02:03:22.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 17,
+        "createdAt": "2026-12-10T02:03:21.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 16,
+        "createdAt": "2026-12-10T02:03:20.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 15,
+        "createdAt": "2026-12-10T02:03:19.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 14,
+        "createdAt": "2026-12-10T02:03:18.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 13,
+        "createdAt": "2026-12-10T02:03:17.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 12,
+        "createdAt": "2026-12-10T02:03:16.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 11,
+        "createdAt": "2026-12-10T02:03:15.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 10,
+        "createdAt": "2026-12-10T02:03:14.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 9,
+        "createdAt": "2026-12-10T02:03:13.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 8,
+        "createdAt": "2026-12-10T02:03:12.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 7,
+        "createdAt": "2026-12-10T02:03:11.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 6,
+        "createdAt": "2026-12-10T02:03:10.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 5,
+        "createdAt": "2026-12-10T02:03:09.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 4,
+        "createdAt": "2026-12-10T02:03:08.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": {
+          "type": "admin",
+          "name": "Fixture editor"
+        }
+      },
+      {
+        "revision": 3,
+        "createdAt": "2026-12-10T02:03:07.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": null
+      }
+    ],
+    "nextBefore": 3
+  },
+  {
+    "currentRevision": 32,
+    "revisions": [
+      {
+        "revision": 2,
+        "createdAt": "2026-12-10T02:03:06.321Z",
+        "kind": "updated",
+        "restoredFrom": null,
+        "source": null,
+        "actor": null
+      },
+      {
+        "revision": 1,
+        "createdAt": "2026-12-10T02:03:05.321Z",
+        "kind": "created",
+        "restoredFrom": null,
+        "source": "console",
+        "actor": {
+          "type": "apiToken",
+          "name": "Fixture editor"
+        }
+      }
+    ],
+    "nextBefore": null
+  },
+  {
+    "currentRevision": 32,
+    "targetRevision": 1,
+    "changes": [
+      {
+        "path": [
+          "config",
+          "network"
+        ],
+        "before": "raw",
+        "after": "ws",
+        "kind": "changed"
+      },
+      {
+        "path": [
+          "config",
+          "path"
+        ],
+        "before": null,
+        "after": "/old",
+        "kind": "added"
+      },
+      {
+        "path": [
+          "config",
+          "realityDest"
+        ],
+        "before": "test.example",
+        "after": null,
+        "kind": "removed"
+      },
+      {
+        "path": [
+          "config",
+          "realityServerNames"
+        ],
+        "before": [
+          "b",
+          "a"
+        ],
+        "after": [
+          "a",
+          "b"
+        ],
+        "kind": "changed"
+      },
+      {
+        "path": [
+          "engine"
+        ],
+        "before": "singbox",
+        "after": null,
+        "kind": "changed"
+      },
+      {
+        "path": [
+          "name"
+        ],
+        "before": "New",
+        "after": "Old",
+        "kind": "changed"
+      }
+    ],
+    "protectedConfigChanged": true
+  },
+  {
+    "currentRevision": 32,
+    "targetRevision": 32,
+    "changes": [],
+    "protectedConfigChanged": false
+  },
+  {
+    "currentRevision": 1,
+    "revisions": [
+      {
+        "revision": 1,
+        "createdAt": "2026-12-10T01:02:03.456Z",
+        "kind": "baseline",
+        "restoredFrom": null,
+        "source": null,
+        "actor": null
+      }
+    ],
+    "nextBefore": null
+  }
+]

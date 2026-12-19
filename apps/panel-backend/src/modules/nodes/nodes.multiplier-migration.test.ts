@@ -23,7 +23,7 @@ import { registerAndLogin } from '../../../tests/helpers/auth.js';
 
 const MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  '../../../prisma/migrations/20261022234055_node_consumption_multiplier_tenths/migration.sql',
+  '../../../../panel/db/migrations/20261022234055_node_consumption_multiplier_tenths/migration.sql',
 );
 const sql = readFileSync(MIGRATION, 'utf8');
 
@@ -101,7 +101,7 @@ describe('20261022234055_node_consumption_multiplier_tenths', () => {
       return ids.map((id) => by.get(id));
     };
 
-    let seen: Record<string, (number | undefined)[]> = {};
+    const seen: Record<string, (number | undefined)[]> = {};
     await expect(
       prisma.$transaction(async (tx) => {
         const t = tx as unknown as typeof prisma;

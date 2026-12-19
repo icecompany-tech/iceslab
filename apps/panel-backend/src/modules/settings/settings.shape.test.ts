@@ -57,6 +57,8 @@ const WRITABLE = [
   'subscriptionCustomRoutingRules',
   'subscriptionCustomDomainLists',
   'defaultLocale',
+  'subscriptionPageLocale',
+  'subscriptionPageApps',
   'subscriptionDefaultFormat',
   'subscriptionLinkShape',
   'subscriptionDeadTexts',

@@ -60,6 +60,8 @@ type Adapter struct {
 
 	// restartMu serializes regenerateAndRestart; never held with mu across IO.
 	restartMu sync.Mutex
+	// ssListener is the public listener in the running process, under restartMu.
+	ssListener bool
 }
 
 func New(cfg Config, logger *slog.Logger) *Adapter {
@@ -235,6 +237,11 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, op liveOp, target ssClient
 	proc := a.proc
 	a.mu.Unlock()
 
+	if strings.HasPrefix(inbound.Method, "2022-") && (!a.ssListener || len(clients) == 0) {
+		// The first grant creates the listener and the final removal closes it.
+		// User-management RPCs only change accounts on an existing listener.
+		return false
+	}
 	if binPath == "" || run == nil || proc == nil || !proc.Running() {
 		return false
 	}
@@ -534,6 +541,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.proc = proc
+	a.ssListener = len(clients) > 0
 	a.started = true
 	a.mu.Unlock()
 	a.logger.Info("shadowsocks (xray) (re)started", "users", len(clients), "method", inbound.Method)
@@ -577,4 +585,12 @@ func (a *Adapter) ReservedPorts() []core.ReservedPort {
 // Empty when the binary is absent or does not answer.
 func (a *Adapter) CoreVersion() string {
 	return a.versions.Version(a.cfg.BinaryPath, []string{"version"}, nil)
+}
+
+// SyncUserState reapplies the roster after a revision whose outcome was uncertain.
+func (a *Adapter) SyncUserState(_ string) error {
+	if !a.Provisioned() {
+		return nil
+	}
+	return a.regenerateAndRestart(context.Background())
 }

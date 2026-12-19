@@ -3,6 +3,15 @@
 All notable changes to Iceslab are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are git tags.
 
+## v0.4.0-rc.1 (2026-12-14)
+
+The Go panel now runs the operator API, subscription service and four background
+workers without a Node.js server. The profile editor flags duplicate JSON keys.
+Squad names support Cyrillic letters. The installer and updater accept release tags.
+
+Use a separate host for this preview. See the [release notes](.github/release-notes/v0.4.0-rc.1.md)
+for the changes and upgrade limits.
+
 ## v0.3.1 (2026-11-02)
 
 A patch to v0.3.0. A user is switched off and on again from the user drawer

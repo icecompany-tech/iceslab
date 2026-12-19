@@ -1,0 +1,42 @@
+# Web Dockerfile-specific context: deny by default.
+*
+
+# The builder's three root manifests.
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!package.json
+
+# The two package trees used by the filtered pnpm build.
+!apps/panel-web/
+!packages/shared/
+
+# Re-open only the exact nginx files used by the runtime image.
+!scripts/
+scripts/*
+!scripts/nginx/
+scripts/nginx/*
+!scripts/nginx/17-subscription-upstream.envsh
+!scripts/nginx/*.inc
+
+# Recursive noise, secrets, and service/editor artefacts.
+**/.git
+**/.git/**
+**/.gitignore
+**/.dockerignore
+**/node_modules
+**/node_modules/**
+**/dist
+**/dist/**
+**/coverage
+**/.vite
+**/.env
+**/.env.*
+**/*.log
+**/*.bak
+**/.DS_Store
+**/*~
+**/*.swp
+**/*.swo
+**/.eslintcache
+**/*.[Kk][Ee][Yy]
+**/*.[Pp][Ee][Mm]

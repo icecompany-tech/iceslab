@@ -1,3 +1,4 @@
+import { recipeSelectionsInput, recipePatchInput } from '../core-releases/install-recipes.js';
 import { z } from 'zod';
 import { CORE_COMPONENTS, ENGINE_NAMES } from '@iceslab/shared';
 
@@ -15,7 +16,11 @@ const AddressSchema = z
   .regex(
     /^[a-zA-Z0-9.-]+(:\d{1,5})?$/,
     'Address must be host or host:port (IPv4 or DNS, no scheme)',
-  );
+  )
+  .refine((address) => {
+    const port = address.split(':')[1];
+    return port === undefined || (Number(port) >= 1 && Number(port) <= 65_535);
+  }, 'Address port must be between 1 and 65535');
 
 const CountryCodeSchema = z.string().length(2).regex(/^[A-Z]{2}$/);
 
@@ -33,11 +38,10 @@ const DomainSchema = z
 // migration; the install script + agent only read the flags they understand.
 // .strict() rejects unknown keys so a typo'd flag fails loud (400) instead of
 // silently persisting a no-op key.
-const SshAllowEntrySchema = z
-  .string()
-  .max(64)
-  // IPv4, IPv4/CIDR, or bare IPv6 - same shape the script feeds `ufw allow from`.
-  .regex(/^[0-9a-fA-F:.]+(\/\d{1,3})?$/, 'Must be an IP or CIDR');
+const SshAllowEntrySchema = z.union(
+  [z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6().pipe(z.string().refine((value) => Number.isInteger(Number(value.split('/')[1])), 'Invalid IPv6 range'))],
+  { error: 'Must be an IP or CIDR' },
+);
 
 export const HardeningSchema = z
   .object({
@@ -103,7 +107,8 @@ export type DnsInput = z.infer<typeof DnsSchema>;
  * puts that component back on the pin; a component left out is not touched, and
  * `coreVersions: null` puts every component back on the pin.
  */
-const CoreVersionValueSchema = z.string().min(1).max(64);
+// A custom managed release includes its catalogue UUID and the upstream version.
+const CoreVersionValueSchema = z.union([z.string().min(1).max(64), z.string().regex(/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i)]);
 const CoreComponentSchema = z.enum(CORE_COMPONENTS);
 const CoreVersionsCreateSchema = z.partialRecord(CoreComponentSchema, CoreVersionValueSchema);
 const CoreVersionsPatchSchema = z
@@ -173,6 +178,7 @@ export const CreateNodeSchema = z.object({
   dns: DnsSchema,
   // Which core versions to install; absent components get the pin.
   coreVersions: CoreVersionsCreateSchema.optional(),
+  coreRecipes: recipeSelectionsInput.optional(),
 });
 export type CreateNodeInput = z.infer<typeof CreateNodeSchema>;
 
@@ -209,6 +215,7 @@ export const UpdateNodeSchema = z.object({
   // pin, left out is untouched; null for the whole map = every pin. No
   // .default(): an absent key must reach the service as absent.
   coreVersions: CoreVersionsPatchSchema.optional(),
+  coreRecipes: recipePatchInput.optional(),
 });
 export type UpdateNodeInput = z.infer<typeof UpdateNodeSchema>;
 

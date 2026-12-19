@@ -1,0 +1,62 @@
+[
+  {
+    "label": "coreVersions.xray-64",
+    "body": {
+      "name": "edge",
+      "address": "example.org",
+      "coreVersions": {
+        "xray": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    "expected": {
+      "name": "edge",
+      "address": "example.org",
+      "consumptionMultiplier": 1,
+      "coreVersions": {
+        "xray": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    }
+  },
+  {
+    "label": "coreVersions.xray-65",
+    "body": {
+      "name": "edge",
+      "address": "example.org",
+      "coreVersions": {
+        "xray": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    "issues": [
+      {
+        "code": "invalid_union",
+        "errors": [
+          [
+            {
+              "origin": "string",
+              "code": "too_big",
+              "maximum": 64,
+              "inclusive": true,
+              "path": [],
+              "message": "Too big: expected string to have <=64 characters"
+            }
+          ],
+          [
+            {
+              "origin": "string",
+              "code": "invalid_format",
+              "format": "regex",
+              "pattern": "/^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i",
+              "path": [],
+              "message": "Invalid string: must match pattern /^[0-9a-f-]{36}@[0-9A-Za-z.+-]{1,64}$/i"
+            }
+          ]
+        ],
+        "path": [
+          "coreVersions",
+          "xray"
+        ],
+        "message": "Invalid input"
+      }
+    ]
+  }
+]

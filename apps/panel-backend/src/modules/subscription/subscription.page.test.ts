@@ -110,7 +110,19 @@ describe('buildSubscriptionPage', () => {
     const names = [...body.matchAll(/class="app-card__name">([^<]+)</g)].map((m) => m[1]);
     expect(names).toEqual(['Happ', 'Karing', 'INCY']);
     // And it says so out loud, because a short list reads like a sample.
-    expect(body).toContain('whole list');
+    expect(body).toContain('All compatible apps for Android TV are shown above.');
+  });
+
+  it('keeps TV instructions short, shared, and free of platform-specific dead ends', () => {
+    const html = buildSubscriptionPage(base({ protocols: ['xray', 'shadowsocks', 'hysteria'] }));
+    for (const platform of ['androidtv', 'appletv']) {
+      const from = html.slice(html.indexOf(`data-platform="${platform}"`));
+      const panel = from.slice(0, from.indexOf('</section>')).toLowerCase();
+      expect(panel.match(/class="step(?: |")/g)).toHaveLength(4);
+      expect(panel).not.toContain('apk');
+      expect(panel).not.toContain('google');
+      expect(panel).toContain('class="step__field-value">https://panel.example.com/sub/abc123');
+    }
   });
 
   it('offers an MTProto-only subscription no config format at all', () => {
@@ -144,13 +156,44 @@ describe('buildSubscriptionPage', () => {
         ],
       }),
     );
-    // The https form on the button: it opens the app from anywhere and
-    // survives being sent to somebody.
-    expect(html).toContain('https://t.me/proxy?server=se-01.example.com&amp;port=443');
-    expect(html).toContain('data-copy-text=');
+    // Opening uses Telegram's native scheme; copying keeps the browser-safe
+    // t.me form for pasting or sending to another device.
+    expect(html).toContain('href="tg://proxy?server=se-01.example.com&amp;port=443');
+    expect(html).toContain('data-copy-text="https://t.me/proxy?server=se-01.example.com&amp;port=443');
     // Named by node, like the per-server AmneziaWG files, because that is what
     // it is: one server, not the subscription.
     expect(html).toContain('se-01');
+  });
+
+  it('falls back to the safe web proxy link and rejects unsafe MTProto schemes', () => {
+    const html = buildSubscriptionPage(
+      base({
+        protocols: ['mtproto'],
+        mtprotoNodes: [
+          { nodeName: 'web-only', uri: '', tmeUri: 'https://t.me/proxy?server=web.example.com&port=443&secret=ee00' },
+          { nodeName: 'unsafe', uri: 'javascript:alert(1)', tmeUri: 'javascript:alert(2)' },
+        ],
+      }),
+    );
+    expect(html).toContain('href="https://t.me/proxy?server=web.example.com&amp;port=443');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('unsafe');
+  });
+
+  it('renders HTTP proxy fields as separate copy controls without a Telegram link', () => {
+    const html = buildSubscriptionPage(
+      base({
+        protocols: ['socks'],
+        telegramProxies: [
+          { nodeName: 'proxy-01', kind: 'http', host: 'proxy.example', port: 3128, username: 'alice', password: 'secret' },
+        ],
+      }),
+    );
+    expect(html).toContain('aria-label="Copy: Server"');
+    for (const value of ['proxy.example', '3128', 'alice', 'secret']) {
+      expect(html).toContain(`data-copy-text="${value}"`);
+    }
+    expect(html).not.toContain('href="tg://');
   });
 
   it('puts the Telegram rows under the one "another device" title, not a second copy of it', () => {
@@ -206,8 +249,8 @@ describe('buildSubscriptionPage', () => {
     const html = buildSubscriptionPage(base({ protocols: ['xray', 'shadowsocks', 'hysteria'] }));
     const from = html.slice(html.indexOf('data-platform="windows"'));
     const panel = from.slice(0, from.indexOf('</section>'));
-    expect(panel).toContain('INSTALL AND IT WORKS');
-    expect(panel).toContain('FOR FINE CONTROL, HARDER');
+    expect(panel).toContain('QUICK SETUP');
+    expect(panel).toContain('ADVANCED SETTINGS');
     // v2rayN is a routing console and must never be in the row above the fold:
     // it is the wrong answer to "what do I install".
     const row = panel.slice(0, panel.indexOf('all-apps'));

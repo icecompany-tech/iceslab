@@ -1,6 +1,7 @@
 package singbox
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -82,6 +83,8 @@ type sbUser struct {
 }
 
 type sbTLS struct {
+	Certificate     []string   `json:"certificate,omitempty"`
+	Key             []string   `json:"key,omitempty"`
 	Enabled         bool       `json:"enabled"`
 	ServerName      string     `json:"server_name,omitempty"`
 	ALPN            []string   `json:"alpn,omitempty"`
@@ -132,6 +135,8 @@ type sbStats struct {
 // ApplyInbound config blob). All fields are comparable so the adapter can
 // diff old vs new with `==` and skip a restart on no-op pushes.
 type InboundConfig struct {
+	TLSCertPEM        string
+	TLSKeyPEM         string
 	ListenPort        int
 	ServerName        string
 	CongestionControl string
@@ -450,6 +455,14 @@ func renderHysteria2Config(certPath, keyPath, statsListen string, inbound Inboun
 			KeyPath:         keyPath,
 		},
 	}
+	if inbound.TLSCertPEM != "" || inbound.TLSKeyPEM != "" {
+		if _, err := tls.X509KeyPair([]byte(inbound.TLSCertPEM), []byte(inbound.TLSKeyPEM)); err != nil {
+			return nil, fmt.Errorf("invalid Hysteria TLS pair")
+		}
+		in.TLS.CertificatePath, in.TLS.KeyPath = "", ""
+		in.TLS.Certificate = strings.Split(strings.TrimSpace(inbound.TLSCertPEM), "\n")
+		in.TLS.Key = strings.Split(strings.TrimSpace(inbound.TLSKeyPEM), "\n")
+	}
 	if inbound.BrutalUpMbps > 0 {
 		in.UpMbps = inbound.BrutalUpMbps
 	}
@@ -524,6 +537,11 @@ func renderShadowtlsConfig(statsListen string, inbound InboundConfig, users map[
 		},
 	}
 
+	// sing-box rejects a ShadowTLS listener with no users. Until the first
+	// grant and after the last removal, withdraw both halves of the pair.
+	if len(stUsers) == 0 {
+		inbounds = []any{}
+	}
 	doc := map[string]any{
 		"log":       map[string]any{"level": "warn", "timestamp": true},
 		"inbounds":  inbounds,
@@ -589,7 +607,10 @@ func renderShadowsocksConfig(statsListen, ssmListen string, inbound InboundConfi
 		cfg.Services = []sbService{{Type: "ssm-api", Listen: host, ListenPort: p, Servers: map[string]string{"/": "ss-in"}}}
 		statsListen = ""
 	}
-	cfg.Inbounds = []sbInbound{in}
+	cfg.Inbounds = []sbInbound{}
+	if ssmListen != "" || len(sbUsers) > 0 || !strings.HasPrefix(inbound.Method, "2022-") {
+		cfg.Inbounds = append(cfg.Inbounds, in)
+	}
 
 	if statsListen != "" {
 		cfg.Experimental = &sbExperimental{

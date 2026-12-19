@@ -1,8 +1,12 @@
 package xray
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +70,73 @@ func TestInboundEqual_EmptyListIsAbsent(t *testing.T) {
 	}
 	if inboundEqual(InboundConfig{}, InboundConfig{Warp: &WarpConfig{}}) {
 		t.Fatal("no WARP and an empty WARP read as one")
+	}
+}
+
+// A repeated delivery can spell renderer defaults either explicitly or by
+// omission. Those two wires produce the same Xray stream, so they must not
+// restart a live VLESS core just because the panel changed representation.
+func TestInboundEqual_RendererDefaultsAreStable(t *testing.T) {
+	implicit := validInbound()
+	explicit := implicit
+	explicit.Tag = "vless-in"
+	explicit.ListenHost = "0.0.0.0"
+	explicit.ListenPort = 443
+	explicit.Network = "raw"
+	explicit.Path = "/"
+	explicit.Subprotocol = "vless"
+	explicit.Security = "reality"
+	implicitBlob, err := renderConfig(implicit, nil)
+	if err != nil {
+		t.Fatalf("render implicit: %v", err)
+	}
+	explicitBlob, err := renderConfig(explicit, nil)
+	if err != nil {
+		t.Fatalf("render explicit: %v", err)
+	}
+	if !bytes.Equal(implicitBlob, explicitBlob) {
+		t.Fatal("renderer-equivalent defaults produced different Xray config")
+	}
+
+	if !inboundEqual(implicit, explicit) {
+		t.Fatal("renderer-equivalent default spellings must not trigger a restart")
+	}
+}
+
+func TestApplyInbound_EquivalentDefaultWireSkipsRestart(t *testing.T) {
+	var log bytes.Buffer
+	a := New(Config{
+		ConfigPath: filepath.Join(t.TempDir(), "config.json"),
+		Inbound:    validInbound(),
+	}, slog.New(slog.NewTextHandler(&log, nil)))
+	wire := func(defaults bool) []byte {
+		m := map[string]any{
+			"realityDest":        "www.cloudflare.com:443",
+			"realityServerNames": []string{"www.cloudflare.com"},
+			"realityPrivateKey":  "fake-private-key-for-testing",
+			"realityShortIds":    []string{"abc123"},
+		}
+		if defaults {
+			m["network"], m["path"], m["subprotocol"], m["security"] = "raw", "/", "vless", "reality"
+		}
+		body, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	if err := a.ApplyInbound(443, wire(false)); err != nil {
+		t.Fatalf("first ApplyInbound: %v", err)
+	}
+	log.Reset()
+	if err := a.ApplyInbound(443, wire(true)); err != nil {
+		t.Fatalf("equivalent ApplyInbound: %v", err)
+	}
+	if !strings.Contains(log.String(), "config unchanged, skipping restart") {
+		t.Fatalf("equivalent wire restarted the core: %s", log.String())
+	}
+	if strings.Contains(log.String(), "config changed, regenerating and restarting") {
+		t.Fatalf("equivalent wire took the restart path: %s", log.String())
 	}
 }
 

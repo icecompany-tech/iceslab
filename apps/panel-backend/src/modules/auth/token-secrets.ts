@@ -30,10 +30,10 @@ export const SERVER_SECRET_KEYS: ReadonlySet<string> = new Set([
   'ssPassword',
 ]);
 
-/** A token with restricted scopes: not a session, not a full or `*` token. */
+/** Section scopes and explicitly selected operations both restrict a token. */
 export function isRestrictedToken(request: FastifyRequest): boolean {
   const scopes = request.apiToken?.scopes;
-  return !!scopes && scopes.length > 0 && !scopes.includes('*');
+  return request.apiToken?.operations != null || (!!scopes && scopes.length > 0 && !scopes.includes('*'));
 }
 
 /** The value with every SERVER_SECRET_KEYS key removed, at any depth. A new

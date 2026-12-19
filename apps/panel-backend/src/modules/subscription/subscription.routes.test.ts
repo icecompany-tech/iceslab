@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { JSDOM } from 'jsdom';
 import { buildApp } from '../../app.js';
 import { prisma } from '../../prisma.js';
 import { closeRedis } from '../../lib/infra/redis.js';
@@ -647,6 +648,34 @@ describe('a subscription that is not in force', () => {
     'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
   };
 
+  it('serves an unknown link as a 404 page for the browser and JSON for a subscription client', async () => {
+    const path = '/sub/nonexistent-review-subscription';
+    const page = await app.inject({ method: 'GET', url: path + '?lang=ru', headers: browser });
+    expect(page.statusCode).toBe(404);
+    expect(page.headers['referrer-policy']).toBe('no-referrer');
+    expect(page.body).toContain('Такой ссылки нет');
+    expect(page.body).not.toContain('nonexistent-review-subscription');
+    const client = await app.inject({ method: 'GET', url: path + '?format=plain', headers: browser });
+    expect(client.statusCode).toBe(404);
+    expect(client.json().error).toBe('NOT_FOUND');
+  });
+
+
+  it.each([
+    ['en-US,en;q=0.9,ru;q=0.5', 'en'],
+    ['en-US;q=0.3, RU-RU;q=0.8', 'ru'],
+    ['ru-RU;q=0, en;q=0.4', 'en'],
+    ['fr, ru;q=0.7', 'ru'],
+  ])('honors browser language weights for %s', async (acceptLanguage, lang) => {
+    const page = await app.inject({
+      method: 'GET',
+      url: '/sub/nonexistent-language-check',
+      headers: { ...browser, 'accept-language': acceptLanguage },
+    });
+    expect(page.statusCode).toBe(404);
+    expect(page.body).toContain(`<html lang="${lang}">`);
+  });
+
   it('shows the page, and still answers 403', async () => {
     const user = await createUser('lapsed');
     await createNode('lapsed-n', '10.0.0.31:8443');
@@ -737,7 +766,7 @@ describe('a subscription that is not in force', () => {
     expect(res.statusCode).toBe(403);
     // Nothing that would lead the reader into the same refusal.
     expect(res.body).not.toContain('id="downloads"');
-    expect(res.body).not.toContain('data-platform=');
+    expect(JSDOM.fragment(res.body).querySelector('[data-platform]')).toBeNull();
     expect(res.body).not.toContain('format=plain');
     expect(res.body).not.toContain('data-copy-config="');
     // The three that remain, end to end through the real route.

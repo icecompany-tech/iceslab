@@ -1,0 +1,31 @@
+model XrayCatalogPolicy {
+  catalogId String @id @map("catalog_id")
+  repository String?
+  enabled Boolean @default(false)
+  prereleases Boolean @default(false)
+  intervalHours Int @default(6) @map("interval_hours")
+  arches String[] @default(["amd64", "arm64", "armv7"])
+  recommended String?
+  checkedAt DateTime? @map("checked_at") @db.Timestamptz(6)
+  lastRun Json? @map("last_run")
+  lastError String? @map("last_error")
+  scanId String? @map("scan_id")
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  releases XrayCatalogVersion[]
+
+  @@map("xray_catalog_policies")
+}
+
+model XrayCatalogVersion {
+  catalogId String @map("catalog_id")
+  version String
+  origin String
+  visibility String @default("auto")
+  tag String
+  repository String?
+  assets Json @default("[]")
+  policy XrayCatalogPolicy @relation(fields: [catalogId], references: [catalogId], onDelete: Cascade)
+
+  @@id([catalogId, version])
+  @@map("xray_catalog_versions")
+}

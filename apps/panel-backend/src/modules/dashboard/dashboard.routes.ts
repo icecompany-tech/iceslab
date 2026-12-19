@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { requireAuth } from '../auth/auth.hook.js';
 import * as dashboardService from './dashboard.service.js';
+import { registerInsightLists } from './insight-lists.js';
 import { getInsights } from './insights.service.js';
+import { getTrafficSeries, type TrafficSeriesPeriod } from './traffic-series.service.js';
 
 // B12 - response schema for the hottest read in the panel (every admin tab
 // polls /overview every 30s). Attaching a schema swaps Fastify's generic
@@ -43,6 +45,37 @@ const overviewResponseSchema = {
         prev30dBytes: { type: 'number' },
         lastCalendarMonthBytes: { type: 'number' },
         lastYearBytes: { type: 'number' },
+        completedUtc30d: {
+          type: 'object',
+          additionalProperties: true,
+          properties: {
+            dailyComparison: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                properties: { date: { type: 'string' }, bytes: { type: 'number' }, previousBytes: { type: 'number' } },
+              },
+            },
+            monthlyDirections: {
+              type: 'object',
+              additionalProperties: true,
+              properties: { toUsers: { type: 'number' }, fromUsers: { type: 'number' } },
+            },
+          },
+        },
+        recordedUtc24h: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              hour: { type: 'string' },
+              bytes: { type: ['number', 'null'] },
+              previousBytes: { type: ['number', 'null'] },
+            },
+            required: ['hour', 'bytes', 'previousBytes'],
+          },
+        },
         last24hHourly: {
           type: 'array',
           items: {
@@ -134,13 +167,34 @@ const overviewResponseSchema = {
 } as const;
 
 export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
+  registerInsightLists(app);
   app.get(
     '/api/dashboard/overview',
     { onRequest: [requireAuth], schema: { response: { 200: overviewResponseSchema } } },
-    async (_request, reply) => {
+    async (request, reply) => {
       const overview = await dashboardService.getOverview();
+      const scopes = request.apiToken?.scopes;
+      if (scopes?.includes('monitor:read') && !scopes.includes('dashboard:read') && !scopes.includes('*')) {
+        const { users, traffic, system, inventory, byProtocol } = overview;
+        return reply.header('Cache-Control', 'no-store').send({ users, traffic, system, inventory, byProtocol });
+      }
       return reply.send(overview);
     },
+  );
+
+  app.get<{ Querystring: { period: TrafficSeriesPeriod } }>(
+    '/api/dashboard/traffic-series',
+    {
+      onRequest: [requireAuth],
+      schema: {
+        querystring: {
+          type: 'object',
+          required: ['period'],
+          properties: { period: { type: 'string', enum: ['1h', '7d', '30d', '90d'] } },
+        },
+      },
+    },
+    async (request) => getTrafficSeries(request.query.period),
   );
 
   // K1-b/c Insights: on-demand (not polled). `days` selects the SRH window;

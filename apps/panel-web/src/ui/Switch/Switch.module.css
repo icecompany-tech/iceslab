@@ -1,0 +1,81 @@
+.row {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+}
+
+.hidden {
+  position: absolute;
+  overflow: hidden;
+  width: var(--border-hairline);
+  height: var(--border-hairline);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.input {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0;
+  margin: 0;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Paper ui/Switch: 26x14, knob 10. Off has a border-colour edge, on is filled accent. */
+.track {
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--size-switch);
+  height: var(--size-switch-height);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+}
+
+.track::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - var(--size-switch-knob) / 2);
+  left: var(--spacing-half);
+  width: var(--size-switch-knob);
+  height: var(--size-switch-knob);
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+}
+
+.input:checked + .track {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.input:checked + .track::after {
+  left: auto;
+  right: calc(var(--spacing-half) - var(--border-hairline));
+  background: var(--color-check-ink);
+}
+
+.input:focus-visible + .track {
+  outline: var(--border-check) solid var(--color-accent);
+  outline-offset: var(--spacing-half);
+}
+
+.input:disabled + .track {
+  opacity: var(--opacity-closed);
+}
+
+/* ui/Switch/on/locked: the switch at half, the label keeps its colour, nothing answers the pointer. */
+.locked {
+  cursor: not-allowed;
+}
+
+.locked .input:disabled + .track {
+  opacity: var(--opacity-half);
+}

@@ -23,3 +23,8 @@ export function headerSafeUrl(raw: string | null | undefined): string | null {
   }
   return /^[\x21-\x7e]+$/.test(href) ? href : null;
 }
+
+// The subscription page also uses this value as a browser link.
+export function subscriptionSupportUrl(raw: string | null | undefined): string | null {
+  return raw && /^(?:https?|tg):\/\//i.test(raw.trim()) ? headerSafeUrl(raw) : null;
+}

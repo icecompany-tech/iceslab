@@ -108,7 +108,11 @@ type Adapter struct {
 	// regenerateAndRestart under restartMu; the field is read under a.mu.
 	selfSteal *selfStealServer
 
-	proc *subprocess.Subprocess
+	proc            *subprocess.Subprocess
+	sessionTicket   sessionTicket
+	torrentRecorder *torrentRecorder
+	torrentProcess  *subprocess.Subprocess
+	torrentInbounds map[string]InboundConfig
 
 	// Restart tally (under mu). Lives on the ADAPTER, not on Subprocess, on
 	// purpose: every config push builds a fresh Subprocess, so per-process
@@ -154,6 +158,10 @@ type Adapter struct {
 
 	// policyDrawn (A-232): the policy report of the last render in force.
 	policyDrawn *dto.PolicyDrawn
+	// The inputs and router of the last successful application to this process.
+	appliedEntry       *CascadeFragments
+	appliedEntryPolicy []dto.NodePolicyRule
+	appliedRouter      [32]byte
 
 	// restartMu serializes regenerateAndRestart so concurrent config changes
 	// can't race the subprocess swap. Never held together with mu across IO.
@@ -167,6 +175,9 @@ func (a *Adapter) PolicyDrawn() *dto.PolicyDrawn {
 	defer a.mu.Unlock()
 	return a.policyDrawn
 }
+
+// RendersSockopt implements core.SockoptRenderer.
+func (a *Adapter) RendersSockopt() bool { return true }
 
 // ApplyPolicy implements core.PolicyReceiver: store the node-level policy and
 // re-render if it actually changed.
@@ -410,6 +421,15 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		}
 	}
 	remaining := len(a.inbounds)
+	// ApplyCascade(nil) deliberately defers clearing the node-level drawing so
+	// an inbound copy arriving later in the same transitional push can win.
+	// When this push carries no inbounds at all, there is no later copy: retain
+	// must remove the last cascade rather than render it forever by itself.
+	previousCascade := a.cascade
+	clearCascade := remaining == 0 && !a.cascadeFromNode && previousCascade != nil
+	if clearCascade {
+		a.cascade = nil
+	}
 	// The install-time inbound has no panel id and is not managed here; it only
 	// applies while the panel has pushed nothing identified, and only when it is
 	// usable at all. On a node installed empty it carries no REALITY key, so
@@ -419,13 +439,21 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 	servesNobody := remaining == 0 && !legacyOnly
 	a.mu.Unlock()
 
-	if len(dropped) == 0 {
+	if len(dropped) == 0 && !clearCascade {
 		return nil
 	}
 	a.logger.Info("xray: inbounds removed by the panel, regenerating",
-		"dropped", dropped, "remaining", remaining,
+		"dropped", dropped, "remaining", remaining, "cascadeRemoved", clearCascade,
 		"fallingBackToInstallTime", legacyOnly, "servesNobody", servesNobody)
-	return a.regenerateAndRestart(context.Background())
+	err := a.regenerateAndRestart(context.Background())
+	if err != nil && clearCascade {
+		a.mu.Lock()
+		if a.cascade == nil {
+			a.cascade = previousCascade
+		}
+		a.mu.Unlock()
+	}
+	return err
 }
 
 // inboundTagFor derives a per-inbound xray tag from the panel's inbound id.
@@ -567,9 +595,14 @@ func (a *Adapter) Stop(ctx context.Context) error {
 	proc := a.proc
 	a.proc = nil
 	ss := a.selfSteal
+	recorder := a.torrentRecorder
+	a.torrentRecorder = nil
 	a.selfSteal = nil
 	a.mu.Unlock()
 
+	if recorder != nil {
+		recorder.close()
+	}
 	if ss != nil {
 		if err := ss.stop(ctx); err != nil {
 			a.logger.Warn("xray self-steal stop failed", "err", err)
@@ -840,6 +873,10 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	binPath := a.cfg.BinaryPath
 	run := a.cfg.RunCmd
 	proc := a.proc
+	var torrentWebhook string
+	if a.torrentRecorder != nil && a.torrentProcess == proc && proc != nil {
+		torrentWebhook = a.torrentRecorder.url
+	}
 	a.mu.Unlock()
 
 	// Live mgmt only works against a running xray (HandlerService up). In
@@ -854,7 +891,7 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	// the same way regenerateAndRestart does it: rendering the single
 	// install-time inbound here would overwrite a multi-inbound config on disk
 	// with one that serves a fraction of it. Written at the end, see there.
-	blob, err := renderMultiConfig(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns)
+	blob, err := renderMultiConfigInto(inbounds, clients, cascade, inbounds[0].withDefaults().ApiPort, policy, dns, torrentWebhook, nil)
 	if err != nil {
 		return false
 	}
@@ -1325,6 +1362,11 @@ type xrayInboundCfgWire struct {
 	XhttpMode                               string `json:"xhttpMode,omitempty"`
 	XhttpPaddingBytes                       string `json:"xhttpPaddingBytes,omitempty"`
 	GrpcMultiMode                           bool   `json:"grpcMultiMode,omitempty"`
+	// Bk-170: the inbound's socket options, see InboundConfig. Absent or null
+	// leaves them at 0, which is not drawn.
+	TCPUserTimeout       int `json:"tcpUserTimeout,omitempty"`
+	TCPKeepAliveIdle     int `json:"tcpKeepAliveIdle,omitempty"`
+	TCPKeepAliveInterval int `json:"tcpKeepAliveInterval,omitempty"`
 	// Slice 24c part 3, controls inbound `protocol` (vless vs trojan) and
 	// `settings.clients` shape. Empty/missing → vless (back-compat).
 	Subprotocol string `json:"subprotocol,omitempty"`
@@ -1411,6 +1453,9 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 		XhttpMode:                               wire.XhttpMode,
 		XhttpPaddingBytes:                       wire.XhttpPaddingBytes,
 		GrpcMultiMode:                           wire.GrpcMultiMode,
+		TCPUserTimeout:                          wire.TCPUserTimeout,
+		TCPKeepAliveIdle:                        wire.TCPKeepAliveIdle,
+		TCPKeepAliveInterval:                    wire.TCPKeepAliveInterval,
 		Warp:                                    wire.Warp,
 	}
 	// Before it is stored: an inbound the render would refuse must not sit in
@@ -1534,6 +1579,22 @@ var inboundCompareExempt = map[string]string{
 // an empty list the same as an absent one, as the hand-written comparison had
 // it (the panel may send [] where the install-time config has nothing).
 func (c InboundConfig) forCompare() InboundConfig {
+	// Compare the effective Xray settings, not the spelling on the wire. The
+	// renderer supplies these defaults, so an omitted field and its explicit
+	// default must not restart a live core when a repeated push is re-encoded.
+	c = c.withDefaults()
+	if c.Network == "raw" {
+		c.Network = ""
+	}
+	if c.Path == "/" {
+		c.Path = ""
+	}
+	if c.Security == "reality" {
+		c.Security = ""
+	}
+	if c.Subprotocol == "vless" {
+		c.Subprotocol = ""
+	}
 	c.ApiPort = 0
 	c.RealityServerNames = nilIfEmpty(c.RealityServerNames)
 	c.RealityShortIDs = nilIfEmpty(c.RealityShortIDs)
@@ -1620,10 +1681,16 @@ func isRefused(err error) bool {
 func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.regenerateLocked(ctx)
+}
 
+func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 	// A-232: the policy report of THIS render, kept only once the render is in
 	// force (accepted by xray and applied); a refused one leaves the last.
 	var report *dto.PolicyDrawn
+	var appliedEntry *CascadeFragments
+	var appliedPolicy []dto.NodePolicyRule
+	var router [32]byte
 	defer func() {
 		if retErr != nil || report == nil {
 			return
@@ -1631,6 +1698,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		report.RenderedAt = time.Now().UTC().Format(time.RFC3339)
 		a.mu.Lock()
 		a.policyDrawn = report
+		a.appliedEntry, a.appliedEntryPolicy, a.appliedRouter = appliedEntry, appliedPolicy, router
 		a.mu.Unlock()
 	}()
 
@@ -1673,7 +1741,11 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	if len(pushed) == 0 && inbound.RealityPrivateKey != "" {
 		pushed = []InboundConfig{inbound}
 	}
-	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, &report)
+	var torrentWebhook string
+	if len(pushed) > 0 && binPath != "" {
+		torrentWebhook = a.ensureTorrentSocket()
+	}
+	blob, err := renderMultiConfigInto(pushed, clients, cascade, inbound.withDefaults().ApiPort, policy, dns, torrentWebhook, &report)
 	if err != nil {
 		report = nil
 		return &refusedError{fmt.Errorf("render xray config: %w", err)}
@@ -1690,11 +1762,22 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		return &refusedError{fmt.Errorf("validate xray config: %w", err)}
 	}
 
+	if cascade != nil {
+		appliedEntry, appliedPolicy = cascade, policy
+		router, err = entryRouterHash(blob)
+		if err != nil {
+			return err
+		}
+	}
+
 	// Only the routing changed (a policy rule, a cascade's entry rules): handed
 	// to the running core, no restart, open connections keep going (A-134).
 	if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
 		return err
 	} else if live {
+		a.mu.Lock()
+		a.markTorrentSourceLocked(pushed, torrentWebhook)
+		a.mu.Unlock()
 		return nil
 	}
 
@@ -1757,18 +1840,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 		}
 	}
 
-	proc := subprocess.New(subprocess.Config{
-		Name:           Name,
-		Binary:         binPath,
-		Args:           []string{"run", "-c", cfgPath},
-		Logger:         a.logger,
-		MaxRestarts:    subprocess.DefaultMaxRestarts,
-		RestartBackoff: subprocess.DefaultRestartBackoff,
-		// Memory ceiling + reporting. memLimit is read under a.mu above with
-		// the rest of the config snapshot; 0 leaves the watchdog disarmed.
-		MemoryLimitBytes: memLimit,
-		OnRestart:        a.recordRestart,
-	})
+	proc := subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
 	if err := proc.Start(ctx); err != nil {
 		a.mu.Lock()
 		a.proc = nil
@@ -1777,6 +1849,7 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	}
 	a.mu.Lock()
 	a.proc = proc
+	a.markTorrentSourceLocked(pushed, torrentWebhook)
 	a.started = true
 	a.geoRunning = geo
 	a.mu.Unlock()
@@ -1866,4 +1939,12 @@ func (a *Adapter) ReservedPorts() []core.ReservedPort {
 		apiPort = 8080
 	}
 	return []core.ReservedPort{{Owner: "xray-api", Port: apiPort}}
+}
+
+// SyncUserState reapplies the roster after a revision whose outcome was uncertain.
+func (a *Adapter) SyncUserState(_ string) error {
+	if !a.Provisioned() {
+		return nil
+	}
+	return a.regenerateAndRestart(context.Background())
 }

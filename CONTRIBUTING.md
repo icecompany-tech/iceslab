@@ -1,10 +1,29 @@
 # Contributing
 
-Iceslab is in alpha. Bug reports and small PRs are welcome. Before sinking time into a large change, open an issue first to check it lines up with where the project is heading.
+Bug reports and small pull requests are welcome. For larger changes, open an issue first so we can agree on the scope. Include the branch and version when reporting a bug.
+
+[Engineering standard in Russian](CONTRIBUTING.ru.md) · [Pull request template](.github/pull_request_template.md)
 
 ## Development setup
 
-Requirements: Node 22+, pnpm 10+, Go 1.22+, Docker. Tested on Ubuntu (WSL2 on Windows works).
+Use Node.js 22.22, pnpm 10.33.2, Go 1.27.3 and Docker Compose v2.20 or later. Run the commands below from the repository root.
+
+### Go preview (`blackhole`)
+
+The API and background workers live in [apps/panel](apps/panel/). The React interface lives in [apps/panel-web](apps/panel-web/). To start the web development server, run
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @iceslab/panel-web dev
+```
+
+The subscription page sources live in `packages/shared/src/subpage`; neutral JSON catalogs feed the typed TS adapters and the Go-owned `apps/panel/internal/delivery/subpage/cmd/generate-assets` entrypoint. The Go-owned template source is `apps/panel/internal/delivery/templates/gen/catalog.go`, while `packages/shared/src/templates.defaults.ts` remains the compatibility reference until the legacy template generator is retired. From the repository root, run `pnpm --filter @iceslab/shared install --frozen`, then run `go generate ./internal/delivery/subpage` and `go generate ./internal/delivery/templates` separately from `apps/panel`; both generators work before their generated outputs exist. Commit generated assets and `defaults.go` with the sources. CI rebuilds subpage assets in a clean directory with Go, reruns the independent TS reference, compares both with committed assets, and preserves the strict template comparison. The separate comparison fixtures for sample rendering and validation remain test-only references.
+
+Core installation pins are edited in `packages/shared/src/core-versions.catalog.json`; keep the eight component keys and their order stable, update the JSON source first, then run `go generate ./apps/panel/internal/fleet/nodecreate` to refresh the embedded `builtins.json`. The compatibility adapter in `core-versions.ts` and the admission manifest are checked by CI; do not edit generated values or trusted hashes by hand.
+
+For a complete test installation, follow the [Go Compose guide](scripts/ops/go-compose.md). Use a separate database and Redis instance. The [operator API reference](apps/panel/api/operator-openapi.md) explains how to generate and verify the API contract.
+
+### Fastify and the 0.3.x interface
 
 ```bash
 pnpm install
@@ -16,16 +35,25 @@ pnpm --filter @iceslab/panel-frontend dev    # SPA on :5173
 
 ## Branches
 
-- `main` is the release branch: what the installer scripts pull, and where the
-  tags (`v0.1.0`, `v0.1.1`, ...) are cut from. Keep it deployable.
+- `main` is the stable release branch. Keep it deployable.
+- `blackhole` contains the Go preview. Base Go panel and panel-web changes on this branch and target it in your pull request.
 - `develop` is where work lands first and gets tested. It publishes rolling
   images to GHCR under the `develop` tag, which is what test servers pull.
-- Fork, branch off `develop`, and open your PR back into `develop`. A fix for a
+- For the 0.3.x line, branch off `develop` and open your PR back into `develop`. A fix for a
   released bug can target `main` directly; say so in the PR.
 
 ## Before opening a PR
 
-Run the checks the CI will run:
+For the Go panel and its web interface, start with these checks. Database and integration tests require the isolated services described in [CI](.github/workflows/ci.yml).
+
+```bash
+go test ./apps/panel/... ./apps/node/...
+pnpm --filter @iceslab/panel-web typecheck
+pnpm --filter @iceslab/panel-web lint
+pnpm --filter @iceslab/panel-web test
+```
+
+For the Fastify backend and the 0.3.x interface, run
 
 ```bash
 pnpm --filter @iceslab/panel-backend exec tsc --noEmit
@@ -48,6 +76,36 @@ The goal is code that rarely needs touching: a change lands where the requiremen
 - **Test through the public surface.** Output formats are covered by golden files; anything an engine accepts silently (`check` passes) is proven by a live test.
 - **Abstract on the third repetition**, not the first. A little copying is cheaper than the wrong abstraction.
 - **Make code easy to delete.** Temporary flags and compatibility branches carry a removal date.
+
+## Comments and verification
+
+Follow [.editorconfig](.editorconfig), use `gofmt` for Go and run the package's
+own checks. Write source comments in English. Explain why a constraint matters,
+especially across retries, transaction boundaries and upgrades. Update comments
+with the code. A Go API comment starts with the exported name.
+
+Reproduce a bug before fixing it. Test the observable behavior and a refusal
+case, including effects that must not occur. Use disposable stores for tests
+that write data. In the PR, identify the revision, commands, environment and
+outcome. Call out skipped, blocked or unrun checks and what was simulated.
+A successful build alone does not establish runtime compatibility.
+
+## Commit boundaries
+
+Keep one independently reviewable change per commit. Include its regression test
+and any generated output. Order commits so each builds with its own dependencies.
+Keep changes that must ship together in one commit, including both ends of an
+unversioned contract. Split unrelated edits in a shared file with `git add -p`.
+
+Review `git diff --cached` and run `git diff --cached --check` before each commit.
+For a nontrivial change, follow the English subject with a blank line and explain
+the affected module, the reason for the change and how to verify the result.
+Document migration order and recovery in the PR when relevant.
+
+Prefer a follow-up commit on a shared branch. Rewriting published history needs
+explicit agreement, a saved copy of the original tip and `--force-with-lease`
+with the exact expected remote SHA. For a history-only split, verify that the
+final tree is unchanged.
 
 ## Commit messages
 

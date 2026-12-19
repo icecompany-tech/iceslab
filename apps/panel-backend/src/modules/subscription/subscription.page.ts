@@ -15,24 +15,25 @@ import {
   PROTOCOL_NAMES,
   XRAY_SUBPROTOCOLS,
   doorOf,
+  type ClientId,
   type ProtocolName,
   type SubscriptionFormat,
 } from '@iceslab/shared';
 import { amneziaQrChunkFromKey } from '../../core-adapters/amneziawg/vpnlink.js';
 import { withProtocols, withQuery } from './subscription.protocols.js';
-import { PAGE_CSS } from './subscription.page-styles.js';
-import { pageScript } from './subscription.page-script.js';
-import { QR_SCRIPT, qrBox } from './subscription.page-qr.js';
-import { L, type Labels, type StepText } from './subscription.page-text.js';
+import { deeplinkHref } from './subscription.deeplink.js';
+import { PAGE_CSS } from '@iceslab/shared/subpage/subscription.page-styles';
+import { pageScript } from '@iceslab/shared/subpage/subscription.page-script';
+import { QR_SCRIPT, qrBox } from '@iceslab/shared/subpage/subscription.page-qr';
+import { L, type Labels, type StepText } from '@iceslab/shared/subpage/subscription.page-text';
 import {
   APPS,
   PLATFORM_GLYPH,
   PLATFORM_LABEL,
   PLATFORM_ORDER,
-  deeplinkHref,
   type AppDef,
   type PlatformId,
-} from './subscription.page-apps.js';
+} from '@iceslab/shared/subpage/subscription.page-apps';
 import {
   APP_MARK,
   GLYPHS,
@@ -40,9 +41,10 @@ import {
   type Glyph,
   type GlyphKey,
   type GlyphSheet,
-} from './subscription.page-icons.js';
+} from '@iceslab/shared/subpage/subscription.page-icons';
 
 export interface SubscriptionPageData {
+  appIds?: readonly ClientId[] | null;
   brandTitle: string;
   lang: 'ru' | 'en';
   subUrl: string;
@@ -172,7 +174,7 @@ function esc(s: string): string {
  * to come out in the genitive ("декабря", not "декабрь"). Asking for day and
  * month together is what gets that case; asking for the month alone does not.
  */
-function fmtDate(iso: string, lang: 'ru' | 'en'): string {
+function fmtDate(iso: string, lang: 'ru' | 'en', compact = false): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const locale = lang === 'ru' ? 'ru-RU' : 'en-US';
@@ -186,7 +188,7 @@ function fmtDate(iso: string, lang: 'ru' | 'en'): string {
   const day = get('day');
   const month = get('month');
   const year = get('year');
-  return lang === 'ru' ? `${day} ${month}, ${year}` : `${month} ${day}, ${year}`;
+  return lang === 'ru' ? `${day} ${month}${compact ? '' : ','} ${year}` : `${month} ${day}, ${year}`;
 }
 
 /**
@@ -239,10 +241,12 @@ function appsFor(
   userProtocols: ProtocolName[],
   hasAwg: boolean,
   hasOutline: boolean,
+  appIds?: readonly ClientId[] | null,
 ): AppDef[] {
   const protoSet = new Set(userProtocols);
   return APPS.filter(
     (a) =>
+      (appIds == null || appIds.includes(a.id)) &&
       a.platforms.includes(platform) &&
       a.protocols.some((p) => protoSet.has(p)) &&
       (a.action.kind === 'deeplink' || a.action.kind === 'manual'
@@ -559,8 +563,7 @@ function renderSteps(
       : `<div class="step__buttons" hidden><a class="step-btn" data-app-put href="#">${icons.draw('Plus', { cls: 'ic' })}<span>${esc(t.stepAdd)} <b data-app-label></b></span></a></div>`;
   return (
     step('DownloadIcon', s[0], { body: dlBtn }) +
-    step('Plus', s[1], { body: addBtn }) +
-    step('help', s[2], { tone: ' step__num--info' }) +
+    step('Plus', s[1], { body: addBtn + (s[2] ? `<small class="step__help">${esc(s[2].text)}</small>` : '') }) +
     step('Check', s[3], { tone: ' step__num--ok' })
   );
 }
@@ -574,15 +577,15 @@ function renderPanel(
   icons: GlyphSheet,
   hasOutline = false,
 ): string {
-  const apps = appsFor(platform, data.protocols, hasAwg, hasOutline);
+  const apps = appsFor(platform, data.protocols, hasAwg, hasOutline, data.appIds);
   if (apps.length === 0) return '';
   const { row, rest } = splitApps(apps);
   return (
-    `<div class="apps">${cardRows(row, data.subUrl, icons, 'apps__row', ROW_SIZE, row[0]?.name)}` +
-    renderTelegramRow(platform, data.protocols, t, icons) +
+    `<p class="apps-guide">${esc(t.chooseApp.replace('{app}', row[0]?.name ?? ''))}</p><div class="apps">${cardRows(row, data.subUrl, icons, 'apps__row', ROW_SIZE, row[0]?.name)}` +
+    (data.mtprotoNodes?.length || data.telegramProxies?.length ? '' : renderTelegramRow(platform, data.protocols, t, icons)) +
     `</div>` +
     renderAllApps(platform, apps, rest, data.subUrl, t, icons) +
-    renderSteps(platform, data, hasAwg, t, icons, row[0])
+    '<div class="connect-steps">' + renderSteps(platform, data, hasAwg, t, icons, row[0]) + '</div>'
   );
 }
 
@@ -628,6 +631,17 @@ const DL_FITS: Record<string, PlatformId[]> = {
   xkeen: ['router'],
   wgconf: ['router'],
 };
+
+function allowedMtprotoLink(raw: string, kind: 'tg' | 'https'): string {
+  try {
+    const u = new URL(raw);
+    if (kind === 'tg' && u.protocol === 'tg:' && u.hostname === 'proxy' && u.pathname === '') return raw;
+    if (kind === 'https' && u.protocol === 'https:' && u.hostname === 't.me' && u.pathname === '/proxy') return raw;
+  } catch {
+    // A malformed or unsafe URI is simply not rendered as an action.
+  }
+  return '';
+}
 
 function renderDownloads(
   data: SubscriptionPageData,
@@ -692,10 +706,10 @@ function renderDownloads(
     }));
   const router: Row[] = [
     ...(carries('xkeen') ? [{ fmt: 'xkeen' }] : []),
-    ...(hasAwg ? perNode('wgconf') : []),
+    ...(hasAwg && (data.appIds == null || data.appIds.some((id) => ['amneziawg', 'wgQuick', 'keenetic', 'openwrt'].includes(id))) ? perNode('wgconf') : []),
   ];
   const other: Row[] = [
-    ...(hasAwg ? perNode('amneziavpn') : []),
+    ...(hasAwg && (data.appIds == null || data.appIds.includes('amneziavpn')) ? perNode('amneziavpn') : []),
     { fmt: 'plain', noDownload: true },
   ];
 
@@ -713,7 +727,10 @@ function renderDownloads(
    */
   const telegram = (data.mtprotoNodes ?? [])
     .map((n) => {
-      const link = n.tmeUri || n.uri;
+      const copy = allowedMtprotoLink(n.tmeUri, 'https');
+      const open = allowedMtprotoLink(n.uri, 'tg') || copy;
+      if (!copy && !open) return '';
+      const copyValue = copy || open;
       const name = `${t.formatNames['mtproto'] ?? 'Telegram'} · ${n.nodeName}`;
       return (
         `<div class="dl-row" data-dl-fits="">` +
@@ -724,8 +741,8 @@ function renderDownloads(
         `<div class="dl-row__note dl-row__note--warn">${esc(t.formats['mtproto'] ?? '')}</div>` +
         `</div>` +
         `<div class="dl-row__actions">` +
-        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(link)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(t.dlCopy)}</span></button>` +
-        `<a class="dl-btn" href="${esc(link)}">${icons.draw('ExternalLink', { cls: 'ic' })}<span>${esc(t.tgOpen)}</span></a>` +
+        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(copyValue)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(t.dlCopy)}</span></button>` +
+        `<a class="dl-btn" href="${esc(open)}">${icons.draw('ExternalLink', { cls: 'ic' })}<span>${esc(t.tgOpen)}</span></a>` +
         `</div></div>`
       );
     })
@@ -755,11 +772,12 @@ function renderDownloads(
           `</div></div>`
         );
       }
-      // HTTP: no link exists, so the fields themselves, selectable, and the
-      // password on a button because nobody types a UUID.
+      // HTTP: no link exists in Telegram. Keep each field separately
+      // copyable instead of inventing a deep link that would publish the
+      // credentials in a URL.
       const f = t.tgHttpFields;
       const field = (label: string, value: string) =>
-        `<span class="dl-row__field">${esc(label)} <code>${esc(value)}</code></span> `;
+        `<button class="dl-row__field" type="button" aria-label="${esc(`${t.copy}: ${label}`)}" data-copy-text="${esc(value)}"><span>${esc(label)}</span> <code>${esc(value)}</code></button> `;
       return (
         head +
         `<div class="dl-row__note">` +
@@ -767,10 +785,7 @@ function renderDownloads(
         field(f.port, String(p.port)) +
         field(f.login, p.username) +
         field(f.password, p.password) +
-        `</div></div>` +
-        `<div class="dl-row__actions">` +
-        `<button class="dl-btn dl-btn--ghost" type="button" data-copy-text="${esc(p.password)}">${icons.draw('copy', { cls: 'ic' })}<span>${esc(f.copyPassword)}</span></button>` +
-        `</div></div>`
+        `</div></div></div>`
       );
     })
     .join('');
@@ -783,7 +798,7 @@ function renderDownloads(
    * into "Add server", and the same key on the open button, which the app has
    * registered as a link scheme.
    */
-  const outline = (data.outlineNodes ?? [])
+  const outline = (data.appIds == null || data.appIds.includes('outline') ? data.outlineNodes ?? [] : [])
     .map((n) => {
       const name = `${t.formatNames['outline'] ?? 'Outline'} · ${n.nodeName}`;
       return (
@@ -853,17 +868,15 @@ function renderDownloads(
       // they are: one node, one link, not the subscription. INSIDE that group,
       // under its one title: they used to open a group of their own with the
       // same title, and the page printed "for another device" twice in a row.
-      (telegram || telegramProxies || outline || other.length > 0
+      (outline || other.length > 0
         ? `<div class="dl-group" data-dl-group="other"><div class="all-apps__group-title">${esc(t.dlGroupOther)}</div>` +
-          `${outline}${telegram}${telegramProxies}${other.map(row).join('')}</div>`
+          `${outline}${other.map(row).join('')}</div>`
         : '');
   const count =
     clients.length +
     router.length +
     other.length +
-    (data.outlineNodes?.length ?? 0) +
-    (data.mtprotoNodes?.length ?? 0) +
-    (data.telegramProxies?.length ?? 0);
+    (data.outlineNodes?.length ?? 0);
   // Нечего предложить и подписка в силе: карточки нет. Нечего предложить
   // ПОТОМУ ЧТО она не в силе: карточка остаётся. Блок, который исчезает, учит
   // читателя, что его там и не было, и продливший идёт искать вчерашнюю кнопку.
@@ -871,7 +884,10 @@ function renderDownloads(
   // Folded by the same expander as "all apps", and behind the same amber line
   // as the transfer window: one mechanism each, not a second of each.
   // This is the only block on the page that changes with the state.
-  return `<div class="dl-card" id="downloads">
+  const telegramTools = !dead && (telegram || telegramProxies)
+    ? `<details class="telegram-tools"><summary>${icons.draw('Telegram', { cls: 'ic' })}<span>Telegram<small>${esc(t.telegramShort)}</small></span></summary>${telegram}${telegramProxies}</details>`
+    : '';
+  return `${telegramTools}<div class="dl-card" id="downloads">
     <div class="all-apps all-apps--flat${dead ? ' is-open is-dead' : ''}" data-all-apps>
       <div class="all-apps__top">
         <div class="all-apps__line">
@@ -892,6 +908,69 @@ function renderDownloads(
       </div>
     </div>
   </div>`;
+}
+
+type StoppedStatus = 'expired' | 'limited' | 'disabled' | 'revoked';
+
+function subscriptionHeader(data: Pick<SubscriptionPageData, 'lang' | 'brandTitle' | 'protocolSwitch'>): string {
+  const t = L[data.lang];
+  const keep = data.protocolSwitch?.selected ?? [];
+  const language = (value: 'ru' | 'en', label: string) =>
+    `<a class="lng${value === data.lang ? ' on' : ''}" href="${esc(withProtocols('?lang=' + value, keep))}" hreflang="${value}"${value === data.lang ? ' aria-current="true"' : ''}>${label}</a>`;
+  return `<header class="stopped-head">
+    <strong>${esc(data.brandTitle)}</strong>
+    <details><summary aria-label="${esc(t.stoppedCard.language)}">${data.lang.toUpperCase()} <span aria-hidden="true">⌄</span></summary>
+      <nav aria-label="${esc(t.stoppedCard.language)}">${language('ru', 'Русский')}${language('en', 'English')}</nav>
+    </details>
+  </header>`;
+}
+
+export function missingSubscriptionPage(data: Pick<SubscriptionPageData, 'lang' | 'brandTitle' | 'supportUrl'>): string {
+  const words = L[data.lang].stoppedCard;
+  const body = data.supportUrl ? words.missingHelp : words.missingBody;
+  return `<!DOCTYPE html><html lang="${data.lang}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><meta name="color-scheme" content="dark">
+<title>${esc(data.brandTitle)}</title><style>${PAGE_CSS}</style></head>
+<body class="stopped"><div class="stopped-page">${subscriptionHeader(data)}
+<main class="stopped-main"><section class="stopped-card stopped-link">
+<div><h1>${esc(words.missingTitle)}</h1><p class="stopped-reason">${esc(body)}</p></div>
+${data.supportUrl ? `<a class="support" href="${esc(data.supportUrl)}" rel="noopener noreferrer">${esc(words.contact)}</a>` : ''}
+</section></main></div></body></html>`;
+}
+
+function stoppedSubscription(data: SubscriptionPageData, status: StoppedStatus, expires: string, traffic: string): string {
+  const { user: u, lang } = data;
+  const t = L[lang];
+  const limited = status === 'limited';
+  const revoked = status === 'revoked';
+  const words = t.stoppedCard;
+  const glyph = (path: string) => `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const message = words.states[status];
+  const custom = !revoked && data.deadTexts?.[status]?.[lang]?.trim();
+  const total = u.trafficLimitBytes;
+  const gib = 1024 ** 3;
+  const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+  const volume = total !== null && total >= gib && u.trafficUsedBytes >= gib
+    ? words.volume(number.format(u.trafficUsedBytes / gib), number.format(total / gib))
+    : traffic;
+  return `<div class="stopped-page">
+  ${subscriptionHeader(data)}
+  <main class="stopped-main">
+    <section class="stopped-card stopped-sub-card" data-status="${status}">
+      <div class="stopped-row"><strong class="stopped-name">${esc(u.username)}</strong><span class="stopped-badge">${esc(message.badge)}</span></div>
+      <div><h1>${esc(message.title)}</h1>
+      <p class="stopped-reason">${esc(custom || message.body)}</p></div>
+      ${revoked ? '' : `<div class="stopped-row"><span>${esc(limited ? t.traffic : status === 'expired' ? words.expiredDate : t.expires)}</span><b>${esc(limited ? volume : expires)}</b></div>`}
+      ${data.supportUrl ? `<a class="support" href="${esc(data.supportUrl)}" rel="noopener noreferrer">${glyph('M4 5 H20 V17 H9 L4 21 Z')}${esc(words.contact)}</a>` : ''}
+    </section>
+    ${revoked ? '' : `<section class="stopped-card stopped-link" id="sublink">
+      <label for="url">${esc(words.link)}</label>
+      <input id="url" readonly value="${esc(data.subUrl)}">
+      <button id="copy-inline" type="button">${glyph('M9 9 H21 V21 H9 Z M15 9 V3 H3 V15 H9')}<span>${esc(words.copy)}</span></button>
+      <p>${esc(t.deadLinkNote)}</p>
+    </section>`}
+  </main></div>`;
 }
 
 /** How the subscription card presents itself: which badge, which tint, and the
@@ -1023,7 +1102,10 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
     total === null || total <= 0
       ? `${fmtBytes(used)} / ${t.unlimited}`
       : `${fmtBytes(used)} / ${fmtBytes(total)}`;
-  const expiresStr = u.expireAt ? fmtDate(u.expireAt, data.lang) : t.noExpiry;
+  const compact = u.status === 'expired' || u.status === 'limited' || u.status === 'disabled' || u.status === 'revoked' ? u.status : null;
+  const expiresStr = u.expireAt ? fmtDate(u.expireAt, data.lang, compact !== null) : t.noExpiry;
+  const remaining = u.expireAt ? daysUntil(u.expireAt) : null;
+  const activeDateNote = remaining === null ? '' : t.daysLeft.replace('{n}', String(remaining) + ' ' + plural(remaining, t.days));
   const statusLabel = t.statusValues[u.status] ?? u.status;
   const st = statusView(u, t, data.lang, data.deadTexts);
 
@@ -1107,7 +1189,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
   // the condition rather than as a constant so it starts working the day the
   // route learns to answer HTML for a refusal.
   // Nothing on a page that cannot connect anybody: see dead above.
-  const downloadsHtml = dead ? '' : renderDownloads(data, hasAwg, false, t, icons);
+  const downloadsHtml = dead || data.appIds?.length === 0 ? '' : renderDownloads(data, hasAwg, false, t, icons);
 
   /**
    * The protocols line, and since `?protocols=` a switcher when there is a
@@ -1154,9 +1236,11 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
 
   const figures: string[] = [];
   awgNodes.forEach((n, ni) => {
+    const vpnAllowed = data.appIds == null || data.appIds.includes('amneziavpn');
+    const confAllowed = data.appIds == null || data.appIds.includes('amneziawg');
     // The first node's vpn:// QR is what the widget opens on.
     const vpnOn = ni === 0 ? ' on' : '';
-    if (n.vpnKey) {
+    if (n.vpnKey && vpnAllowed) {
       const copyBtn = `<button class="copyk" type="button" data-key="${esc(n.vpnKey)}">${esc(t.copyKey)}</button>`;
       // The code carries the app's own chunk format, not the vpn:// string:
       // AmneziaVPN's scanner never took the key (E39, amneziaQrChunkFromKey).
@@ -1167,11 +1251,11 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
           `<figcaption>AmneziaVPN${n.awg3 ? `<br><small>${esc(t.awg3Client)}</small>` : ''}</figcaption>${copyBtn}</figure>`,
       );
     }
-    if (n.conf) {
+    if (n.conf && confAllowed) {
       figures.push(
-        `<figure class="qrf" data-target="awg:${esc(n.nodeName)}" data-app="conf">` +
+        `<figure class="qrf${ni === 0 && (!n.vpnKey || !vpnAllowed) ? ' on' : ''}" data-target="awg:${esc(n.nodeName)}" data-app="conf">` +
           qrBox({ text: n.conf, fallback: n.conf, note: t.qrNeedsJs, esc }) +
-          `<figcaption>AmneziaWG</figcaption></figure>`,
+          `<figcaption>AmneziaWG</figcaption><a class="step-btn" href="${esc(withQuery(data.subUrl, 'format=wgconf&node=' + encodeURIComponent(n.id ?? n.nodeName) + '&dl=1'))}">${esc(t.dlGet)}</a></figure>`,
       );
     }
   });
@@ -1198,7 +1282,7 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
   // AmneziaVPN against AmneziaWG is one thing in two forms, not two actions,
   // so it is a segmented block like the pair in the header, not two buttons
   // standing apart.
-  const appSel = hasAwg
+  const appSel = hasAwg && (data.appIds == null || (data.appIds.includes('amneziavpn') && data.appIds.includes('amneziawg')))
     ? `<div class="seg-group" role="tablist">
       <button class="seg-btn is-on" type="button" role="tab" aria-selected="true" data-app="vpn">AmneziaVPN</button>
       <button class="seg-btn" type="button" role="tab" aria-selected="false" data-app="conf">AmneziaWG</button>
@@ -1270,14 +1354,21 @@ export function buildSubscriptionPage(data: SubscriptionPageData): string {
 <title>${esc(data.brandTitle)}</title>
 <style>${PAGE_CSS}</style>
 </head>
-<body class="nojs">
-${SPRITE_SLOT}
-<div class="page">
-  <header class="head">
-    <div class="head__brand">
-      ${icons.draw('cube', { cls: 'ic' })}
-      <span class="head__title">${esc(data.brandTitle)}</span>
+<body class="nojs${compact ? ' stopped' : ' active-sub'}">
+${compact ? '' : SPRITE_SLOT}
+${compact ? stoppedSubscription(data, compact, expiresStr, trafficStr) : `<div class="page">
+  ${subscriptionHeader(data)}
+  <main class="wrap active-layout">
+  <div class="active-column active-column--left">
+  <section class="card sub-card">
+    <div class="stopped-row"><strong class="stopped-name">${esc(u.username)}</strong>
+      <span class="active-badge${st.note}">${esc(st.trafficTile ? t.lowTraffic : st.expiresTile ? t.expiring : statusLabel)}</span>
     </div>
+    <div class="active-usage"><div class="stopped-row"><span>${esc(t.traffic)}</span><b>${esc(trafficStr)}</b></div>
+      ${total !== null && total > 0 ? `<progress aria-label="${esc(t.traffic)}" max="${total}" value="${Math.min(used,total)}"${st.trafficTile ? ' class="low"' : ''}></progress>` : ''}
+    </div>
+    <div class="stopped-row"><span>${esc(t.expires)}</span><b>${esc(expiresStr)}${activeDateNote ? ` <small class="active-date">${esc(activeDateNote)}</small>` : ''}</b></div>
+    ${st.note ? `<p class="active-warning">${esc(st.line)}</p>` : ''}
     <div class="head__actions">
       ${
         transferHtml
@@ -1290,38 +1381,16 @@ ${SPRITE_SLOT}
         ${icons.draw('copy', { cls: 'ic' })}<span class="hbtn__full">${esc(t.copyLink)}</span><span class="hbtn__short">${esc(t.copyLinkShort)}</span>
       </button>
     </div>
-  </header>
 
-  <main class="wrap">
-  <section class="card sub-card">
-    <div class="sub-card__head">
-      <div class="sub-card__badge${st.badge}">${icons.draw(st.icon, { cls: 'ic' })}</div>
-      <div class="sub-card__who">
-        <div class="sub-card__name">${esc(u.username)}</div>
-        <div class="sub-card__note${st.note}">${esc(st.line)}</div>
-      </div>
-    </div>
-    <div class="sub-card__grid">
-      <div class="sub-card__row">
-        <div class="tile">
-          <div class="tile__label">${icons.draw('User', { cls: 'ic' })}<span>${esc(t.username)}</span></div>
-          <div class="tile__value">${esc(u.username)}</div>
-        </div>
-        <div class="tile${st.statusTile}">
-          <div class="tile__label">${icons.draw('check-circle', { cls: 'ic' })}<span>${esc(t.status)}</span></div>
-          <div class="tile__value">${esc(statusLabel)}</div>
-        </div>
-      </div>
-      <div class="sub-card__row">
-        <div class="tile${st.expiresTile}">
-          <div class="tile__label">${icons.draw('Calendar', { cls: 'ic' })}<span>${esc(t.expires)}</span></div>
-          <div class="tile__value">${esc(expiresStr)}</div>
-        </div>
-        <div class="tile${st.trafficTile}">
-          <div class="tile__label">${icons.draw('ChartBar', { cls: 'ic' })}<span>${esc(t.traffic)}</span></div>
-          <div class="tile__value">${esc(trafficStr)}</div>
-        </div>
-      </div>
+  </section>
+
+  <aside class="active-tools">
+    ${downloadsHtml}
+  <details class="active-link" id="sublink">
+    <summary>${esc(t.subLink)}</summary>
+    <div class="linkrow">
+      <input class="link" id="url" value="${esc(data.subUrl)}" readonly onclick="this.select()">
+      <button class="copy" id="copy-inline">${esc(t.copy)}</button>
     </div>
     ${
       protocolChips
@@ -1330,17 +1399,14 @@ ${SPRITE_SLOT}
           }</div>`
         : ''
     }
-  </section>
-
-  <section class="card" id="sublink">
-    <div class="lbl">${esc(t.subLink)}</div>
-    <div class="linkrow">
-      <input class="link" id="url" value="${esc(data.subUrl)}" readonly onclick="this.select()">
-      <button class="copy" id="copy-inline">${esc(t.copy)}</button>
-    </div>
     ${deadLinkNote}
-  </section>
+  </details>
 
+    ${supportRow}
+  </aside>
+  </div>
+
+  <div class="active-column active-column--right">
   ${
     /* «Забрать конфигом» это последний блок ВНУТРИ «Установки», а не карточка
        под ней: за конфигом идут, когда установка по ссылке не сложилась, и
@@ -1356,7 +1422,7 @@ ${SPRITE_SLOT}
        and this whole section disappeared, taking with it the one row that
        could have handed the reader their proxy link. The page then showed a
        working subscription with nothing on it at all (issue #41). */
-    !dead && (platforms.length > 0 || downloadsHtml !== '')
+    !dead && (platforms.length > 0 || downloadsHtml !== '' || noServers || narrowedToNothing)
       ? `<section class="card install">
     <div class="install__head">
       <h1 class="install__title">${esc(t.setup)}</h1>
@@ -1376,28 +1442,20 @@ ${SPRITE_SLOT}
           : ''
     }
     ${panelsHtml}
-    ${downloadsHtml}
   </section>`
       : ''
   }
 
   ${scanSection}
-
-  ${supportRow}
+  </div>
   </main>
-  <footer class="foot">
-    <nav class="lang" aria-label="Language">
-      <a class="lng${data.lang === 'ru' ? ' on' : ''}" href="${esc(withProtocols('?lang=ru', ps?.selected ?? []))}" hreflang="ru"${data.lang === 'ru' ? ' aria-current="true"' : ''}>Русский</a>
-      <span class="lang__sep">·</span>
-      <a class="lng${data.lang === 'en' ? ' on' : ''}" href="${esc(withProtocols('?lang=en', ps?.selected ?? []))}" hreflang="en"${data.lang === 'en' ? ' aria-current="true"' : ''}>English</a>
-    </nav>
-  </footer>
-</div>
+
+</div>`}
 ${transferHtml}
 <!-- Two tags, not one: a throw in either script stops only that one, and the
      page has to survive losing its codes as readily as losing its tabs. -->
-<script>${QR_SCRIPT}</script>
-<script>${pageScript({ subUrl: data.subUrl, noTransfer: NO_TRANSFER, copied: t.copied, hideAll: t.hideAll, showAll: t.showAll, protocolOrder: PROTOCOL_NAMES })}</script>
+${compact ? '' : `<script>${QR_SCRIPT}</script>`}
+${compact === 'revoked' ? '' : `<script>${pageScript({ subUrl: data.subUrl, noTransfer: NO_TRANSFER, copied: t.copied, hideAll: t.hideAll, showAll: t.showAll, protocolOrder: PROTOCOL_NAMES })}</script>`}
 </body>
 </html>`;
 

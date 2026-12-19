@@ -9,7 +9,7 @@ import type { GroupMember, User, UserTraffic } from '../../generated/prisma/clie
  * never connected, and the id next to it tells the two apart.
  */
 export type TrafficWithNode = UserTraffic & {
-  lastConnectedNode?: { id: string; name: string } | null;
+  lastConnectedNode?: { id: string; name: string; deletedAt: Date | null } | null;
 };
 
 /**
@@ -90,6 +90,7 @@ export function mapUserToPublic(
   user: User & { groupMembers?: Pick<GroupMember, 'groupId'>[] },
   traffic: TrafficWithNode | null,
 ): PublicUserDto {
+  const lastNode = traffic?.lastConnectedNode;
   return {
     id: user.id,
     shortId: user.shortId,
@@ -112,7 +113,7 @@ export function mapUserToPublic(
       ? traffic.firstConnectedAt.toISOString()
       : null,
     lastConnectedNodeId: traffic?.lastConnectedNodeId ?? null,
-    lastConnectedNodeName: traffic?.lastConnectedNode?.name ?? null,
+    lastConnectedNodeName: lastNode?.deletedAt === null ? lastNode.name : null,
 
     subscriptionToken: user.subscriptionToken,
     subRevokedAt: user.subRevokedAt ? user.subRevokedAt.toISOString() : null,

@@ -1,0 +1,10 @@
+model CoreCatalogEntry {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String   @db.VarChar(64)
+  nameKey    String   @unique @map("name_key")
+  adapter    String
+  source     String
+  repository String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@map("core_catalog_entries")
+}

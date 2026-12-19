@@ -266,6 +266,7 @@ export function startNodeUsersWorker(): Worker<NodeUserJobData> {
     },
     {
       connection: redis,
+      metrics: { maxDataPoints: 1440 },
       concurrency: 5,
     },
   );

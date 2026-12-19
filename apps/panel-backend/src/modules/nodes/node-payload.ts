@@ -1,3 +1,4 @@
+import { payloadRecipes } from '../core-releases/install-recipes.js';
 import type { BootstrapCoreVersions } from '@iceslab/shared';
 import { encodeNodePayload, getPanelClientFingerprint, issueNodeCert } from '../keygen/keygen.service.js';
 import { config } from '../../config.js';
@@ -17,10 +18,11 @@ import { signHeartbeatToken } from './heartbeat-token.js';
  * A fresh certificate on every call, as before: the panel keeps no node key.
  */
 export async function buildNodePayload(
-  node: { id: string; name: string; address: string; heartbeatSecret: Uint8Array },
+  node: { id: string; name: string; address: string; heartbeatSecret: Uint8Array; coreRecipes?: unknown },
   coreVersions: BootstrapCoreVersions,
 ): Promise<string> {
   const cert = await issueNodeCert({ commonName: node.name, sans: buildSans(node.address) });
+  const recipes = payloadRecipes(node.coreRecipes);
   return encodeNodePayload({
     ...cert,
     // Slice 38: the agent polls PANEL_URL/api/internal/nodes/me/status with
@@ -35,6 +37,7 @@ export async function buildNodePayload(
     // The installer's defaults for the core versions (explicit env wins),
     // read through `iceslab-node core-env`.
     coreVersions,
+    ...(Object.keys(recipes).length ? { coreRecipes: recipes } : {}),
   });
 }
 

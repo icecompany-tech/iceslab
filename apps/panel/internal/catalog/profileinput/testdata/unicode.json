@@ -1,0 +1,62 @@
+[
+  {
+    "label": "xray.config.flow-64",
+    "body": {
+      "name": "example",
+      "protocol": "xray",
+      "config": {
+        "flow": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    "expected": {
+      "name": "example",
+      "enabled": true,
+      "protocol": "xray",
+      "config": {
+        "security": "reality",
+        "tlsRejectUnknownSni": false,
+        "realityDest": "",
+        "realityServerNames": [],
+        "realityShortIds": [],
+        "realityPrivateKey": "",
+        "realityPublicKey": "",
+        "realityXver": 0,
+        "realityMaxTimeDiff": 0,
+        "realityLimitFallbackUploadBytesPerSec": 0,
+        "realityLimitFallbackDownloadBytesPerSec": 0,
+        "realityMode": "steal-others",
+        "realityFallbackUpstream": "",
+        "flow": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "fingerprint": "chrome",
+        "network": "raw",
+        "xhttpMode": "auto",
+        "xhttpPaddingBytes": "",
+        "grpcMultiMode": false,
+        "subprotocol": "vless"
+      }
+    }
+  },
+  {
+    "label": "xray.config.flow-65",
+    "body": {
+      "name": "example",
+      "protocol": "xray",
+      "config": {
+        "flow": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    "issues": [
+      {
+        "origin": "string",
+        "code": "too_big",
+        "maximum": 64,
+        "inclusive": true,
+        "path": [
+          "config",
+          "flow"
+        ],
+        "message": "Too big: expected string to have <=64 characters"
+      }
+    ]
+  }
+]

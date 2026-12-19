@@ -16,6 +16,11 @@ model GeoSet {
   /// geosite | geoip
   kind String @db.VarChar(16)
 
+  /// Editable named rule lists use the same versioned artifacts as geo sets.
+  ruleName     String?  @unique @map("rule_name") @db.VarChar(100)
+  ruleEntries  String[] @default([]) @map("rule_entries")
+  ruleRevision Int      @default(0) @map("rule_revision")
+
   // The source, flat here and an object on the DTO (GeoSetSource in shared).
   /// builtin | url | upload
   sourceType   String  @map("source_type") @db.VarChar(16)

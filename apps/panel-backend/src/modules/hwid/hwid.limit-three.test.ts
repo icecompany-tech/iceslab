@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
@@ -69,4 +70,34 @@ describe("a user's device limit", () => {
       expect(res.headers['x-hwid-active']).toBe('0/unlimited');
     }
   });
+});
+
+it('allows both first requests from the same device when only one slot remains', async () => {
+  const { id, token } = await userInSquadLimitedTo(1);
+  const pending: ReturnType<typeof fetchAs>[] = [];
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+      pending.push(fetchAs(token, 'same-device'), fetchAs(token, 'same-device'));
+      // Both first lookups must miss before either request can register.
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const [locks] = await tx.$queryRaw<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting
+          FROM pg_locks w JOIN pg_locks h USING (locktype, database, classid, objid, objsubid)
+          WHERE h.pid = pg_backend_pid() AND h.locktype = 'advisory'
+            AND h.granted AND NOT w.granted
+        `;
+        if (locks?.waiting === 2) return;
+        await delay(20);
+      }
+      throw new Error('both Fastify requests did not reach the HWID advisory lock');
+    }, { timeout: 8_000 });
+  } finally {
+    await Promise.allSettled(pending);
+  }
+  for (const res of await Promise.all(pending)) {
+    expect(res.statusCode).toBeLessThan(300);
+    expect(res.headers['x-hwid-active']).toBe('1/1');
+  }
+  expect(await prisma.hwidUserDevice.count({ where: { userId: id } })).toBe(1);
 });

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'flock %s\n' "$*" >>"${GO91_MOCK_LOG:?}"
+if [[ ${GO91_LOCK_RACE:-0} == 1 ]]; then
+    mkdir -p "${GO_INSTALL_ROOT:?}/src"
+    printf 'go91-race\n' >"$GO_INSTALL_ROOT/installed"
+    printf 'GO_PROJECT=go91\n' >"$GO_INSTALL_ROOT/go.env"
+fi
+exit 0

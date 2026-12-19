@@ -29,11 +29,21 @@ type fakeCore struct {
 
 func (f *fakeCore) run(_ context.Context, _ string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
-	if f.reject {
-		return []byte("Failed to start: main: failed to create server > core: not all dependencies are resolved."),
-			errors.New("exit status 23")
+	if len(args) > 0 {
+		switch args[0] {
+		case "version":
+			return []byte("Xray 26.3.27"), nil
+		case "-test":
+			if f.reject {
+				return []byte("Failed to start: main: failed to create server > core: not all dependencies are resolved."),
+					errors.New("exit status 23")
+			}
+			return []byte("Configuration OK."), nil
+		case "api":
+			return nil, nil
+		}
 	}
-	return []byte("Configuration OK."), nil
+	return nil, errors.New("unexpected xray command")
 }
 
 // stubBinary is something the adapter can actually spawn after a successful
@@ -108,19 +118,24 @@ func TestValidationAsksTheCoreBeforeWriting(t *testing.T) {
 	if err := a.ApplyInbound(443, inboundWire(t, "aaaaaaaa-1111-4000-8000-000000000001", 443)); err != nil {
 		t.Fatalf("ApplyInbound: %v", err)
 	}
-	if len(core.calls) == 0 {
-		t.Fatal("expected the core to be asked to test the config")
+	// Version discovery can precede validation. The candidate still has to be
+	// checked exactly once with the same flags the real core accepts.
+	var validation []string
+	for _, call := range core.calls {
+		if len(call) > 0 && call[0] == "-test" {
+			if validation != nil {
+				t.Fatalf("candidate validated more than once: %v", core.calls)
+			}
+			validation = call
+		}
 	}
-	// `-test -c <file>`, the same invocation the panel's own config-validity
-	// test uses. A different flag spelling would silently validate nothing.
-	first := core.calls[0]
-	if len(first) < 3 || first[0] != "-test" || first[1] != "-c" {
-		t.Fatalf("unexpected test invocation: %v", first)
+	if len(validation) != 3 || validation[1] != "-c" {
+		t.Fatalf("expected -test -c <candidate>, got %v", core.calls)
 	}
 	// The candidate goes to a temp path, never over the live config, so a
 	// rejected one cannot be left behind half-written.
-	if strings.Contains(first[2], a.cfg.ConfigPath) {
-		t.Fatalf("validation must not test the live config path, got %s", first[2])
+	if strings.Contains(validation[2], a.cfg.ConfigPath) {
+		t.Fatalf("validation must not test the live config path, got %s", validation[2])
 	}
 }
 

@@ -1,0 +1,448 @@
+{
+  "en": {
+    "status": "Status",
+    "traffic": "Traffic",
+    "expires": "Expires",
+    "username": "Username",
+    "transfer": "Another device",
+    "transferShort": "Another device",
+    "stoppedCard": {
+      "language": "Language",
+      "missingTitle": "Subscription link not found",
+      "missingBody": "Check that you copied the entire link.",
+      "missingHelp": "Check that you copied the entire link. If it is correct, contact support.",
+      "states": {
+        "expired": {
+          "badge": "Expired",
+          "title": "The subscription has run out",
+          "body": "Renew it to reconnect. Your setup stays the same."
+        },
+        "limited": {
+          "badge": "Limit reached",
+          "title": "Traffic allowance used up",
+          "body": "Access resumes when your allowance is renewed. Your setup stays the same."
+        },
+        "disabled": {
+          "badge": "Disabled",
+          "title": "The subscription is switched off",
+          "body": "Support can switch it back on. Your setup stays the same."
+        },
+        "revoked": {
+          "badge": "Revoked",
+          "title": "This link has been withdrawn",
+          "body": "Ask support for a new link."
+        }
+      },
+      "expiredDate": "Was valid until",
+      "contact": "Contact support",
+      "link": "Your link",
+      "copy": "Copy link",
+      "volumeTemplate": "__USED__ of __LIMIT__ GiB"
+    },
+    "copyLink": "Copy link",
+    "copyLinkShort": "Link",
+    "noteActive": "Active, {n} left",
+    "noteNoExpiry": "Active, no expiry date",
+    "noteExpiring": "Expires in {n}, renew before it does",
+    "noteTrafficLow": "{left} of {total} left, and access stops at the limit",
+    "noteStopped": {
+      "expired": "The subscription has run out. Renew it and this page works again, with the same link.",
+      "limited": "The traffic allowance is used up. Access resumes when the allowance is renewed.",
+      "disabled": "The subscription is switched off. Your operator can switch it back on.",
+      "revoked": "This link has been withdrawn. Ask your operator for a new one."
+    },
+    "days": [
+      "day",
+      "days",
+      "days"
+    ],
+    "telegram": "Telegram",
+    "telegramNote": "MTProto, SOCKS5 or HTTP. Only the messenger itself, and only in the app: the web version has no proxy settings.",
+    "pickPlatformBtn": "Device",
+    "allApps": "All apps for {p}",
+    "allAppsNote": "Expand this list to see more compatible apps.",
+    "wholeList": "All compatible apps for {p} are shown above.",
+    "showAll": "Show",
+    "hideAll": "Hide",
+    "groupPlain": "QUICK SETUP",
+    "groupAdvanced": "ADVANCED SETTINGS",
+    "stepsGeneric": [
+      {
+        "title": "Install the app",
+        "text": "Install one of the apps above from your app store or the developer’s website."
+      },
+      {
+        "title": "Add the subscription",
+        "text": "Select the app you installed above. When the app opens, confirm the import."
+      },
+      {
+        "title": "If nothing was added",
+        "text": "Copy the link with the `Copy link` button above. In the app, open its list of profiles, add one from a URL and paste the link there."
+      },
+      {
+        "title": "Connect",
+        "text": "Choose the profile you just added and turn the connection on. The system asks for VPN permission once."
+      }
+    ],
+    "stepsTv": [
+      {
+        "title": "Install the app",
+        "text": "Find the app you chose in your TV’s app store and install it."
+      },
+      {
+        "title": "Add the subscription",
+        "text": "Open the app on your TV and choose the option to add a subscription by URL."
+      },
+      {
+        "title": "Enter the link",
+        "text": "Enter the full link and save it. You can also use the keyboard in your phone’s TV remote app."
+      },
+      {
+        "title": "Connect",
+        "text": "Choose a server and select Connect. If your TV asks for VPN access, allow it."
+      }
+    ],
+    "stepsRouter": [
+      {
+        "title": "Configuration file",
+        "text": "A router holds one connection at a time, so there is a file per server. Download the one you want to leave through."
+      },
+      {
+        "title": "Loading it into the router",
+        "text": "On Keenetic: Internet, Other connections, add WireGuard and upload the file. On OpenWrt install amneziawg-tools and import the config under Network. From a console the file goes to /etc/amnezia/amneziawg and comes up with awg-quick."
+      },
+      {
+        "title": "Plain WireGuard will not do",
+        "text": "The file carries the masking parameters Jc, S1, S2, H1 and H4. Firmware without AmneziaWG support does not understand them: the connection either fails to come up or comes up and is conspicuous. If your router only speaks classic WireGuard, install an app on the devices instead."
+      },
+      {
+        "title": "Check it, and what changes",
+        "text": "Once the tunnel is up the whole home network goes through it, television and set-top box included, and those need no app of their own any more. Check the external address from any device: it should match the country of the server you chose."
+      },
+      {
+        "title": "If the subscription is not AmneziaWG",
+        "text": "A router can carry the ordinary subscription too, just not as a file. On Keenetic that is Entware from a USB drive plus Xray; on OpenWrt the PassWall or HomeProxy package. The XKeen file is right here on this page, in the `take it as a config file` block below."
+      }
+    ],
+    "enterOnTv": "SUBSCRIPTION URL",
+    "dlTitle": "Manual setup",
+    "dlNote": "For when the app cannot be given a subscription link: a router, an offline machine, a client that only imports files.",
+    "dlWarn": "A config file carries your keys and passwords in plain text. Anyone who gets the file gets your access.",
+    "dlGroupClients": "FOR CLIENTS ON THIS DEVICE",
+    "dlGroupRouter": "FOR A ROUTER",
+    "dlGroupOther": "FOR ANOTHER DEVICE",
+    "dlDead": "While the subscription is not in force, no config is issued: these addresses answer with a refusal, the same one that brought you to this page. Everything comes back the moment it is renewed, on the same link.",
+    "dlGet": "Download",
+    "tgOpen": "Open in Telegram",
+    "tgHttpFields": {
+      "server": "Server",
+      "port": "Port",
+      "login": "Login",
+      "password": "Password",
+      "copyPassword": "Password"
+    },
+    "outlineOpen": "Open in Outline",
+    "dlCopyKey": "Key",
+    "dlCopy": "Config",
+    "stepGet": "Get",
+    "stepAdd": "Add to",
+    "dlHint": "A dot marks formats for your selected platform. You can also download settings for another device.",
+    "noServersTitle": "No servers yet. ",
+    "noServers": "Once your provider adds a server, reopen this link to see the available apps and connection settings.",
+    "formatNames": {
+      "clash": "Clash-compatible",
+      "singbox": "sing-box",
+      "xrayjson": "Xray JSON",
+      "xrayjson-array": "Xray JSON, as an array",
+      "outline": "Outline",
+      "surge": "Surge",
+      "quantumultx": "Quantumult X",
+      "loon": "Loon",
+      "json": "List of endpoints",
+      "xkeen": "XKeen on Keenetic",
+      "wgconf": "wg-quick / awg",
+      "amneziavpn": "AmneziaVPN key",
+      "plain": "Subscription link",
+      "mtproto": "Telegram proxy",
+      "tg-socks": "Telegram, SOCKS5",
+      "tg-http": "Telegram, HTTP"
+    },
+    "formats": {
+      "clash": "Clash Verge, FlClash, Clash Mi. The whole subscription in one file",
+      "singbox": "sing-box, Karing, Hiddify. The whole subscription in one file",
+      "xrayjson": "v2rayN, Throne, Happ. The whole subscription in one file",
+      "xrayjson-array": "The same servers as separate configs, which is how Happ and v2RayTun read them",
+      "outline": "An Outline access key: paste it into Add server, or open it. Shadowsocks, this server only",
+      "surge": "iOS and macOS. Paid app",
+      "quantumultx": "iOS. Paid app",
+      "loon": "iOS. Paid app",
+      "json": "The panel’s own list of endpoints, for tooling",
+      "xkeen": "Keenetic with XKeen: outbounds and routing, no inbound",
+      "wgconf": "One tunnel to one server, not the whole subscription",
+      "amneziavpn": "Copy it and paste it into the app, which reads it itself. One tunnel to one server",
+      "plain": "The subscription itself, base64. This is what a client pulls from the link",
+      "mtproto": "Inside Telegram only, and nothing else goes through it. No config file carries it",
+      "tg-socks": "Opens the add-proxy dialog in Telegram, your own login inside. This server only",
+      "tg-http": "Telegram Desktop only: Settings, Advanced, Connection type, HTTP proxy. Enter the four fields by hand"
+    },
+    "transferTitle": "Move this to another device",
+    "transferNote": "Point a phone or tablet camera at it. The subscription opens there; nothing needs installing on this device.",
+    "transferWarn": "Whoever gets this code gets your subscription. Do not post it anywhere.",
+    "close": "Close",
+    "noExpiry": "no expiry",
+    "unlimited": "unlimited",
+    "lowTraffic": "Low traffic",
+    "daysLeft": "{n} left",
+    "chooseApp": "Choose an app. If you are unsure, use {app}.",
+    "telegramShort": "For Telegram only, no separate app required",
+    "expiring": "Expiring soon",
+    "protocols": "Protocols",
+    "protocolsAll": "all",
+    "protocolsHint": "The subscription link, QR code and app buttons will include only the protocols you select.",
+    "protocolsEmptyTitle": "No matching servers. ",
+    "protocolsEmptyTemplate": "No servers in this subscription support __PROTOCOLS__. Choose another protocol above or select all protocols.",
+    "subLink": "Subscription link",
+    "deadLinkNote": "The link does not change. Keep it: it starts working again as soon as the subscription does.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyKey": "Copy key",
+    "qrNeedsJs": "The QR is drawn in the browser: turn JavaScript on, or copy the text above.",
+    "awg3Client": "AmneziaWG 3.1: needs AmneziaVPN 5.0.1.5 or newer.",
+    "setup": "How to connect",
+    "scanTitle": "AmneziaWG keys",
+    "oneTunnel": "Each key sets up a connection to one server.",
+    "oneTunnelMany": "Choose a server, then scan its QR code. Each key adds a separate connection. You can switch between connections in the app.",
+    "support": "Support",
+    "routerLabel": "Router",
+    "statusValues": {
+      "active": "active",
+      "revoked": "withdrawn",
+      "disabled": "disabled",
+      "expired": "expired",
+      "limited": "limit reached"
+    }
+  },
+  "ru": {
+    "status": "Статус",
+    "traffic": "Трафик",
+    "expires": "Истекает",
+    "username": "Имя пользователя",
+    "transfer": "Другое устройство",
+    "transferShort": "Другое устройство",
+    "stoppedCard": {
+      "language": "Язык",
+      "missingTitle": "Такой ссылки нет",
+      "missingBody": "Проверьте, что скопировали её целиком.",
+      "missingHelp": "Проверьте, что скопировали её целиком. Если ссылка верная, напишите в поддержку.",
+      "states": {
+        "expired": {
+          "badge": "Закончилась",
+          "title": "Срок подписки закончился",
+          "body": "Продлите, и всё снова заработает. Ничего заново настраивать не придётся."
+        },
+        "limited": {
+          "badge": "Лимит исчерпан",
+          "title": "Трафик закончился",
+          "body": "Доступ вернётся, когда лимит обновят. Ничего заново настраивать не придётся."
+        },
+        "disabled": {
+          "badge": "Выключена",
+          "title": "Подписка выключена",
+          "body": "Включить её может поддержка. Ничего заново настраивать не придётся."
+        },
+        "revoked": {
+          "badge": "Отозвана",
+          "title": "Эта ссылка больше не работает",
+          "body": "Попросите новую ссылку в поддержке."
+        }
+      },
+      "expiredDate": "Действовала до",
+      "contact": "Написать в поддержку",
+      "link": "Ваша ссылка",
+      "copy": "Копировать ссылку",
+      "volumeTemplate": "__USED__ из __LIMIT__ ГиБ"
+    },
+    "copyLink": "Скопировать ссылку",
+    "copyLinkShort": "Ссылка",
+    "noteActive": "Активна, осталось {n}",
+    "noteNoExpiry": "Активна, без срока",
+    "noteExpiring": "Истекает через {n}, продлите заранее",
+    "noteTrafficLow": "Осталось {left} из {total}, на лимите доступ остановится",
+    "noteStopped": {
+      "expired": "Срок подписки закончился. Продлите, и страница снова заработает, ссылка та же.",
+      "limited": "Лимит трафика исчерпан. Доступ вернётся, когда лимит обновят.",
+      "disabled": "Подписка выключена. Включить её может оператор.",
+      "revoked": "Эта ссылка отозвана. Запросите у оператора новую."
+    },
+    "days": [
+      "день",
+      "дня",
+      "дней"
+    ],
+    "telegram": "Телеграм",
+    "telegramNote": "MTProto, SOCKS5 или HTTP. Работает только сам мессенджер и только в приложении: в веб-версии полей прокси нет.",
+    "pickPlatformBtn": "Устройство",
+    "allApps": "Все приложения для {p}",
+    "allAppsNote": "Раскройте список, чтобы посмотреть другие подходящие приложения.",
+    "wholeList": "Выше показаны все подходящие приложения для {p}.",
+    "showAll": "Показать",
+    "hideAll": "Скрыть",
+    "groupPlain": "БЫСТРАЯ НАСТРОЙКА",
+    "groupAdvanced": "РАСШИРЕННЫЕ НАСТРОЙКИ",
+    "stepsGeneric": [
+      {
+        "title": "Установка приложения",
+        "text": "Установите одно из приложений из списка выше. Скачайте его из магазина приложений или с сайта разработчика."
+      },
+      {
+        "title": "Добавление подписки",
+        "text": "Выберите установленное приложение в списке выше. Когда оно откроется, подтвердите импорт подписки."
+      },
+      {
+        "title": "Если подписка не добавилась",
+        "text": "Скопируйте ссылку кнопкой «Скопировать ссылку» вверху страницы. В приложении откройте список профилей, добавьте новый профиль по URL и вставьте её туда."
+      },
+      {
+        "title": "Подключение",
+        "text": "Выберите добавленный профиль и включите подключение. Разрешение на VPN система спросит один раз."
+      }
+    ],
+    "stepsTv": [
+      {
+        "title": "Установите приложение",
+        "text": "Найдите выбранное приложение в магазине на телевизоре и установите его."
+      },
+      {
+        "title": "Добавьте подписку",
+        "text": "Откройте приложение на телевизоре и выберите добавление подписки по ссылке."
+      },
+      {
+        "title": "Введите ссылку",
+        "text": "Введите ссылку целиком и сохраните её. Вместо пульта можно использовать клавиатуру телефона."
+      },
+      {
+        "title": "Подключитесь",
+        "text": "Выберите сервер и нажмите «Подключить». Если телевизор запросит разрешение на VPN, подтвердите его."
+      }
+    ],
+    "stepsRouter": [
+      {
+        "title": "Файл конфигурации",
+        "text": "Роутер держит одно соединение за раз, поэтому файл свой на каждый сервер. Скачайте тот, через который хотите выходить."
+      },
+      {
+        "title": "Загрузка в роутер",
+        "text": "На Keenetic: Интернет, Другие подключения, добавить WireGuard и загрузить файл. На OpenWrt поставьте пакет amneziawg-tools и импортируйте конфиг в разделе Network. Через консоль файл кладётся в /etc/amnezia/amneziawg и поднимается командой awg-quick."
+      },
+      {
+        "title": "Обычный WireGuard не подойдёт",
+        "text": "В файле есть параметры маскировки Jc, S1, S2, H1 и H4. Прошивка без поддержки AmneziaWG их не поймёт: соединение либо не встанет, либо встанет и будет заметным. Если роутер умеет только классический WireGuard, ставьте приложение на устройства."
+      },
+      {
+        "title": "Проверка и правила",
+        "text": "После подъёма туннеля через него пойдёт вся домашняя сеть, включая телевизор и приставку, отдельные приложения им уже не нужны. Проверьте внешний адрес с любого устройства: он должен совпасть со страной выбранного сервера."
+      },
+      {
+        "title": "Если подписка не на AmneziaWG",
+        "text": "Роутер потянет и обычную подписку, только ставится она не файлом. На Keenetic это Entware с USB-накопителя и Xray, на OpenWrt пакет PassWall или HomeProxy. Готовый файл для XKeen лежит ниже, в блоке «Забрать конфигом»."
+      }
+    ],
+    "enterOnTv": "ССЫЛКА НА ПОДПИСКУ",
+    "dlTitle": "Настройка вручную",
+    "dlNote": "На случай, когда приложению нельзя отдать ссылку подписки: роутер, машина без интернета, клиент, который умеет только файл.",
+    "dlWarn": "В файле конфигурации ключи и пароли лежат открытым текстом. Кто получит файл, получит и ваш доступ.",
+    "dlGroupClients": "ДЛЯ КЛИЕНТОВ НА ЭТОМ УСТРОЙСТВЕ",
+    "dlGroupRouter": "ДЛЯ РОУТЕРА",
+    "dlGroupOther": "ДЛЯ ДРУГОГО УСТРОЙСТВА",
+    "dlDead": "Пока подписка не действует, конфиги не выдаются: по этим адресам приходит тот же отказ, что привёл вас на эту страницу. Всё вернётся сразу после продления, ссылка та же.",
+    "dlGet": "Скачать",
+    "tgOpen": "Открыть в Telegram",
+    "tgHttpFields": {
+      "server": "Сервер",
+      "port": "Порт",
+      "login": "Логин",
+      "password": "Пароль",
+      "copyPassword": "Пароль"
+    },
+    "outlineOpen": "Открыть в Outline",
+    "dlCopyKey": "Ключ",
+    "dlCopy": "Конфиг",
+    "stepGet": "Скачать",
+    "stepAdd": "Добавить в",
+    "dlHint": "Точкой отмечены форматы для выбранной платформы. Здесь можно скачать настройки и для других устройств.",
+    "noServersTitle": "Серверов пока нет. ",
+    "noServers": "Когда оператор добавит сервер, откройте эту ссылку ещё раз. Здесь появятся приложения и настройки подключения.",
+    "formatNames": {
+      "clash": "Clash-совместимые",
+      "singbox": "sing-box",
+      "xrayjson": "Xray JSON",
+      "xrayjson-array": "Xray JSON, массивом",
+      "outline": "Outline",
+      "surge": "Surge",
+      "quantumultx": "Quantumult X",
+      "loon": "Loon",
+      "json": "Список точек входа",
+      "xkeen": "XKeen на Keenetic",
+      "wgconf": "wg-quick / awg",
+      "amneziavpn": "Ключ AmneziaVPN",
+      "plain": "Ссылка подписки",
+      "mtproto": "Прокси для Telegram",
+      "tg-socks": "Telegram, SOCKS5",
+      "tg-http": "Telegram, HTTP"
+    },
+    "formats": {
+      "clash": "Clash Verge, FlClash, Clash Mi. Вся подписка одним файлом",
+      "singbox": "sing-box, Karing, Hiddify. Вся подписка одним файлом",
+      "xrayjson": "v2rayN, Throne, Happ. Вся подписка одним файлом",
+      "xrayjson-array": "Те же серверы отдельными конфигами, именно так их читают Happ и v2RayTun",
+      "outline": "Ключ доступа Outline: вставить в «Добавить сервер» или открыть. Shadowsocks, только этот сервер",
+      "surge": "iOS и macOS. Приложение платное",
+      "quantumultx": "iOS. Приложение платное",
+      "loon": "iOS. Приложение платное",
+      "json": "Собственный список точек входа панели, для инструментов",
+      "xkeen": "Keenetic с XKeen: исходящие и маршрутизация, без входящего",
+      "wgconf": "Один туннель на один сервер, а не вся подписка",
+      "amneziavpn": "Скопировать и вставить в приложение, оно разберёт само. Один туннель на один сервер",
+      "plain": "Сама подписка, base64. Именно это забирает клиент по ссылке",
+      "mtproto": "Только внутри Telegram, остальной трафик через него не идёт. Ни в один файл конфига он не попадает",
+      "tg-socks": "Открывает в Telegram окно добавления прокси, внутри ваш логин. Только этот сервер",
+      "tg-http": "Только Telegram Desktop: Настройки, Продвинутые настройки, Тип соединения, HTTP-прокси. Четыре поля вводятся руками"
+    },
+    "transferTitle": "Перенести на другое устройство",
+    "transferNote": "Наведите камеру телефона или планшета. Подписка откроется там же, ставить приложение на этом устройстве не нужно.",
+    "transferWarn": "Кто получит этот код, получит и вашу подписку. Не выкладывайте его никуда.",
+    "close": "Закрыть",
+    "noExpiry": "без срока",
+    "unlimited": "безлимит",
+    "lowTraffic": "Мало трафика",
+    "daysLeft": "осталось {n}",
+    "chooseApp": "Выберите приложение. Не знаете какое, оставьте {app}.",
+    "telegramShort": "Только для Telegram, без отдельного приложения",
+    "expiring": "Скоро закончится",
+    "protocols": "Протоколы",
+    "protocolsAll": "все",
+    "protocolsHint": "Ссылка на подписку, QR-код и кнопки добавления в приложение будут учитывать только выбранные протоколы.",
+    "protocolsEmptyTitle": "Нет подходящих серверов. ",
+    "protocolsEmptyTemplate": "В этой подписке нет серверов с поддержкой __PROTOCOLS__. Выберите выше другой протокол или отметьте все протоколы.",
+    "subLink": "Ссылка подписки",
+    "deadLinkNote": "Ссылка не меняется. Сохраните её: она заработает снова, как только заработает подписка.",
+    "copy": "Копировать",
+    "copied": "Скопировано",
+    "copyKey": "Скопировать ключ",
+    "qrNeedsJs": "QR рисуется в браузере: включите JavaScript или скопируйте текст выше.",
+    "awg3Client": "AmneziaWG 3.1: нужен AmneziaVPN 5.0.1.5 или новее.",
+    "setup": "Как подключиться",
+    "scanTitle": "Ключи AmneziaWG",
+    "oneTunnel": "Каждый ключ настраивает подключение к одному серверу.",
+    "oneTunnelMany": "Выберите сервер и отсканируйте его QR-код. Каждый ключ добавляет отдельное подключение. Переключаться между ними можно в приложении.",
+    "support": "Поддержка",
+    "routerLabel": "Роутер",
+    "statusValues": {
+      "active": "активна",
+      "revoked": "отозвана",
+      "disabled": "отключена",
+      "expired": "истекла",
+      "limited": "лимит исчерпан"
+    }
+  }
+}

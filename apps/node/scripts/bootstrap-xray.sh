@@ -37,6 +37,18 @@ node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
 [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
 
 INSTALL_PATH=/usr/local/bin/xray
+RECEIPT=/usr/local/share/xray/.iceslab-install-sha256
+exec 9>/run/lock/iceslab-bootstrap-xray.lock
+flock -x 9
+
+# The receipt records the verified ZIP digest plus the hash of its xray member.
+# A version reported by a fork can be identical to the official release.
+matches_install_receipt() {
+  [[ -f "$RECEIPT" ]] || return 1
+  local stamp="$WANT_SHA $(sha256sum <"$INSTALL_PATH" | awk '{print $1}')"
+  if [[ -n "${XRAY_CATALOG_URL:-}" ]]; then stamp="catalog $XRAY_VERSION $stamp"; fi
+  [[ "$(<"$RECEIPT")" == "$stamp" ]]
+}
 
 # The agent registers xray (and shadowsocks, which runs inside it) when
 # XRAY_BINARY is set. XRAY_CONFIG keeps what the node already has. A node that
@@ -87,6 +99,7 @@ pair_or_fail() {
     fail "$a and $b go together: what nobody checked is not installed"
   fi
 }
+if [[ "$NODE_ENV_REMOVE" != 1 ]]; then node_catalog_selection XRAY "$RECEIPT"; fi
 pair_or_fail XRAY_VERSION XRAY_SHA256
 pair_or_fail XRAY_INSTALLER_REF XRAY_INSTALLER_SHA
 XRAY_VERSION="${XRAY_VERSION:-$XRAY_PINNED_VERSION}"
@@ -97,7 +110,7 @@ XRAY_INSTALLER_SHA="${XRAY_INSTALLER_SHA:-$XRAY_INSTALLER_PINNED_SHA}"
 # `xray version` starts "Xray 26.3.27 (Xray, Penetrates Everything.) ...". awk
 # reads to the end so pipefail cannot kill the script on an early SIGPIPE.
 version_of() {
-  "$1" version 2>/dev/null | awk 'NR == 1 && $1 == "Xray" { v = $2 } END { print v }'
+  timeout -k 5s 15s "$1" version 2>/dev/null | awk 'NR == 1 && $1 == "Xray" { v = $2 } END { print v }'
 }
 
 # xray.service belongs to upstream's installer; the agent runs xray itself, and
@@ -140,20 +153,6 @@ if [[ "$NODE_ENV_REMOVE" == 1 ]]; then
 fi
 
 # ───── 1. Already on the wanted version? ─────
-if [[ -x "$INSTALL_PATH" ]]; then
-  CURRENT=$(version_of "$INSTALL_PATH" || true)
-  if [[ "$CURRENT" == "$XRAY_VERSION" ]]; then
-    log "xray $CURRENT is already installed, which is the wanted version"
-    node_env_own_by_root "$INSTALL_PATH"
-    disable_upstream_unit
-    wire_env
-    node_env_done xray
-    exit 0
-  fi
-  log "xray ${CURRENT:-unknown} is installed, moving it to $XRAY_VERSION"
-fi
-
-# ───── 2. Detect arch ─────
 case "$(uname -m)" in
   x86_64|amd64)  XR_ARCH=amd64 ;;
   aarch64|arm64) XR_ARCH=arm64 ;;
@@ -162,11 +161,31 @@ case "$(uname -m)" in
 esac
 WANT_SHA="${XRAY_SHA256:-${XRAY_PINNED_SHA256[$XR_ARCH]:-}}"
 [[ -n "$WANT_SHA" ]] || fail "no pinned checksum for xray $XRAY_VERSION on $XR_ARCH"
+
+if [[ -x "$INSTALL_PATH" ]]; then
+  if matches_install_receipt; then
+    if [[ -n "${XRAY_CATALOG_URL:-}" ]]; then
+      node_catalog_file check-elf "$INSTALL_PATH" || fail "installed Xray is incompatible with this architecture"
+    fi
+    CURRENT=$(version_of "$INSTALL_PATH" || true)
+    if [[ "$CURRENT" == "$XRAY_VERSION" ]]; then
+      log "xray $CURRENT is already installed, which is the wanted version"
+      node_env_own_by_root "$INSTALL_PATH"
+      disable_upstream_unit
+      wire_env
+      node_env_done xray
+      exit 0
+    fi
+  fi
+  log "verifying and installing Xray $XRAY_VERSION"
+fi
+
+# ───── 2. Detect arch ─────
 ZIP_NAME="${XRAY_PINNED_FILE[$XR_ARCH]:-}"
 [[ -n "$ZIP_NAME" ]] || fail "upstream ships no xray for $XR_ARCH"
 TAG="${XRAY_PINNED_TAG//"$XRAY_PINNED_VERSION"/$XRAY_VERSION}"
 
-TMP=$(mktemp -d)
+TMP=$(mktemp -d -- "$(dirname -- "$INSTALL_PATH")/.iceslab-xray.XXXXXXXX")
 AGENT_STOPPED=0
 cleanup() {
   rm -rf "$TMP"
@@ -181,11 +200,42 @@ trap cleanup EXIT
 # Release assets are handed out from another host, so redirects are followed,
 # over https only; the sha256 is what makes the file trustworthy.
 URL="https://github.com/XTLS/Xray-core/releases/download/${TAG}/${ZIP_NAME}"
-log "Downloading $URL"
-curl --proto '=https' --proto-redir '=https' -fsSL "$URL" -o "$TMP/xray.zip" || fail "download failed: $URL"
+if [[ -n "${XRAY_CATALOG_URL:-}" ]]; then
+  log "Downloading selected Xray release from GitHub"
+  node_catalog_file fetch xray "$XRAY_CATALOG_URL" "$WANT_SHA" "$TMP" || fail "could not verify the selected Xray release"
+  chmod 0755 "$TMP/xray"
+  [[ "$(version_of "$TMP/xray")" == "$XRAY_VERSION" ]] || fail "the selected binary does not report Xray $XRAY_VERSION"
+  BINARY_SHA=$(sha256sum <"$TMP/xray" | awk '{print $1}')
+  # Only fixed root members are staged. Never pass a custom ZIP to the
+  # upstream installer. Existing geo data may have been delivered by the panel.
+  mkdir -p /usr/local/share/xray /usr/local/etc/xray
+  for asset in geoip.dat geosite.dat; do
+    if [[ -f "$TMP/$asset" && ! -e "/usr/local/share/xray/$asset" ]]; then
+      install -o root -g root -m 0644 "$TMP/$asset" "/usr/local/share/xray/$asset"
+    fi
+  done
+  if [[ $NODE_ENV_RESTART_AGENT == 1 && -f "$INSTALL_PATH" ]]; then ln -L -- "$INSTALL_PATH" "$TMP/previous"; fi
+  disable_upstream_unit
+  wire_env
+  mv -fT -- "$TMP/xray" "$INSTALL_PATH"
+  if ! node_env_done xray; then
+    if [[ -f "$TMP/previous" ]]; then
+      mv -fT -- "$TMP/previous" "$INSTALL_PATH"
+      systemctl restart iceslab-node || fail "restored the previous Xray; the node service still needs attention"
+    fi
+    fail "could not restart the node agent with the selected Xray"
+  fi
+  printf 'catalog %s %s %s\n' "$XRAY_VERSION" "$WANT_SHA" "$BINARY_SHA" >"$TMP/receipt"
+  install -D -o root -g root -m 0644 "$TMP/receipt" "$RECEIPT"
+  log "xray $XRAY_VERSION ready at $INSTALL_PATH"
+  exit 0
+fi
+log "Downloading $ZIP_NAME"
+curl --proto '=https' --proto-redir '=https' -fsSL "$URL" -o "$TMP/xray.zip" || fail "download failed: $ZIP_NAME"
 GOT_SHA=$(sha256sum "$TMP/xray.zip" | awk '{print $1}')
 [[ "$GOT_SHA" == "$WANT_SHA" ]] || fail "checksum mismatch for $ZIP_NAME: got $GOT_SHA, expected $WANT_SHA"
 log "Checksum OK ($GOT_SHA)"
+BINARY_SHA=$(unzip -p "$TMP/xray.zip" xray | sha256sum | awk '{print $1}') || fail "cannot read xray from the selected archive"
 
 INSTALLER_URL="https://raw.githubusercontent.com/XTLS/Xray-install/${XRAY_INSTALLER_REF}/install-release.sh"
 curl --proto '=https' --max-redirs 0 -fsSL "$INSTALLER_URL" -o "$TMP/install-release.sh" \
@@ -220,6 +270,9 @@ disable_upstream_unit
 # ───── 5. Smoke-test ─────
 VERSION=$(version_of "$INSTALL_PATH" || true)
 [[ "$VERSION" == "$XRAY_VERSION" ]] || fail "installed xray reports '${VERSION:-nothing}', expected $XRAY_VERSION"
+[[ "$(sha256sum "$INSTALL_PATH" | awk '{print $1}')" == "$BINARY_SHA" ]] || fail "installed xray differs from the selected archive"
+printf '%s %s\n' "$WANT_SHA" "$BINARY_SHA" > "$TMP/receipt"
+install -D -o root -g root -m 0644 "$TMP/receipt" "$RECEIPT"
 log "xray $VERSION is ready at $INSTALL_PATH"
 # Before the trap starts the agent again, so the start reads the block.
 wire_env

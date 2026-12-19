@@ -42,9 +42,15 @@ export const TABLES = [
   'subscription_response_rules',
   // A-236. Unique on (type, name): a template left behind would refuse the
   // next test's create of the same name.
+  'subscription_template_checks',
+  'subscription_template_revisions',
   'subscription_templates',
   'node_user_usage_history',
   'node_usage_history',
+  'node_minute_traffic',
+  'node_stats_poll_cursors',
+  'torrent_samples',
+  'dashboard_client_traffic_days',
   'group_members',
   'group_profiles',
   'group_hosts',
@@ -58,8 +64,10 @@ export const TABLES = [
   // A-229. After users and groups, which point at it with RESTRICT; the name is
   // unique, so a row left behind would refuse the next test's create.
   'routing_presets',
+  'host_bulk_receipts',
   'hosts',
   'profile_node_bindings',
+  'profile_revisions',
   'profiles',
   'node_bootstrap_tokens',
   // Two of the additions here were REAL leaks, not bookkeeping. Nothing
@@ -77,6 +85,13 @@ export const TABLES = [
   'geo_set_versions',
   'geo_sets',
   'geo_blobs',
+  'xray_catalog_versions',
+  'xray_catalog_policies',
+  'node_core_installations',
+  'core_release_sources',
+  'core_catalog_entries',
+  'catalog_releases',
+  'core_release_blobs',
   'nodes',
   'regions',
   // Recipes the operator saved and hid (25.09). Keyed by recipe id, so a row

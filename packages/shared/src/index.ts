@@ -5,6 +5,7 @@ export * from './recipes.js';
 export * from './recipes-registry.js';
 export * from './presence.js';
 export * from './core-versions.js';
+export * from './core-install-recipes.js';
 export * from './clients.js';
 export * from './reality.js';
 export * from './geo.js';

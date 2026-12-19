@@ -31,7 +31,7 @@ func TestBootstrapInstallsThePinnedCheckedRelease(t *testing.T) {
 	if strings.Contains(script, "releases/latest") {
 		t.Error("bootstrap-mieru.sh still asks GitHub for the latest release")
 	}
-	if !strings.Contains(script, `DEB="${MIERU_PINNED_FILE[$M_ARCH]:-}"`) {
+	if !strings.Contains(script, `DEB="${MIERU_PINNED_FILE[$M_ARCH]}"`) {
 		t.Error("the download has to take its file name from the manifest block")
 	}
 	if !strings.Contains(script, "sha256sum") || !strings.Contains(script, "checksum mismatch") {

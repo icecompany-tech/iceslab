@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import ParamsPage from '@/contours/subscription/screens/ParamsPage'
+import { renderApp, stubServer } from '@/test/app'
+
+const settings = (over: object = {}) => ({ brandName: 'Iceslab', subscriptionProfileTitle: null, subscriptionUpdateIntervalHours: 24, subscriptionSupportUrl: null, subscriptionAnnounceTemplate: null, subscriptionRoutingPreset: 'proxy-all', subscriptionTlsFragment: false, subscriptionDefaultFormat: 'plain', subscriptionLinkShape: 'per-exit', subscriptionDeadTexts: null, subscriptionPublicHost: null, subscriptionPathPrefix: '/sub', subscriptionActiveCount: 5944, ...over })
+
+const server = (over: Parameters<typeof stubServer>[0] = {}) =>
+  stubServer({
+    'GET /api/settings': { body: settings() },
+    'GET /api/settings/subscription/preview-url': { body: { url: '/sub/preview-token' } },
+    'PUT /api/settings': { body: { ok: true, updated: [] } },
+    ...over,
+  })
+
+const saveButton = () => screen.findByRole('button', { name: 'Сохранить' }) as Promise<HTMLButtonElement>
+
+afterEach(() => vi.unstubAllGlobals())
+vi.setConfig({ testTimeout: 20_000 })
+
+describe('ParamsPage', () => {
+  it('загрузка', () => {
+    server()
+    renderApp(<ParamsPage />)
+    expect(screen.getByRole('status').textContent).toMatch(/Загружаем/)
+  })
+
+  it('сбой: the settings say so and retry', async () => {
+    server({ 'GET /api/settings': { status: 500, body: {} } })
+    renderApp(<ParamsPage />)
+    await screen.findByText('Настройки не загрузились', {}, { timeout: 8000 })
+  })
+
+  it('пусто: empty values read as omitted headers, the brand fills the title', async () => {
+    server()
+    renderApp(<ParamsPage />)
+    await screen.findByText('Что получает клиент')
+    expect(screen.getAllByText('заголовок не отдаётся').length).toBe(2)
+    expect(screen.getByText(/Iceslab/)).toBeTruthy()
+  })
+
+  it('не проверено: the address says it is not checked until asked', async () => {
+    server()
+    renderApp(<ParamsPage />)
+    await screen.findByText('Адрес не проверен.')
+  })
+
+  it('untouched form sends nothing, a change sends only itself', async () => {
+    const s = server()
+    renderApp(<ParamsPage />)
+    const save = await saveButton()
+    expect(save.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(/Название профиля/), { target: { value: 'Ice' } })
+    await waitFor(() => expect(save.disabled).toBe(false))
+    await userEvent.click(save)
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/settings', body: { subscriptionProfileTitle: 'Ice' } }]))
+    await waitFor(() => expect(save.disabled).toBe(true))
+  })
+
+  it.each([false, undefined])('toggles and saves TLS fragmentation from %s', async (subscriptionTlsFragment) => {
+    const s = server({ 'GET /api/settings': { body: settings({ subscriptionTlsFragment }) } })
+    renderApp(<ParamsPage />)
+    const toggle = await screen.findByRole<HTMLInputElement>('switch', { name: 'Фрагментация TLS' })
+    const save = await saveButton()
+    expect(toggle.checked).toBe(false)
+    await userEvent.click(screen.getByText('Фрагментация TLS', { exact: true }))
+    expect(toggle.checked).toBe(true)
+    await userEvent.keyboard('[Space]')
+    expect(toggle.checked).toBe(false)
+    expect(save.disabled).toBe(true)
+    expect(s.writes()).toEqual([])
+    await userEvent.click(screen.getByText('Фрагментация TLS', { exact: true }))
+    await userEvent.click(save)
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/settings', body: { subscriptionTlsFragment: true } }]))
+  })
+
+  it('F-11: a javascript link is refused at the field before any request', async () => {
+    const s = server()
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText(/Ссылка на поддержку/), { target: { value: 'javascript:alert(1)' } })
+    await screen.findByText(/Только https:\/\/, http:\/\/ или tg:\/\//)
+    expect((await saveButton()).disabled).toBe(true)
+    expect(s.writes()).toEqual([])
+    fireEvent.change(screen.getByLabelText(/Ссылка на поддержку/), { target: { value: 'tg://resolve?domain=x' } })
+    await waitFor(async () => expect((await saveButton()).disabled).toBe(false))
+  })
+
+  it('a domain change warns with the count before the save', async () => {
+    server()
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'sub.example.com' } })
+    await screen.findByText(/Действующих подписок на этом адресе: 5/)
+  })
+
+  it('a count the server did not send reads as unknown, not as nobody', async () => {
+    server({ 'GET /api/settings': { body: settings({ subscriptionActiveCount: undefined }) } })
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'sub.example.com' } })
+    await screen.findByText(/сервер не сказал/)
+  })
+
+  it('the probe tells the route from an html page and from silence', async () => {
+    server({ 'POST /api/settings/subscription/probe': { body: { ok: false, status: 200, ms: 40, url: 'https://a/sub/x', tlsExpiresAt: null, checkedAt: '2026-11-06T00:00:00Z', error: 'html' } } })
+    renderApp(<ParamsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Проверить адрес' }))
+    await screen.findByText(/клиенты получат не конфиги/)
+  })
+
+  it('a preview link not issued fails only its column, the form lives', async () => {
+    server({ 'GET /api/settings/subscription/preview-url': { status: 500, body: {} } })
+    renderApp(<ParamsPage />)
+    await screen.findByText(/Ссылка предпросмотра не выдана/, {}, { timeout: 8000 })
+    expect(screen.getByLabelText(/Название профиля/)).toBeTruthy()
+  })
+
+  it('a refused save stays on screen, the form keeps the edit', async () => {
+    server({ 'PUT /api/settings': { status: 400, body: { error: 'INVALID', message: 'bad host' } } })
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
+    await userEvent.click(await saveButton())
+    await screen.findByText(/bad host/)
+    expect((screen.getByLabelText(/Публичный домен/) as HTMLInputElement).value).toBe('new.example.test')
+  })
+
+  it('dead texts edit one language and keep the other', async () => {
+    const s = server({ 'GET /api/settings': { body: settings({ subscriptionDeadTexts: { expired: { en: 'over' } } }) } })
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText('Срок закончился'), { target: { value: 'всё' } })
+    await userEvent.click(await saveButton())
+    await waitFor(() => expect(s.writes()[0]?.body).toEqual({ subscriptionDeadTexts: { expired: { ru: 'всё', en: 'over' } } }))
+  })
+  it('keeps the draft through a failed background settings read and retry', async () => {
+    let offline = false
+    server({ 'GET /api/settings': () => offline ? { status: 503 } : { body: settings() } })
+    const { client } = renderApp(<ParamsPage />)
+    const title = await screen.findByLabelText<HTMLInputElement>(/Название профиля/)
+    fireEvent.change(title, { target: { value: 'Draft' } })
+    offline = true
+    await act(() => client.invalidateQueries({ queryKey: ['settings', 'all'] }))
+    await screen.findByRole('button', { name: 'Повторить' })
+    expect(screen.getByLabelText<HTMLInputElement>(/Название профиля/).value).toBe('Draft')
+    offline = false
+    await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull())
+    expect(screen.getByLabelText<HTMLInputElement>(/Название профиля/).value).toBe('Draft')
+  })
+
+  it('requests the inactive-page preview in the language being edited', async () => {
+    const s = server()
+    renderApp(<ParamsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'истекла' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'EN' }))
+    await waitFor(() => expect(s.sent.some(r => {
+      const url = new URL(r.path, 'http://panel.test')
+      return url.pathname.endsWith('/preview-url') && url.searchParams.get('lang') === 'en' && url.searchParams.get('state') === 'expired'
+    })).toBe(true))
+    expect(s.writes()).toHaveLength(0)
+  })
+
+  it('discards the old address verdict only after a successful address change', async () => {
+    let rejected = true
+    server({
+      'POST /api/settings/subscription/probe': { body: { ok: true, status: 404, ms: 11, url: 'https://old.example.test/sub/probe', tlsExpiresAt: null } },
+      'PUT /api/settings': () => rejected ? { status: 503 } : { body: { ok: true, updated: ['subscriptionPublicHost'] } },
+    })
+    renderApp(<ParamsPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Проверить адрес' }))
+    await screen.findByText(/https:\/\/old.example.test/)
+    fireEvent.change(screen.getByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
+    await userEvent.click(await saveButton())
+    await screen.findByRole('alert')
+    expect(screen.getByText(/https:\/\/old.example.test/)).toBeTruthy()
+    rejected = false
+    await userEvent.click(await saveButton())
+    await screen.findByText('Адрес не проверен.')
+    expect(screen.queryByText(/https:\/\/old.example.test/)).toBeNull()
+  })
+
+})

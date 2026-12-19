@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeNodeStatsWrites,
   computeNodeTotalsFromCores,
+  classifyCumulativeUsers,
   computeUserDeltas,
   snapshotKey,
   type StatsUserEntry,
@@ -15,7 +16,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       multiplier: 2,
     });
     // used+lifetime increment = scale(150) = 300
-    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 300n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 300n, hasActivity: true }]);
     // direction split scaled
     expect(w.historyRows).toEqual([{ userId: 'u1', bytesIn: 200n, bytesOut: 100n }]);
     // node-level totals stay raw (unscaled)
@@ -29,7 +30,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       users: [{ userId: 'u1', bytesIn: 7, bytesOut: 3 }],
       multiplier: 1,
     });
-    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 10n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 10n, hasActivity: true }]);
     expect(w.historyRows[0]).toEqual({ userId: 'u1', bytesIn: 7n, bytesOut: 3n });
   });
 
@@ -107,8 +108,8 @@ describe('computeNodeStatsWrites (B3)', () => {
       multiplier: 1,
     });
     expect(w.userTrafficRows).toEqual([
-      { userId: 'u1', scaled: 175n }, // (150) + (25)
-      { userId: 'u2', scaled: 10n },
+      { userId: 'u1', scaled: 175n, hasActivity: true }, // (150) + (25)
+      { userId: 'u2', scaled: 10n, hasActivity: true },
     ]);
     expect(w.historyRows).toEqual([
       { userId: 'u1', bytesIn: 120n, bytesOut: 55n },
@@ -127,7 +128,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       multiplier: 2,
     });
     // scale(3)+scale(4) = 6+8 = 14 (matches the old two-increment behaviour)
-    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 14n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 14n, hasActivity: true }]);
   });
 
   // Regression guard for the runaway AWG accounting bug as seen from the panel
@@ -146,7 +147,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       maxUserDeltaBytes: TiB,
     });
     // sane user billed normally; runaway dropped from every accumulator
-    expect(w.userTrafficRows).toEqual([{ userId: 'sane', scaled: 1500n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'sane', scaled: 1500n, hasActivity: true }]);
     expect(w.historyRows).toEqual([{ userId: 'sane', bytesIn: 1000n, bytesOut: 500n }]);
     expect(w.nodeUpload).toBe(1000n);
     expect(w.nodeDownload).toBe(500n);
@@ -172,7 +173,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       ],
       multiplier: 1,
     });
-    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 5n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 5n, hasActivity: true }]);
     expect(w.historyRows).toEqual([{ userId: 'u1', bytesIn: 5n, bytesOut: 0n }]);
   });
 
@@ -189,7 +190,7 @@ describe('computeNodeStatsWrites (B3)', () => {
       nodeTotalIsCumulative: true,
     });
     // per-user billing unchanged (scaled by multiplier)
-    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 300n }]);
+    expect(w.userTrafficRows).toEqual([{ userId: 'u1', scaled: 300n, hasActivity: true }]);
     expect(w.historyRows).toEqual([{ userId: 'u1', bytesIn: 200n, bytesOut: 100n }]);
     // node history is the inbound delta (5000-4200, 2000-1500), NOT the per-user
     // bytes (100/50) and NOT both summed.
@@ -358,6 +359,55 @@ describe('computeUserDeltas per adapter (A-163)', () => {
   });
 });
 
+describe('classifyCumulativeUsers (legacy mixed agents)', () => {
+  it('uses an exact protocol/engine core match when user flags are omitted', () => {
+    const result = classifyCumulativeUsers(
+      [
+        { userId: 'h', bytesIn: 7, bytesOut: 0, protocol: 'hysteria', engine: 'hysteria' },
+        { userId: 'x', bytesIn: 100, bytesOut: 0, protocol: 'xray', engine: 'xray' },
+      ],
+      [
+        { protocol: 'xray', engine: 'xray', bytesIn: 100, bytesOut: 0, cumulative: true },
+        { protocol: 'hysteria', engine: 'hysteria', bytesIn: 7, bytesOut: 0, cumulative: false },
+      ],
+    );
+    expect(result.cumulative.map((u) => u.userId)).toEqual(['x']);
+    expect(result.delta.map((u) => u.userId)).toEqual(['h']);
+  });
+
+  it('does not snapshot a lone Hysteria row when Xray has no user rows', () => {
+    const result = classifyCumulativeUsers(
+      [{ userId: 'h', bytesIn: 7, bytesOut: 2, protocol: 'hysteria', engine: 'hysteria' }],
+      [
+        { protocol: 'xray', engine: 'xray', bytesIn: 100, bytesOut: 0, cumulative: true },
+        { protocol: 'hysteria', engine: 'hysteria', bytesIn: 7, bytesOut: 2, cumulative: false },
+      ],
+    );
+    expect(result.cumulative).toEqual([]);
+    expect(result.delta.map((u) => u.userId)).toEqual(['h']);
+  });
+
+  it('keeps the legacy all-cumulative fallback without an exact core match', () => {
+    const users = [{ userId: 'legacy', bytesIn: 12, bytesOut: 0 }];
+    const result = classifyCumulativeUsers(users, [
+      { protocol: 'xray', engine: 'xray', bytesIn: 12, bytesOut: 0, cumulative: true },
+    ]);
+    expect(result).toEqual({ cumulative: users, delta: [] });
+  });
+
+  it('preserves explicit per-user flags and ignores unavailable core matches', () => {
+    const users = [
+      { userId: 'delta', bytesIn: 0, bytesOut: 0, cumulative: false, protocol: 'mtproto', engine: 'mtproto' },
+      { userId: 'cum', bytesIn: 20, bytesOut: 0, cumulative: true, protocol: 'xray', engine: 'xray' },
+    ];
+    const result = classifyCumulativeUsers(users, [
+      { protocol: 'mtproto', engine: 'mtproto', bytesIn: 20, bytesOut: 0, cumulative: true, noData: true },
+    ]);
+    expect(result.cumulative.map((u) => u.userId)).toEqual(['cum']);
+    expect(result.delta.map((u) => u.userId)).toEqual(['delta']);
+  });
+});
+
 /**
  * A-152, the mixed node from the registry: xray (cumulative) beside AmneziaWG
  * (per-poll delta). Poll 1: xray baseline, AWG 50 MB; poll 2: xray +1 MB, AWG
@@ -404,6 +454,58 @@ describe('computeNodeTotalsFromCores (A-152)', () => {
     );
     expect(r.upload).toBe(0n);
     expect(r.snapshots.has('xray|singbox')).toBe(false); // the caller keeps the old one
+  });
+
+  it('treats mtproto Prometheus totals as cumulative despite the wire flag', () => {
+    const first = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 100, bytesOut: 40, cumulative: false }],
+      new Map(),
+    );
+    expect(first.upload).toBe(0n);
+    expect(first.download).toBe(0n);
+
+    const repeated = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 100, bytesOut: 40, cumulative: false }],
+      first.snapshots,
+    );
+    expect(repeated.upload).toBe(0n);
+    expect(repeated.download).toBe(0n);
+
+    const increment = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 135, bytesOut: 55, cumulative: false }],
+      repeated.snapshots,
+    );
+    expect(increment.upload).toBe(35n);
+    expect(increment.download).toBe(15n);
+  });
+
+  it('keeps the mtproto baseline through noData and re-baselines after reset', () => {
+    const first = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 500, bytesOut: 200, cumulative: false }],
+      new Map(),
+    );
+    const unavailable = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 0, bytesOut: 0, cumulative: false, noData: true }],
+      first.snapshots,
+    );
+    expect(unavailable.upload).toBe(0n);
+    expect(unavailable.download).toBe(0n);
+    expect(unavailable.snapshots.size).toBe(0);
+
+    const reset = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 20, bytesOut: 8, cumulative: false }],
+      first.snapshots,
+    );
+    expect(reset.upload).toBe(0n);
+    expect(reset.download).toBe(0n);
+    expect(reset.snapshots.get('mtproto|mtproto')).toEqual({ in: 20n, out: 8n });
+
+    const afterReset = computeNodeTotalsFromCores(
+      [{ protocol: 'mtproto', engine: 'mtproto', bytesIn: 27, bytesOut: 12, cumulative: false }],
+      reset.snapshots,
+    );
+    expect(afterReset.upload).toBe(7n);
+    expect(afterReset.download).toBe(4n);
   });
 
   it('feeds computeNodeStatsWrites as the node total', () => {

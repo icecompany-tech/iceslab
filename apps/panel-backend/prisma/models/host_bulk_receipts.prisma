@@ -1,0 +1,12 @@
+// Durable idempotency receipt for the Go operator bulk-host endpoint.
+// The request key is scoped by the stable authenticated actor identity.
+model HostBulkReceipt {
+  actorKey  String   @map("actor_key") @db.VarChar(128)
+  requestKey String  @map("request_key") @db.VarChar(128)
+  digest    String   @db.Char(64)
+  result    Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([actorKey, requestKey])
+  @@map("host_bulk_receipts")
+}

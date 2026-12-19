@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GEO_BUILTIN_NAMES } from '@iceslab/shared';
+import { availableDeviceLists } from '../rule-sets/rule-sets.device.js';
 import { classifyPolicyEntry } from '../cascades/policy-entries.js';
 import { parseGeoRef } from '../geo-sets/geo-names.js';
 import { setTagNames } from '../geo-sets/geo-sets.service.js';
@@ -75,14 +76,15 @@ export class RoutingPresetRulesError extends Error {
  */
 export async function checkRules(rules: readonly { match: string[] }[]): Promise<void> {
   const all = [...new Set(rules.flatMap((r) => r.match))];
-  const unknown = all.filter((m) => matcherKind(m) === null);
+  const editable = await availableDeviceLists(all);
+  const unknown = all.filter((m) => matcherKind(m) === null && !editable.has(m));
   if (unknown.length > 0) {
     throw new RoutingPresetRulesError(
       'ROUTING_PRESET_ENTRY_UNKNOWN',
       `not a matcher a device rule can carry: ${unknown.map((e) => JSON.stringify(e)).join(', ')}. ` +
         'Names: geosite:TAG, domain:NAME, full:NAME, keyword:WORD, regexp:PATTERN, a hostname. ' +
         'Addresses: geoip:TAG, an IP or a CIDR. Ports: port:N or port:N-M. ' +
-        'ext:SET:TAG is not here: those sets live on the nodes, a device does not have them.',
+        'An external file is only available on nodes. Use the reference from an editable rule list for a device.',
       unknown,
     );
   }

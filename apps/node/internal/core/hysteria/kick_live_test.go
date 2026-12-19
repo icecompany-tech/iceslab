@@ -53,6 +53,7 @@ func TestARemovedUsersOpenStreamIsCut(t *testing.T) {
 	if err := os.WriteFile(a.cfg.ConfigPath, blob, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	a.inbound = InboundConfig{Port: udp}
 	run(t, dir, "server", "server up and running", hysteriaBin, "server", "-c", a.cfg.ConfigPath)
 
 	echo := echoServer(t)
@@ -106,6 +107,20 @@ func TestARemovedUsersOpenStreamIsCut(t *testing.T) {
 	aliceSocks := client("pw-alice-not-a-secret")
 	alice := open(aliceSocks)
 	defer alice.Close()
+	streams, configured, err := a.LiveStreams(context.Background())
+	if err != nil || !configured {
+		t.Fatal("native stream dump unavailable")
+	}
+	seen := map[string]bool{}
+	for _, stream := range streams {
+		if stream.Bytes > 0 && stream.StartedAt != "" && stream.LastActiveAt != "" {
+			seen[stream.UserID] = stream.Removed
+		}
+	}
+	removed, reported := seen["u-alice"]
+	if !reported || removed || !seen["u-bob"] {
+		t.Fatal("stream counters or removal state did not match the real clients")
+	}
 	if err := a.RemoveUser("u-alice"); err != nil {
 		t.Fatalf("RemoveUser: %v", err)
 	}
