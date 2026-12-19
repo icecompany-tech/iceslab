@@ -82,6 +82,10 @@ func legOutbound(tag string, host string, c LinkCred) (Obj, error) {
 		}, nil
 	case "vless":
 		out := Obj{"type": "vless", "tag": tag, "server": host, "server_port": c.Port, "uuid": c.UUID}
+		if c.TLS != nil {
+			out["tls"] = tlsOut(c.TLS)
+			return out, nil
+		}
 		if r := c.Reality; r != nil {
 			out["flow"] = visionFlow
 			out["tls"] = Obj{
@@ -97,25 +101,53 @@ func legOutbound(tag string, host string, c LinkCred) (Obj, error) {
 func linkInbound(leg LegIn, terminal bool) (Obj, error) {
 	c := leg.Cred
 	if leg.GRE {
-		if c.Protocol != "shadowsocks" || len(leg.Listen) != 1 || leg.Listen[0] == "" || leg.Listen[0] == "0.0.0.0" || c.Port < 1 || c.Port > 65535 {
+		if len(leg.Listen) != 1 || leg.Listen[0] == "" || leg.Listen[0] == "0.0.0.0" || c.Port < 1 || c.Port > 65535 {
 			return nil, fmt.Errorf("chain: invalid GRE inbound")
 		}
-		serverKey, userKey, err := greServerUser(c)
-		if err != nil {
-			return nil, fmt.Errorf("chain: invalid GRE SS2022 credential")
+		if !terminal {
+			return nil, fmt.Errorf("chain: GRE multi-protocol inbound is terminal-only")
 		}
-		if terminal {
+		switch c.Protocol {
+		case "shadowsocks":
+			serverKey, userKey, err := greServerUser(c)
+			if err != nil {
+				return nil, fmt.Errorf("chain: invalid GRE SS2022 credential")
+			}
 			users := make([]any, 0, len(leg.Clients))
 			for _, cl := range leg.Clients {
 				users = append(users, Obj{"name": LinkUser(cl.Tag), "password": userKey})
 			}
 			return Obj{"type": "shadowsocks", "tag": "link-in", "listen": leg.Listen[0], "listen_port": c.Port, "method": c.Method, "password": serverKey, "users": users}, nil
+		case "vless":
+			if c.TLS == nil || c.Reality != nil || c.UUID == "" {
+				return nil, fmt.Errorf("chain: GRE VLESS requires pinned TLS and no REALITY")
+			}
+			users := make([]any, 0, len(leg.Clients))
+			for _, cl := range leg.Clients {
+				uuid := c.UUID
+				if cl.UUID != nil {
+					uuid = *cl.UUID
+				}
+				users = append(users, Obj{"uuid": uuid, "name": LinkUser(cl.Tag)})
+			}
+			return Obj{"type": "vless", "tag": "link-in", "listen": leg.Listen[0], "listen_port": c.Port, "users": users, "tls": tlsIn(c.TLS)}, nil
+		case "hy2":
+			if len(leg.Clients) != 1 || c.TLS == nil || c.AuthPassword == "" || c.ObfsPassword == "" {
+				return nil, fmt.Errorf("chain: GRE Hysteria 2 requires pinned TLS")
+			}
+			return Obj{"type": "hysteria2", "tag": "link-in", "listen": leg.Listen[0], "listen_port": c.Port,
+				"users": []any{Obj{"name": LinkUser(leg.Clients[0].Tag), "password": c.AuthPassword}},
+				"obfs":  Obj{"type": "salamander", "password": c.ObfsPassword}, "tls": tlsIn(c.TLS)}, nil
+		case "tuic":
+			if len(leg.Clients) != 1 || c.TLS == nil || c.UUID == "" || c.Password == "" {
+				return nil, fmt.Errorf("chain: GRE TUIC requires pinned TLS")
+			}
+			return Obj{"type": "tuic", "tag": "link-in", "listen": leg.Listen[0], "listen_port": c.Port,
+				"users":              []any{Obj{"name": LinkUser(leg.Clients[0].Tag), "uuid": c.UUID, "password": c.Password}},
+				"congestion_control": c.Congestion, "tls": tlsIn(c.TLS)}, nil
+		default:
+			return nil, fmt.Errorf("chain: unsupported GRE link protocol %s", c.Protocol)
 		}
-		users := make([]any, 0, len(leg.Clients))
-		for _, cl := range leg.Clients {
-			users = append(users, Obj{"username": LinkUser(cl.Tag), "password": userKey})
-		}
-		return Obj{"type": "socks", "tag": "link-in", "listen": "127.0.0.1", "listen_port": c.Port, "users": users}, nil
 	}
 	switch c.Protocol {
 	case "shadowsocks":
@@ -146,7 +178,12 @@ func linkInbound(leg LegIn, terminal bool) (Obj, error) {
 			users = append(users, u)
 		}
 		in := Obj{"type": "vless", "tag": "link-in", "listen": "0.0.0.0", "listen_port": c.Port, "users": users}
-		if r := c.Reality; r != nil {
+		if c.TLS != nil {
+			if len(leg.Listen) == 1 {
+				in["listen"] = leg.Listen[0]
+			}
+			in["tls"] = tlsIn(c.TLS)
+		} else if r := c.Reality; r != nil {
 			server, port := splitDest(r.Dest, r.ServerName)
 			in["tls"] = Obj{
 				"enabled": true, "server_name": r.ServerName,
@@ -579,11 +616,11 @@ func Render(in Input) (Obj, error) {
 			return nil, fmt.Errorf("chain: GRE drawing does not support policy or foreign route rules")
 		}
 		if in.Role != roleExit {
-			if len(in.Out) != 1 || in.Out[0].Cred.Protocol != "shadowsocks" || in.Out[0].Cred.Method != greSS2022Method || in.Out[0].Via == "" || in.Out[0].Source == "" {
-				return nil, fmt.Errorf("chain: GRE drawing requires one SS2022-256 bound leg")
+			if len(in.Out) != 1 || in.Out[0].Via == "" || in.Out[0].Source == "" {
+				return nil, fmt.Errorf("chain: GRE drawing requires one bound leg")
 			}
-			if _, _, err := greServerUser(in.Out[0].Cred); err != nil {
-				return nil, fmt.Errorf("chain: invalid GRE SS2022 credential: %w", err)
+			if err := validateGRELinkCred(in.Out[0].Cred); err != nil {
+				return nil, err
 			}
 			rules = nil
 		}

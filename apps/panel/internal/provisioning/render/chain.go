@@ -107,6 +107,40 @@ type topoTunnel struct {
 	t        chainconfig.Tunnel
 }
 
+func greMultiProtocol(protocol string) bool {
+	return protocol == "vless" || protocol == "hy2" || protocol == "tuic"
+}
+
+func nodeHasGREMultiProtocol(row fleet.NodeRow) bool {
+	var report struct {
+		GREMultiProtocolV1 bool `json:"greMultiProtocolV1"`
+	}
+	return json.Unmarshal(row.Cores, &report) == nil && report.GREMultiProtocolV1
+}
+
+func (r *Renderer) requireGREMultiProtocol(ctx context.Context, node uuid.UUID, t *topo) error {
+	checked := map[uuid.UUID]bool{}
+	for _, link := range t.links {
+		if link.underlay != "gre" || !greMultiProtocol(link.cred.Protocol) {
+			continue
+		}
+		for _, endpoint := range []uuid.UUID{link.from, link.to} {
+			if checked[endpoint] {
+				continue
+			}
+			checked[endpoint] = true
+			row, found, err := r.chain.Nodes.Live(ctx, endpoint)
+			if err != nil {
+				return fmt.Errorf("node %s: read GRE multi-protocol capability for %s: %w", node, endpoint, err)
+			}
+			if !found || !nodeHasGREMultiProtocol(row) {
+				return fmt.Errorf("node %s: GRE %s link %s→%s requires greMultiProtocolV1 on both endpoints", node, link.cred.Protocol, link.from, link.to)
+			}
+		}
+	}
+	return nil
+}
+
 // underlayOf is the stored underlay, or "" when not set.
 func underlayOf(raw []byte) string {
 	var v map[string]any
@@ -480,7 +514,7 @@ func (t *topo) inputFor(node uuid.UUID, role, secret string) (*chainconfig.Input
 		}
 		sort.Ints(tags)
 		directionTags := tags
-		if t.entryProtocol == "hysteria" || t.entryProtocol == "amneziawg" || (t.auto && len(tags) > 1) {
+		if !greOut && (t.entryProtocol == "hysteria" || t.entryProtocol == "amneziawg" || (t.auto && len(tags) > 1)) {
 			directionTags = append([]int{0}, tags...)
 		}
 		if directionTags == nil {
@@ -613,6 +647,9 @@ func (r *Renderer) chainFor(ctx context.Context, node uuid.UUID, facts fleet.Ren
 	role := t.roleOf(node)
 	if role == "" {
 		return nil, nil
+	}
+	if err := r.requireGREMultiProtocol(ctx, node, t); err != nil {
+		return nil, err
 	}
 	raw, found, err := r.chain.Nodes.ChainSecret(ctx, node)
 	if err != nil {

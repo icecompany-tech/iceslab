@@ -13,6 +13,33 @@ import (
 
 const greSS2022Method = linkmaterial.GRESS2022Method
 
+func validateGRELinkCred(c LinkCred) error {
+	switch c.Protocol {
+	case "shadowsocks":
+		if c.Method != greSS2022Method {
+			return fmt.Errorf("chain: GRE drawing requires SS2022-256 or a multi-protocol credential")
+		}
+		if _, _, err := greServerUser(c); err != nil {
+			return fmt.Errorf("chain: invalid GRE SS2022 credential: %w", err)
+		}
+	case "vless":
+		if c.Underlay != "gre" || c.UUID == "" || c.TLS == nil || c.Reality != nil {
+			return fmt.Errorf("chain: GRE VLESS requires cred.UUID and pinned cred.TLS without REALITY")
+		}
+	case "hy2":
+		if c.AuthPassword == "" || c.ObfsPassword == "" || c.TLS == nil {
+			return fmt.Errorf("chain: GRE Hysteria 2 requires credentials and pinned TLS")
+		}
+	case "tuic":
+		if c.UUID == "" || c.Password == "" || c.TLS == nil {
+			return fmt.Errorf("chain: GRE TUIC requires credentials and pinned TLS")
+		}
+	default:
+		return fmt.Errorf("chain: unsupported GRE link protocol %s", c.Protocol)
+	}
+	return nil
+}
+
 func greServerUser(c LinkCred) (string, string, error) {
 	server, user, ok := linkmaterial.GRESS2022Identities(c)
 	if !ok {

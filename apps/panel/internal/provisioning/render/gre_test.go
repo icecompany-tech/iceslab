@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,7 @@ func (requestGRETopology) LegsFrom(context.Context, uuid.UUID, uuid.UUID, int32)
 type requestGRENodes struct {
 	node, peer uuid.UUID
 	secret     []byte
+	cores      map[uuid.UUID][]byte
 }
 
 func (n requestGRENodes) LiveAddresses(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
@@ -95,8 +97,8 @@ func (n requestGRENodes) Addresses(context.Context, []uuid.UUID) (map[uuid.UUID]
 func (n requestGRENodes) ChainSecret(context.Context, uuid.UUID) ([]byte, bool, error) {
 	return n.secret, true, nil
 }
-func (n requestGRENodes) Live(context.Context, uuid.UUID) (fleet.NodeRow, bool, error) {
-	return fleet.NodeRow{}, true, nil
+func (n requestGRENodes) Live(_ context.Context, id uuid.UUID) (fleet.NodeRow, bool, error) {
+	return fleet.NodeRow{ID: id, Cores: n.cores[id]}, true, nil
 }
 
 type requestGREPolicies struct {
@@ -176,6 +178,75 @@ func TestRequestRendersActiveGREBeforeLegacyFragments(t *testing.T) {
 	}
 	if !strings.Contains(string(exitReq.Chain.Config), `"final":"direct"`) {
 		t.Fatalf("GRE exit did not render a terminal direct route: %s", exitReq.Chain.Config)
+	}
+}
+
+func TestRequestGREMultiProtocolRequiresBothNodeCapabilitiesAndSerializesNodeShape(t *testing.T) {
+	node, peer, cascade, link := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	entryProtocol := "hysteria"
+	cred := chainconfig.LinkCred{Protocol: "vless", Port: 27004, Underlay: "gre", UUID: "00000000-0000-4000-8000-000000000004", TLS: &chainconfig.LinkTLS{CertPem: "cert", KeyPem: "key"}}
+	rawCred, err := json.Marshal(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material := wirecontract.ChainGRETunnel{LinkID: link.String(), Revision: "7", Iface: "gre-l3", LocalOuter: "198.51.100.2", RemoteOuter: "198.51.100.3", LocalInnerCIDR: "172.23.197.1/32", RemoteInner: "172.23.197.2", MTU: 1400}
+	exitMaterial := material
+	exitMaterial.LocalOuter, exitMaterial.RemoteOuter = material.RemoteOuter, material.LocalOuter
+	exitMaterial.LocalInnerCIDR, exitMaterial.RemoteInner = "172.23.197.2/32", "172.23.197.1"
+	topo := requestGRETopology{ChainTopology: topology.ChainTopology{
+		CascadeID:  cascade,
+		Positions:  []topology.ChainPosition{{Position: 0, EntryProtocol: &entryProtocol, NodeIDs: []uuid.UUID{node}}},
+		Directions: []topology.ChainDirection{{Tag: 1, LinkParams: []byte(`{"underlay":"gre"}`), NodeIDs: []uuid.UUID{peer}}},
+		Links:      []topology.ChainLink{{FromNodeID: node, ToNodeID: peer, DirectionTag: 1, Config: rawCred}},
+	}}
+	newRenderer := func(peerCapability bool) *Renderer {
+		f := fake{facts: fleet.RenderFacts{Address: "198.51.100.2:2443"}}
+		return New(f, f).WithChain(ChainSources{
+			Topology: topo, Policies: requestGREPolicies{}, Outbounds: requestGREOutbounds{},
+			Nodes: requestGRENodes{node: node, peer: peer, secret: bytes.Repeat([]byte{0x31}, 32), cores: map[uuid.UUID][]byte{
+				node: []byte(`{"greMultiProtocolV1":true}`),
+				peer: []byte(fmt.Sprintf(`{"greMultiProtocolV1":%t}`, peerCapability)),
+			}},
+			Gates: requestGREGates{}, GRE: requestGREMaterial{materials: map[uuid.UUID]wirecontract.ChainGRETunnel{node: material, peer: exitMaterial}},
+		})
+	}
+	if parsed := chainconfig.ParseLinkCred(rawCred); parsed == nil {
+		t.Fatalf("VLESS GRE credential did not parse: %s", rawCred)
+	}
+	probe, err := newRenderer(false).readTopology(t.Context(), node)
+	if err != nil || probe == nil || len(probe.links) != 1 || probe.links[0].cred.Protocol != "vless" || probe.links[0].underlay != "gre" {
+		t.Fatalf("multi-protocol GRE fixture was not read as expected: top=%+v err=%v", probe, err)
+	}
+	if err := newRenderer(false).requireGREMultiProtocol(t.Context(), node, probe); err == nil {
+		t.Fatal("capability gate accepted a legacy peer")
+	}
+	if _, err := newRenderer(false).Request(t.Context(), node); err == nil || !strings.Contains(err.Error(), "greMultiProtocolV1") {
+		t.Fatalf("legacy peer was not refused: %v", err)
+	}
+	req, err := newRenderer(true).Request(t.Context(), node)
+	if err != nil {
+		t.Fatalf("both capable nodes refused: %v", err)
+	}
+	if req == nil || req.Chain == nil || len(req.Chain.GRETunnels) != 1 || len(req.Chain.LinkIngress) != 0 {
+		t.Fatalf("request is not the one-pair native drawing: %+v", req)
+	}
+	var drawing struct {
+		Inbounds  []map[string]any `json:"inbounds"`
+		Outbounds []map[string]any `json:"outbounds"`
+		Route     map[string]any   `json:"route"`
+	}
+	if err := json.Unmarshal(req.Chain.Config, &drawing); err != nil {
+		t.Fatal(err)
+	}
+	if len(drawing.Outbounds) != 1 || drawing.Outbounds[0]["type"] != "vless" || drawing.Route["final"] != "out-d1" {
+		t.Fatalf("VLESS drawing is not a private GRE-only shape: %+v", drawing)
+	}
+	tls, ok := drawing.Outbounds[0]["tls"].(map[string]any)
+	if !ok || tls["enabled"] != true || tls["insecure"] != false || tls["server_name"] != "link.iceslab.local" {
+		t.Fatalf("VLESS drawing lost pinned TLS: %+v", drawing.Outbounds[0])
+	}
+	if _, ok := drawing.Outbounds[0]["flow"]; ok || strings.Contains(string(req.Chain.Config), "reality") || strings.Contains(string(req.Chain.Config), `"tag":"direct"`) {
+		t.Fatalf("VLESS GRE drawing contains forbidden fallback/REALITY/flow: %s", req.Chain.Config)
 	}
 }
 

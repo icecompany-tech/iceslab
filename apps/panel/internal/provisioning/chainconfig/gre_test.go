@@ -3,12 +3,17 @@ package chainconfig
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
+
+func syntheticGRETLS() *LinkTLS {
+	return &LinkTLS{CertPem: "-----BEGIN CERTIFICATE-----\nsynthetic\n-----END CERTIFICATE-----", KeyPem: "-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----"}
+}
 
 func syntheticGREServerUser() string {
 	server := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 32))
@@ -140,5 +145,61 @@ func TestRenderGRERejectsLegacyOrWildcardShape(t *testing.T) {
 				t.Fatal("invalid GRE shape was accepted")
 			}
 		})
+	}
+}
+
+func TestRenderGREMultiProtocolTerminalShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cred     LinkCred
+		wantType string
+	}{
+		{name: "vless tls", wantType: "vless", cred: LinkCred{Protocol: "vless", Port: 27004, Underlay: "gre", UUID: "00000000-0000-4000-8000-000000000004", TLS: syntheticGRETLS()}},
+		{name: "hysteria2 tls", wantType: "hysteria2", cred: LinkCred{Protocol: "hy2", Port: 27005, AuthPassword: "auth", ObfsPassword: "obfs", TLS: syntheticGRETLS()}},
+		{name: "tuic tls", wantType: "tuic", cred: LinkCred{Protocol: "tuic", Port: 27006, UUID: "00000000-0000-4000-8000-000000000006", Password: "password", Congestion: "bbr", TLS: syntheticGRETLS()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, err := Render(Input{Role: roleEntry, GRE: true, SocksPassword: "synthetic", DirectionTags: []int{1}, Out: []LegOut{{Tag: 1, Host: "172.23.197.2", Via: "gre-l3", Source: "172.23.197.1", Cred: tc.cred}}})
+			if err != nil {
+				t.Fatalf("entry render: %v", err)
+			}
+			if len(entry["outbounds"].([]any)) != 1 || entry["outbounds"].([]any)[0].(Obj)["type"] != tc.wantType {
+				t.Fatalf("entry did not render only the GRE %s outbound: %+v", tc.wantType, entry["outbounds"])
+			}
+			out := entry["outbounds"].([]any)[0].(Obj)
+			if out["bind_interface"] != "gre-l3" || out["inet4_bind_address"] != "172.23.197.1" || out["tls"] == nil {
+				t.Fatalf("entry lost private GRE binding or TLS pin: %+v", out)
+			}
+			if _, ok := out["flow"]; ok || out["reality"] != nil {
+				t.Fatalf("entry emitted forbidden flow/REALITY: %+v", out)
+			}
+
+			exit, err := Render(Input{Role: roleExit, GRE: true, In: &LegIn{GRE: true, Cred: tc.cred, Listen: []string{"172.23.197.2"}, Clients: []LegClient{{Tag: 1, UUID: &tc.cred.UUID}}}})
+			if err != nil {
+				t.Fatalf("terminal render: %v", err)
+			}
+			in := exit["inbounds"].([]any)[0].(Obj)
+			if in["type"] != tc.wantType || in["listen"] != "172.23.197.2" || in["listen"] == "0.0.0.0" {
+				t.Fatalf("terminal inbound is not private %s: %+v", tc.wantType, in)
+			}
+			users := in["users"].([]any)
+			if len(users) != 1 || users[0].(Obj)["name"] != "lnk-d1" {
+				t.Fatalf("terminal inbound lost named user: %+v", users)
+			}
+			if exit["route"].(Obj)["final"] != "direct" || len(exit["outbounds"].([]any)) != 1 {
+				t.Fatalf("terminal drawing has fallback/extra egress: %+v", exit)
+			}
+		})
+	}
+}
+
+func TestParseLinkCredRecoversVLESSPinnedTLS(t *testing.T) {
+	raw, err := json.Marshal(LinkCred{Protocol: "vless", Port: 27004, Underlay: "gre", UUID: "00000000-0000-4000-8000-000000000004", TLS: syntheticGRETLS()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred := ParseLinkCred(raw)
+	if cred == nil || cred.TLS == nil || cred.UUID == "" || cred.Reality != nil {
+		t.Fatalf("VLESS cred.UUID + cred.TLS did not roundtrip: %+v", cred)
 	}
 }
