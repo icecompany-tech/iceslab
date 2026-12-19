@@ -136,8 +136,8 @@ func TestGREControlReplayAfterLostResponse(t *testing.T) {
 	tr, db := pki.transport(t, addr)
 	cmd := wire.GRECommand{GREIdentity: wire.GREIdentity{NodeID: db.id, LinkID: uuid.New(), AttemptID: uuid.New(), Revision: "17",
 		PeerNodeID: uuid.New(), Generation: uuid.New(), PeerGeneration: uuid.New()}, Command: wire.GREPrepare}
-	if _, err := tr.SendGRECommand(t.Context(), db.id, cmd, expires); !errors.Is(err, ErrAgentUnconfirmed) {
-		t.Fatalf("missing response was counted as ACK: %v", err)
+	if _, err := tr.SendGRECommand(t.Context(), db.id, cmd, expires); !errors.Is(err, ErrAgentUnconfirmed) || errors.Is(err, ErrGREAgentRefused) {
+		t.Fatalf("missing response was counted as ACK or refusal: %v", err)
 	}
 	for range 2 {
 		ack, err := tr.SendGRECommand(t.Context(), db.id, cmd, expires)
@@ -147,5 +147,52 @@ func TestGREControlReplayAfterLostResponse(t *testing.T) {
 	}
 	if calls.Load() != 3 || transitions.Load() != 1 {
 		t.Fatal("replay changed agent state more than once")
+	}
+}
+
+func TestGRETransportRecognizesAuthenticatedRefusal(t *testing.T) {
+	pki := newTransportTestPKI(t)
+	for _, tc := range []struct {
+		name, path, code string
+		status           int
+		want             bool
+	}{
+		{"control refusal", wire.GREControlPath, "GRE_REFUSED", http.StatusConflict, true},
+		{"proof refusal", wire.GREProofPath, "GRE_UNVERIFIED", http.StatusConflict, true},
+		{"intent refusal", wire.GREIntentPath, "GRE_NOT_ADMITTED", http.StatusConflict, true},
+		{"unknown conflict", wire.GREControlPath, "UNRELATED", http.StatusConflict, false},
+		{"wrong status", wire.GREControlPath, "GRE_REFUSED", http.StatusServiceUnavailable, false},
+		{"empty conflict", wire.GREControlPath, "", http.StatusConflict, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.Path != tc.path {
+					t.Error("test did not reach the pinned GRE endpoint")
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(tc.status)
+				if tc.code != "" {
+					if err := json.NewEncoder(w).Encode(map[string]string{"error": tc.code, "message": "fixture"}); err != nil {
+						t.Error("write test refusal")
+					}
+				}
+			})
+			tr, db := pki.transport(t, addr)
+			id := wire.GREIdentity{NodeID: db.id}
+			deadline := time.Now().Add(5 * time.Second)
+			var err error
+			switch tc.path {
+			case wire.GREControlPath:
+				_, err = tr.SendGRECommand(t.Context(), db.id, wire.GRECommand{GREIdentity: id, Command: wire.GREProbe}, deadline)
+			case wire.GREIntentPath:
+				err = tr.AdmitGREIntent(t.Context(), db.id, wire.GREAdmittedIntent{GREIdentity: id}, deadline)
+			case wire.GREProofPath:
+				err = tr.AdmitGREProof(t.Context(), db.id, wire.GREProofBundle{NodeID: id.NodeID, Generation: uuid.New()}, deadline)
+			}
+			if !errors.Is(err, ErrAgentUnconfirmed) || errors.Is(err, ErrGREAgentRefused) != tc.want {
+				t.Fatalf("unexpected refusal classification: %v", err)
+			}
+		})
 	}
 }

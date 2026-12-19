@@ -328,6 +328,9 @@ func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, 
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if method == http.MethodPost && path == wire.GREControlPath && greRefusalStatus(resp.StatusCode) {
+		return nil, greAgentResponseError(resp, "control")
+	}
 	awgPost := method == http.MethodPost && (path == "/v2/reconcileUser" || path == "/v2/reconcileEntryUser")
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
@@ -1227,7 +1230,7 @@ func (t *UserTransport) AdmitGREIntent(ctx context.Context, node uuid.UUID, inte
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("%w: GRE intent HTTP %d", ErrAgentUnconfirmed, resp.StatusCode)
+		return greAgentResponseError(resp, "intent")
 	}
 	return nil
 }
@@ -1246,7 +1249,55 @@ func (t *UserTransport) AdmitGREProof(ctx context.Context, node uuid.UUID, bundl
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("%w: GRE proof HTTP %d", ErrAgentUnconfirmed, resp.StatusCode)
+		return greAgentResponseError(resp, "proof")
 	}
 	return nil
+}
+
+// ErrGREAgentRefused marks a recognized negative response from the authenticated GRE endpoint.
+// A missing response or invalid ACK is still only ErrAgentUnconfirmed.
+var ErrGREAgentRefused = fmt.Errorf("%w: GRE operation refused", ErrAgentUnconfirmed)
+
+func greRefusalStatus(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+func greAgentResponseError(resp *http.Response, operation string) error {
+	cause := ErrAgentUnconfirmed
+	if greRefusalStatus(resp.StatusCode) {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+		if err == nil && len(body) <= maxUserAckBytes {
+			if fields, ok := agentFields(body, false, "error"); ok &&
+				greRefusalCode(resp.StatusCode, operation, agentString(fields["error"])) {
+				cause = ErrGREAgentRefused
+			}
+		}
+	}
+	return fmt.Errorf("%w: GRE %s HTTP %d", cause, operation, resp.StatusCode)
+}
+
+func greRefusalCode(status int, operation, code string) bool {
+	switch status {
+	case http.StatusBadRequest:
+		return code == "GRE_INVALID"
+	case http.StatusUnauthorized:
+		return code == "GRE_UNAUTHORIZED"
+	case http.StatusForbidden:
+		return code == "GRE_IDENTITY_MISMATCH"
+	case http.StatusConflict:
+		switch operation {
+		case "control":
+			return code == "GRE_NOT_ADMITTED" || code == "GRE_STALE" || code == "GRE_REFUSED"
+		case "intent":
+			return code == "GRE_NOT_ADMITTED" || code == "GRE_STALE"
+		case "proof":
+			return code == "GRE_UNVERIFIED"
+		}
+	}
+	return false
 }
