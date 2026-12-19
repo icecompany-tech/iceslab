@@ -117,22 +117,26 @@ const ru = {
   underlayDirect: 'напрямую',
   underlayAwg: 'внутри AmneziaWG',
   underlayGre: 'через GRE',
-  underlayGreUnavailable: (nodes: string, reason: 'protocol' | 'pair' | 'scope' | 'capability' = 'capability') => reason === 'protocol'
-    ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: первый подтверждённый профиль GRE — Shadowsocks 2022 (shadowsocks). Выберите его или оставьте Direct/AWG.`
+  underlayGreUnavailable: (nodes: string, reason: 'protocol' | 'pair' | 'scope' | 'capability' | 'multiProtocol' = 'capability') => reason === 'protocol'
+    ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: поддерживаются VLESS, Shadowsocks 2022, Hysteria 2 и TUIC. Выберите поддержанную связь или оставьте Direct/AWG.`
     : reason === 'pair'
       ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: нужен ровно один участок между двумя разными нодами.`
       : reason === 'scope'
         ? `GRE недоступен: подтверждён только полный каскад из одной позиции, одного направления без именованного выхода и одного звена.`
-      : `GRE недоступен для звена ${nodes || 'без выбранных нод'}: сервер не подтвердил greTunnelV1 и greApplyV1 у обоих концов и согласованный MTU 1280–1476 (по умолчанию 1400).`,
+      : reason === 'multiProtocol'
+        ? `GRE недоступен для звена ${nodes || 'без выбранных нод'}: для VLESS, Hysteria 2 и TUIC обе ноды должны дополнительно подтвердить greMultiProtocolV1.`
+        : `GRE недоступен для звена ${nodes || 'без выбранных нод'}: сервер не подтвердил greTunnelV1 и greApplyV1 у обоих концов и согласованный MTU 1280–1476 (по умолчанию 1400).`,
   underlayGreBlocked: (nodes: string) => `GRE для звена ${nodes || 'без выбранных нод'} подтверждён, но сервер временно запрещает применение: материал туннеля ещё не готов.`,
   greRefusal: (code: string) => ({
     GRE_MATERIAL_UNAVAILABLE: 'Сервер не выдал подтверждённый материал GRE. Каскад не изменён; повторите после проверки обеих нод.',
+    GRE_PROTOCOL_NOT_ON_NODE: 'Обе ноды не подтвердили GRE multiprotocol для выбранной связи. Каскад не изменён; проверьте capability обеих нод и не переключайтесь автоматически на Direct.',
     GRE_TPROXY_UNSUPPORTED: 'GRE R1 не поддерживает прозрачный вход AmneziaWG. Оставьте Direct/AWG или выберите поддержанный вход.',
     GRE_POLICY_UNSUPPORTED: 'GRE R1 не может применить настроенные политики маршрутов. Уберите политики для этого каскада или оставьте Direct/AWG.',
     GRE_ENTRY_OWNERSHIP_UNCONFIRMED: 'Сервер не подтвердил владение входом зарегистрированными GRE-агентами. Проверьте связь с обеими нодами; каскад не изменён.',
     GRE_ENTRY_OWNED: 'GRE-агент уже владеет нативным входом. Сначала передайте этот вход обратно, затем повторите включение GRE.',
   }[code] ?? 'Сервер отказал в применении GRE. Каскад не изменён; проверьте состояние обеих нод.'),
   underlayGreWarning: 'GRE сам по себе не шифрует трафик. Не выбирайте его до проверки обоих концов звена.',
+  underlayGreProtocols: 'GRE поддерживает VLESS только с TLS и закреплённым сертификатом, без REALITY, plaintext и flow; Hysteria 2 и TUIC используют штатный TLS.',
   underlayGreMtuLabel: 'MTU GRE',
   underlayGreMtu: 'MTU IPv4 GRE: 1400 по умолчанию, допустимо 1280–1476; доступный MTU пути проверяется отдельно.',
   underlayInherit: (value: string) => `как у хопа: ${value}`,
@@ -443,21 +447,25 @@ const en: typeof ru = {
   underlayAwg: 'inside AmneziaWG',
   underlayGre: 'over GRE',
   underlayGreUnavailable: (nodes, reason = 'capability') => reason === 'protocol'
-    ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: the first confirmed GRE profile is Shadowsocks 2022 (shadowsocks). Choose it or keep Direct/AWG.`
+    ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: supported links are VLESS, Shadowsocks 2022, Hysteria 2 and TUIC. Choose one or keep Direct/AWG.`
     : reason === 'pair'
       ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: it requires exactly one link between two different nodes.`
       : reason === 'scope'
         ? 'GRE is unavailable: only a complete cascade with one position, one direction without a named outbound, and one link is verified.'
-      : `GRE is unavailable for the ${nodes || 'unassigned'} leg: the server has not confirmed greTunnelV1 and greApplyV1 on both ends and the 1280–1476 MTU contract (default 1400).`,
+      : reason === 'multiProtocol'
+        ? `GRE is unavailable for the ${nodes || 'unassigned'} leg: VLESS, Hysteria 2 and TUIC additionally require greMultiProtocolV1 on both nodes.`
+        : `GRE is unavailable for the ${nodes || 'unassigned'} leg: the server has not confirmed greTunnelV1 and greApplyV1 on both ends and the 1280–1476 MTU contract (default 1400).`,
   underlayGreBlocked: (nodes) => `GRE is confirmed for the ${nodes || 'unassigned'} leg, but the server temporarily blocks apply: tunnel material is not ready yet.`,
   greRefusal: (code) => ({
     GRE_MATERIAL_UNAVAILABLE: 'The server did not provide verified GRE material. The cascade was not changed; check both nodes before trying again.',
+    GRE_PROTOCOL_NOT_ON_NODE: 'Both nodes did not confirm GRE multiprotocol for the selected link. The cascade was not changed; check both node capabilities and do not fall back to Direct automatically.',
     GRE_TPROXY_UNSUPPORTED: 'GRE R1 cannot use a transparent AmneziaWG entry. Keep Direct/AWG or choose a supported entry.',
     GRE_POLICY_UNSUPPORTED: 'GRE R1 cannot apply the configured route policies. Remove them for this cascade or keep Direct/AWG.',
     GRE_ENTRY_OWNERSHIP_UNCONFIRMED: 'The registered GRE agents could not confirm inbound ownership. Check both node connections; the cascade was not changed.',
     GRE_ENTRY_OWNED: 'A GRE agent already owns a native entry. Hand that entry back before enabling GRE again.',
   }[code] ?? 'The server refused to apply GRE. The cascade was not changed; check both nodes.'),
   underlayGreWarning: 'GRE does not encrypt traffic by itself. Do not choose it until both ends of the leg are verified.',
+  underlayGreProtocols: 'GRE supports VLESS only with TLS and a pinned certificate, never REALITY, plaintext or flow; Hysteria 2 and TUIC use their normal TLS.',
   underlayGreMtuLabel: 'GRE MTU',
   underlayGreMtu: 'IPv4 GRE MTU: 1400 by default, allowed 1280–1476; the path MTU is checked separately.',
   underlayInherit: (value: string) => `as the hop: ${value}`,

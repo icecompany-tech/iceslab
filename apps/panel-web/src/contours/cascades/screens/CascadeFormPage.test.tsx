@@ -120,7 +120,7 @@ describe('CascadeFormPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
     const gre = screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement
     expect(gre.disabled).toBe(true)
-    expect(gre.title).toMatch(/Shadowsocks 2022/i)
+    expect(gre.title).toMatch(/greTunnelV1.*greApplyV1/i)
     expect(screen.getByText(/GRE сам по себе не шифрует трафик/)).toBeTruthy()
     expect((screen.getByRole('radio', { name: 'напрямую' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('radio', { name: 'внутри AmneziaWG' }) as HTMLButtonElement).disabled).toBe(false)
@@ -140,6 +140,19 @@ describe('CascadeFormPage', () => {
     expect(gre.disabled).toBe(false)
     expect(gre.title).toBe('')
     expect(screen.getByText(/MTU IPv4 GRE: 1400/)).toBeTruthy()
+  })
+
+  it.each(['vless', 'shadowsocks', 'hy2', 'tuic'])('admits GRE for %s only with the multi-protocol capability', async (protocol) => {
+    const cores = { greTunnelV1: true, greApplyV1: true, greMultiProtocolV1: true, observedAt: '2026-12-18T00:00:00Z', cores: [] }
+    server({
+      'GET /api/cascades': { body: { cascades: [cascade({ positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: protocol, linkParams: null }] })], fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'] } },
+      'GET /api/nodes': { body: { nodes: [node('n1', 'de-01', { cores }), node('n2', 'se-01', { cores })], total: 2 } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Связь между нодами/ }))
+    await userEvent.selectOptions(screen.getAllByLabelText('Связь')[0]!, protocol)
+    expect((screen.getByRole('radio', { name: 'через GRE' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByText(/VLESS только с TLS|VLESS only with TLS/)).toBeTruthy()
   })
 
   it('blocks GRE for a pair inside a larger cascade graph', async () => {

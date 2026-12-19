@@ -1072,8 +1072,11 @@ export interface LegUnderlay {
 export interface GreAvailability {
   state: 'unsupported' | 'available';
   nodeNames: string[];
-  reason: 'protocol' | 'pair' | 'scope' | 'capability' | null;
+  reason: 'protocol' | 'pair' | 'scope' | 'capability' | 'multiProtocol' | null;
 }
+
+const GRE_PROTOCOLS = new Set(['vless', 'shadowsocks', 'hy2', 'tuic']);
+const MULTI_PROTOCOL_GRE = new Set(['vless', 'hy2', 'tuic']);
 
 /**
  * The operator API reports this capability on each node's `cores` inventory.
@@ -1097,11 +1100,17 @@ export function greAvailability(
     return cores?.greTunnelV1 === true && cores.greApplyV1 === true;
   };
   if (ids.length !== 2) return { state: 'unsupported', nodeNames, reason: 'pair' };
-  if (linkProtocol !== 'shadowsocks') return { state: 'unsupported', nodeNames, reason: 'protocol' };
+  const effectiveProtocol = linkProtocol === 'hysteria' || linkProtocol === 'hysteria2' ? 'hy2' : linkProtocol;
+  if (!effectiveProtocol || !GRE_PROTOCOLS.has(effectiveProtocol)) return { state: 'unsupported', nodeNames, reason: 'protocol' };
   if (scope.positionCount !== 1 || scope.directionCount !== 1 || scope.hasOutbound === true) {
     return { state: 'unsupported', nodeNames, reason: 'scope' };
   }
   if (!ids.every(supportsApply)) return { state: 'unsupported', nodeNames, reason: 'capability' };
+  if (MULTI_PROTOCOL_GRE.has(effectiveProtocol) && !ids.every((id) => {
+    const cores = nodeById.get(id)?.cores;
+    const multiCores = cores as (typeof cores) & { greMultiProtocolV1?: boolean };
+    return multiCores?.greMultiProtocolV1 === true;
+  })) return { state: 'unsupported', nodeNames, reason: 'multiProtocol' };
   return { state: 'available', nodeNames, reason: null };
 }
 
@@ -1179,6 +1188,7 @@ export function refusedUnderlay(err: unknown): string[] | null {
  * Keep that refusal explicit; never silently rewrite the leg to direct. */
 export type GreRefusalCode =
   | 'GRE_MATERIAL_UNAVAILABLE'
+  | 'GRE_PROTOCOL_NOT_ON_NODE'
   | 'GRE_TPROXY_UNSUPPORTED'
   | 'GRE_POLICY_UNSUPPORTED'
   | 'GRE_ENTRY_OWNERSHIP_UNCONFIRMED'
@@ -1191,6 +1201,7 @@ export function refusedGre(err: unknown): GreRefusalCode | null {
   const code = (res.data as { error?: unknown }).error;
   return typeof code === 'string' && [
     'GRE_MATERIAL_UNAVAILABLE',
+    'GRE_PROTOCOL_NOT_ON_NODE',
     'GRE_TPROXY_UNSUPPORTED',
     'GRE_POLICY_UNSUPPORTED',
     'GRE_ENTRY_OWNERSHIP_UNCONFIRMED',

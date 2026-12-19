@@ -34,7 +34,7 @@ describe('readRefusal', () => {
   })
 
   it('keeps each GRE admission refusal explicit for the operator', () => {
-    for (const error of ['GRE_TPROXY_UNSUPPORTED', 'GRE_POLICY_UNSUPPORTED', 'GRE_ENTRY_OWNERSHIP_UNCONFIRMED', 'GRE_ENTRY_OWNED']) {
+    for (const error of ['GRE_PROTOCOL_NOT_ON_NODE', 'GRE_TPROXY_UNSUPPORTED', 'GRE_POLICY_UNSUPPORTED', 'GRE_ENTRY_OWNERSHIP_UNCONFIRMED', 'GRE_ENTRY_OWNED']) {
       expect(readRefusal(refused(409, { error }))).toEqual({ kind: 'gre', code: error })
     }
     expect(readRefusal(refused(409, { error: 'GRE_UNKNOWN' }))).toBeNull()

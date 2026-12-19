@@ -1141,17 +1141,21 @@ describe('подложка ноги (фаза 8): underlayFacts, legUnderlay, re
     expect(withUnderlay({ underlay: 'gre' }, 'gre')).toEqual({ underlay: 'gre' });
   });
 
-  it('GRE apply gate требует отдельный greApplyV1 у каждой стороны', () => {
-    const supported = (greApplyV1?: boolean) => ({
+  it('GRE apply gate требует отдельные флаги для SS2022 и multi-protocol', () => {
+    const supported = (greApplyV1?: boolean, greMultiProtocolV1?: boolean) => ({
       name: greApplyV1 === undefined ? 'legacy' : 'node',
-      cores: { greTunnelV1: true, ...(greApplyV1 === undefined ? {} : { greApplyV1 }), observedAt: '2026-12-18T00:00:00Z', cores: [] },
+      cores: { greTunnelV1: true, ...(greApplyV1 === undefined ? {} : { greApplyV1 }), ...(greMultiProtocolV1 === undefined ? {} : { greMultiProtocolV1 }), observedAt: '2026-12-18T00:00:00Z', cores: [] },
     }) as unknown as Node;
     const oneLegacy = new Map<string, Node>([['a', supported(true)], ['b', supported(undefined)]]);
     const verifiedScope = { positionCount: 1, directionCount: 1 };
     expect(greAvailability(['a', 'b'], oneLegacy, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'capability' });
     const bothReady = new Map<string, Node>([['a', supported(true)], ['b', supported(true)]]);
     expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'available', reason: null });
-    expect(greAvailability(['a', 'b'], bothReady, 'vless', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'protocol' });
+    expect(greAvailability(['a', 'b'], bothReady, 'vless', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'multiProtocol' });
+    const multiReady = new Map<string, Node>([['a', supported(true, true)], ['b', supported(true, true)]]);
+    for (const protocol of ['vless', 'hy2', 'tuic']) {
+      expect(greAvailability(['a', 'b'], multiReady, protocol, verifiedScope)).toMatchObject({ state: 'available', reason: null });
+    }
     expect(greAvailability(['a'], bothReady, 'shadowsocks', verifiedScope)).toMatchObject({ state: 'unsupported', reason: 'pair' });
     expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', { positionCount: 2, directionCount: 1 })).toMatchObject({ state: 'unsupported', reason: 'scope' });
     expect(greAvailability(['a', 'b'], bothReady, 'shadowsocks', { positionCount: 1, directionCount: 1, hasOutbound: true })).toMatchObject({ state: 'unsupported', reason: 'scope' });

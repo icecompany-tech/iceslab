@@ -37,6 +37,7 @@ function UnderlayRow({ underlay }: { underlay: LegUnderlay }) {
         ]}
       />
       <p className={styles.note}>{words.underlayGreWarning}</p>
+      <p className={styles.note}>{words.underlayGreProtocols}</p>
       <p className={styles.note}>{words.underlayGreMtu}</p>
       {facts.value === 'gre' && (
         <Field label={words.underlayGreMtuLabel} hint={words.underlayGreMtu}>{(a11y) => (
