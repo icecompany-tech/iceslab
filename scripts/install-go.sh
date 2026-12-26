@@ -45,12 +45,9 @@ canonical_install_path() {
 }
 base=$(canonical_install_path "$base_input") || die 'cannot resolve canonical GO_INSTALL_ROOT'
 [[ "$base" != / ]] || die 'GO_INSTALL_ROOT must not be the filesystem root'
-# Never place a new Go writer beside a detected legacy installation until the
-# operator has proved schema compatibility, saved both stores, and stopped the
-# old writers. The gate is a local, non-secret file with exactly these lines:
-#   schema-verified
-#   backup-verified
-#   writers-stopped
+# The legacy gate covers schema, backups, stopped writers and the operator's
+# review of one-off effects and slot ownership (legacy-queue-effects-verified).
+# The final preflight separately checks retained BullMQ state under the lock.
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ -r "$script_dir/ops/go-route.sh" ]]; then
     source "$script_dir/ops/go-route.sh"
@@ -400,7 +397,11 @@ if [[ -n "$cutover_gate" ]]; then
     legacy_source_sha=$(go_route_git_sha "$legacy_root") || die 'legacy source SHA changed or is not verifiable before Go writer start'
     legacy_writers_stopped "$legacy_root" || die 'legacy writers or migrate became active before Go writer start'
     go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$actual_sha" || die 'Go cutover gate no longer matches the final legacy/target SHA'
-    go_route_consume_gate "$cutover_gate" go_cutover_gate_valid "$project" "$legacy_source_sha" "$actual_sha" || die 'Go cutover gate could not be consumed; no Go writers started'
+    cutover_ready() {
+        go_cutover_gate_valid "$@" &&
+            python3 -I "$base/src/scripts/ops/go-queue-preflight.py" "$legacy_root" "$1"
+    }
+    go_route_consume_gate "$cutover_gate" cutover_ready "$project" "$legacy_source_sha" "$actual_sha" || die 'Go cutover gate could not be consumed; no Go writers started'
 fi
 dc up -d --no-build --wait --wait-timeout 180 api
 status=$(dc exec -T api wget -qO- http://127.0.0.1:3181/api/auth/status)

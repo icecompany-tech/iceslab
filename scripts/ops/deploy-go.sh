@@ -139,6 +139,20 @@ if [[ $release == blackhole ]]; then
 else
     [[ -z $(git -C "$saved/next" branch --show-current) && $(git -C "$saved/next" rev-parse --verify "$ref^{commit}") == "$target" ]] || die 'release checkout mismatch'
 fi
+legacy_queue_preflight() {
+    local checkout=$1 gate=$2 file expected actual
+    [[ ! -L "$checkout/scripts" && ! -L "$checkout/scripts/ops" ]] || return 1
+    for file in scripts/ops/go-queue-preflight.{py,lua}; do
+        [[ -f "$checkout/$file" && ! -L "$checkout/$file" ]] || return 1
+        expected=$(git -C "$checkout" rev-parse --verify "$target:$file") || return 1
+        actual=$(git -C "$checkout" hash-object --no-filters -- "$file") || return 1
+        [[ "$actual" == "$expected" ]] || return 1
+    done
+    python3 -I "$checkout/scripts/ops/go-queue-preflight.py" "$legacy_root" "$gate"
+}
+if [[ -n "$cutover_gate" ]]; then
+    legacy_queue_preflight "$saved/next" "$cutover_gate" || die 'legacy queue preflight failed before stopping Go services'
+fi
 stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
 stage build "${build[@]}" frontend
 
@@ -526,7 +540,11 @@ if [[ -n "$cutover_gate" ]]; then
     go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$target" || die 'legacy-to-Go gate changed before Go writer start'
 fi
 if [[ -n "$cutover_gate" ]]; then
-    go_route_consume_gate "$cutover_gate" go_cutover_gate_valid "$project" "$legacy_source_sha" "$target" || die 'legacy-to-go gate could not be consumed; no new Go writers started'
+    cutover_ready() {
+        go_cutover_gate_valid "$@" &&
+            legacy_queue_preflight "$base/src" "$1"
+    }
+    go_route_consume_gate "$cutover_gate" cutover_ready "$project" "$legacy_source_sha" "$target" || die 'legacy-to-go gate could not be consumed; no new Go writers started'
 fi
 dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
 mark_worker_launch || die 'cannot read worker launch time'

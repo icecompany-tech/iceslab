@@ -20,7 +20,10 @@ set -Eeuo pipefail
 printf 'git|%s\n' "$*" >>"$MOCK_GIT_LOG"
 if [[ ${1:-} == clone ]]; then
   [[ ${MOCK_SCENARIO:-} != clone-fail ]] || exit 37
-  mkdir -p "${@: -1}"; touch "${@: -1}/.mock-target"; exit 0
+  target=${@: -1}
+  mkdir -p "$target/scripts/ops"
+  touch "$target/.mock-target" "$target/scripts/ops/go-queue-preflight."{py,lua}
+  exit 0
 fi
 [[ ${1:-} == -C ]] || exit 2
 root=$2; shift 2
@@ -28,8 +31,19 @@ case "${1:-}" in
   remote) printf '%s\n' 'https://github.com/icecompany-tech/iceslab.git' ;;
   branch) printf '%s\n' blackhole ;;
   status|fetch|merge-base) ;;
+  hash-object)
+    [[ -f "$root/.mock-target" && "${2:-}" == --no-filters && "${3:-}" == -- && -f "$root/${4:-}" ]] || exit 2
+    if [[ ${MOCK_SCENARIO:-} == legacy-queue-unverified ]]; then
+      printf '%040d\n' 2
+    else
+      printf '%040d\n' 1
+    fi
+    ;;
   rev-parse)
-    if [[ ${MOCK_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
+    if [[ "${3:-}" == "$MOCK_TARGET_SHA":scripts/ops/go-queue-preflight.* ]]; then
+      [[ -f "$root/.mock-target" && "${2:-}" == --verify ]] || exit 2
+      printf '%040d\n' 1
+    elif [[ ${MOCK_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
       n=0; [[ -f "$MOCK_LEGACY_SHA_COUNT" ]] && n=$(<"$MOCK_LEGACY_SHA_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_LEGACY_SHA_COUNT"
       if (( n >= 2 )); then printf '%s\n' "$MOCK_LATE_LEGACY_SHA"; else printf '%s\n' "$MOCK_SOURCE_SHA"; fi
     elif [[ "$*" == *FETCH_HEAD* || "$root" == */next || -f "$root/.mock-target" ]]; then printf '%s\n' "$MOCK_TARGET_SHA"; else printf '%s\n' "$MOCK_SOURCE_SHA"; fi
@@ -86,6 +100,20 @@ chmod 700 "$mock_bin/curl"
 cat >"$mock_bin/python3" <<'MOCK_PYTHON'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ ${1:-} == -I ]]; then
+  [[ -f "$2" && "$3" == "$ICESLAB_DIR" && -f "$4" ]]
+  case $2 in
+    "$MOCK_GO_BASE"/rollback/*/next/scripts/ops/go-queue-preflight.py)
+      printf 'queue-preflight|early\n' >>"$MOCK_ACTIONS"
+      exit "${MOCK_QUEUE_EARLY_STATUS:-0}"
+      ;;
+    "$MOCK_GO_BASE/src/scripts/ops/go-queue-preflight.py")
+      printf 'queue-preflight|late\n' >>"$MOCK_ACTIONS"
+      exit "${MOCK_QUEUE_LATE_STATUS:?unexpected late preflight}"
+      ;;
+    *) exit 2 ;;
+  esac
+fi
 cat >/dev/null
 printf '0 0\n'
 MOCK_PYTHON
@@ -322,6 +350,7 @@ setup_case() {
   export GO_PROJECT=$project GO_INSTALL_ROOT=$base ICESLAB_DIR="$case_root/no-legacy" ICESLAB_CUTOVER_LOCK="$case_root/cutover.lock" ICESLAB_RECOVERY_READY_TIMEOUT=2
   export MOCK_ACTIONS="$case_root/actions" MOCK_GIT_LOG="$case_root/git.log" MOCK_HEALTH_COUNT="$case_root/health.count" MOCK_RIVER_QUERIES="$case_root/river-queries" MOCK_DB_READY_COUNT="$case_root/db-ready.count" MOCK_INVENTORY_CHECK_COUNT="$case_root/inventory-check.count" MOCK_RECOVERY_MIGRATE_CHECK_COUNT="$case_root/recovery-migrate-check.count" MOCK_FIRST_STOP_DONE="$case_root/first-stop-done" MOCK_STATE="$case_root/state" MOCK_REPLACED="$case_root/replaced" MOCK_INVENTORY_LOSS="$case_root/inventory-loss" MOCK_START_SIDE_EFFECT="$case_root/start-side-effect" MOCK_RUNNING_IDS="$case_root/running" MOCK_GO_PROJECT=$project
   unset GO_LEGACY_CUTOVER_GUARD MOCK_LEGACY_ROOT MOCK_LEGACY_CHECK_COUNT MOCK_LEGACY_SHA_COUNT MOCK_LATE_LEGACY_SHA
+  unset MOCK_QUEUE_EARLY_STATUS MOCK_QUEUE_LATE_STATUS
   export MOCK_GO_BASE="$base" MOCK_SOURCE_SHA=$source_sha MOCK_TARGET_SHA=$target_sha MOCK_SCENARIO=$1 PATH="$mock_bin:$PATH"
 }
 run_deploy() {
@@ -361,6 +390,7 @@ assert_status() {
 }
 
 setup_case success; run_deploy; assert_status 0 success
+assert_no_action 'queue-preflight|'
 saved=$(recovery_dir); [[ -n "$saved" && -d "$saved/src" && -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]]
 [[ $(<"$base/installed") == "$target_sha" ]]; has_action 'compose|build|'; has_action 'compose|down|'; has_action 'compose|up|'
 assert_no_action 'compose|start|'; assert_old_helper_blocked
@@ -545,6 +575,78 @@ saved=$(recovery_dir)
 [[ -n "$saved" && -f "$saved/rollback-required" && -f "$case_root/cutover.gate" ]]
 [[ "$(<"$case_root/output")" == *'legacy-to-Go gate changed before Go writer start'* ]]
 assert_no_action 'compose|up|'
+
+for scenario in unverified early-blocked early-unknown late-blocked late-unknown success; do
+  name="legacy-queue-$scenario"
+  setup_case "$name"
+  legacy_root="$case_root/legacy"
+  mkdir -p "$legacy_root/apps/panel-backend"
+  touch "$legacy_root/.env.production" "$legacy_root/docker-compose.prod.yml"
+  printf 'verified-cutover-backup\n' >"$case_root/cutover.backup"
+  cutover_backup_sha=$(sha256sum "$case_root/cutover.backup" | awk '{print $1}')
+  gate="$case_root/cutover.gate"
+  {
+    printf '%s\n' direction=legacy-to-go project="$project" source-sha="$source_sha" target-sha="$target_sha"
+    printf 'backup-path=%s\n' "$case_root/cutover.backup"
+    printf 'backup-sha256=%s\n' "$cutover_backup_sha"
+    printf '%s\n' schema-verified backup-verified writers-stopped go-writers-authorized legacy-queue-effects-verified
+  } >"$gate"
+  export ICESLAB_DIR="$legacy_root" GO_LEGACY_CUTOVER_GUARD="$gate"
+  export MOCK_QUEUE_EARLY_STATUS=0 MOCK_QUEUE_LATE_STATUS=0
+  case $scenario in
+    early-blocked) MOCK_QUEUE_EARLY_STATUS=1 ;;
+    early-unknown) MOCK_QUEUE_EARLY_STATUS=2 ;;
+    late-blocked) MOCK_QUEUE_LATE_STATUS=1 ;;
+    late-unknown) MOCK_QUEUE_LATE_STATUS=2 ;;
+  esac
+  cp "$base/installed" "$case_root/old-stamp"
+  cp "$MOCK_RUNNING_IDS" "$case_root/old-running"
+  cp "$gate" "$case_root/old-gate"
+  run_deploy
+  case $scenario in
+    unverified|early-*)
+      assert_status 1 "$name"
+      cmp "$case_root/old-stamp" "$base/installed"
+      cmp "$case_root/old-running" "$MOCK_RUNNING_IDS"
+      cmp "$case_root/old-gate" "$gate"
+      [[ "$(<"$case_root/output")" == *'queue preflight failed before stopping Go services'* ]]
+      saved=$(recovery_dir)
+      [[ -n "$saved" && ! -e "$saved/rollback-required" && ! -e "$saved/pre-migration-failure" ]]
+      assert_no_action 'compose|build|'
+      assert_no_action 'compose|stop|'
+      assert_no_action 'compose|down|'
+      assert_no_action 'compose|up|'
+      assert_no_action 'docker|start|'
+      assert_no_action 'queue-preflight|late'
+      if [[ $scenario == unverified ]]; then
+        assert_no_action 'queue-preflight|'
+      else
+        [[ $(action_count 'queue-preflight|early') == 1 ]]
+      fi
+      ;;
+    late-*)
+      assert_status 1 "$name"
+      assert_pending_stamp
+      cmp "$case_root/old-gate" "$gate"
+      saved=$(recovery_dir)
+      has_field "$saved/rollback-required" 'phase=attempted'
+      [[ "$(<"$case_root/output")" == *'gate could not be consumed'* ]]
+      assert_no_action 'compose|up|'
+      assert_no_action 'docker|start|'
+      ;;
+    success)
+      assert_status 0 "$name"
+      [[ ! -e "$gate" && "$(<"$base/installed")" == "$target_sha" ]]
+      [[ $(action_line 'queue-preflight|late' '') -lt $(action_line 'compose|up|' '') ]]
+      ;;
+  esac
+  if [[ $scenario == late-* || $scenario == success ]]; then
+    [[ $(action_count 'queue-preflight|early') == 1 && $(action_count 'queue-preflight|late') == 1 ]]
+    [[ $(action_line 'queue-preflight|early' '') -lt $(action_line 'compose|stop|' '') ]]
+    [[ $(action_line 'compose|down|' '') -lt $(action_line 'queue-preflight|late' '') ]]
+  fi
+done
+printf 'PASS deploy legacy queue preflight: verified checkout, early refusal, late refusal, success\n'
 
 setup_case go-migrate-live; run_deploy; assert_status 1 go-migrate-live
 [[ "$(<"$case_root/output")" == *'Go migrate is active; refusing update and backup'* && ! -e "$base/rollback" ]]

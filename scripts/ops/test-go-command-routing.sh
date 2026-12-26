@@ -292,6 +292,7 @@ if [[ ${1:-} == clone ]]; then
     target=${@: -1}
     mkdir -p "$target/scripts/ops"
     cp "$MOCK_SOURCE_WORKERS" "$target/scripts/ops/go-workers.sh"
+    : >"$target/scripts/ops/go-queue-preflight.py"
     : >"$target/docker-compose.go.yml"
     exit 0
 fi
@@ -305,6 +306,8 @@ case "${1:-}" in
         if [[ ${MOCK_INSTALL_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
             n=0; [[ -f "$MOCK_LEGACY_SHA_COUNT" ]] && n=$(<"$MOCK_LEGACY_SHA_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_LEGACY_SHA_COUNT"
             if (( n >= 2 )); then printf '%s\n' "$MOCK_LATE_LEGACY_SHA"; else printf '%s\n' "$MOCK_SOURCE_SHA"; fi
+        elif [[ ${MOCK_INSTALL_SCENARIO:-} == legacy-queue && "$root" == "$MOCK_LEGACY_ROOT" ]]; then
+            printf '%s\n' "$MOCK_SOURCE_SHA"
         else
             printf '%s\n' "$MOCK_INSTALL_SHA"
         fi
@@ -386,6 +389,11 @@ cat >"$install_mock_bin/python3" <<'MOCK_PYTHON'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 script=${2:-}
+if [[ ${1:-} == -I ]]; then
+    [[ "$script" == "$GO_INSTALL_ROOT/src/scripts/ops/go-queue-preflight.py" && -f "$script" && "$3" == "$ICESLAB_DIR" && -f "$4" ]]
+    printf 'queue-preflight\n' >>"$MOCK_INSTALL_LOG"
+    exit "${MOCK_QUEUE_PREFLIGHT_STATUS:?unexpected preflight}"
+fi
 if [[ "$script" == *ipaddress* ]]; then exit 0; fi
 if [[ "$script" == *json.load* && "$script" == *registration* ]]; then cat >/dev/null; printf 'False\n'; exit 0; fi
 if [[ "$script" == *json.load* ]]; then cat >/dev/null; printf 'mock-iceslab-go\n'; exit 0; fi
@@ -481,6 +489,24 @@ install_race_status=$?
 set -e
 [[ $install_race_status == 1 && "$(<"$tmp/install-legacy-sha.out")" == *'final legacy/target SHA'* ]]
 [[ -f "$race_gate" && ! -e "$MOCK_WRITERS_STARTED" && "$(<"$MOCK_INSTALL_LOG")" != *$'up\n'* ]]
+# Exercise the final queue check with the same installer downloaded on its own.
+cp "$SCRIPT_DIR/../install-go.sh" "$tmp/install-go-standalone.sh"
+export MOCK_INSTALL_SCENARIO=legacy-queue
+MOCK_QUEUE_PREFLIGHT_STATUS=1 GO_PREPARE_ONLY=1 bash "$tmp/install-go-standalone.sh" >"$tmp/install-legacy-queue-prepare.out" 2>&1
+[[ -f "$race_gate" && ! -e "$MOCK_WRITERS_STARTED" && "$(grep -c '^queue-preflight$' "$MOCK_INSTALL_LOG" || true)" == 0 ]]
+for status in 1 2; do
+    set +e
+    MOCK_QUEUE_PREFLIGHT_STATUS="$status" bash "$tmp/install-go-standalone.sh" >"$tmp/install-legacy-queue-$status.out" 2>&1
+    install_queue_status=$?
+    set -e
+    [[ $install_queue_status == 1 && "$(<"$tmp/install-legacy-queue-$status.out")" == *'gate could not be consumed'* ]]
+    [[ -f "$race_gate" && ! -e "$MOCK_WRITERS_STARTED" ]]
+done
+MOCK_QUEUE_PREFLIGHT_STATUS=0 bash "$tmp/install-go-standalone.sh" >"$tmp/install-legacy-queue-pass.out" 2>&1
+[[ ! -e "$race_gate" && -f "$race_root/installed" && -e "$MOCK_WRITERS_STARTED" ]]
+[[ "$(grep -c '^queue-preflight$' "$MOCK_INSTALL_LOG")" == 3 ]]
+[[ $(last_matching_line '^queue-preflight$' "$MOCK_INSTALL_LOG") -lt $(first_matching_line '^up$' "$MOCK_INSTALL_LOG") ]]
+printf 'PASS standalone install legacy queue preflight before consume and before writers\n'
 unset MOCK_INSTALL_SCENARIO MOCK_LEGACY_ROOT MOCK_LEGACY_SHA_COUNT MOCK_SOURCE_SHA MOCK_LATE_LEGACY_SHA GO_LEGACY_CUTOVER_GUARD ICESLAB_DIR ICESLAB_LEGACY_DIR
 
 run_bad_install() {
