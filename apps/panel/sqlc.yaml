@@ -1,5 +1,5 @@
-# Go reads the old backend's tables through sqlc, over a snapshot of Prisma's
-# schema (01-target.md, rule 3). CI regenerates both and fails on a difference.
+# db/public.sql is generated from the Go-migrated PostgreSQL 16 schema
+# by scripts/ops/go-public-schema.py. CI checks it and the sqlc outputs for drift.
 version: "2"
 sql:
   - engine: postgresql
