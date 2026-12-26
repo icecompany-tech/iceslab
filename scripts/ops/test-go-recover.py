@@ -89,10 +89,19 @@ class RecoveryGuardTest(unittest.TestCase):
         (old_attempt / "pre-migration-failure").touch()
         (self.rollback / "rollback-required").touch()
 
-        self.assertEqual(recovery.recover_installation(self.root), ["sub", "frontend"])
-        self.assertEqual(self.docker.call_args_list, [
-            call("start", self.ids["sub"]), call("start", self.ids["frontend"]),
-        ])
+        for sub_image in ("", "GO_SUB_IMAGE=iceslab-sub:current\n"):
+            with self.subTest(split=bool(sub_image)):
+                env = self.base / "go.env"
+                saved = "GO_PANEL_IMAGE=iceslab-backend:current\n" + sub_image
+                env.write_text(saved)
+                self.running = {self.ids["api"]}
+                self.docker.reset_mock()
+
+                self.assertEqual(recovery.recover_installation(self.root), ["sub", "frontend"])
+                self.assertEqual(self.docker.call_args_list, [
+                    call("start", self.ids["sub"]), call("start", self.ids["frontend"]),
+                ])
+                self.assertEqual(env.read_text(), saved)
 
 
 if __name__ == "__main__":

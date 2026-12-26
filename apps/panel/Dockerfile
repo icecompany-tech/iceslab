@@ -3,7 +3,7 @@
 # The panel's Go binary. Build context is the repository root, since the panel
 # imports packages/contract through the root workspace (go.work); what enters the
 # context is listed in apps/panel/Dockerfile.dockerignore.
-#   docker build -f apps/panel/Dockerfile -t iceslab-panel .
+#   docker build -f apps/panel/Dockerfile -t iceslab-backend:local .
 
 ARG GO_VERSION=1.27.3-alpine
 ARG ALPINE_VERSION=3.22
@@ -33,9 +33,15 @@ USER iceslab
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
   CMD wget -qO- "http://${ICESLAB_STAND_LISTEN:-127.0.0.1:3181}/-/live" > /dev/null 2>&1 || exit 1
 ENTRYPOINT ["iceslab"]
+
+# Compatibility target for existing Docker invocations that select `stand`.
+FROM runtime-base AS stand
 CMD ["api"]
 
-# Keep the old build target for existing deployment scripts.
-FROM runtime-base AS stand
+FROM runtime-base AS sub
+CMD ["sub"]
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:3100/-/live" | grep -q checkedAt || exit 1
 
-FROM runtime-base AS runtime
+# Keep the API/backend image as the default final target.
+FROM stand AS runtime

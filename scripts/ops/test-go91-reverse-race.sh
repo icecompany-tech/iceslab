@@ -44,7 +44,9 @@ make_fixture() {
     local case_root=$1
     legacy="$case_root/legacy"
     go_root="$case_root/go"
-    mkdir -p "$legacy/apps/panel-backend" "$go_root"
+    mkdir -p "$legacy/apps/panel-backend" "$legacy/scripts/ops" "$go_root"
+    cp "$root/scripts/iceslab.sh" "$root/scripts/install-iceslab.sh" "$legacy/scripts/"
+    cp "$root/scripts/ops/"{go-route.sh,_lib.sh,deploy.sh} "$legacy/scripts/ops/"
     printf 'synthetic=1\n' >"$legacy/.env.production"
     printf 'services:\n  backend:\n    image: synthetic\n' >"$legacy/docker-compose.prod.yml"
 }
@@ -53,7 +55,9 @@ run_entry() {
     local label=$1 rel=$2 case_root=$3 out rc
     out="$logs/$case_name.$label.out"
     if [[ $label == iceslab-legacy ]]; then
-        if (cd "$case_root/legacy" && bash "$root/$rel" legacy-deploy >"$out" 2>&1); then rc=0; else rc=$?; fi
+        if (cd "$case_root/legacy" && bash "$legacy/$rel" legacy-deploy >"$out" 2>&1); then rc=0; else rc=$?; fi
+    elif [[ $label == installer ]]; then
+        if (cd "$case_root/legacy" && bash "$legacy/$rel" >"$out" 2>&1); then rc=0; else rc=$?; fi
     else
         if (cd "$case_root/legacy" && bash "$root/$rel" >"$out" 2>&1); then rc=0; else rc=$?; fi
     fi

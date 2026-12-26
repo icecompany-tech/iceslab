@@ -1,10 +1,16 @@
 // Writes links.json: share links and the plain list as the old backend builds them,
 // for the Go renderer to equal byte for byte (C1, slice 2).
-// Run from apps/panel-backend: pnpm exec tsx ../panel/internal/delivery/render/testdata/links.mts
+// Run from the repository root with ICESLAB_ARCHIVE_ROOT set to the extracted
+// archived build.
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { buildVlessRealityUri, buildTrojanRealityUri } from '../../../../../panel-backend/src/core-adapters/xray/index.ts';
-import { encodePlainList, withUriRemark } from '../../../../../panel-backend/src/modules/subscription/subscription.formats.ts';
+import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const archiveRoot = process.env.ICESLAB_ARCHIVE_ROOT;
+if (!archiveRoot || !isAbsolute(archiveRoot)) throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+const legacy = (path: string) => pathToFileURL(join(archiveRoot, path)).href;
+const { buildVlessRealityUri, buildTrojanRealityUri } = await import(legacy('apps/panel-backend/src/core-adapters/xray/index.ts'));
+const { encodePlainList, withUriRemark } = await import(legacy('apps/panel-backend/src/modules/subscription/subscription.formats.ts'));
 
 const base = {
   uuid: '22222222-2222-4222-8222-222222222222',
@@ -49,6 +55,5 @@ const uris = cases.slice(0, 7).map((c) => c.out).concat(['']);
 const remarks = cases.slice(0, 4).map((c, i) => ({ uri: c.out, remark: names[i], out: withUriRemark(c.out, names[i]) }));
 const plain = { uris, out: encodePlainList(uris) };
 
-const path = join(process.cwd(), '..', 'panel', 'internal', 'delivery', 'render', 'testdata', 'links.json');
-writeFileSync(path, `${JSON.stringify({ cases, remarks, plain }, null, 1)}\n`);
+writeFileSync(new URL('./links.json', import.meta.url), `${JSON.stringify({ cases, remarks, plain }, null, 1)}\n`);
 console.log(`cases ${cases.length}, remarks ${remarks.length}`);

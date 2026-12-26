@@ -28,7 +28,8 @@ flock -n 8 || die 'another Iceslab cutover is running'
 go_recovery_pending "$base" && die 'unfinished Go recovery is pending; complete the explicit recovery path before retrying'
 cutover_gate=''
 legacy_source_sha=''
-if legacy_install_present "$legacy_root"; then
+route_state=$(go_route_state "$base" "$legacy_root") || die 'cannot determine the Go/legacy installation route'
+if [[ "$route_state" == legacy ]]; then
     legacy_compose_root "$legacy_root" || die 'legacy inventory has no complete compose root'
     legacy_writers_stopped "$legacy_root" || die 'legacy writers are still running or cannot be inventoried'
     cutover_gate=$go_cutover_guard
@@ -129,10 +130,23 @@ done
 # The staging checkout includes its own git metadata. Only public files use 022.
 (umask 022; git clone --quiet --depth=1 --single-branch --branch "$release" "$repo" "$saved/next")
 [[ $(git -C "$saved/next" rev-parse HEAD) == "$target" ]] || die 'branch moved during build preparation'
-sed -E '/^GO_(PANEL|WEB)_IMAGE=/d' go.env >"$saved/next.env"
-printf '\nGO_PANEL_IMAGE=iceslab-go-panel:%s\nGO_WEB_IMAGE=iceslab-go-web:%s\n' "$tag" "$tag" >>"$saved/next.env"
+sed -E '/^GO_(PANEL|WEB|SUB)_IMAGE=/d' go.env >"$saved/next.env"
+printf '\nGO_PANEL_IMAGE=iceslab-backend:%s\nGO_WEB_IMAGE=iceslab-frontend:%s\nGO_SUB_IMAGE=iceslab-sub:%s\n' \
+    "$tag" "$tag" "$tag" >>"$saved/next.env"
 stage() { docker compose -p "$project" --env-file "$saved/next.env" -f "$saved/next/docker-compose.go.yml" "${extra[@]}" "$@"; }
-stage config --quiet
+stage config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+tag = sys.argv[1]
+panel, web, sub = ("iceslab-" + role + ":" + tag for role in ("backend", "frontend", "sub"))
+if (
+    services["api"]["image"] != panel or services["migrate"]["image"] != panel
+    or services["frontend"]["image"] != web or services["sub"]["image"] != sub
+    or services["sub"]["command"] != ["sub"]
+    or (services["sub"].get("build") or {}).get("target") != "sub"
+):
+    sys.exit("candidate has an invalid backend, frontend or subscription image layout")
+' "$tag" || die 'cannot resolve candidate images'
 version=$release
 if [[ $release == blackhole ]]; then
     version=${target:0:7}
@@ -154,6 +168,7 @@ if [[ -n "$cutover_gate" ]]; then
     legacy_queue_preflight "$saved/next" "$cutover_gate" || die 'legacy queue preflight failed before stopping Go services'
 fi
 stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
+stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" sub
 stage build "${build[@]}" frontend
 
 declare -a recovery_start_ids=()

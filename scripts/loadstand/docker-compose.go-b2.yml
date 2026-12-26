@@ -4,6 +4,8 @@ x-stand: &stand
   ICESLAB_STAND_DATABASE_URL: *dsn
 
 services:
+  sub:
+    image: ${GO_SUB_IMAGE:?required}
   postgres:
     environment:
       POSTGRES_DB: iceslab_b2

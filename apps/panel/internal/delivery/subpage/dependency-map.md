@@ -25,7 +25,7 @@ filesystem at request time.
    app-name-to-glyph references. It contains no generated registry blob.
 2. `packages/shared/src/clients.ts` exposes the typed `CLIENTS` compatibility
    API from that source. The independent test fixture is
-   `apps/panel-backend/src/lib/testdata/catalog-head.json`; production does not
+   the archived Fastify `src/lib/testdata/catalog-head.json`; production does not
    import test data.
 3. `packages/shared/src/subpage/subscription.page-apps.ts` resolves ordered app
    selections through `CLIENTS`; its existing `AppDef`/`L` API, links,

@@ -1,6 +1,11 @@
 // Record the exact validation response for parser cases in the Fastify editor.
 import {writeFileSync} from 'node:fs';
-import {checkTemplateBody,TemplateInvalidError} from '../../../../panel-backend/src/modules/subscription-templates/templates.parse.js';
+import {isAbsolute,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const archiveRoot=process.env.ICESLAB_ARCHIVE_ROOT;
+if(!archiveRoot||!isAbsolute(archiveRoot))throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+const {checkTemplateBody,TemplateInvalidError}=await import(pathToFileURL(join(archiveRoot,'apps/panel-backend/src/modules/subscription-templates/templates.parse.js')).href);
 const jsonCases=['{','[','{bad:1}','{"a":}','{} 1','{"ice":1,}','x','undefined','{"ok":\nfalse\n,"bad":}','!','\r\n{"🧊":2,}','{"iceslab":{"includeHiddenHosts":1}}'];
 const yamlCases=['a: 1\na: 2\n','iceslab: nope','iceslab:\n  extra: true','proxy-groups:\n  - iceslab:\n      include-proxies: 2'];
 const cases = [...jsonCases.map(body=>({type:'singbox' as const,body})),...yamlCases.map(body=>({type:'mihomo' as const,body}))];

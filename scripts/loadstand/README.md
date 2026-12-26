@@ -7,10 +7,13 @@ The runner needs Python 3, Node.js 22+, OpenSSL 3, Docker Compose v2 and
 locally cached postgres:16-alpine, redis:7-alpine and grafana/k6:1.3.0.
 
 ```sh
-export GO_PANEL_IMAGE=iceslab-go:compose-probe
-export GO_WEB_IMAGE=iceslab-panel-web:compose-probe
-export GO_SYNTH_IMAGE=iceslab-synth:compose-probe
-docker build -f apps/panel/Dockerfile -t "$GO_PANEL_IMAGE" .
+export GO_PANEL_IMAGE=iceslab-backend:local
+export GO_WEB_IMAGE=iceslab-frontend:local
+export GO_SUB_IMAGE=iceslab-sub:local
+export GO_NODE_IMAGE=iceslab-node:local
+export GO_SYNTH_IMAGE=iceslab-synth:local
+docker build -f apps/panel/Dockerfile --target runtime -t "$GO_PANEL_IMAGE" .
+docker build -f apps/panel/Dockerfile --target sub -t "$GO_SUB_IMAGE" .
 docker build -f apps/panel-web/Dockerfile -t "$GO_WEB_IMAGE" .
 docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
 python3 -I scripts/loadstand/test-go-b2.py

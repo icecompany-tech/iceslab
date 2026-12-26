@@ -216,7 +216,10 @@ func TestBothInstallersCarryTheSameHandoverAndTheReleaseVersion(t *testing.T) {
 	if refA != refB {
 		t.Errorf("ICESLAB_SCRIPT_REF: panel installer %s, node installer %s", refA, refB)
 	}
-	for _, pkg := range []string{"../panel-backend/package.json", "../panel-frontend/package.json"} {
+	for _, pkg := range []string{
+		filepath.Join("testdata", "legacy-release", "backend-package.json"),
+		filepath.Join("testdata", "legacy-release", "frontend-package.json"),
+	} {
 		blob, err := os.ReadFile(pkg)
 		if err != nil {
 			t.Fatal(err)

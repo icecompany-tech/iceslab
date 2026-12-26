@@ -151,6 +151,52 @@ for legacy_entrypoint in deploy-backend.sh deploy-frontend.sh; do
     [[ $direct_status == 3 && "$direct_output" == *'blocked'* ]]
 done
 
+# An archive without the two legacy applications must only expose Go commands.
+go_only="$tmp/go-only-installed"
+mkdir -p "$go_only/src/apps/panel" "$go_only/src/scripts/ops"
+cp "$SCRIPT_DIR/../iceslab.sh" "$SCRIPT_DIR/../install-iceslab.sh" "$go_only/src/scripts/"
+cp "$SCRIPT_DIR/go-route.sh" "$go_only/src/scripts/ops/"
+touch "$go_only/installed" "$go_only/go.env" "$go_only/src/apps/panel/Dockerfile" \
+    "$go_only/src/docker-compose.go.yml"
+[[ "$(go_route_state "$go_only" "$go_only/src")" == go ]]
+touch "$go_only/src/.env.production"
+for pair in "$go_only|$go_only/src" "$go_only|$tmp/no-legacy" "$go_root|$go_only/src"; do
+    if output=$(go_route_state "${pair%%|*}" "${pair#*|}" 2>&1); then
+        printf 'FAIL ambiguous legacy deployment became a writer route\n' >&2
+        exit 1
+    else
+        [[ $? == 3 && "$output" == *'ambiguous legacy inventory'* ]]
+    fi
+done
+if output=$(ICESLAB_DIR="$go_only/src" ICESLAB_LEGACY_DIR="$go_only/src" GO_INSTALL_ROOT="$go_only" \
+    bash "$go_only/src/scripts/iceslab.sh" deploy 2>&1); then
+    exit 1
+else
+    [[ $? == 3 && "$output" == *'ambiguous legacy inventory'* ]]
+fi
+for cmd in legacy-deploy legacy-deploy-backend legacy-deploy-frontend first-admin logs backup restore; do
+    if output=$(ICESLAB_DIR="$go_only/src" ICESLAB_LEGACY_DIR="$go_only/src" GO_INSTALL_ROOT="$go_only" \
+        bash "$go_only/src/scripts/iceslab.sh" "$cmd" 2>&1); then
+        exit 1
+    else
+        [[ $? == 2 && "$output" == *'separate v0.3.1 checkout'* ]]
+    fi
+done
+if output=$(ICESLAB_LEGACY_INSTALL=1 ICESLAB_DIR="$go_only/src" ICESLAB_LEGACY_DIR="$go_only/src" GO_INSTALL_ROOT="$go_only" \
+    bash "$go_only/src/scripts/install-iceslab.sh" 2>&1); then
+    exit 1
+else
+    [[ $? == 3 && "$output" == *'separate v0.3.1 checkout'* ]]
+fi
+mkdir -p "$go_only/src/apps/panel-backend/node_modules" "$go_only/src/apps/panel-frontend/dist"
+if output=$(go_route_state "$go_only" "$tmp/no-legacy" 2>&1); then
+    printf 'FAIL installed src marker was ignored after legacy build residues appeared\n' >&2
+    exit 1
+else
+    [[ $? == 3 && "$output" == *'ambiguous legacy inventory'* ]]
+fi
+printf 'PASS Go-only archive routing and legacy CLI refusal\n'
+
 rollback_body=$(sed -n '/^rollback()/,/^pre_migration_failure()/p' "$SCRIPT_DIR/deploy-go.sh")
 [[ "$rollback_body" == *'restore-verified-backup-on-separate-volumes'* ]]
 assert_no_text 'dc up' "$rollback_body"
@@ -186,6 +232,9 @@ handover_root=$tmp/handover-legacy
 handover_go_root=$tmp/handover-go
 mkdir -p "$handover_mock_bin" "$handover_root/apps/panel-backend" "$handover_go_root"
 touch "$handover_root/docker-compose.prod.yml" "$handover_root/.env.production"
+mkdir -p "$handover_root/scripts/ops"
+cp "$SCRIPT_DIR/../install-iceslab.sh" "$handover_root/scripts/"
+cp "$SCRIPT_DIR/go-route.sh" "$handover_root/scripts/ops/"
 
 cat >"$handover_mock_bin/git" <<'MOCK_HANDOVER_GIT'
 #!/usr/bin/env bash
@@ -260,7 +309,7 @@ run_handover() {
         GO_INSTALL_ROOT="$handover_go_root" GO_PROJECT=iceslab-go-handover \
         LEGACY_ROLLBACK_GUARD="$handover_gate" ICESLAB_REF=v0.3.0 \
         ICESLAB_REF_SHA="$handover_source_sha" ICESLAB_HANDOVER_SCRIPT_SHA256="$expected_script_sha" \
-        bash "$SCRIPT_DIR/../install-iceslab.sh"
+        bash "$handover_root/scripts/install-iceslab.sh"
     ) >"$output" 2>&1
     local status=$?
     set -e
@@ -323,7 +372,33 @@ set -Eeuo pipefail
 if [[ ${1:-} == info ]]; then exit 0; fi
 if [[ ${1:-} == ps ]]; then exit 0; fi
 if [[ ${1:-} == volume ]]; then exit 0; fi
-if [[ ${1:-} == run ]]; then printf '1000\n'; exit 0; fi
+if [[ ${1:-} == image && ${2:-} == inspect ]]; then
+    [[ ${3:-} == --format && ${4:-} == '{{.Id}}' ]]
+    case $5 in
+        iceslab-backend:*|iceslab-go-panel:*) role=backend; id=1 ;;
+        iceslab-frontend:*|iceslab-go-web:*) role=frontend; id=2 ;;
+        iceslab-sub:*) role=sub; id=3 ;;
+        *) exit 2 ;;
+    esac
+    if [[ ${MOCK_INSTALL_MISSING_IMAGE:-} == "$role" ]]; then exit 44; fi
+    if [[ ${MOCK_INSTALL_IMAGE_DRIFT:-} == "$role" ]] ||
+        { [[ ${MOCK_INSTALL_DRIFT_AFTER_PULL:-0} == 1 && "$role" == sub ]] && grep -Fxq pull "$MOCK_INSTALL_LOG"; }; then
+        id=9
+    fi
+    printf 'sha256:%064d\n' "$id"
+    exit 0
+fi
+if [[ ${1:-} == run ]]; then
+    [[ "$*" == *'--pull never'* && "$*" == *'--network none'* ]]
+    image=${@: -2:1}
+    printf 'uid:%s\n' "$image" >>"$MOCK_INSTALL_LOG"
+    case "$image" in
+        "$(printf 'sha256:%064d' 1)") printf '1000\n' ;;
+        "$(printf 'sha256:%064d' 3)") printf '1001\n' ;;
+        *) exit 2 ;;
+    esac
+    exit 0
+fi
 if [[ ${1:-} == inspect ]]; then
     id=${@: -1}
     case "$id" in
@@ -337,12 +412,31 @@ fi
 [[ ${1:-} == compose ]] || exit 2
 shift
 if [[ "$*" == *' config --format json'* ]]; then
-    printf '%s\n' '{"services":{"migrate":{"image":"mock-iceslab-go"}}}'
+    env_file=''
+    for ((i=1; i<$#; i++)); do
+        if [[ ${!i} == --env-file ]]; then j=$((i + 1)); env_file=${!j}; break; fi
+    done
+    [[ -f "$env_file" ]]
+    panel=$(sed -n 's/^GO_PANEL_IMAGE=//p' "$env_file")
+    web=$(sed -n 's/^GO_WEB_IMAGE=//p' "$env_file")
+    sub=$(sed -n 's/^GO_SUB_IMAGE=//p' "$env_file")
+    /usr/bin/python3 -c '
+import json, sys
+panel, web, sub, layout = sys.argv[1:]
+services = {
+    role: {"image": panel} for role in ("api", "migrate", "memberships", "scheduler", "geo", "notifications")
+}
+services["frontend"] = {"image": web}
+services["sub"] = {"image": panel if layout == "shared" else sub, "command": ["sub"]}
+if layout != "shared":
+    services["sub"]["build"] = {"target": "sub"}
+print(json.dumps({"services": services}))
+' "$panel" "$web" "${GO_SUB_IMAGE:-${sub:-iceslab-sub:local}}" "${MOCK_INSTALL_IMAGE_LAYOUT:-split}"
     exit 0
 fi
 if [[ "$*" == *' config --quiet'* ]]; then exit 0; fi
 if [[ "$*" == *' build '* ]]; then
-    printf 'build\n' >>"$MOCK_INSTALL_LOG"
+    printf 'build:%s\n' "${@: -1}" >>"$MOCK_INSTALL_LOG"
     n=0; [[ -f "$MOCK_BUILD_COUNT" ]] && n=$(<"$MOCK_BUILD_COUNT"); printf '%s\n' "$((n + 1))" >"$MOCK_BUILD_COUNT"
     exit 0
 fi
@@ -394,10 +488,7 @@ if [[ ${1:-} == -I ]]; then
     printf 'queue-preflight\n' >>"$MOCK_INSTALL_LOG"
     exit "${MOCK_QUEUE_PREFLIGHT_STATUS:?unexpected preflight}"
 fi
-if [[ "$script" == *ipaddress* ]]; then exit 0; fi
-if [[ "$script" == *json.load* && "$script" == *registration* ]]; then cat >/dev/null; printf 'False\n'; exit 0; fi
-if [[ "$script" == *json.load* ]]; then cat >/dev/null; printf 'mock-iceslab-go\n'; exit 0; fi
-cat >/dev/null
+exec /usr/bin/python3 "$@"
 MOCK_PYTHON
 chmod 700 "$install_mock_bin/python3"
 
@@ -424,13 +515,83 @@ export GO_PROJECT=iceslab-go-resume GO_INSTALL_ROOT="$install_root" PANEL_DOMAIN
 : >"$MOCK_INSTALL_LOG"
 : >"$MOCK_BUILD_COUNT"
 rm -f "$MOCK_WRITERS_STARTED"
+# The downloaded installer must also reject its src marker with leftover
+# legacy build artifacts and an unrelated legacy root.
+cp "$SCRIPT_DIR/../install-go.sh" "$tmp/install-go-standalone.sh"
+if output=$(GO_INSTALL_ROOT="$go_only" ICESLAB_DIR="$tmp/no-legacy" ICESLAB_LEGACY_DIR="$tmp/no-legacy" \
+    bash "$tmp/install-go-standalone.sh" 2>&1); then
+    exit 1
+else
+    [[ $? == 3 && "$output" == *'ambiguous legacy inventory'* ]]
+fi
+[[ ! -s "$MOCK_INSTALL_LOG" && ! -e "$MOCK_WRITERS_STARTED" ]]
+printf 'PASS standalone install rejects ambiguous legacy inventory at its own src\n'
+
 set +e
 GO_PREPARE_ONLY=1 bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-prepare.out" 2>&1
 install_prepare_status=$?
 set -e
 [[ $install_prepare_status == 0 ]]
 [[ -f "$install_root/prepared" && -f "$install_root/prepared.meta" && $(<"$install_root/prepared") == "$install_sha" ]]
-[[ ! -e "$install_root/installed" && ! -e "$MOCK_WRITERS_STARTED" && $(<"$MOCK_BUILD_COUNT") == 2 ]]
+[[ ! -e "$install_root/installed" && ! -e "$MOCK_WRITERS_STARTED" && $(<"$MOCK_BUILD_COUNT") == 3 ]]
+grep -Fxq 'build:sub' "$MOCK_INSTALL_LOG"
+grep -Fxq "GO_PANEL_IMAGE=iceslab-backend:$install_sha" "$install_root/go.env"
+grep -Fxq "GO_WEB_IMAGE=iceslab-frontend:$install_sha" "$install_root/go.env"
+grep -Fxq "GO_SUB_IMAGE=iceslab-sub:$install_sha" "$install_root/go.env"
+[[ $(stat -c %u "$install_root/tls/api/server.key") == 1000 && $(stat -c %u "$install_root/tls/sub/client.key") == 1001 ]]
+
+# A complete prepare receipt cannot be resumed through a changed tag, ID or SHA.
+cp "$install_root/go.env" "$tmp/prepared-env"
+cp "$install_root/prepared.meta" "$tmp/prepared-receipt"
+for case_name in renamed-sub missing-sub duplicate-sub retag-backend retag-frontend retag-sub absent-sub missing-id changed-sha; do
+    cp "$tmp/prepared-env" "$install_root/go.env"
+    cp "$tmp/prepared-receipt" "$install_root/prepared.meta"
+    : >"$MOCK_INSTALL_LOG"
+    drift='' missing='' expected='prepared image ID mismatch'
+    case $case_name in
+        renamed-sub)
+            sed -i 's/^GO_SUB_IMAGE=.*/GO_SUB_IMAGE=iceslab-sub:alternate/' "$install_root/go.env"
+            expected='saved GO_SUB_IMAGE differs'
+            ;;
+        missing-sub)
+            sed -i '/^GO_SUB_IMAGE=/d' "$install_root/go.env"
+            expected='subscription image differs from this checkout'
+            ;;
+        duplicate-sub)
+            printf 'GO_SUB_IMAGE=iceslab-sub:%s\n' "$install_sha" >>"$install_root/go.env"
+            expected='saved GO_SUB_IMAGE differs'
+            ;;
+        retag-*) drift=${case_name#retag-} ;;
+        absent-sub) missing=sub ;;
+        missing-id)
+            sed -i '/^sub-image-id=/d' "$install_root/prepared.meta"
+            expected='missing prepared subscription image ID'
+            ;;
+        changed-sha)
+            sed -i 's/^sha=.*/sha=4444444444444444444444444444444444444444/' "$install_root/prepared.meta"
+            expected='prepared state is damaged'
+            ;;
+    esac
+    if output=$(MOCK_INSTALL_IMAGE_DRIFT="$drift" MOCK_INSTALL_MISSING_IMAGE="$missing" \
+        bash "$SCRIPT_DIR/../install-go.sh" 2>&1); then
+        printf 'FAIL install accepted %s\n' "$case_name" >&2
+        exit 1
+    else
+        [[ $? == 1 && "$output" == *"$expected"* ]]
+    fi
+    [[ ! -e "$install_root/installed" && ! -e "$MOCK_WRITERS_STARTED" && ! -s "$MOCK_INSTALL_LOG" ]]
+done
+cp "$tmp/prepared-env" "$install_root/go.env"
+cp "$tmp/prepared-receipt" "$install_root/prepared.meta"
+: >"$MOCK_INSTALL_LOG"
+if output=$(MOCK_INSTALL_DRIFT_AFTER_PULL=1 bash "$SCRIPT_DIR/../install-go.sh" 2>&1); then
+    exit 1
+else
+    [[ $? == 1 && "$output" == *'prepared image ID mismatch before writer start'* ]]
+fi
+grep -Fxq pull "$MOCK_INSTALL_LOG"
+[[ ! -e "$install_root/installed" && ! -e "$MOCK_WRITERS_STARTED" ]]
+printf 'PASS resume rejects image and receipt drift before starting writers\n'
 
 copy_root="$tmp/prepared-copy"
 cp -a "$install_root" "$copy_root"
@@ -458,10 +619,46 @@ if [[ $install_resume_status != 0 ]]; then
     exit 1
 fi
 [[ $install_resume_status == 0 && -f "$install_root/installed" && $(<"$install_root/installed") == "$install_sha" ]]
-[[ $(<"$MOCK_BUILD_COUNT") == 2 && -e "$MOCK_WRITERS_STARTED" ]]
+[[ $(<"$MOCK_BUILD_COUNT") == 3 && -e "$MOCK_WRITERS_STARTED" ]]
 [[ $(sha256sum "$install_root/go.env" | awk '{print $1}') == "$env_digest" ]]
 [[ $(sha256sum "$install_root/storage.yml" | awk '{print $1}') == "$storage_digest" ]]
 [[ $(sha256sum "$install_root/edge.yml" | awk '{print $1}') == "$edge_digest" ]]
+
+# Format 1 did not record image IDs. Rebuild the verified source for either
+# layout before recording format 2; do not adopt the old mutable tags as proof.
+for layout in split shared; do
+    prepared_root="$tmp/prepared-$layout"
+    export GO_INSTALL_ROOT="$prepared_root" MOCK_INSTALL_IMAGE_LAYOUT="$layout"
+    : >"$MOCK_INSTALL_LOG"
+    printf '0\n' >"$MOCK_BUILD_COUNT"
+    rm -f "$MOCK_WRITERS_STARTED"
+    GO_PREPARE_ONLY=1 bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-$layout-prepare.out" 2>&1
+    sed -i '/^GO_SUB_IMAGE=/d; s/^GO_PANEL_IMAGE=iceslab-backend:/GO_PANEL_IMAGE=iceslab-go-panel:/; s/^GO_WEB_IMAGE=iceslab-frontend:/GO_WEB_IMAGE=iceslab-go-web:/' "$prepared_root/go.env"
+    sed -i 's/^format=2$/format=1/; /^image-layout=/d; /-image-id=/d' "$prepared_root/prepared.meta"
+    cp "$prepared_root/go.env" "$tmp/env-$layout-before"
+    : >"$MOCK_INSTALL_LOG"
+    bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-$layout-resume.out" 2>&1
+    [[ -e "$MOCK_WRITERS_STARTED" && -f "$prepared_root/installed" ]]
+    grep -Fxq 'format=2' "$prepared_root/prepared.meta"
+    grep -Fxq "backend-image-id=$(printf 'sha256:%064d' 1)" "$prepared_root/prepared.meta"
+    grep -Fxq "frontend-image-id=$(printf 'sha256:%064d' 2)" "$prepared_root/prepared.meta"
+    if [[ $layout == split ]]; then
+        [[ $(grep -c '^build:' "$MOCK_INSTALL_LOG") == 3 ]]
+        grep -Fxq "sub-image-id=$(printf 'sha256:%064d' 3)" "$prepared_root/prepared.meta"
+        grep -Fxq 'build:sub' "$MOCK_INSTALL_LOG"
+        [[ $(grep -c '^GO_SUB_IMAGE=' "$prepared_root/go.env") == 1 ]]
+        grep -Fxq "GO_SUB_IMAGE=iceslab-sub:$install_sha" "$prepared_root/go.env"
+        [[ $(stat -c %u "$prepared_root/tls/sub/client.key") == 1001 ]]
+    else
+        [[ $(grep -c '^build:' "$MOCK_INSTALL_LOG") == 2 ]]
+        grep -Fxq "sub-image-id=$(printf 'sha256:%064d' 1)" "$prepared_root/prepared.meta"
+        cmp "$prepared_root/go.env" "$tmp/env-$layout-before"
+        [[ $(stat -c %u "$prepared_root/tls/sub/client.key") == 1000 ]]
+    fi
+done
+export GO_INSTALL_ROOT="$install_root"
+unset MOCK_INSTALL_IMAGE_LAYOUT
+printf 'PASS prepared split and old shared subscription image resumes\n'
 
 race_root="$tmp/install-legacy-sha-race"
 race_legacy="$tmp/install-legacy-root"
@@ -490,7 +687,6 @@ set -e
 [[ $install_race_status == 1 && "$(<"$tmp/install-legacy-sha.out")" == *'final legacy/target SHA'* ]]
 [[ -f "$race_gate" && ! -e "$MOCK_WRITERS_STARTED" && "$(<"$MOCK_INSTALL_LOG")" != *$'up\n'* ]]
 # Exercise the final queue check with the same installer downloaded on its own.
-cp "$SCRIPT_DIR/../install-go.sh" "$tmp/install-go-standalone.sh"
 export MOCK_INSTALL_SCENARIO=legacy-queue
 MOCK_QUEUE_PREFLIGHT_STATUS=1 GO_PREPARE_ONLY=1 bash "$tmp/install-go-standalone.sh" >"$tmp/install-legacy-queue-prepare.out" 2>&1
 [[ -f "$race_gate" && ! -e "$MOCK_WRITERS_STARTED" && "$(grep -c '^queue-preflight$' "$MOCK_INSTALL_LOG" || true)" == 0 ]]
@@ -505,7 +701,7 @@ done
 MOCK_QUEUE_PREFLIGHT_STATUS=0 bash "$tmp/install-go-standalone.sh" >"$tmp/install-legacy-queue-pass.out" 2>&1
 [[ ! -e "$race_gate" && -f "$race_root/installed" && -e "$MOCK_WRITERS_STARTED" ]]
 [[ "$(grep -c '^queue-preflight$' "$MOCK_INSTALL_LOG")" == 3 ]]
-[[ $(last_matching_line '^queue-preflight$' "$MOCK_INSTALL_LOG") -lt $(first_matching_line '^up$' "$MOCK_INSTALL_LOG") ]]
+[[ $(last_matching_line 'queue-preflight' "$MOCK_INSTALL_LOG") -lt $(first_matching_line '^up$' "$MOCK_INSTALL_LOG") ]]
 printf 'PASS standalone install legacy queue preflight before consume and before writers\n'
 unset MOCK_INSTALL_SCENARIO MOCK_LEGACY_ROOT MOCK_LEGACY_SHA_COUNT MOCK_SOURCE_SHA MOCK_LATE_LEGACY_SHA GO_LEGACY_CUTOVER_GUARD ICESLAB_DIR ICESLAB_LEGACY_DIR
 

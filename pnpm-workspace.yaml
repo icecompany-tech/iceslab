@@ -1,3 +1,6 @@
 packages:
-  - "apps/*"
-  - "packages/*"
+  # Current JS workspace. Legacy Node panels remain in git for archive and
+  # rollback, but are not installed or run by the active workspace.
+  - "apps/panel-web"
+  - "packages/operator-types"
+  - "packages/shared"

@@ -10,12 +10,7 @@ on:
     # `blackhole` is the rewrite's branch, and the stand runs its images
     # (docs: 01-target, "Поставка"), so it is gated and published the same way.
     branches: [main, develop, blackhole]
-    # ⚠ Release tags too. With `branches` alone a tag push starts nothing:
-    # GitHub runs a push workflow only for the ref kinds it lists, so from
-    # 2026-07-30 until this line no tag ran CI, the `docker` job's semver tags
-    # (`:0.2.1`, `:0.2`, `:latest`) were never published, and release.yml,
-    # which waits for this workflow to pass ON THE TAG, would have waited
-    # forever.
+    # Tag runs check the whole tree and may publish a new immutable Go release.
     tags: ['v*']
   # By hand, from the Actions tab or `gh workflow run ci.yml --ref develop`.
   # A merge made with GITHUB_TOKEN (the dependabot auto-merge) starts no
@@ -30,6 +25,10 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  LEGACY_BASE_SHA: c036f810339e0e0ffab419be1595fb9d2614ca66
+  GO_CI_IMAGE_PREFIX: ghcr.io/icecompany-tech
 
 jobs:
   # ───────────────────────────────────────────────────────────────────────
@@ -229,7 +228,7 @@ jobs:
   # `backend-files` below adds the parts up: a file that no part ran would
   # otherwise be a green tick over a test that never happened.
   backend:
-    name: backend (panel, ${{ matrix.shard }}/4)
+    name: legacy backend reference (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [changes]
@@ -280,6 +279,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Extract the pinned legacy reference
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$LEGACY_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_BASE_SHA"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy.XXXXXXXX")
+          git archive "$LEGACY_BASE_SHA" | tar -x -C "$legacy"
+          echo "LEGACY_ROOT=$legacy" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 10.33.2
@@ -289,13 +297,15 @@ jobs:
           # ⚠ From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
-          node-version-file: .nvmrc
+          node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
           cache: pnpm
+          cache-dependency-path: ${{ env.LEGACY_ROOT }}/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+        working-directory: ${{ env.LEGACY_ROOT }}
 
       - name: Prisma generate + migrate
-        working-directory: apps/panel-backend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-backend
         run: |
           pnpm exec prisma generate
           pnpm exec prisma migrate deploy
@@ -310,7 +320,7 @@ jobs:
       # Once, in the first part: the database is the same in all four.
       - name: Migrations and schema agree
         if: matrix.shard == 1
-        working-directory: apps/panel-backend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-backend
         run: pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma --script --exit-code
 
       # An xray binary so the cascade suite can ask the CORE whether the config
@@ -484,7 +494,7 @@ jobs:
       # tsconfig.scripts.json) and the step cannot drift from the local gate.
       - name: Typecheck backend
         if: matrix.shard == 1
-        working-directory: apps/panel-backend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-backend
         run: pnpm run typecheck
 
       # `github-actions` puts a failing assertion on the diff as an annotation,
@@ -493,7 +503,7 @@ jobs:
       # reporter stays, because the log is still where a human looks when the
       # annotation is not enough.
       - name: Test backend (part ${{ matrix.shard }} of 4)
-        working-directory: apps/panel-backend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-backend
         run: >-
           pnpm exec vitest run --passWithNoTests --shard=${{ matrix.shard }}/4
           --reporter=default --reporter=github-actions
@@ -537,13 +547,22 @@ jobs:
   # tree is counted with the include globs of vitest.config.ts.
   # ───────────────────────────────────────────────────────────────────────
   backend-files:
-    name: backend (all parts, file count)
+    name: legacy backend reference (file count)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [changes, backend]
     if: "!cancelled() && needs.changes.outputs.backend == 'true'"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Extract the pinned legacy reference
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$LEGACY_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_BASE_SHA"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy.XXXXXXXX")
+          git archive "$LEGACY_BASE_SHA" | tar -x -C "$legacy"
+          echo "LEGACY_ROOT=$legacy" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -554,7 +573,7 @@ jobs:
       - name: Every test file ran in exactly one part
         run: |
           set -euo pipefail
-          cd apps/panel-backend
+          cd "$LEGACY_ROOT/apps/panel-backend"
           # vitest.config.ts: include ['src/**/*.test.ts', 'tests/**/*.test.ts'].
           tree=$( { find src tests -name '*.test.ts' -type f 2>/dev/null || true; } | sed 's#^#/#' | sort)
           expected=$(printf '%s\n' "$tree" | grep -c . || true)
@@ -612,13 +631,22 @@ jobs:
   # mark, and so the frontend result arrives in about a minute instead of
   # waiting behind the backend suite.
   frontend:
-    name: frontend (panel)
+    name: legacy frontend reference
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [changes]
     if: needs.changes.outputs.frontend == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Extract the pinned legacy reference
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$LEGACY_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_BASE_SHA"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy.XXXXXXXX")
+          git archive "$LEGACY_BASE_SHA" | tar -x -C "$legacy"
+          echo "LEGACY_ROOT=$legacy" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
@@ -629,10 +657,12 @@ jobs:
           # ⚠ From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
-          node-version-file: .nvmrc
+          node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
           cache: pnpm
+          cache-dependency-path: ${{ env.LEGACY_ROOT }}/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+        working-directory: ${{ env.LEGACY_ROOT }}
 
       # `tsc -b`, not `tsc --noEmit`. The frontend references @iceslab/shared as
       # a composite project; --noEmit skips building referenced projects and so
@@ -640,7 +670,7 @@ jobs:
       # a fresh checkout with none. Errors that only the Docker build caught
       # were slipping through this step for exactly that reason.
       - name: Typecheck frontend
-        working-directory: apps/panel-frontend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-frontend
         run: pnpm exec tsc -b
 
       # The debt this step used to carry is zero as of 2026-09-21, so the step
@@ -651,7 +681,7 @@ jobs:
       # assertions on its exit code, run before it is trusted, with node's own
       # test runner and no dependency.
       - name: Test the lint reporter
-        run: node --test .github/scripts/eslint-annotations.test.mjs
+        run: node --test "$LEGACY_ROOT/.github/scripts/eslint-annotations.test.mjs"
 
       # Violations land as annotations ON THE LINE in the PR. The `unix`
       # formatter every problem-matcher recipe names was removed from core
@@ -661,21 +691,21 @@ jobs:
       # `|| true` because the script decides the outcome: letting eslint fail
       # the step here would kill the job before a single annotation is printed.
       - name: Lint frontend
-        working-directory: apps/panel-frontend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-frontend
         run: |
           pnpm exec eslint . -f json -o eslint-report.json || true
-          node "$GITHUB_WORKSPACE/.github/scripts/eslint-annotations.mjs" eslint-report.json
+          node "$LEGACY_ROOT/.github/scripts/eslint-annotations.mjs" eslint-report.json
 
       # Before the build, not after: a broken assertion is cheaper to read on
       # its own than inside a bundle log.
       - name: Test frontend
-        working-directory: apps/panel-frontend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-frontend
         run: pnpm exec vitest run
 
       # The same build the frontend Dockerfile runs, ten seconds here instead
       # of a failed image job after the merge.
       - name: Build frontend
-        working-directory: apps/panel-frontend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-frontend
         run: pnpm exec vite build
 
       # Three numbers on the run page, so a regression is seen without opening
@@ -687,7 +717,7 @@ jobs:
       # trying to report a failure hides the failure it was reporting.
       - name: Summary
         if: always()
-        working-directory: apps/panel-frontend
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-frontend
         run: |
           {
             echo "### frontend (panel)"
@@ -717,8 +747,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The new frontend, its own light: the codex and the weight budgets are red here
-  # without touching the old panel's result.
+  # The native frontend keeps its own checks and build budgets.
   panel-web:
     name: panel-web
     runs-on: ubuntu-latest
@@ -1068,23 +1097,65 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter '@iceslab/panel-web...' --fail-if-no-match
+
+      - name: Extract the pinned legacy reference
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$LEGACY_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_BASE_SHA"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy.XXXXXXXX")
+          git archive "$LEGACY_BASE_SHA" | tar -x -C "$legacy"
+          echo "LEGACY_ROOT=$legacy" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Fastify reference for compatibility tests
+        working-directory: ${{ env.LEGACY_ROOT }}
+        run: pnpm install --frozen-lockfile --filter '@iceslab/panel-backend...' --fail-if-no-match
+
+      - name: Check archived provisioning golden inputs
+        run: |
+          set -euo pipefail
+          legacy="$LEGACY_ROOT/apps/panel-backend/src/modules/cascades/__testdata__"
+          native=apps/panel/internal/provisioning/testdata/legacy-cascades
+          for reference in "$legacy"/chain*.json "$legacy"/xray-*.json "$legacy"/tunnel8-*.conf; do
+            name=$(basename "$reference")
+            cmp "$reference" "$native/__testdata__/$name"
+          done
 
       - name: Run Go image contract fixtures
         run: bash scripts/ops/go-images-test.sh
 
-      - name: Run Go queue preflight fixtures
-        run: python3 -I -B scripts/ops/go-queue-preflight-test.py
+      - name: Run Go queue preflight with the pinned legacy cron fixture
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/queue-fixture.XXXXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          mkdir -p "$root/scripts/ops/testdata"
+          cp scripts/ops/go-queue-preflight{.py,.lua,-test.py} "$root/scripts/ops/"
+          cp scripts/ops/testdata/go-queue-legacy-cron.json "$root/scripts/ops/testdata/"
+          docker image inspect redis:7-alpine >/dev/null 2>&1 || docker pull redis:7-alpine
+          python3 -I -B "$root/scripts/ops/go-queue-preflight-test.py"
 
-      # The tables the auth store reads, using the shared SQL history via Prisma.
-      - name: Generate the Fastify inventory client and apply migrations
-        working-directory: apps/panel-backend
+      - name: Prepare current web decoders for the archived Fastify harness
+        run: |
+          set -euo pipefail
+          mv "$LEGACY_ROOT/apps/panel-web" "$LEGACY_ROOT/apps/panel-web-reference"
+          ln -s "$GITHUB_WORKSPACE/apps/panel-web" "$LEGACY_ROOT/apps/panel-web"
+
+      - name: Generate the archived Fastify inventory client
+        working-directory: ${{ env.LEGACY_ROOT }}/apps/panel-backend
         env:
           DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
         run: |
+          set -euo pipefail
           pnpm exec prisma generate
-          pnpm exec prisma migrate deploy
           test -s src/generated/prisma/client.ts
+
+      - name: Migrate the Go panel test database with its shipped CLI
+        run: |
+          set -euo pipefail
+          ICESLAB_STAND_DATABASE_URL="$PANEL_TEST_DATABASE_URL" \
+            go run ./apps/panel/cmd/iceslab api migrate apps/panel/db/migrations
 
       - name: Verify public migration history (legacy comparison) and resume after failure
         working-directory: apps/panel
@@ -1139,36 +1210,39 @@ jobs:
                   raise SystemExit(f"Public migration SQL changed: {name}")
           PY
           fi
+          legacy_migrations="$LEGACY_ROOT/apps/panel/db/migrations"
+          legacy_count=$(python3 -I ../../scripts/ops/go-public-schema.py --migration-count --minimum 115 --migrations "$legacy_migrations")
+          legacy_tip=$(find "$legacy_migrations" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | tail -n 1)
+          [[ "$legacy_tip" =~ ^[0-9]{14}_[a-z0-9_]+$ ]]
           history_digest() {
             psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "
               SELECT md5(string_agg(to_jsonb(m)::text, '' ORDER BY migration_name))
               FROM public._prisma_migrations m
-              HAVING count(*) = $expected_count AND count(DISTINCT migration_name) = $expected_count
+              WHERE migration_name <= '$legacy_tip'
+              HAVING count(*) = $legacy_count AND count(DISTINCT migration_name) = $legacy_count
                 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)"
           }
           check_replay() (
-            local db=$1 first=$2 url="postgres://ice:ice@127.0.0.1:5432/$1"
-            if [[ $first == prisma ]]; then
-              createdb -T iceslab_panel_test "$db"
-            else
-              createdb "$db"
-            fi
+            local db=$1 first=$2
+            local url="postgres://ice:ice@127.0.0.1:5432/$db"
+            createdb "$db"
             trap 'dropdb "$db"' EXIT
             migrate_go() {
               ICESLAB_STAND_DATABASE_URL="$url" go run ./cmd/iceslab api migrate db/migrations
             }
-            if [[ $first == go ]]; then
-              migrate_go
-            fi
+            migrate_prisma() (
+              cd "$LEGACY_ROOT/apps/panel-backend"
+              DATABASE_URL="$url" pnpm exec prisma migrate deploy
+            )
+            if [[ $first == go ]]; then migrate_go; else migrate_prisma; fi
             before=$(history_digest "$db")
             test -n "$before"
-            if [[ $first == prisma ]]; then
-              migrate_go
-            else
-              (cd ../panel-backend && DATABASE_URL="$url" pnpm exec prisma migrate deploy)
-            fi
+            if [[ $first == prisma ]]; then migrate_go; else migrate_prisma; fi
             after=$(history_digest "$db")
             test "$before" = "$after"
+            ICESLAB_STAND_DATABASE_URL="$url" go run ./cmd/iceslab api verify-public db/migrations
+            actual=$(psql -XAtq -v ON_ERROR_STOP=1 -d "$db" -c 'SELECT count(*) FROM public._prisma_migrations')
+            test "$actual" = "$expected_count"
           )
           check_replay iceslab_prisma_first prisma
           check_replay iceslab_go_first go
@@ -1447,7 +1521,6 @@ jobs:
           STATSPOLL_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_statspoll_test
         run: |
           set -euo pipefail
-          # Prisma installs public tables. Metering also needs private Go migrations.
           # Isolate these from the platform test that drops and recreates panel.
           presence_db=iceslab_presence_test
           createdb -T iceslab_panel_test iceslab_statspoll_test
@@ -1458,12 +1531,24 @@ jobs:
             "SELECT to_regclass('panel.node_counter_snapshots') IS NOT NULL" | grep -Fx t
           go test -p 1 -count=1 ./...
 
+          # These compatibility checks must execute against the pinned archive.
+          export ICESLAB_BACKEND="$LEGACY_ROOT/apps/panel-backend"
+          export ICESLAB_ARCHIVE_ROOT="$LEGACY_ROOT"
+          export PANEL_NODE_MATERIAL_TEST_FASTIFY=1
+          go test -count=1 -v ./internal/provisioning/chainconfig ./internal/provisioning/cascadeconfig \
+            ./internal/fleet/nodematerial -run '^Test(TheVectorsHold(EveryGolden|TheXrayGoldens)|FastifyIssuanceRoundTrip)$' \
+            | tee "$RUNNER_TEMP/legacy-go-compare.log"
+          for name in TestTheVectorsHoldEveryGolden TestTheVectorsHoldTheXrayGoldens TestFastifyIssuanceRoundTrip; do
+            grep -F -- "--- PASS: $name (" "$RUNNER_TEMP/legacy-go-compare.log"
+          done
+          if grep -Fq -- '--- SKIP:' "$RUNNER_TEMP/legacy-go-compare.log"; then exit 1; fi
+          grep -Eq 'goldens held by the vectors: [1-9][0-9]* of [1-9][0-9]*' "$RUNNER_TEMP/legacy-go-compare.log"
+
           # Presence has a stricter guard than the shared panel fixture: use a
           # fresh, separately migrated loopback database and require the named
           # test to PASS without any nested or explicit SKIP.
           presence_dsn="postgres://ice:ice@127.0.0.1:5432/$presence_db?sslmode=disable"
           createdb "$presence_db"
-          (cd ../panel-backend && DATABASE_URL="$presence_dsn" pnpm exec prisma migrate deploy)
           ICESLAB_STAND_DATABASE_URL="$presence_dsn" go run ./cmd/iceslab api migrate db/migrations
           run_required() {
             local key=$1 dsn=$2 package=$3 name=$4 log="$RUNNER_TEMP/$4.log"
@@ -1507,10 +1592,11 @@ jobs:
           done
           createdb -T iceslab_features_base iceslab_front_contract_test
           export ICESLAB_FRONT_CONTRACT_DSN=postgres://ice:ice@127.0.0.1:5432/iceslab_front_contract_test?sslmode=disable
-          export ICESLAB_BACKEND="$GITHUB_WORKSPACE/apps/panel-backend"
-           go build -o "$RUNNER_TEMP/iceslab-front-contract" ./cmd/iceslab
-           export ICESLAB_FRONT_CONTRACT_BINARY="$RUNNER_TEMP/iceslab-front-contract"
-           export ICESLAB_FRONT_CONTRACT_REQUIRE_STARTUP=1
+          export ICESLAB_ARCHIVE_ROOT="$LEGACY_ROOT"
+          export ICESLAB_BACKEND="$LEGACY_ROOT/apps/panel-backend"
+          go build -o "$RUNNER_TEMP/iceslab-front-contract" ./cmd/iceslab
+          export ICESLAB_FRONT_CONTRACT_BINARY="$RUNNER_TEMP/iceslab-front-contract"
+          export ICESLAB_FRONT_CONTRACT_REQUIRE_STARTUP=1
           go test ./internal/app -count=1 -timeout 4m -json -v -run '^TestPanelWebNativeContract$' | tee "$RUNNER_TEMP/contract.jsonl"
           python3 - "$RUNNER_TEMP/contract.jsonl" <<'PY'
           import json
@@ -1587,7 +1673,6 @@ jobs:
           host_create_cleanup
           for db in "${host_create_databases[@]}"; do
             createdb "$db"
-            (cd ../panel-backend && DATABASE_URL="postgres://ice:ice@127.0.0.1:5432/$db?sslmode=disable" pnpm exec prisma migrate deploy)
             ICESLAB_STAND_DATABASE_URL="postgres://ice:ice@127.0.0.1:5432/$db?sslmode=disable" \
               go run ./cmd/iceslab api migrate db/migrations
           done
@@ -1692,7 +1777,9 @@ jobs:
 
       - name: Build the panel image
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        run: docker build -f apps/panel/Dockerfile .
+        run: |
+          docker build --target runtime -f apps/panel/Dockerfile .
+          docker build --target sub -f apps/panel/Dockerfile .
 
   node-agent:
     name: node-agent (Go)
@@ -2016,12 +2103,7 @@ jobs:
             echo "- engines asked: hysteria v2.12.3, xray v26.3.27, sing-box v1.13.14 (our build with v2ray_api), caddy-naive (caddy v2.11.7 + forwardproxy c096d6a00cb2)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Slice 36 follow-up: build + publish container images to GHCR on every
-  # push to main or develop and on every tag. Pull requests build but don't
-  # publish (no creds reach forked-PR jobs). Tag naming follows GHCR convention:
-  #   ghcr.io/icecompany-tech/iceslab-panel:main           (rolling)
-  # Publish the native panel, panel-web and the node agent. Compatibility
-  # checks build Fastify and the previous UI locally without pushing them.
+  # Build the four Go images. Only the source SHA is published here.
   docker:
     name: docker (build + publish)
     runs-on: ubuntu-latest
@@ -2066,22 +2148,41 @@ jobs:
       packages: write
     env:
       # build-push-action uploads a build record artifact per image on every
-      # run (~60 KB each, three images). They are only useful for opening a
+      # run (~60 KB each, four images). They are only useful for opening a
       # build in Docker Desktop, which nobody here does, and they accumulate
       # against the storage quota. The build summary in the job page stays.
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    # Branch and tag runs for the same commit can share a SHA tag.
+    concurrency:
+      group: go-sha-image-${{ github.sha }}-${{ matrix.image.name }}
+      cancel-in-progress: false
     strategy:
       matrix:
         image:
-          - name: iceslab-panel
+          - name: iceslab-backend
             context: .
             dockerfile: apps/panel/Dockerfile
-          - name: iceslab-panel-web
+            target: 'runtime'
+            cmd: '["api"]'
+            entrypoint: '["iceslab"]'
+          - name: iceslab-frontend
             context: .
             dockerfile: apps/panel-web/Dockerfile
+            target: 'runtime'
+            cmd: '["nginx","-g","daemon off;"]'
+            entrypoint: '["/docker-entrypoint.sh"]'
           - name: iceslab-node
             context: apps/node
             dockerfile: apps/node/Dockerfile
+            target: ''
+            cmd: 'null'
+            entrypoint: '["/usr/local/bin/iceslab-node"]'
+          - name: iceslab-sub
+            context: .
+            dockerfile: apps/panel/Dockerfile
+            target: 'sub'
+            cmd: '["sub"]'
+            entrypoint: '["iceslab"]'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2119,67 +2220,79 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # What a tag gets, read from metadata-action's procSemver, not assumed:
-      #   v0.3.0       -> 0.3.0, 0.3, sha-<7>, and `latest` (flavor latest=auto)
-      #   v0.3.0-rc.1  -> 0.3.0-rc.1 and sha-<7> only. A pre-release falls back
-      #                   to {{version}} for every pattern and never sets latest.
-      # `type=ref,event=branch` is empty on any tag, so no tag moves `main`.
-      # Nothing here pulls `latest` (compose defaults to `main`), but a
-      # candidate must not move it for whoever does.
       - name: Metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
-          tags: |
-            type=ref,event=branch
-            type=sha,format=short
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+          images: ${{ env.GO_CI_IMAGE_PREFIX }}/${{ matrix.image.name }}
+          flavor: latest=false
+          tags: type=sha,format=short,prefix=sha-
 
-      - name: Build + push
+      - name: Reuse an already published SHA image
+        if: github.event_name != 'pull_request'
+        id: cached
+        env:
+          IMAGE: ${{ steps.meta.outputs.tags }}
+          EXPECTED_CMD: ${{ matrix.image.cmd }}
+          EXPECTED_ENTRYPOINT: ${{ matrix.image.entrypoint }}
+        run: |
+          set -euo pipefail
+          check_image() {
+            local ref=$1 cmd=$2 entrypoint=$3 actual_cmd
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            actual_cmd=$(docker image inspect -f '{{json .Config.Cmd}}' "$ref")
+            if [[ "$cmd" == null && "$actual_cmd" == '[]' ]]; then actual_cmd=null; fi
+            test "$actual_cmd" = "$cmd"
+            test "$(docker image inspect -f '{{json .Config.Entrypoint}}' "$ref")" = "$entrypoint"
+          }
+          if result=$(docker pull "$IMAGE" 2>&1); then
+            check_image "$IMAGE" "$EXPECTED_CMD" "$EXPECTED_ENTRYPOINT"
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          elif grep -Eiq 'manifest unknown|not found' <<<"$result" &&
+               ! grep -Eiq 'unauthorized|denied|timeout|connection|lookup' <<<"$result"; then
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$result" >&2
+            exit 1
+          fi
+
+      - name: Build and validate the image locally
+        if: steps.cached.outputs.present != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
-          # Build everywhere, publish only from the branches that something
-          # actually pulls. On a pull request the image is built and discarded:
-          # the point there is to prove the Dockerfile still works.
-          push: ${{ github.event_name != 'pull_request' }}
+          target: ${{ matrix.image.target }}
+          push: false
+          load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             NODE_VERSION=${{ steps.node.outputs.version }}-alpine
             AGENT_VERSION=${{ steps.agent.outputs.version }}
             PANEL_VERSION=${{ steps.agent.outputs.version }}
-          # Cache via GHA cache (free, ephemeral), speeds up incremental
-          # builds dramatically without needing a paid registry tier.
           cache-from: type=gha,scope=${{ matrix.image.name }}
           cache-to: type=gha,scope=${{ matrix.image.name }},mode=max
 
-      - name: Summary
-        if: always()
+      - name: Verify revision and command before publishing
+        env:
+          IMAGE: ${{ steps.meta.outputs.tags }}
+          EXPECTED_CMD: ${{ matrix.image.cmd }}
+          EXPECTED_ENTRYPOINT: ${{ matrix.image.entrypoint }}
+          PUBLISH: ${{ github.event_name != 'pull_request' && steps.cached.outputs.present == 'false' }}
         run: |
-          {
-            echo "### docker: ${{ matrix.image.name }}"
-            echo ""
-            if [ "${{ github.event_name }}" != "pull_request" ]; then
-              echo "published:"
-            else
-              echo "built and discarded (pull request), tags it would have carried:"
-            fi
-            echo ""
-            echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
-            echo '```'
-            echo "- node ${{ steps.node.outputs.version }}-alpine, from \`.nvmrc\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # I7 (Trivy image scan) intentionally deferred: a pinned trivy-action
-      # version must be verified against a live run (a bad ref fails the whole
-      # docker job at action-resolution), and the scan should land report-only
-      # first so an unpatched base CVE doesn't wedge every deploy. Add it as a
-      # separate, watched change once the baseline is known clean.
+          set -euo pipefail
+          check_image() {
+            local ref=$1 cmd=$2 entrypoint=$3 actual_cmd
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            actual_cmd=$(docker image inspect -f '{{json .Config.Cmd}}' "$ref")
+            if [[ "$cmd" == null && "$actual_cmd" == '[]' ]]; then actual_cmd=null; fi
+            test "$actual_cmd" = "$cmd"
+            test "$(docker image inspect -f '{{json .Config.Entrypoint}}' "$ref")" = "$entrypoint"
+          }
+          check_image "$IMAGE" "$EXPECTED_CMD" "$EXPECTED_ENTRYPOINT"
+          if [[ "$PUBLISH" == true ]]; then docker push "$IMAGE"; fi
+          printf 'Validated %s (publish=%s)\n' "$IMAGE" "$PUBLISH" >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────────────────────────────────────────────────────────────────
   # Secrets. The repository is PUBLIC, so a leaked node key or JWT secret is
@@ -2316,9 +2429,9 @@ jobs:
   # resolve inside the container while every test and build was green.
   # ───────────────────────────────────────────────────────────────────────
   #
-  # Keep a local Fastify reference for compatibility checks.
+  # Boot the published API and sub together (same-repo PRs build both locally).
   smoke:
-    name: smoke (image boots)
+    name: smoke (Go API and sub images)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [docker]
@@ -2326,85 +2439,81 @@ jobs:
     permissions:
       contents: read
       packages: read
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ice
-          POSTGRES_PASSWORD: ice
-          POSTGRES_DB: iceslab_smoke
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s
-          --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports: ['6379:6379']
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 5s
-          --health-timeout 5s --health-retries 10
-
+    env:
+      GO_PANEL_IMAGE: iceslab-backend:local
+      GO_WEB_IMAGE: iceslab-frontend:local
+      GO_SUB_IMAGE: iceslab-sub:local
+      GO_NODE_IMAGE: iceslab-node:local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build the Fastify reference image locally
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
-          context: .
-          file: apps/panel-backend/Dockerfile
-          push: false
-          load: true
-          tags: iceslab-backend:smoke
-          cache-from: type=gha,scope=iceslab-backend
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Migrate and boot
+      - name: Prepare and verify the API and subscription images
+        env:
+          PUBLISHED: ${{ github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
-          DB='postgres://ice:ice@172.17.0.1:5432/iceslab_smoke'
-          # Migrations run from the image too: a migration that only applies
-          # from a developer checkout is not a migration that ships.
-          docker run --rm --network host -e DATABASE_URL="$DB" \
-            --entrypoint sh iceslab-backend:smoke \
-            -c 'cd /app/apps/panel-backend && pnpm exec prisma migrate deploy'
-          docker run -d --name smoke --network host \
-            -e DATABASE_URL="$DB" \
-            -e REDIS_URL='redis://172.17.0.1:6379/0' \
-            -e JWT_SECRET='ci-smoke-secret-must-be-at-least-32-chars' \
-            -e PUBLIC_URL='https://panel.smoke.test' \
-            -e NODE_ENV='production' \
-            iceslab-backend:smoke
-
-      - name: Wait for /health
-        id: health
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/health >/dev/null; then
-              echo "panel answered after ${i}s"
-              echo "seconds=${i}" >> "$GITHUB_OUTPUT"
-              exit 0
+          check_image() {
+            local ref=$1 cmd=$2 entrypoint=$3 actual_cmd
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            actual_cmd=$(docker image inspect -f '{{json .Config.Cmd}}' "$ref")
+            if [[ "$cmd" == null && "$actual_cmd" == '[]' ]]; then actual_cmd=null; fi
+            test "$actual_cmd" = "$cmd"
+            test "$(docker image inspect -f '{{json .Config.Entrypoint}}' "$ref")" = "$entrypoint"
+          }
+          prepare() {
+            local role=$1 target=$2 image=$3 cmd=$4 ref
+            if [[ "$PUBLISHED" == true ]]; then
+              ref="$GO_CI_IMAGE_PREFIX/iceslab-$role:sha-${GITHUB_SHA::7}"
+              docker pull "$ref"
+              docker tag "$ref" "$image"
+            else
+              docker build --target "$target" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                -f apps/panel/Dockerfile -t "$image" .
             fi
-            sleep 1
-          done
-          echo "panel never answered on /health"
-          docker logs smoke || true
-          exit 1
+            check_image "$image" "$cmd" '["iceslab"]'
+          }
+          prepare backend runtime "$GO_PANEL_IMAGE" '["api"]'
+          prepare sub sub "$GO_SUB_IMAGE" '["sub"]'
 
-      - name: Container logs on failure
-        if: failure()
-        run: docker logs smoke || true
-
-      - name: Summary
-        if: always()
+      - name: Migrate and boot the Go API and sub through Compose
         run: |
-          {
-            echo "### smoke (image boots)"
-            echo ""
-            echo "- ran a locally built Fastify reference image"
-            echo "- migrations applied from inside the image, then \`/health\` answered after ${{ steps.health.outputs.seconds || '-' }}s"
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          tls=$(mktemp -d)
+          project=iceslab-go-images-smoke
+          export GO_TLS_DIR="$tls" GO_HTTP_PORT=0 GO_PUBLIC_URL=https://panel.smoke.test GO_PANEL_PUBLIC_IP=127.0.0.1
+          GO_PG_PASSWORD=$(openssl rand -hex 24)
+          GO_JWT_SECRET=$(openssl rand -hex 32)
+          export GO_PG_PASSWORD GO_JWT_SECRET
+          python3 -I - "$tls" <<'PY'
+          from pathlib import Path
+          import runpy
+          import sys
+          runpy.run_path("scripts/ops/test-go-compose.py")["certificates"](Path(sys.argv[1]))
+          PY
+          printf '%s\n' 'services:' '  api:' '    ports: !reset []' 'networks:' '  default: {internal: true}' > "$tls/offline.yml"
+          dc=(docker compose --env-file /dev/null -p "$project" -f docker-compose.go.yml -f "$tls/offline.yml")
+          cleanup() {
+            "${dc[@]}" down --volumes --remove-orphans
+            rm -rf "$tls"
+          }
+          trap cleanup EXIT
+          docker pull postgres:16-alpine
+          docker pull redis:7-alpine
+          "${dc[@]}" up -d --pull never --no-build --wait --wait-timeout 110 api sub
+          migrate_id=$("${dc[@]}" ps -aq migrate)
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$migrate_id")" = 0
+          "${dc[@]}" exec -T api wget -qO /dev/null http://127.0.0.1:3181/health
+          "${dc[@]}" exec -T sub wget -qO- http://127.0.0.1:3100/-/live > "$tls/sub-live.json"
+          jq -e '.checkedAt != null' "$tls/sub-live.json"
+          echo 'PASS: shipped Go migration, API and sub health' >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────────────────────────────────────────────────────────────────
   # Does the FRONTEND image send subscriptions to the backend at the prefix
@@ -2427,22 +2536,38 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      GO_PANEL_IMAGE: iceslab-backend:local
+      GO_WEB_IMAGE: iceslab-frontend:local
+      GO_SUB_IMAGE: iceslab-sub:local
+      GO_NODE_IMAGE: iceslab-node:local
+      GO_SYNTH_IMAGE: iceslab-synth:compose-probe
     # panel-web's nginx config is a copy of the frontend's, held by the same check.
     strategy:
       fail-fast: false
       matrix:
         image:
-          - name: iceslab-frontend
+          - name: iceslab-frontend-legacy
             dockerfile: apps/panel-frontend/Dockerfile
-          - name: iceslab-panel-web
+          - name: iceslab-frontend
             dockerfile: apps/panel-web/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      - name: Extract the pinned legacy reference
+        if: matrix.image.name == 'iceslab-frontend-legacy'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$LEGACY_BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_BASE_SHA"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy-web.XXXXXXXX")
+          git archive "$LEGACY_BASE_SHA" | tar -x -C "$legacy"
+          echo "LEGACY_ROOT=$legacy" >> "$GITHUB_ENV"
+
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-panel-web'
+        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-frontend'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
@@ -2451,43 +2576,66 @@ jobs:
 
       - name: Pull the published image
         id: image
-        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-panel-web'
+        if: github.event_name != 'pull_request' && matrix.image.name == 'iceslab-frontend'
         run: |
           set -euo pipefail
-          ref="ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}:sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+          ref="$GO_CI_IMAGE_PREFIX/iceslab-frontend:sha-${GITHUB_SHA::7}"
           docker pull "$ref"
-          docker tag "$ref" iceslab-frontend:proxy
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+          test "$(docker image inspect -f '{{json .Config.Cmd}}' "$ref")" = '["nginx","-g","daemon off;"]'
+          docker tag "$ref" "$GO_WEB_IMAGE"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      - name: Build unpublished frontend locally
-        if: github.event_name == 'pull_request' || matrix.image.name == 'iceslab-frontend'
+      - name: Build native frontend locally for PR smoke
+        if: github.event_name == 'pull_request' && matrix.image.name == 'iceslab-frontend'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.image.dockerfile }}
           push: false
           load: true
-          tags: iceslab-frontend:proxy
+          tags: ${{ env.GO_WEB_IMAGE }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.image.name }}
 
-      - name: Verify standalone Go Compose through panel-web
-        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+      - name: Build the pinned legacy frontend for proxy comparisons
+        if: matrix.image.name == 'iceslab-frontend-legacy'
+        run: |
+          set -euo pipefail
+          docker build --build-arg "NODE_VERSION=$(cat "$LEGACY_ROOT/.nvmrc")-alpine" \
+            -f "$LEGACY_ROOT/apps/panel-frontend/Dockerfile" -t "$GO_WEB_IMAGE" "$LEGACY_ROOT"
+
+      - name: Verify frontend image command
         env:
-          GO_SYNTH_IMAGE: iceslab-synth:compose-probe
-          GO_PANEL_IMAGE: iceslab-go:compose-probe
-          GO_WEB_IMAGE: iceslab-frontend:proxy
+          NATIVE: ${{ matrix.image.name == 'iceslab-frontend' }}
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{json .Config.Cmd}}' "$GO_WEB_IMAGE")" = '["nginx","-g","daemon off;"]'
+          if [[ "$NATIVE" == true ]]; then
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$GO_WEB_IMAGE")" = "$GITHUB_SHA"
+          fi
+
+      - name: Verify standalone Go Compose through panel-web
+        if: matrix.image.name == 'iceslab-frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         run: |
           set -euo pipefail
           docker pull postgres:16-alpine
           docker pull redis:7-alpine
-          ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/iceslab-panel:sha-${GITHUB_SHA::7}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/iceslab-panel:${GITHUB_REF_NAME#v}"
-          fi
-          docker pull "$ref"
-          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
-          docker tag "$ref" "$GO_PANEL_IMAGE"
-          test "$(docker image inspect -f '{{json .Config.Cmd}}' "$GO_PANEL_IMAGE")" = '["api"]'
+          pull_verified() {
+            local role=$1 image=$2 cmd=$3 entrypoint=$4 ref actual_cmd
+            ref="$GO_CI_IMAGE_PREFIX/iceslab-$role:sha-${GITHUB_SHA::7}"
+            docker pull "$ref"
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref")" = "$GITHUB_SHA"
+            actual_cmd=$(docker image inspect -f '{{json .Config.Cmd}}' "$ref")
+            if [[ "$cmd" == null && "$actual_cmd" == '[]' ]]; then actual_cmd=null; fi
+            test "$actual_cmd" = "$cmd"
+            test "$(docker image inspect -f '{{json .Config.Entrypoint}}' "$ref")" = "$entrypoint"
+            docker tag "$ref" "$image"
+          }
+          pull_verified backend "$GO_PANEL_IMAGE" '["api"]' '["iceslab"]'
+          pull_verified sub "$GO_SUB_IMAGE" '["sub"]' '["iceslab"]'
+          pull_verified node "$GO_NODE_IMAGE" 'null' '["/usr/local/bin/iceslab-node"]'
+          bash scripts/ops/go-images.sh verify "$GITHUB_SHA"
           docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
           node --test .github/scripts/release-notes.test.mjs
           bash -n scripts/install-go.sh
@@ -2503,23 +2651,23 @@ jobs:
           python3 -I scripts/loadstand/test-go-b2.py --limit-wave
 
       - name: Restore v0.3.1 stores, migrate to Go and roll back to Fastify
-        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+        if: matrix.image.name == 'iceslab-frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         env:
-          GO_PANEL_IMAGE: iceslab-go:compose-probe
-          GO_SYNTH_IMAGE: iceslab-synth:compose-probe
           LEGACY_IMAGE: iceslab-legacy-qa:5db461a9
           LEGACY_SHA: 5db461a9bb486d67992abec21a69ee7e04ab7950
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$LEGACY_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$LEGACY_SHA"
           legacy=$(mktemp -d "$RUNNER_TEMP/legacy.XXXXXXXX")
+          trap 'rm -rf "$legacy"' EXIT
           git archive "$LEGACY_SHA" | tar -x -C "$legacy"
           docker build --build-arg "NODE_VERSION=$(cat "$legacy/.nvmrc")-alpine" \
             -f "$legacy/apps/panel-backend/Dockerfile" -t "$LEGACY_IMAGE" "$legacy"
           python3 -I scripts/ops/test-go-legacy-upgrade.py
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+        if: matrix.image.name == 'iceslab-frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         with:
           go-version: '1.27.3'
           cache-dependency-path: |
@@ -2527,10 +2675,8 @@ jobs:
             apps/node/go.sum
 
       - name: Compare Fastify and Go on the same Gherkin scenarios
-        if: matrix.image.name == 'iceslab-panel-web' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
+        if: matrix.image.name == 'iceslab-frontend' && github.event_name == 'push' && (github.ref == 'refs/heads/blackhole' || startsWith(github.ref, 'refs/tags/v'))
         env:
-          GO_PANEL_IMAGE: iceslab-go:compose-probe
-          GO_WEB_IMAGE: iceslab-frontend:proxy
           LEGACY_IMAGE: iceslab-legacy-qa:5db461a9
         run: python3 -I scripts/ops/test-go-paired-features.py
 
@@ -2549,7 +2695,7 @@ jobs:
           set -euo pipefail
           start() {
             local name="$1" port="$2"; shift 2
-            docker run -d --name "$name" --network proxy-net -p "127.0.0.1:${port}:80" "$@" iceslab-frontend:proxy
+            docker run -d --name "$name" --network proxy-net -p "127.0.0.1:${port}:80" "$@" "$GO_WEB_IMAGE"
             for i in $(seq 1 30); do
               if curl -fsS "http://127.0.0.1:${port}/" >/dev/null 2>&1; then return 0; fi
               sleep 1
@@ -2591,7 +2737,7 @@ jobs:
           expect_spa http://127.0.0.1:8082/s2/tok-123
 
       - name: Panel assets negotiate the gzip representation verified by the budget
-        if: matrix.image.name == 'iceslab-panel-web'
+        if: matrix.image.name == 'iceslab-frontend'
         run: |
           set -euo pipefail
           root=/usr/share/nginx/html
@@ -2625,7 +2771,7 @@ jobs:
              server.listen(8443)"
           docker run -d --name fe-go --network proxy-net -p 127.0.0.1:8083:80 \
             -e SUBSCRIPTION_GO_HOST=sub-origin:8443 \
-            -v "$certdir/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro" iceslab-frontend:proxy
+            -v "$certdir/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro" "$GO_WEB_IMAGE"
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8083/sub/fixture >/dev/null; then break; fi
             sleep 1
@@ -2654,7 +2800,7 @@ jobs:
       # The first admin is the installer's: no spelling of the route gets through.
       # --path-as-is, or curl would normalize the dot segments itself.
       - name: Registration is refused from outside, however it is spelled
-        if: matrix.image.name == 'iceslab-panel-web'
+        if: matrix.image.name == 'iceslab-frontend'
         run: |
           set -euo pipefail
           for path in \
@@ -2681,17 +2827,19 @@ jobs:
       # A value the backend would refuse stops the container with a reason,
       # instead of reaching a location line.
       - name: A prefix the backend would refuse is refused here too
+        env:
+          PREFIX_DIAGNOSTIC: ${{ matrix.image.name == 'iceslab-frontend' && 'iceslab-panel-web' || 'iceslab-frontend' }}
         run: |
           set -euo pipefail
           for bad in '/s2;x' 'sub' '/api'; do
             if docker run --rm --network proxy-net -e "SUBSCRIPTION_PATH_PREFIX=$bad" \
-                 iceslab-frontend:proxy nginx -t >/tmp/bad.log 2>&1; then
+                 "$GO_WEB_IMAGE" nginx -t >/tmp/bad.log 2>&1; then
               cat /tmp/bad.log
               echo "::error::SUBSCRIPTION_PATH_PREFIX=$bad was accepted"
               exit 1
             fi
             out=$(cat /tmp/bad.log)
-            if [[ "$out" != *"${{ matrix.image.name }}: SUBSCRIPTION_PATH_PREFIX=\"$bad\""* ]]; then
+            if [[ "$out" != *"$PREFIX_DIAGNOSTIC: SUBSCRIPTION_PATH_PREFIX=\"$bad\""* ]]; then
               echo "$out"
               echo "::error::$bad was refused, but not by the prefix check"
               exit 1
@@ -2736,13 +2884,98 @@ jobs:
   # So it takes the filter OUTPUTS as well as the results and reads them
   # together. Protect `develop` and `main` with THIS check and nothing else.
   # ───────────────────────────────────────────────────────────────────────
+  docker-release:
+    name: Publish immutable Go release tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [docker, smoke, frontend-proxy]
+    concurrency:
+      group: go-image-release-${{ github.ref }}
+      cancel-in-progress: false
+    if: >-
+      !cancelled() && needs.docker.result == 'success' && needs.smoke.result == 'success' &&
+      needs.frontend-proxy.result == 'success' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Classify the release tag
+        id: release
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ "$tag" =~ ^v0\.[0-3](\.|$) || "$tag" == v0.4.0-rc.1 ]]; then
+            echo 'Historical release: validated SHA images only.'
+            exit 0
+          fi
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo 'Expected a Docker-compatible version tag' >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          # Reject spellings Docker metadata could otherwise normalize to an old alias.
+          [[ "$version" != 0.4.0-rc.1 && ! "$version" =~ ^0\.[0-3]\. ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.release.outputs.version != ''
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify and publish the same four image digests
+        if: steps.release.outputs.version != ''
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if (( ${#VERSION} > 128 )); then exit 1; fi
+          read_digest() {
+            python3 -I -c 'import json, sys; print(json.load(sys.stdin)["digest"])'
+          }
+          declare -a publish=()
+          for role in backend frontend node sub; do
+            package="$GO_CI_IMAGE_PREFIX/iceslab-$role"
+            source="$package:sha-${GITHUB_SHA::7}"
+            release="$package:$VERSION"
+            digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$source" | read_digest)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker pull "$package@$digest"
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$package@$digest")" = "$GITHUB_SHA"
+            if result=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$release" 2>&1); then
+              existing=$(read_digest <<<"$result")
+              if [[ "$existing" != "$digest" ]]; then
+                echo "Refusing to overwrite $release ($existing != $digest)" >&2
+                exit 1
+              fi
+              echo "Already published: $release ($digest)"
+            else
+              if ! grep -Eiq 'manifest unknown|not found' <<<"$result" ||
+                 grep -Eiq 'unauthorized|denied|timeout|connection|lookup' <<<"$result"; then
+                printf '%s\n' "$result" >&2
+                exit 1
+              fi
+              publish+=("$package@$digest" "$release")
+            fi
+          done
+          for ((i=0; i<${#publish[@]}; i+=2)); do
+            source="${publish[i]}"
+            release="${publish[i+1]}"
+            docker buildx imagetools create --prefer-index=false --tag "$release" "$source"
+            actual=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$release" | read_digest)
+            [[ "$actual" == "${source##*@}" ]]
+          done
+
   gate:
     name: gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
     needs:
-      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, panel, standalone-panel, node-agent, go-lint, docker, smoke, frontend-proxy]
+      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, panel, standalone-panel, node-agent, go-lint, docker, smoke, frontend-proxy, docker-release]
     steps:
       - name: Every check accounted for
         env:
@@ -2810,7 +3043,7 @@ jobs:
             esac
           elif [ "$EVENT" = "workflow_dispatch" ]; then
             case "$REF" in
-              refs/heads/main|refs/heads/develop) docker_may_skip=no ;;
+              refs/heads/main|refs/heads/develop|refs/heads/blackhole) docker_may_skip=no ;;
             esac
           elif [ "$EVENT" = "pull_request" ] && [ "$SAME_REPO" = "true" ]; then
             docker_may_skip=no
@@ -2819,6 +3052,9 @@ jobs:
           # Smoke follows docker: no image, nothing to boot.
           check smoke "$docker_may_skip"
           check frontend-proxy "$docker_may_skip"
+          release_may_skip=yes
+          if [[ "$EVENT" == push && "$REF" == refs/tags/v* ]]; then release_may_skip=no; fi
+          check docker-release "$release_may_skip"
 
           {
             echo "### gate"

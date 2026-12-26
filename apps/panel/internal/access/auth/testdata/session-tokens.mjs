@@ -1,12 +1,15 @@
 // Writes ../session_tokens_test.go: tokens made and judged by the old backend's library.
 // A _test.go file because the secret scan passes those by path and these are JWTs,
 // signed with the public secret below.
-// Run from apps/panel-backend: node ../panel/internal/access/auth/testdata/session-tokens.mjs
+// Run from the repository root with ICESLAB_ARCHIVE_ROOT set to the extracted
+// archived build.
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { isAbsolute, join, dirname } from 'node:path';
 
-const require = createRequire(join(process.cwd(), 'package.json'));
+const archiveRoot = process.env.ICESLAB_ARCHIVE_ROOT;
+if (!archiveRoot || !isAbsolute(archiveRoot)) throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+const require = createRequire(join(archiveRoot, 'apps/panel-backend/package.json'));
 const jwtDir = dirname(require.resolve('@fastify/jwt/package.json'));
 const { createSigner, createVerifier } = createRequire(join(jwtDir, 'package.json'))('fast-jwt');
 

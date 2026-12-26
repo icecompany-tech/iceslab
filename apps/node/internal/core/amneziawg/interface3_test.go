@@ -63,7 +63,7 @@ func TestTheGeometryThePanelMintsIsOneTheAgentRenders(t *testing.T) {
 //
 // ⚠ Reads a file outside the package: `go test -count=1` locally.
 func TestTheClientConfCarriesWhatTheNodeRuns(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "panel-backend", "src", "core-adapters", "amneziawg", "__testdata__", "wgconf-awg3.conf"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "wgconf-awg3.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -283,10 +283,11 @@ func TestRecordedChainLegDialFamilies(t *testing.T) {
 	}
 }
 
-// The xray goldens of the old backend (cascades/__testdata__/xray-*.json) are outputs
+// The archived Fastify xray goldens (cascades/__testdata__/xray-*.json) are outputs
 // the vectors hold.
 func TestTheVectorsHoldTheXrayGoldens(t *testing.T) {
-	files, err := filepath.Glob("../../../../panel-backend/src/modules/cascades/__testdata__/xray-*.json")
+	dir := filepath.Join("..", "testdata", "legacy-cascades", "__testdata__")
+	files, err := filepath.Glob(filepath.Join(dir, "xray-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no xray goldens: %v", err)
 	}

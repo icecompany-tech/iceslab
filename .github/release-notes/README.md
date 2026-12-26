@@ -31,3 +31,7 @@ agent downloads and verification commands.
 Omit empty sections. Run `node --test .github/scripts/release-notes.test.mjs`
 before tagging. Check the exact image names, the pre-release flag and
 the previous stable version.
+
+Future Go releases list four images: `iceslab-backend`, `iceslab-frontend`,
+`iceslab-sub` and `iceslab-node`. The historical `v0.3.x` and
+`v0.4.0-rc.1` image blocks are compatibility output and must remain unchanged.

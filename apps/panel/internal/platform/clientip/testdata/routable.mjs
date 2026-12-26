@@ -1,8 +1,13 @@
 // Writes routable.json: what the old backend's isPublicRoutableIp answers.
-// Run from apps/panel-backend: pnpm exec tsx ../panel/internal/platform/clientip/testdata/routable.mjs
+// Run from the repository root with ICESLAB_ARCHIVE_ROOT set to the extracted
+// archived build.
 import { writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-import { isPublicRoutableIp } from '../../../../../panel-backend/src/lib/util/ip.ts';
+const archiveRoot = process.env.ICESLAB_ARCHIVE_ROOT;
+if (!archiveRoot || !isAbsolute(archiveRoot)) throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+const { isPublicRoutableIp } = await import(pathToFileURL(join(archiveRoot, 'apps/panel-backend/src/lib/util/ip.ts')).href);
 
 const addresses = [
   '8.8.8.8', '45.33.1.1', '192.0.2.1', '198.51.100.1', '203.0.113.9', '240.0.0.1', '255.255.255.255',

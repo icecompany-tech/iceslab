@@ -1,11 +1,13 @@
 // Writes proxy-addr.json: what the old backend's libraries answer for each chain.
-// Run from apps/panel-backend, which has @fastify/proxy-addr's parent installed:
-//   node ../panel/internal/platform/clientip/testdata/proxy-addr.mjs
+// Run from the repository root with ICESLAB_ARCHIVE_ROOT set to an extracted
+// archived build whose Fastify dependencies are installed.
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { isAbsolute, join, dirname } from 'node:path';
 
-const require = createRequire(join(process.cwd(), 'package.json'));
+const archiveRoot = process.env.ICESLAB_ARCHIVE_ROOT;
+if (!archiveRoot || !isAbsolute(archiveRoot)) throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+const require = createRequire(join(archiveRoot, 'apps/panel-backend/package.json'));
 const fastifyDir = dirname(require.resolve('fastify/package.json'));
 const fromFastify = createRequire(join(fastifyDir, 'package.json'));
 const proxyaddr = fromFastify('@fastify/proxy-addr');

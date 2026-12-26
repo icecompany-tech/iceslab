@@ -11,7 +11,7 @@ import (
 )
 
 // The synthetic inputs are the ones used to record templates-default.golden.json
-// in panel-backend/src/modules/subscription/formats/__testdata__.
+// in the archived Fastify subscription-format fixture.
 func defaultConfigFixtureEndpoints() []render.ConfigEndpoint {
 	const id = "11111111-1111-4111-8111-111111111111"
 	xray := func(name, host, subprotocol, net, sec, sni, fp string) render.ConfigEndpoint {

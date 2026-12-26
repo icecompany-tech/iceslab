@@ -1,6 +1,6 @@
 # Документация IceSLab
 
-Срез ветки `blackhole` от 26.12.2026, коммит `4a486195`. Здесь разрабатывается Go-панель 0.4.0. Установщик из [README](README.ru.md) по приведённой там команде устанавливает версию из тега. Для воспроизводимой проверки изменений ветки зафиксируйте полный SHA и используйте [инструкцию Go Compose](scripts/ops/go-compose.md).
+Ветка `blackhole`, 26.12.2026. Переход на четыре образа после `c036f810`. Здесь разрабатывается Go-панель 0.4.0. Установщик из [README](README.ru.md) по приведённой там команде устанавливает версию из тега. Для воспроизводимой проверки изменений ветки зафиксируйте полный SHA и используйте [инструкцию Go Compose](scripts/ops/go-compose.md).
 
 ## Эксплуатация
 
@@ -24,6 +24,6 @@
 
 ## Совместимость и история
 
-Для линии 0.3.x сохранены [панель Fastify](apps/panel-backend/README.md), [адаптеры](apps/panel-backend/src/core-adapters/README.md), [старый интерфейс](apps/panel-frontend/README.md) и [dev container](.devcontainer/README.md). Сверяйте общие типы в [packages/shared](packages/shared/README.md).
+Для отката на [0.3.1](https://github.com/icecompany-tech/iceslab/tree/v0.3.1) используйте отдельную копию соответствующего тега. Старые приложения и адаптеры доступны в [последней совместной ревизии](https://github.com/icecompany-tech/iceslab/tree/c036f810339e0e0ffab419be1595fb9d2614ca66/apps). Инструкции по [dev container](.devcontainer/README.md) и [общим типам](packages/shared/README.md) относятся к текущей ветке.
 
 Описание [0.4.0-rc.1](.github/release-notes/v0.4.0-rc.1.md) относится к своему тегу. История 0.3.x — [rc.1](.github/release-notes/v0.3.0-rc.1.md), [rc.2](.github/release-notes/v0.3.0-rc.2.md), [0.3.0](.github/release-notes/v0.3.0.md), [0.3.1](.github/release-notes/v0.3.1.md).

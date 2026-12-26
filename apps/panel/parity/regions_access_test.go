@@ -45,7 +45,7 @@ type regionAnswer struct {
 	Body   json.RawMessage `json:"body"`
 }
 
-// With ICESLAB_BACKEND set to blackhole/apps/panel-backend (dependencies and
+// With ICESLAB_BACKEND set to an extracted archived build (dependencies and
 // generated Prisma client installed), set REGIONS_PARITY_DATABASE_URL to an empty,
 // migrated, local PostgreSQL database named iceslab_regions_parity with its session time zone set to UTC.
 // From apps/panel: go test ./parity -run '^TestRegionsAccessParity$' -count=1
@@ -61,7 +61,7 @@ func TestRegionsAccessParity(t *testing.T) {
 	}
 	backend := os.Getenv("ICESLAB_BACKEND")
 	if !filepath.IsAbs(backend) {
-		t.Fatal("set ICESLAB_BACKEND to the absolute path of the blackhole apps/panel-backend checkout")
+		t.Fatal("set ICESLAB_BACKEND to the absolute path of the extracted archived build")
 	}
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, dsn)

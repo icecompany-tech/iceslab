@@ -19,6 +19,8 @@ OVERLAY = """
 networks:
   default: {internal: true}
 services:
+  sub:
+    image: ${GO_SUB_IMAGE:?required}
   api:
     ports: !reset []
     environment:
@@ -303,6 +305,9 @@ def exercise(source, target):
 
 
 def main(root, scenario=exercise, web=None):
+    check(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
+    if not web:
+        check(os.environ.get("GO_SYNTH_IMAGE"), "GO_SYNTH_IMAGE is required")
     certificates(root)
     overlay = OVERLAY
     if web:
@@ -320,6 +325,7 @@ def main(root, scenario=exercise, web=None):
     env.update(GO_TLS_DIR=root.as_posix(), GO_PG_PASSWORD=secrets.token_hex(24),
                GO_JWT_SECRET=secrets.token_hex(32), GO_PUBLIC_URL="https://panel.invalid",
                GO_PANEL_PUBLIC_IP="127.0.0.1", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
+               GO_SUB_IMAGE=os.environ["GO_SUB_IMAGE"],
                LEGACY_IMAGE=os.environ["LEGACY_IMAGE"])
     name = "iceslab-cutover-" + secrets.token_hex(6)
     if web:

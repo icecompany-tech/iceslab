@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/testsupport/legacyarchive"
 )
 
 // Enable with PANEL_NODE_MATERIAL_TEST_FASTIFY=1 in an installed workspace.
@@ -20,7 +21,7 @@ func TestFastifyIssuanceRoundTrip(t *testing.T) {
 	run := func(source string, input []byte) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "node", "--import", "tsx", "--input-type=module", "--eval", source)
-		cmd.Dir = filepath.Join("..", "..", "..", "..", "panel-backend")
+		cmd.Dir = legacyarchive.Root(t)
 		cmd.Stdin = bytes.NewReader(input)
 		out, e := cmd.Output()
 		if e != nil {

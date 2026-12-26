@@ -1,10 +1,15 @@
 import {writeFileSync} from 'node:fs';
-import {prisma} from '../../../../panel-backend/src/prisma.js';
-import {catalogInventory} from '../../../../panel-backend/src/modules/core-releases/entries.js';
-import {managedCatalog,managedChoices,wizardChoices} from '../../../../panel-backend/src/modules/core-releases/xray-catalog.js';
-import {catalog,hysteriaReleaseReady,allowed,native} from '../../../../panel-backend/src/modules/core-releases/catalog.js';
-import {recipeDetail} from '../../../../panel-backend/src/modules/core-releases/install-recipes.js';
+import {isAbsolute,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 async function main(){
+ const archiveRoot=process.env.ICESLAB_ARCHIVE_ROOT;
+ if(!archiveRoot||!isAbsolute(archiveRoot))throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+ const legacy=(path:string)=>pathToFileURL(join(archiveRoot,path)).href;
+ const {prisma}=await import(legacy('apps/panel-backend/src/prisma.js'));
+ const {catalogInventory}=await import(legacy('apps/panel-backend/src/modules/core-releases/entries.js'));
+ const {managedCatalog,managedChoices,wizardChoices}=await import(legacy('apps/panel-backend/src/modules/core-releases/xray-catalog.js'));
+ const {catalog,hysteriaReleaseReady,allowed,native}=await import(legacy('apps/panel-backend/src/modules/core-releases/catalog.js'));
+ const {recipeDetail}=await import(legacy('apps/panel-backend/src/modules/core-releases/install-recipes.js'));
  const u=new URL(process.env.DATABASE_URL!); if(u.hostname!=='127.0.0.1'||u.pathname!=='/corerelease_test')throw new Error('local corerelease_test required');
  const custom='ca145111-0000-4000-8000-000000000007';
  const rows:Record<string,unknown>={};

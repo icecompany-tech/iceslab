@@ -114,6 +114,9 @@ if [[ ${1:-} == -I ]]; then
     *) exit 2 ;;
   esac
 fi
+if [[ ${1:-} == -c && ${2:-} == *'candidate has an invalid'* ]]; then
+  exec /usr/bin/python3 "$@"
+fi
 cat >/dev/null
 printf '0 0\n'
 MOCK_PYTHON
@@ -224,9 +227,25 @@ for arg in "$@"; do
 done || true
 log "compose|$op|$*"
 case "$op" in
-  config|start|pull) exit 0 ;;
+  config)
+    if [[ "$*" == *' --format json'* ]]; then
+      env_file=''
+      for ((i=1; i<$#; i++)); do
+        if [[ ${!i} == --env-file ]]; then j=$((i + 1)); env_file=${!j}; break; fi
+      done
+      [[ "$env_file" == */next.env && -f "$env_file" ]]
+      panel=$(sed -n 's/^GO_PANEL_IMAGE=//p' "$env_file")
+      web=$(sed -n 's/^GO_WEB_IMAGE=//p' "$env_file")
+      sub=$(sed -n 's/^GO_SUB_IMAGE=//p' "$env_file")
+      [[ ${MOCK_SCENARIO:-} != sub-image-drift ]] || sub=$panel
+      printf '{"services":{"migrate":{"image":"%s"},"api":{"image":"%s"},"frontend":{"image":"%s"},"sub":{"image":"%s","command":["sub"],"build":{"target":"sub"}}}}\n' "$panel" "$panel" "$web" "$sub"
+    fi
+    exit 0
+    ;;
+  start|pull) exit 0 ;;
   build)
     [[ ${MOCK_SCENARIO:-} != build-fail ]] || exit 38
+    [[ ${MOCK_SCENARIO:-} != sub-build-fail || ${@: -1} != sub ]] || exit 38
     exit 0
     ;;
   ps)
@@ -340,7 +359,12 @@ project=iceslab-go-scenario
 
 setup_case() {
   case_root="$tmp/$1"; base="$case_root/go"; mkdir -p "$base/src" "$case_root/no-legacy"
-  printf '%s\n' "$source_sha" >"$base/installed"; printf 'GO_HTTP_PORT=3181\n' >"$base/go.env"
+  printf '%s\n' "$source_sha" >"$base/installed"
+  {
+    printf '%s\n' GO_HTTP_PORT=3181 GO_PANEL_IMAGE=iceslab-go-panel:old GO_WEB_IMAGE=iceslab-go-web:old GO_NODE_IMAGE=kept
+    if [[ "$1" == health-fail ]]; then printf '%s\n' GO_SUB_IMAGE=iceslab-sub:old; fi
+  } >"$base/go.env"
+  cp "$base/go.env" "$case_root/old.env"
   : >"$case_root/actions"; : >"$case_root/git.log"; : >"$case_root/health.count"; : >"$case_root/river-queries"; printf '%s\n' old >"$case_root/state"
   {
     printf '%s\n' 'api|1111111111111111' 'sub|1111111111111112' 'frontend|1111111111111113'
@@ -389,9 +413,41 @@ assert_status() {
   fi
 }
 
-setup_case success; run_deploy; assert_status 0 success
+for candidate in alias separate backend-residue frontend-residue; do
+  setup_case "ambiguous-go-src-$candidate"
+  mkdir -p "$base/src/apps/panel"
+  touch "$base/src/docker-compose.go.yml" "$base/src/apps/panel/Dockerfile" "$base/src/.env.production"
+  case $candidate in
+    alias) export ICESLAB_DIR="$base/src" ;;
+    backend-residue) mkdir -p "$base/src/apps/panel-backend/node_modules" ;;
+    frontend-residue) mkdir -p "$base/src/apps/panel-frontend/dist" ;;
+  esac
+  cp "$MOCK_RUNNING_IDS" "$case_root/old-running"
+  run_deploy; assert_status 1 "ambiguous-go-src-$candidate"
+  grep -Fq 'ambiguous legacy inventory' "$case_root/output"
+  [[ $(<"$base/installed") == "$source_sha" && ! -e "$base/rollback" ]]
+  cmp "$case_root/old.env" "$base/go.env"
+  cmp "$case_root/old-running" "$MOCK_RUNNING_IDS"
+  [[ ! -s "$MOCK_ACTIONS" && ! -s "$MOCK_GIT_LOG" ]]
+done
+printf 'PASS deploy rejects ambiguous legacy inventory at its own src\n'
+
+setup_case success
+mkdir -p "$base/src/apps/panel" "$base/src/apps/panel-backend/node_modules" "$base/src/apps/panel-frontend/dist"
+touch "$base/src/docker-compose.go.yml" "$base/src/apps/panel/Dockerfile"
+export ICESLAB_DIR="$base/src"
+run_deploy; assert_status 0 success
 assert_no_action 'queue-preflight|'
 saved=$(recovery_dir); [[ -n "$saved" && -d "$saved/src" && -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]]
+cmp "$case_root/old.env" "$saved/go.env"
+sub_image=$(sed -n 's/^GO_SUB_IMAGE=//p' "$base/go.env")
+[[ "$sub_image" == "iceslab-sub:${target_sha:0:12}-"* ]]
+tag=${sub_image#iceslab-sub:}
+grep -Fxq "GO_PANEL_IMAGE=iceslab-backend:$tag" "$base/go.env"
+grep -Fxq "GO_WEB_IMAGE=iceslab-frontend:$tag" "$base/go.env"
+grep -Fxq 'GO_NODE_IMAGE=kept' "$base/go.env"
+[[ $(grep -c '^GO_SUB_IMAGE=' "$base/go.env") == 1 ]]
+[[ $(action_line 'compose|build|' ' sub') -lt $(action_line 'compose|stop|' '') ]]
 [[ $(<"$base/installed") == "$target_sha" ]]; has_action 'compose|build|'; has_action 'compose|down|'; has_action 'compose|up|'
 assert_no_action 'compose|start|'; assert_old_helper_blocked
 
@@ -532,7 +588,18 @@ setup_case publish-fail; run_deploy; assert_status 1 publish-fail
 [[ $(<"$base/installed") == "$source_sha" ]]
 assert_no_action 'compose|stop|'; assert_no_action 'docker|start|'; assert_no_action 'compose|up|'
 
+setup_case sub-build-fail; run_deploy; assert_status 38 sub-build-fail
+[[ $(<"$base/installed") == "$source_sha" ]]
+cmp "$case_root/old.env" "$base/go.env"
+assert_no_action 'compose|stop|'; assert_no_action 'compose|up|'
+
+setup_case sub-image-drift; run_deploy; assert_status 1 sub-image-drift
+grep -Fq 'cannot resolve candidate images' "$case_root/output"
+cmp "$case_root/old.env" "$base/go.env"
+assert_no_action 'compose|build|'; assert_no_action 'compose|stop|'; assert_no_action 'compose|up|'
+
 setup_case final-publish-fail; run_deploy; assert_status 1 final-publish-fail
+cmp "$case_root/old.env" "$base/go.env"
 saved=$(recovery_dir); [[ -n "$saved" && -f "$saved/rollback-required" && -d "$saved/failed" && -d "$base/src" ]]
 has_field "$saved/rollback-required" 'phase=publishing'; assert_pending_stamp; [[ $(action_count 'compose|down|') == 2 ]]
 
@@ -699,6 +766,8 @@ assert_no_action_text 'docker|stop|' '1111111111111114'; assert_no_action_text '
 assert_pending_stamp
 
 setup_case health-fail; run_deploy; assert_status 1 health-fail
+cmp "$case_root/old.env" "$base/go.env"
+grep -Fxq 'GO_SUB_IMAGE=iceslab-sub:old' "$base/go.env"
 saved=$(recovery_dir)
 if [[ -z "$saved" || ! -f "$saved/rollback-required" || ! -d "$saved/failed" || ! -d "$base/src" ]]; then
   printf 'FAIL health-fail files under %s\n' "$base" >&2

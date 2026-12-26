@@ -23,9 +23,9 @@ import { pathToFileURL } from 'node:url';
 
 export const CHANGELOGEN_VERSION = '0.6.2';
 
-// Имена образов, которые публикует job `docker` в ci.yml. Тест держит этот
-// список равным матрице оттуда, чтобы релиз не называл образ, которого нет.
-export const IMAGES = ['iceslab-panel', 'iceslab-panel-web', 'iceslab-node'];
+// Images for future Go releases. Historical 0.3.x and 0.4.0-rc.1 use the
+// explicit compatibility lists in imageBlock below and must not be rewritten.
+export const IMAGES = ['iceslab-backend', 'iceslab-frontend', 'iceslab-node', 'iceslab-sub'];
 
 const TAG_RE = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$/;
 
@@ -138,7 +138,9 @@ export function imageBlock(tag, sha, owner) {
   const { major, minor } = parseTag(tag);
   const names = major === 0 && minor < 4
     ? ['iceslab-backend', 'iceslab-frontend', 'iceslab-panel-web', 'iceslab-node']
-    : IMAGES;
+    : tag === 'v0.4.0-rc.1'
+      ? ['iceslab-panel', 'iceslab-panel-web', 'iceslab-node']
+      : IMAGES;
   const lines = names.flatMap((name) => [
     `ghcr.io/${owner}/${name}:${version}`,
     `ghcr.io/${owner}/${name}:sha-${short}`,

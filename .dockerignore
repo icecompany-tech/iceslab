@@ -8,8 +8,10 @@
 **/*.tsbuildinfo
 **/coverage
 
-# Generated Prisma client (regenerated inside the builder)
-apps/panel-backend/src/generated
+# Legacy Node panels remain in git for rollback/archive, but are not inputs to
+# current Go and panel-web images.
+apps/panel-backend
+apps/panel-frontend
 
 # Go build artefacts
 apps/node/iceslab-node

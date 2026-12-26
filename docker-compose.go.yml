@@ -1,14 +1,16 @@
 # Independent project. Never attach these writers to a running legacy panel.
 name: iceslab-go
 x-dsn: &dsn "postgres://${GO_PG_USER:-postgres}:${GO_PG_PASSWORD:?use a random hex password}@postgres:5432/${GO_PG_DATABASE:-iceslab}?sslmode=disable"
-x-image: &image "${GO_PANEL_IMAGE:-iceslab-go-panel:local}"
+x-backend-image: &backend-image "${GO_PANEL_IMAGE:-iceslab-backend:local}"
+x-frontend-image: &frontend-image "${GO_WEB_IMAGE:-iceslab-frontend:local}"
+x-sub-image: &sub-image "${GO_SUB_IMAGE:-iceslab-sub:local}"
 x-notify: &notify
   ICESLAB_STAND_WEBHOOK_URLS: ${GO_WEBHOOK_URLS:-}
   ICESLAB_STAND_WEBHOOK_SECRET: ${GO_WEBHOOK_SECRET:-}
   ICESLAB_STAND_TELEGRAM_BOT_TOKEN: ${GO_TELEGRAM_BOT_TOKEN:-}
   ICESLAB_STAND_TELEGRAM_CHAT_ID: ${GO_TELEGRAM_CHAT_ID:-}
 x-worker: &worker
-  image: *image
+  image: *backend-image
   restart: unless-stopped
   healthcheck: {disable: true}
   depends_on:
@@ -38,7 +40,7 @@ services:
       interval: 3s
       retries: 20
   migrate:
-    image: *image
+    image: *backend-image
     build:
       context: .
       dockerfile: apps/panel/Dockerfile
@@ -79,7 +81,11 @@ services:
       interval: 5s
       retries: 12
   sub:
-    image: *image
+    image: *sub-image
+    build:
+      context: .
+      dockerfile: apps/panel/Dockerfile
+      target: sub
     command: [sub]
     network_mode: service:api
     restart: unless-stopped
@@ -106,7 +112,7 @@ services:
       interval: 5s
       retries: 12
   frontend:
-    image: ${GO_WEB_IMAGE:-iceslab-go-web:local}
+    image: *frontend-image
     build:
       context: .
       dockerfile: apps/panel-web/Dockerfile
@@ -118,6 +124,10 @@ services:
     environment:
       ICESLAB_LOCAL_GO: "1"
       SUBSCRIPTION_PATH_PREFIX: ${GO_SUB_PREFIX:-/sub}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      retries: 12
   memberships:
     <<: *worker
     command: [worker, memberships]

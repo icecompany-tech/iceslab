@@ -12,6 +12,12 @@ go_install_partial() {
     [[ -e "$root/src" || -e "$root/installed" || -e "$root/go.env" ]] && ! go_install_present "$root"
 }
 
+go_only_checkout() {
+    local root=${1:?checkout root}
+    [[ -f "$root/docker-compose.go.yml" && -f "$root/apps/panel/Dockerfile" &&
+        ! -d "$root/apps/panel-backend" && ! -d "$root/apps/panel-frontend" ]]
+}
+
 legacy_install_present() {
     local root=${1:?legacy install root}
     [[ -f "$root/.env.production" ]] ||
@@ -115,9 +121,19 @@ go_route_require_legacy_compatibility() {
 go_route_state() {
     local go_root=${1:?go install root}
     local legacy_root=${2:?legacy install root}
+    # A legacy marker under the installed src is ambiguous even if ignored
+    # legacy build artifacts remain. Also reject a separate Go-only legacy root.
+    if [[ -e "$go_root/src/.env.production" || -L "$go_root/src/.env.production" ]] ||
+        { [[ -e "$legacy_root/.env.production" || -L "$legacy_root/.env.production" ]] &&
+            go_only_checkout "$legacy_root"; }; then
+        printf 'iceslab: ambiguous legacy inventory in a Go checkout; verify the separate legacy root.\n' >&2
+        return 3
+    fi
     if legacy_install_present "$legacy_root"; then
         printf '%s\n' legacy
-    elif go_install_present "$go_root"; then
+        return
+    fi
+    if go_install_present "$go_root"; then
         printf '%s\n' go
     elif go_install_partial "$go_root"; then
         printf '%s\n' go-incomplete

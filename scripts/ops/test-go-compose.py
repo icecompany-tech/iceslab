@@ -420,6 +420,8 @@ def exercise(compose, root, *, interactive=False):
 
 def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
     check_agent_events()
+    require(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
+    require(os.environ.get("GO_SYNTH_IMAGE"), "GO_SYNTH_IMAGE is required")
     certificates(root)
     project = "iceslab-qa-" + secrets.token_hex(6)
     # The ingress network publishes only nginx. Workers cannot contact external services.
@@ -428,6 +430,8 @@ def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
   default: {internal: true}
   ingress: {}
 services:
+  sub:
+    image: ${GO_SUB_IMAGE:?required}
   synth:
     profiles: [fleet]
     image: ${GO_SYNTH_IMAGE:?required}
@@ -448,7 +452,8 @@ services:
     env.update(QA_SNAPSHOT_SECONDS=str(snapshot_seconds), GO_TLS_DIR=str(root), GO_PG_PASSWORD=secrets.token_hex(24), GO_HTTP_PORT="0",
                GO_JWT_SECRET=secrets.token_hex(32), GO_SUB_PREFIX="/qa", GO_PANEL_PUBLIC_IP="127.0.0.1",
                GO_PUBLIC_URL="https://panel.invalid", GO_PANEL_IMAGE=os.environ["GO_PANEL_IMAGE"],
-               GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"], GO_SYNTH_IMAGE=os.environ["GO_SYNTH_IMAGE"])
+               GO_WEB_IMAGE=os.environ["GO_WEB_IMAGE"], GO_SUB_IMAGE=os.environ["GO_SUB_IMAGE"],
+               GO_SYNTH_IMAGE=os.environ["GO_SYNTH_IMAGE"])
 
     extra = []
     if overlay:

@@ -175,10 +175,10 @@ func TestEveryCallOfTheOldRenderersRendersTheSame(t *testing.T) {
 	t.Logf("compared recordings: %v", counts)
 }
 
-// The goldens of the old backend (cascades/__testdata__) are outputs the vectors
+// The archived Fastify goldens (cascades/__testdata__) are outputs the vectors
 // hold, so a vector set taken without them fails here.
 func TestTheVectorsHoldEveryGolden(t *testing.T) {
-	dir := "../../../../panel-backend/src/modules/cascades/__testdata__"
+	dir := filepath.Join("..", "testdata", "legacy-cascades", "__testdata__")
 	files, err := filepath.Glob(filepath.Join(dir, "chain*.json"))
 	if err != nil {
 		t.Fatal(err)

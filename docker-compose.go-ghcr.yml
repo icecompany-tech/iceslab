@@ -1,9 +1,9 @@
 # GHCR-only override for docker-compose.go.yml.
-# scripts/ops/go-images.sh must create GO_PANEL_IMAGE and GO_WEB_IMAGE from
-# one verified commit before this file is used. The base file remains the
-# local-build path.
-x-ghcr-panel: &ghcr-panel "${GO_PANEL_IMAGE:?run go-images.sh first}"
+# scripts/ops/go-images.sh must create all four image variables from one
+# verified commit before this file is used. The base file remains local-build.
+x-ghcr-backend: &ghcr-backend "${GO_PANEL_IMAGE:?run go-images.sh first}"
 x-ghcr-web: &ghcr-web "${GO_WEB_IMAGE:?run go-images.sh first}"
+x-ghcr-sub: &ghcr-sub "${GO_SUB_IMAGE:?run go-images.sh first}"
 
 services:
   postgres:
@@ -11,28 +11,29 @@ services:
   redis:
     pull_policy: never
   migrate:
-    image: *ghcr-panel
+    image: *ghcr-backend
     build: !reset null
     pull_policy: never
   api:
-    image: *ghcr-panel
+    image: *ghcr-backend
     pull_policy: never
   sub:
-    image: *ghcr-panel
+    image: *ghcr-sub
+    build: !reset null
     pull_policy: never
   frontend:
     image: *ghcr-web
     build: !reset null
     pull_policy: never
   memberships:
-    image: *ghcr-panel
+    image: *ghcr-backend
     pull_policy: never
   scheduler:
-    image: *ghcr-panel
+    image: *ghcr-backend
     pull_policy: never
   geo:
-    image: *ghcr-panel
+    image: *ghcr-backend
     pull_policy: never
   notifications:
-    image: *ghcr-panel
+    image: *ghcr-backend
     pull_policy: never

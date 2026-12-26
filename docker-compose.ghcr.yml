@@ -1,3 +1,4 @@
+# Legacy inventory descriptor. Build or deploy from the pinned legacy checkout.
 # GHCR-pull runtime for the Iceslab control-plane.
 #
 # Same topology as docker-compose.prod.yml, but the backend/frontend run
@@ -79,6 +80,7 @@ services:
   # One-shot: applies pending Prisma migrations from the pulled image, exits.
   migrate:
     image: ghcr.io/icecompany-tech/iceslab-backend:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-migrate
     logging: *default-logging
     mem_limit: 384m
@@ -95,6 +97,7 @@ services:
 
   backend:
     image: ghcr.io/icecompany-tech/iceslab-backend:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-backend
     logging: *default-logging
     mem_limit: 768m
@@ -147,6 +150,7 @@ services:
 
   frontend:
     image: ghcr.io/icecompany-tech/iceslab-panel-web:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-frontend
     logging: *default-logging
     mem_limit: 96m

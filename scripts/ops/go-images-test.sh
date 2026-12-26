@@ -13,24 +13,26 @@ set -Eeuo pipefail
 if [[ ${1:-} == image && ${2:-} == inspect ]]; then
     ref=$3
     case $ref in
-        *panel-web*) image=iceslab-panel-web ;;
+        *frontend*) image=iceslab-frontend ;;
+        *sub*) image=iceslab-sub ;;
         *node*) image=iceslab-node ;;
-        *) image=iceslab-panel ;;
+        *) image=iceslab-backend ;;
     esac
-    if [[ ${MOCK_MODE:-} == missing && $image == iceslab-node && $ref != *@sha256:* ]]; then
+    if [[ ${MOCK_MODE:-} == missing && $image == iceslab-sub && $ref != *@sha256:* ]]; then
         exit 1
     fi
     if [[ ${5:-} == '{{index .Config.Labels "org.opencontainers.image.revision"}}' ]]; then
-        if [[ ${MOCK_MODE:-} == mismatch && $image == iceslab-panel ]]; then
+        if [[ ${MOCK_MODE:-} == mismatch && $image == iceslab-backend ]]; then
             printf '0000000000000000000000000000000000000000\n'
         else
             printf '%s\n' "$MOCK_SHA"
         fi
     else
         case $image in
-            iceslab-panel) printf 'ghcr.io/icecompany-tech/iceslab-panel@sha256:%064d\n' 0 ;;
-            iceslab-panel-web) printf 'ghcr.io/icecompany-tech/iceslab-panel-web@sha256:%064d\n' 1 ;;
-            iceslab-node) printf 'ghcr.io/icecompany-tech/iceslab-node@sha256:%064d\n' 2 ;;
+            iceslab-backend) printf 'ghcr.io/icecompany-tech/iceslab-backend@sha256:%064d\n' 0 ;;
+            iceslab-frontend) printf 'ghcr.io/icecompany-tech/iceslab-frontend@sha256:%064d\n' 1 ;;
+            iceslab-sub) printf 'ghcr.io/icecompany-tech/iceslab-sub@sha256:%064d\n' 2 ;;
+            iceslab-node) printf 'ghcr.io/icecompany-tech/iceslab-node@sha256:%064d\n' 3 ;;
         esac
     fi
     exit 0
@@ -65,21 +67,22 @@ MOCK_MODE=missing run_expect_fail bash "$root/scripts/ops/go-images.sh" verify "
 images_env="$tmp/images.env"
 bash "$root/scripts/ops/go-images.sh" pull "$sha" "$images_env"
 grep -Fx "GO_IMAGE_SHA=$sha" "$images_env" >/dev/null
-grep -Fx 'GO_PANEL_IMAGE=ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000' "$images_env" >/dev/null
+grep -Fx 'GO_PANEL_IMAGE=ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000' "$images_env" >/dev/null
+grep -Fx 'GO_SUB_IMAGE=ghcr.io/icecompany-tech/iceslab-sub@sha256:0000000000000000000000000000000000000000000000000000000000000002' "$images_env" >/dev/null
 
 cat >"$mock_dir/config.json" <<'JSON'
 {
   "services": {
     "postgres": {"pull_policy": "never", "healthcheck": {}},
     "redis": {"pull_policy": "never", "healthcheck": {}},
-    "migrate": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
-    "api": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never", "ports": [{"host_ip": "127.0.0.1"}], "healthcheck": {}},
-    "sub": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never", "healthcheck": {}},
-    "frontend": {"image": "ghcr.io/icecompany-tech/iceslab-panel-web@sha256:0000000000000000000000000000000000000000000000000000000000000001", "pull_policy": "never", "healthcheck": {}},
-    "memberships": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
-    "scheduler": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
-    "geo": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
-    "notifications": {"image": "ghcr.io/icecompany-tech/iceslab-panel@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"}
+    "migrate": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
+    "api": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never", "ports": [{"host_ip": "127.0.0.1"}], "healthcheck": {}},
+    "sub": {"image": "ghcr.io/icecompany-tech/iceslab-sub@sha256:0000000000000000000000000000000000000000000000000000000000000002", "pull_policy": "never", "healthcheck": {}},
+    "frontend": {"image": "ghcr.io/icecompany-tech/iceslab-frontend@sha256:0000000000000000000000000000000000000000000000000000000000000001", "pull_policy": "never", "healthcheck": {}},
+    "memberships": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
+    "scheduler": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
+    "geo": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"},
+    "notifications": {"image": "ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000000", "pull_policy": "never"}
   },
   "volumes": {"pgdata": {}, "redisdata": {}}
 }
@@ -98,9 +101,9 @@ compose_env="$tmp/compose.env"
     cat "$images_env"
 } >"$compose_env"
 bash "$root/scripts/ops/go-images.sh" config arch-go07 "$compose_env"
-GO_PANEL_IMAGE=bad GO_WEB_IMAGE=bad GO_NODE_IMAGE=bad \
+GO_PANEL_IMAGE=bad GO_WEB_IMAGE=bad GO_SUB_IMAGE=bad GO_NODE_IMAGE=bad \
     bash "$root/scripts/ops/go-images.sh" config arch-go07 "$compose_env"
-sed 's#GO_WEB_IMAGE=.*#GO_WEB_IMAGE=ghcr.io/icecompany-tech/iceslab-panel-web@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff#' \
+sed 's#GO_WEB_IMAGE=.*#GO_WEB_IMAGE=ghcr.io/icecompany-tech/iceslab-frontend@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff#' \
     "$compose_env" >"$tmp/bad-compose.env"
 run_expect_fail bash "$root/scripts/ops/go-images.sh" config arch-go07 "$tmp/bad-compose.env"
 printf 'go-images-test=PASS\n'

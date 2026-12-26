@@ -41,13 +41,16 @@ For the next Go release, set `ICESLAB_RELEASE` to its tag and run `bash /opt/ice
 
 ## Which packages do I need?
 
-The installer builds the panel and web interface from source. If you pull images directly, you may need to sign in to GitHub Container Registry.
+The `blackhole` installer builds the API, subscription service and interface from source. To use prebuilt images, [verify the GHCR digests](scripts/ops/go-images.md) against one commit. Earlier releases use different image names or commands.
 
-| Component | Go preview (0.4.0 RC 1) | Stable (0.3.1) |
-| --- | --- | --- |
-| API and background jobs | `iceslab-panel` | `iceslab-backend` |
-| Web interface | `iceslab-panel-web` | `iceslab-frontend` |
-| Node agent | `iceslab-node` | `iceslab-node` |
+| Component | `blackhole` | 0.4.0 RC 1 | 0.3.1 |
+| --- | --- | --- | --- |
+| API, migrations and workers | `iceslab-backend` | `iceslab-panel` | `iceslab-backend` |
+| Web interface | `iceslab-frontend` | `iceslab-panel-web` | `iceslab-frontend` |
+| Subscriptions | `iceslab-sub` | `iceslab-panel` | `iceslab-backend` |
+| Node agent | `iceslab-node` | `iceslab-node` | `iceslab-node` |
+
+The `0.3.1` and `blackhole` backend tags run different applications. Preserve the old digests for rollback.
 
 Use matching version tags across components. The node agent runs on each VPN server.
 

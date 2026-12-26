@@ -41,13 +41,16 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
 
 ## Какие образы нужны
 
-Установщик собирает панель и интерфейс из исходников. Если вы скачиваете готовые образы, может потребоваться вход в GitHub Container Registry.
+Установщик ветки `blackhole` собирает API, сервис подписок и интерфейс из исходников. Для готовых образов [сверьте digest в GHCR](scripts/ops/go-images.md) с одной ревизией проекта.
 
-| Компонент | Версия на Go (0.4.0 RC 1) | Стабильная версия (0.3.1) |
-| --- | --- | --- |
-| API и фоновые задачи | `iceslab-panel` | `iceslab-backend` |
-| Веб-интерфейс | `iceslab-panel-web` | `iceslab-frontend` |
-| Агент ноды | `iceslab-node` | `iceslab-node` |
+| Компонент | `blackhole` | 0.4.0 RC 1 | 0.3.1 |
+| --- | --- | --- | --- |
+| API, миграции и фоновые задачи | `iceslab-backend` | `iceslab-panel` | `iceslab-backend` |
+| Веб-интерфейс | `iceslab-frontend` | `iceslab-panel-web` | `iceslab-frontend` |
+| Выдача подписок | `iceslab-sub` | `iceslab-panel` | `iceslab-backend` |
+| Агент ноды | `iceslab-node` | `iceslab-node` | `iceslab-node` |
+
+Под именем `iceslab-backend` в версии 0.3.1 поставлялся Fastify. В `blackhole` это Go. Сохраните digest старых образов для отката.
 
 Используйте один тег версии для всех компонентов. Агент устанавливается на каждый VPN-сервер.
 

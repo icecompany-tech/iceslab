@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs once when the dev container is created. Mirrors CI so a fresh container
-# can typecheck, test and run the panel right away.
+# Runs once when the dev container is created. Mirrors the current Go and
+# panel-web checks so a fresh container can build and run the panel right away.
 set -euo pipefail
 
 cd /workspaces/iceslab
@@ -11,9 +11,6 @@ corepack prepare pnpm@10.33.2 --activate
 
 echo "==> Installing workspace dependencies"
 pnpm install --frozen-lockfile
-
-echo "==> Generating Prisma client (clears stale-client type errors)"
-( cd apps/panel-backend && pnpm exec prisma generate )
 
 # The dev server (pnpm dev) reads the repo-root .env via --env-file. Inside the
 # container the db/redis hosts are compose service names, not localhost. Only
@@ -43,9 +40,10 @@ else
   echo "    To run the dev SERVER in-container, make sure it uses the service names:"
   echo "      DATABASE_URL=postgres://iceslab:iceslab_dev@postgres:5432/iceslab"
   echo "      REDIS_URL=redis://redis:6379"
-  echo "    (typecheck and 'prisma generate' work regardless of this.)"
+  echo "    (panel-web typecheck and Go build work regardless of this.)"
 fi
 
 echo ""
 echo "==> Ready. Verify with:"
-echo "      pnpm --filter @iceslab/panel-backend typecheck"
+echo "      pnpm --filter @iceslab/panel-web typecheck"
+echo "      (cd apps/panel && go build ./cmd/iceslab)"

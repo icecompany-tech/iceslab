@@ -310,6 +310,8 @@ if __name__ == "__main__":
     modes.add_argument("--limit-wave", action="store_true")
     modes.add_argument("--volume", choices=VOLUMES)
     args = parser.parse_args()
+    require(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
+    require(os.environ.get("GO_SYNTH_IMAGE"), "GO_SYNTH_IMAGE is required")
     with tempfile.TemporaryDirectory() as temp:
         def scenario(compose, root):
             exercise(compose, root, wave=args.limit_wave, volume=args.volume)

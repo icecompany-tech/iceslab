@@ -1,9 +1,14 @@
 // Only disposable synthetic rows in the dedicated fixture database.
 import {readFileSync, writeFileSync} from 'node:fs';
-import {prisma} from '../../../../panel-backend/src/prisma.js';
-import {updateProfile,restoreProfileRevision} from '../../../../panel-backend/src/modules/profiles/profiles.service.js';
-import {splitProfileConfig} from '../../../../panel-backend/src/modules/profiles/profiles.revisions.js';
+import {isAbsolute,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 async function main(){
+ const archiveRoot=process.env.ICESLAB_ARCHIVE_ROOT;
+ if(!archiveRoot||!isAbsolute(archiveRoot))throw new Error('ICESLAB_ARCHIVE_ROOT must be an absolute extracted archived-build path');
+ const legacy=(path:string)=>pathToFileURL(join(archiveRoot,path)).href;
+ const {prisma}=await import(legacy('apps/panel-backend/src/prisma.js'));
+ const {updateProfile,restoreProfileRevision}=await import(legacy('apps/panel-backend/src/modules/profiles/profiles.service.js'));
+ const {splitProfileConfig}=await import(legacy('apps/panel-backend/src/modules/profiles/profiles.revisions.js'));
  const url=new URL(process.env.DATABASE_URL!);
  if(url.hostname!=='127.0.0.1'||url.pathname!=='/profilehistory_test')throw new Error('dedicated fixture required');
  const cases=JSON.parse(readFileSync(new URL('./testdata/edit-cases.json',import.meta.url),'utf8'));

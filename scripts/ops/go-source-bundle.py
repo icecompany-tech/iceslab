@@ -116,6 +116,8 @@ def allowed(path: str) -> bool:
 def is_nonproduction(path: str) -> bool:
     if path.startswith("apps/panel/parity/"):
         return False
+    if path.startswith("apps/panel/internal/testsupport/"):
+        return True
     if path.endswith("_test.go") or "/testdata/" in f"/{path}":
         return True
     if path.startswith("apps/panel-web/"):

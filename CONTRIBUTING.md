@@ -23,15 +23,9 @@ Core installation pins are edited in `packages/shared/src/core-versions.catalog.
 
 For a complete test installation, follow the [Go Compose guide](scripts/ops/go-compose.md). Use a separate database and Redis instance. The [operator API reference](apps/panel/api/operator-openapi.md) explains how to generate and verify the API contract.
 
-### Fastify and the 0.3.x interface
+### Compatibility checks
 
-```bash
-pnpm install
-docker compose up -d postgres redis postgres-test
-pnpm --filter @iceslab/panel-backend exec prisma migrate dev
-pnpm --filter @iceslab/panel-backend dev     # backend on :3000
-pnpm --filter @iceslab/panel-frontend dev    # SPA on :5173
-```
+Use a separate checkout of [v0.3.1](https://github.com/icecompany-tech/iceslab/tree/v0.3.1) when rehearsing a rollback to Fastify. Keep its database and Redis volumes separate. The last checkout with both implementations is [c036f810](https://github.com/icecompany-tech/iceslab/tree/c036f810339e0e0ffab419be1595fb9d2614ca66).
 
 ## Branches
 
@@ -53,14 +47,7 @@ pnpm --filter @iceslab/panel-web lint
 pnpm --filter @iceslab/panel-web test
 ```
 
-For the Fastify backend and the 0.3.x interface, run
-
-```bash
-pnpm --filter @iceslab/panel-backend exec tsc --noEmit
-pnpm --filter @iceslab/panel-frontend exec tsc -b --noEmit
-pnpm --filter @iceslab/panel-backend test
-cd apps/node && go build ./... && go test ./...
-```
+Run `pnpm --filter @iceslab/panel-web test:tools` to compare the resources in the token form with the Go authorization rules.
 
 If you touched the wire format between panel and node (`packages/shared/src/transport.ts`), mirror the change in `apps/node/internal/dto/dto.go` with matching `json:` tags. The two sides have no version negotiation; mismatched fields surface as `INVALID_BODY` 400s.
 
@@ -133,7 +120,7 @@ Use https://github.com/icecompany-tech/iceslab/issues/new. Include:
 - Iceslab version (tag or commit SHA)
 - VPS distro and version
 - Protocol involved
-- Relevant logs (`journalctl -u iceslab-node`, panel-backend stdout)
+- Relevant logs (`journalctl -u iceslab-node`, Go API logs)
 - What you tried, what happened, what you expected
 
 For security issues see [SECURITY.md](./SECURITY.md) - don't file public issues for those.

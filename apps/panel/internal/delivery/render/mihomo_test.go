@@ -11,7 +11,7 @@ import (
 )
 
 // Digests are taken from the UTF-8 documents in the blackhole Default fixture
-// panel-backend/src/modules/subscription/formats/__testdata__/templates-default.golden.json.
+// the archived Fastify subscription-format fixture.
 func TestMihomoMatchesBlackholeDefault(t *testing.T) {
 	all := defaultConfigFixtureEndpoints()
 	own := []render.DeviceRouteRule{

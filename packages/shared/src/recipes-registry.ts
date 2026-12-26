@@ -8,7 +8,7 @@
  *   indexSha256  sha256 of index.json at that commit, byte for byte
  *
  * Moving the pin: change commit and indexSha256 together, then run
- * `pnpm --filter @iceslab/panel-backend sync:recipes`, which fetches that
+ * `pnpm --filter @iceslab/shared sync:recipes`, which fetches that
  * index.json, refuses it unless its sha256 matches, validates every recipe
  * with the recipe schema and writes recipes.snapshot.json beside this file.
  * Commit all three. recipes.snapshot.test.ts goes red on a pin moved without

@@ -45,8 +45,8 @@
 
 ```bash
 LEGACY_IMAGE=iceslab-legacy-qa:5db461a9 \
-GO_PANEL_IMAGE=iceslab-go:compose-probe \
-GO_WEB_IMAGE=iceslab-frontend:proxy \
+GO_PANEL_IMAGE=iceslab-backend:local \
+GO_WEB_IMAGE=iceslab-frontend:local \
 python3 -I scripts/ops/test-go-paired-features.py
 ```
 

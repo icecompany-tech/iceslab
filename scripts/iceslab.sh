@@ -25,7 +25,7 @@ fi
 
 primary_deploy() {
     local state
-    state=$(go_route_state "$go_root" "$legacy_root")
+    state=$(go_route_state "$go_root" "$legacy_root") || return 3
     case "$state" in
         go)
             export GO_PROJECT=${go_root##*/}
@@ -54,16 +54,32 @@ if [[ ${1:-} == deploy ]]; then
     primary_deploy "$@"
 fi
 
-# A Go checkout must never run the Node/Prisma deployment or cleanup scripts.
-install_base=$(cd "$SCRIPT_DIR/../.." && pwd -P)
+# Route a Go-only checkout to Go commands even outside its default install path.
+checkout=$(cd "$SCRIPT_DIR/.." && pwd -P)
+installed_checkout=0
 if [[ $install_base =~ ^/opt/iceslab-go(-[a-z0-9]+)*$ && $SCRIPT_DIR == "$install_base/src/scripts" ]]; then
-    export GO_PROJECT=${install_base##*/}
+    installed_checkout=1
+fi
+if (( installed_checkout )) || go_only_checkout "$checkout"; then
+    if (( installed_checkout )); then
+        export GO_PROJECT=${install_base##*/}
+    fi
     case ${1:-help} in
         deploy|deploy-go) shift; exec bash "$SCRIPT_DIR/ops/deploy-go.sh" "$@" ;;
-        recover) exec python3 -I "$SCRIPT_DIR/ops/go-recover.py" ;;
-        enable-recovery) exec bash "$SCRIPT_DIR/ops/enable-go-recovery.sh" ;;
+        recover|enable-recovery)
+            if (( ! installed_checkout )); then
+                printf 'iceslab: run %s from the installed Go checkout.\n' "$1" >&2
+                exit 2
+            fi
+            if [[ $1 == recover ]]; then exec python3 -I "$SCRIPT_DIR/ops/go-recover.py"; fi
+            exec bash "$SCRIPT_DIR/ops/enable-go-recovery.sh"
+            ;;
         help|-h|--help) echo 'Go panel: bash scripts/iceslab.sh {deploy [--cache|--no-cache]|recover|enable-recovery}'; exit 0 ;;
-        *) echo 'This operation targets the legacy stack. See scripts/ops/go-compose.md.' >&2; exit 2 ;;
+        legacy-deploy|legacy-deploy-backend|legacy-deploy-frontend|first-admin|logs|cleanup|backup|restore)
+            printf 'iceslab: %s is a legacy operation. Use the separate v0.3.1 checkout pinned to 5db461a9bb486d67992abec21a69ee7e04ab7950.\n' "$1" >&2
+            exit 2
+            ;;
+        *) printf 'iceslab: unknown Go operation: %s\n' "$1" >&2; exit 2 ;;
     esac
 fi
 if [[ ${1:-} == deploy-go ]]; then

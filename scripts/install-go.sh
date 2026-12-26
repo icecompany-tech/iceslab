@@ -52,6 +52,12 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ -r "$script_dir/ops/go-route.sh" ]]; then
     source "$script_dir/ops/go-route.sh"
 else
+    go_only_checkout() {
+        local root=${1:?checkout root}
+        [[ -f "$root/docker-compose.go.yml" && -f "$root/apps/panel/Dockerfile" &&
+            ! -d "$root/apps/panel-backend" && ! -d "$root/apps/panel-frontend" ]]
+    }
+
     legacy_install_present() {
         local root=${1:?legacy install root}
         [[ -f "$root/.env.production" ]] ||
@@ -140,9 +146,19 @@ else
     go_route_state() {
         local go_root=${1:?go install root}
         local legacy_root=${2:?legacy install root}
+        # A legacy marker under the installed src is ambiguous even if ignored
+        # legacy build artifacts remain. Also reject a separate Go-only legacy root.
+        if [[ -e "$go_root/src/.env.production" || -L "$go_root/src/.env.production" ]] ||
+            { [[ -e "$legacy_root/.env.production" || -L "$legacy_root/.env.production" ]] &&
+                go_only_checkout "$legacy_root"; }; then
+            printf 'iceslab: ambiguous legacy inventory in a Go checkout; verify the separate legacy root.\n' >&2
+            return 3
+        fi
         if legacy_install_present "$legacy_root"; then
             printf '%s\n' legacy
-        elif go_install_present "$go_root"; then
+            return
+        fi
+        if go_install_present "$go_root"; then
             printf '%s\n' go
         elif go_install_partial "$go_root"; then
             printf '%s\n' go-incomplete
@@ -276,9 +292,12 @@ prepared_field() {
 }
 
 prepared_state_valid() {
-    [[ -f prepared && -f prepared.meta && ! -e prepared.tmp && ! -e prepared.meta.tmp ]] || return 1
+    local format
+    [[ -f prepared && ! -L prepared && -f prepared.meta && ! -L prepared.meta &&
+        ! -e prepared.tmp && ! -e prepared.meta.tmp ]] || return 1
     [[ "$(<prepared)" == "$sha" ]] || return 1
-    [[ "$(prepared_field format)" == 1 ]] || return 1
+    format=$(prepared_field format) || return 1
+    [[ $format == 1 || $format == 2 ]] || return 1
     [[ "$(prepared_field project)" == "$project" ]] || return 1
     [[ "$(prepared_field path)" == "$base" ]] || return 1
     [[ "$(prepared_field sha)" == "$sha" ]] || return 1
@@ -286,8 +305,11 @@ prepared_state_valid() {
     [[ "$(prepared_field port)" == "$port" ]] || return 1
 }
 
+prepared_format=''
 if [[ -e prepared || -e prepared.meta || -e prepared.tmp || -e prepared.meta.tmp ]]; then
     prepared_state_valid || die 'prepared state is damaged or belongs to another project, domain, port or checkout'
+    prepared_format=$(prepared_field format) || die 'cannot read prepared state format'
+    [[ -f go.env && ! -L go.env ]] || die 'prepared state is missing its environment file'
 elif (( fresh_checkout == 0 )) || [[ -e go.env || -e tls || -e edge.yml || -e Caddyfile ]]; then
     die 'unrecognized partial Go installation; inspect and preserve its data before retrying'
 fi
@@ -295,6 +317,11 @@ fi
 containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project")
 volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project")
 [[ -z $containers && -z $volumes ]] || die 'project or volumes already exist; inspect before retry'
+# The local installer owns its build tags; GHCR deployments use their own env.
+unset GO_PANEL_IMAGE GO_WEB_IMAGE GO_SUB_IMAGE
+local_api_image="iceslab-backend:$sha"
+local_web_image="iceslab-frontend:$sha"
+local_sub_image="iceslab-sub:$sha"
 if [[ ! -f go.env ]]; then
     pg=$(openssl rand -hex 32)
     jwt=$(openssl rand -hex 32)
@@ -306,8 +333,9 @@ GO_PUBLIC_URL=https://$domain
 GO_PANEL_PUBLIC_IP=$ip
 GO_TLS_DIR=$base/tls
 GO_PROXY_HOPS=2
-GO_PANEL_IMAGE=iceslab-go-panel:$sha
-GO_WEB_IMAGE=iceslab-go-web:$sha
+GO_PANEL_IMAGE=$local_api_image
+GO_WEB_IMAGE=$local_web_image
+GO_SUB_IMAGE=$local_sub_image
 EOF
     mv go.env.tmp go.env
 fi
@@ -362,35 +390,118 @@ elif [[ ${GO_EXISTING_PROXY:-0} != 1 ]]; then
     files+=(-f "$base/edge.yml")
 fi
 dc() { docker compose -p "$project" --env-file "$base/go.env" "${files[@]}" "$@"; }
-dc config --quiet
-printf 'Building %s at %s\n' "$release" "$sha"
-if [[ ! -e prepared ]]; then
+# Format 2 binds the inspected image IDs to the checkout SHA in prepared.meta.
+# Old format 1 has no IDs to trust: rebuild from the verified checkout first.
+read_image_layout() {
+    dc config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+api, sub = services["api"]["image"], services["sub"]
+build = sub.get("build")
+backend_roles = ("migrate", "memberships", "scheduler", "geo", "notifications")
+if sub["command"] != ["sub"] or any(services[role]["image"] != api for role in backend_roles):
+    sys.exit("invalid backend or subscription service")
+if build is None and sub["image"] == api:
+    layout = "shared"
+elif isinstance(build, dict) and build.get("target") == "sub" and sub["image"] != api:
+    layout = "split"
+else:
+    sys.exit("invalid subscription image layout")
+print(layout, api, services["frontend"]["image"], sub["image"])
+'
+}
+saved_sub_image=$(awk '/^[[:space:]]*(export[[:space:]]+)?GO_SUB_IMAGE[[:space:]]*=/ { print }' go.env)
+[[ -z "$saved_sub_image" || "$saved_sub_image" == "GO_SUB_IMAGE=$local_sub_image" ]] ||
+    die 'saved GO_SUB_IMAGE differs from this checkout'
+if [[ -z "$saved_sub_image" && "$prepared_format" == 1 ]]; then
+    image_layout=$(GO_SUB_IMAGE="$local_sub_image" read_image_layout) || die 'cannot determine the Go image layout'
+else
+    image_layout=$(read_image_layout) || die 'cannot determine the Go image layout'
+fi
+read -r layout api_image web_image sub_image <<<"$image_layout"
+if [[ "$api_image" != "$local_api_image" || "$web_image" != "$local_web_image" ]]; then
+    [[ -n "$prepared_format" && "$api_image" == "iceslab-go-panel:$sha" && "$web_image" == "iceslab-go-web:$sha" ]] ||
+        die 'saved backend or frontend image differs from this checkout'
+fi
+missing_sub_image=0
+if [[ $layout == split ]]; then
+    [[ "$sub_image" == "$local_sub_image" ]] || die 'resolved subscription image differs from this checkout'
+    if [[ -z "$saved_sub_image" && "$prepared_format" == 1 ]]; then
+        missing_sub_image=1
+    elif [[ -z "$saved_sub_image" ]]; then
+        die 'saved GO_SUB_IMAGE differs from this checkout'
+    fi
+fi
+
+local_image_id() {
+    local id
+    id=$(docker image inspect --format '{{.Id}}' "$1") || return 1
+    [[ $id =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "$id"
+}
+prepared_images_match() {
+    [[ "$(local_image_id "$api_image")" == "$api_id" &&
+        "$(local_image_id "$web_image")" == "$web_id" &&
+        "$(local_image_id "$sub_image")" == "$sub_id" ]]
+}
+if [[ "$prepared_format" == 2 ]]; then
+    [[ "$(prepared_field image-layout)" == "$layout" ]] || die 'prepared image layout changed'
+    api_id=$(prepared_field backend-image-id) || die 'missing prepared backend image ID'
+    web_id=$(prepared_field frontend-image-id) || die 'missing prepared frontend image ID'
+    sub_id=$(prepared_field sub-image-id) || die 'missing prepared subscription image ID'
+else
     version=$release
     if [[ $version == blackhole ]]; then version=${sha:0:7}; fi
+    printf 'Building %s at %s\n' "$release" "$sha"
     dc build --build-arg "PANEL_VERSION=$version" migrate
     dc build frontend
+    if [[ $layout == split ]]; then
+        GO_SUB_IMAGE="$sub_image" dc build --build-arg "PANEL_VERSION=$version" sub
+    fi
+    api_id=$(local_image_id "$api_image") || die 'cannot verify built backend image ID'
+    web_id=$(local_image_id "$web_image") || die 'cannot verify built frontend image ID'
+    sub_id=$(local_image_id "$sub_image") || die 'cannot verify built subscription image ID'
+    if (( missing_sub_image )); then
+        { cat go.env; printf '\nGO_SUB_IMAGE=%s\n' "$sub_image"; } >go.env.tmp
+        mv -T go.env.tmp go.env
+    fi
     printf '%s\n' "$sha" >prepared.tmp
     {
-        printf 'format=1\n'
+        printf 'format=2\n'
         printf 'project=%s\n' "$project"
         printf 'path=%s\n' "$base"
         printf 'sha=%s\n' "$sha"
         printf 'domain=%s\n' "$domain"
         printf 'port=%s\n' "$port"
+        printf 'image-layout=%s\n' "$layout"
+        printf 'backend-image-id=%s\n' "$api_id"
+        printf 'frontend-image-id=%s\n' "$web_id"
+        printf 'sub-image-id=%s\n' "$sub_id"
     } >prepared.meta.tmp
     mv -T prepared.tmp prepared
     mv -T prepared.meta.tmp prepared.meta
 fi
-# Let only the non-root image user read its leaf keys inside each mount.
-image=$(dc config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["migrate"]["image"])')
-uid=$(docker run --rm --network none --entrypoint id "$image" -u)
-[[ $uid =~ ^[1-9][0-9]*$ ]] || die 'expected a non-root runtime user'
-chown "$uid" tls/api/server.key tls/sub/client.key
+prepared_images_match || die 'prepared image ID mismatch; refusing to start containers'
+# Each leaf key belongs to the non-root user of the image that reads it.
+runtime_uid() {
+    local uid
+    uid=$(docker run --rm --pull never --network none --entrypoint id "$1" -u) || return 1
+    [[ $uid =~ ^[1-9][0-9]*$ ]] || return 1
+    printf '%s\n' "$uid"
+}
+api_uid=$(runtime_uid "$api_id") || die 'expected a local non-root backend image'
+sub_uid=$api_uid
+if [[ "$sub_image" != "$api_image" ]]; then
+    sub_uid=$(runtime_uid "$sub_id") || die 'expected a local non-root subscription image'
+fi
+chown "$api_uid" tls/api/server.key
+chown "$sub_uid" tls/sub/client.key
 chmod 600 tls/api/server.key tls/sub/client.key
 dc pull --policy missing postgres redis
 if [[ ${GO_PREPARE_ONLY:-0} == 1 ]]; then exit 0; fi
 actual_sha=$(git -C src rev-parse --verify HEAD) || die 'cannot read final checkout SHA before writer start'
 [[ "$actual_sha" == "$sha" ]] || die 'checkout SHA changed before writer start'
+prepared_images_match || die 'prepared image ID mismatch before writer start'
 if [[ -n "$cutover_gate" ]]; then
     legacy_root=$(go_route_inventory_root) || die 'ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree before Go writer start'
     legacy_compose_root "$legacy_root" || die 'canonical legacy compose root changed before Go writer start'

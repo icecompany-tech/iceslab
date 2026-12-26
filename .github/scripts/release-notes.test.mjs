@@ -151,16 +151,19 @@ test('9b. блок бинарей агента: четыре файла тега
   assert.match(b, /openssl pkeyutl -verify -pubin -inkey primary\.pub -rawin/);
 });
 
-test('10. имена образов те же, что публикует job docker в ci.yml', () => {
+test('10. будущие образы имеют четыре имени, исторический rc.1 не переписывается', () => {
   const ci = readFileSync(join(here, '..', 'workflows', 'ci.yml'), 'utf8');
   const matrix = ci.slice(ci.indexOf('  docker:'), ci.indexOf('    steps:', ci.indexOf('  docker:')));
   const names = [...matrix.matchAll(/- name: (iceslab-[a-z-]+)/g)].map((m) => m[1]);
-  assert.deepEqual(names, IMAGES);
-  assert.deepEqual(names, ['iceslab-panel', 'iceslab-panel-web', 'iceslab-node']);
+  assert.deepEqual(names, ['iceslab-backend', 'iceslab-frontend', 'iceslab-node', 'iceslab-sub']);
+  assert.deepEqual(IMAGES, ['iceslab-backend', 'iceslab-frontend', 'iceslab-node', 'iceslab-sub']);
   const rc = imageBlock('v0.4.0-rc.1', 'abcdef1234567', 'icecompany-tech');
   assert.match(rc, /iceslab-panel:0\.4\.0-rc\.1\n/);
   assert.doesNotMatch(rc, /iceslab-(backend|frontend):/);
   assert.match(rc, /not moved/);
+  const future = imageBlock('v0.4.0', 'abcdef1234567', 'icecompany-tech');
+  for (const name of IMAGES) assert.match(future, new RegExp(`${name}:0\\.4\\.0\\n`));
+  assert.doesNotMatch(future, /iceslab-(panel|panel-web):/);
 });
 
 test('curated RC publishes both languages and leaves the stable channel alone', () => {

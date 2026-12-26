@@ -54,6 +54,10 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 legacy_gate_pending=0
 if [[ -r "$script_dir/ops/go-route.sh" ]]; then
   source "$script_dir/ops/go-route.sh"
+  if go_only_checkout "$(cd "$script_dir/.." && pwd -P)"; then
+    printf 'iceslab: legacy install requires the separate v0.3.1 checkout pinned to 5db461a9bb486d67992abec21a69ee7e04ab7950.\n' >&2
+    exit 3
+  fi
   legacy_root=$(go_route_inventory_root) || { printf 'iceslab: ICESLAB_DIR and ICESLAB_LEGACY_DIR disagree.\n' >&2; exit 3; }
   go_root="${GO_INSTALL_ROOT:-/opt/${GO_PROJECT:-iceslab-go}}"
   cutover_lock=$(go_route_lock_path)

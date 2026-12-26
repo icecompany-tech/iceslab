@@ -183,7 +183,9 @@ def run(nginx):
             raise AssertionError("nginx did not activate the selected origin")
 
         api_path = "/v1/subscriptions/" + TOKEN
-        for app in ("panel-web", "panel-frontend"):
+        # The current image is panel-web. The legacy panel-frontend remains in
+        # git for rollback/archive checks, but is not part of this regression.
+        for app in ("panel-web",):
             for prefix in ("/sub", "/v1", "/wordpress-links"):
                 file = prefix + "/" + TOKEN + "?format=raw"
                 headers = {"Cookie": "operator-session=synthetic", "Authorization": "Bearer synthetic",

@@ -6,7 +6,6 @@ Requires a locally available redis:7-alpine image. Compose never pulls.
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
@@ -162,8 +161,8 @@ def scenarios(compose, root, gate, cron):
 
 def main():
     must("docker", "image", "inspect", "redis:7-alpine")
-    cron_source = HERE.parents[1] / "apps/panel-backend/src/modules/scheduler/cron-jobs.ts"
-    cron = re.findall(r"name:\s*'([^']+)',\s*pattern:\s*'([^']+)'", cron_source.read_text(encoding="utf-8"))
+    cron_fixture = HERE / "testdata" / "go-queue-legacy-cron.json"
+    cron = list(json.loads(cron_fixture.read_text(encoding="utf-8"))["schedules"].items())
     assert len(cron) == 20
     project = "iceslab-queue-preflight-" + uuid.uuid4().hex[:12]
     os.environ["COMPOSE_PROJECT_NAME"] = project

@@ -176,17 +176,18 @@ RESTORE_PORT=$(pick_port)
 )
 
 mkdir -p "$OLD_TREE" "$NEW_TREE"
-git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/old.tar" "$OLD_COMMIT"
-git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/new.tar" "$NEW_COMMIT"
+native_paths=(go.work apps/node/go.mod apps/panel packages/contract)
+git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/old.tar" "$OLD_COMMIT" -- "${native_paths[@]}"
+git -C "$REPO_ROOT" archive --format=tar --output="$TMP_ROOT/new.tar" "$NEW_COMMIT" -- "${native_paths[@]}"
 tar -xf "$TMP_ROOT/old.tar" -C "$OLD_TREE"
 tar -xf "$TMP_ROOT/new.tar" -C "$NEW_TREE"
 
-# The old binary must replay the exact SQL shipped with its own revision.
+# Each archive must contain its own native binary and migration history.
 OLD_MIGRATIONS="$OLD_TREE/apps/panel/db/migrations"
-if [[ ! -d $OLD_MIGRATIONS ]]; then
-    OLD_MIGRATIONS="$OLD_TREE/apps/panel-backend/prisma/migrations"
-fi
-readonly OLD_MIGRATIONS
+NEW_MIGRATIONS="$NEW_TREE/apps/panel/db/migrations"
+[[ -d "$OLD_MIGRATIONS" && -d "$NEW_MIGRATIONS" ]] ||
+    die 'native stand rehearsal requires Go panel migrations in both refs; use a separate legacy rollback rehearsal'
+readonly OLD_MIGRATIONS NEW_MIGRATIONS
 rm -f -- "$TMP_ROOT/old.tar" "$TMP_ROOT/new.tar"
 
 (
@@ -365,7 +366,7 @@ offline_events="SELECT count(*),count(DISTINCT user_agent) FROM subscription_req
     WHERE user_id='$user_id' AND format='raw' AND user_agent IN ('qa-offline-1','qa-offline-2','qa-offline-3')"
 [[ $(sql "$offline_events") == '0|0' ]] || die 'offline events persisted before upgrade'
 
-run_migrate "$NEW_BIN" "$NEW_TREE/apps/panel/db/migrations" "new update"
+run_migrate "$NEW_BIN" "$NEW_MIGRATIONS" "new update"
 [[ "$(sql "SELECT value FROM public.__go_stand_qa_probe WHERE marker='go-stand-upgrade'")" == "$OLD_COMMIT" ]] \
     || die 'control row changed during new update'
 [[ "$(sql "SELECT string_agg(nspname,',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('panel','panel_scheduler','public')")" == 'panel,panel_scheduler,public' ]] \
