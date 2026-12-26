@@ -298,8 +298,7 @@ jobs:
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
           node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
-          cache: pnpm
-          cache-dependency-path: ${{ env.LEGACY_ROOT }}/pnpm-lock.yaml
+          package-manager-cache: false
 
       - run: pnpm install --frozen-lockfile
         working-directory: ${{ env.LEGACY_ROOT }}
@@ -658,8 +657,7 @@ jobs:
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
           node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
-          cache: pnpm
-          cache-dependency-path: ${{ env.LEGACY_ROOT }}/pnpm-lock.yaml
+          package-manager-cache: false
 
       - run: pnpm install --frozen-lockfile
         working-directory: ${{ env.LEGACY_ROOT }}
