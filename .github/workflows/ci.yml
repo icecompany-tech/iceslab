@@ -90,6 +90,7 @@ jobs:
             web:
               - *common
               - 'apps/panel-web/**'
+              - 'apps/panel/internal/access/tokens/input.go'
               - 'apps/panel/api/operator-openapi.json'
               - 'packages/operator-types/**'
               - 'apps/panel/db/migrations/**'
@@ -140,7 +141,17 @@ jobs:
               - 'apps/panel-backend/prisma/**'
               - 'apps/panel-backend/prisma.config.ts'
               - 'scripts/install-*.sh'
+              - 'scripts/install-go.sh'
+              - 'docker-compose.go-ghcr.yml'
+              - 'scripts/ops/go-source-bundle.py'
+              - 'scripts/ops/go-public-schema*'
+              - 'scripts/ops/go-images*'
+              - 'scripts/ops/go-queue-*'
+              - 'scripts/ops/go-route.sh'
+              - 'scripts/ops/test-go-command-routing.sh'
+              - 'scripts/ops/test-go-deploy-scenarios.sh'
               - 'scripts/iceslab.sh'
+              - 'scripts/nginx/**'
               - 'scripts/ops/**'
 
       - name: Summary
@@ -773,10 +784,23 @@ jobs:
 
   standalone-panel:
     name: Build Go panel and web without the legacy apps
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
     needs: [changes]
     if: needs.changes.outputs.panel == 'true' || needs.changes.outputs.web == 'true'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ice
+          POSTGRES_PASSWORD: ice
+          POSTGRES_DB: iceslab_standalone_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ice -d iceslab_standalone_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -792,20 +816,184 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Install PostgreSQL client for standalone fixtures
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
       - name: Build only from the committed production inputs
         run: |
           set -euo pipefail
           root=$(mktemp -d)
           git archive HEAD go.work apps/node/go.mod packages/contract apps/panel apps/panel-web \
             packages/shared scripts/nginx package.json pnpm-lock.yaml pnpm-workspace.yaml | tar -x -C "$root"
+          printf 'STANDALONE_PANEL_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           cd "$root"
           test ! -e apps/panel-backend
           test ! -e apps/panel-frontend
+          deps=$(mktemp)
+          CGO_ENABLED=0 go list -deps ./apps/panel/cmd/iceslab > "$deps"
+          if grep -Fxq 'github.com/icecompany-tech/iceslab/apps/panel/internal/platform/passthrough' "$deps"; then
+            echo 'standalone panel must not depend on internal/platform/passthrough' >&2
+            exit 1
+          fi
+          go test -run '^$' ./apps/panel/...
           CGO_ENABLED=0 go build -trimpath -o iceslab ./apps/panel/cmd/iceslab
           test -x iceslab
+          ./iceslab api openapi > operator-openapi.generated.json
+          test -s operator-openapi.generated.json
+          cmp apps/panel/api/operator-openapi.json operator-openapi.generated.json
           pnpm install --frozen-lockfile --filter '@iceslab/panel-web...' --fail-if-no-match
           pnpm --filter @iceslab/panel-web --fail-if-no-match run build
           test -s apps/panel-web/dist/index.html
+
+      - name: Run native Go P1 contract on two isolated fixtures
+        working-directory: ${{ env.STANDALONE_PANEL_ROOT }}/apps/panel
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: ice
+          PGPASSWORD: ice
+          ICESLAB_NODE_POLICY_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_node_policy_test
+          ICESLAB_PREVIEW_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_preview_test
+        run: |
+          set -euo pipefail
+          for attempt in {1..30}; do
+            if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER"; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo 'standalone postgres did not become ready' >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          databases=(iceslab_node_policy_test iceslab_preview_test)
+          cleanup() { for db in "${databases[@]}"; do dropdb --if-exists "$db" >/dev/null 2>&1 || true; done; }
+          trap cleanup EXIT
+          for db in "${databases[@]}"; do
+            dropdb --if-exists "$db" >/dev/null 2>&1 || true
+            createdb "$db"
+            ICESLAB_STAND_DATABASE_URL="postgres://ice:ice@127.0.0.1:5432/$db" \
+              go run ./cmd/iceslab api migrate db/migrations
+          done
+          pattern='^(TestNativeP1ProfileContract|TestNativeBindingWrites|TestNativeBindingUpdateRollsBackWhenRiverInsertFails|TestNativeBindingCreateRollsBackWhenRiverInsertFails|TestNativeSubscriptionPreviewScopes|TestNativeReadAccessMatrix|TestNativeOperatorEndpointsAccess)$'
+          go test -json -count=1 -timeout=4m ./parity -run "$pattern" | tee "$RUNNER_TEMP/native-p1.json"
+          required=(TestNativeP1ProfileContract TestNativeBindingWrites TestNativeBindingUpdateRollsBackWhenRiverInsertFails TestNativeBindingCreateRollsBackWhenRiverInsertFails TestNativeSubscriptionPreviewScopes TestNativeReadAccessMatrix TestNativeOperatorEndpointsAccess)
+          for test_name in "${required[@]}"; do
+            count=$(awk -v name="$test_name" 'index($0, "\"Action\":\"pass\"") && index($0, "\"Test\":\"" name "\"") { n++ } END { print n + 0 }' "$RUNNER_TEMP/native-p1.json")
+            test "$count" -eq 1
+            if awk -v name="$test_name" 'index($0, "\"Action\":\"skip\"") && index($0, "\"Test\":\"" name "\"") { found=1 } END { exit(found ? 0 : 1) }' "$RUNNER_TEMP/native-p1.json"; then
+              echo "unexpected native P1 skip: $test_name" >&2
+              exit 1
+            fi
+          done
+          if grep -Fq '"Action":"skip"' "$RUNNER_TEMP/native-p1.json"; then
+            echo 'unexpected native P1 skip' >&2
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/native-p1.json" <<'PY'
+          import json
+          import re
+          import sys
+
+          path = sys.argv[1]
+          source = open("parity/reads_coverage_test.go", encoding="utf-8").read()
+          blocks = re.findall(
+              r"var\s+shadowReadRoutes\s*=\s*\[\.\.\.\]string\s*\{(.*?)\n\}",
+              source,
+              re.S,
+          )
+          if len(blocks) != 1:
+              raise SystemExit("shadowReadRoutes has an ambiguous definition")
+          canonical_routes = []
+          for line in blocks[0].splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              if not re.fullmatch(r'"GET /[^"\\]+",', line):
+                  raise SystemExit("shadowReadRoutes has an ambiguous entry")
+              canonical_routes.append(line[1:-2])
+          if len(canonical_routes) != 43 or len(set(canonical_routes)) != 43:
+              raise SystemExit("shadowReadRoutes must contain 43 unique routes")
+          canonical_slugs = {
+              route.removeprefix("GET /").replace("/", "_")
+              for route in canonical_routes
+          }
+          prefix = "TestNativeReadAccessMatrix/"
+          kinds = {"session", "limited", "anonymous"}
+          passed = {kind: {} for kind in kinds}
+          for line in open(path, encoding="utf-8"):
+              event = json.loads(line)
+              name = event.get("Test", "")
+              if not name.startswith(prefix):
+                  continue
+              if "/" in name[len(prefix):]:
+                  raise SystemExit(f"nested NativeReadAccessMatrix subcase: {name}")
+              suffix = name[len(prefix):]
+              if suffix.count("__") != 1 or "#" in suffix:
+                  raise SystemExit(f"invalid direct NativeReadAccessMatrix name: {name}")
+              kind, slug = suffix.split("__")
+              if kind not in kinds or not slug:
+                  raise SystemExit(f"invalid NativeReadAccessMatrix kind/slug: {name}")
+              action = event.get("Action")
+              if action == "pass":
+                  passed[kind][slug] = passed[kind].get(slug, 0) + 1
+              elif action in {"skip", "fail"}:
+                  raise SystemExit(f"NativeReadAccessMatrix subcase is not PASS: {name}")
+
+          if any(len(slugs) != 43 or set(slugs) != canonical_slugs
+                 or any(count != 1 for count in slugs.values())
+                 for slugs in passed.values()):
+              raise SystemExit(
+                  "NativeReadAccessMatrix does not match canonical shadowReadRoutes"
+              )
+          slug_sets = [set(slugs) for slugs in passed.values()]
+          if not (slug_sets[0] == slug_sets[1] == slug_sets[2]):
+              raise SystemExit("NativeReadAccessMatrix kinds do not cover the same 43 slugs")
+          print("NativeReadAccessMatrix: 129 direct PASS subcases, 43 shared slugs, no SKIP/FAIL")
+          PY
+
+      - name: Rebuild from the verified Go source bundle
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          bundle="$RUNNER_TEMP/iceslab-go-source.tar.gz"
+          python3 -I -B scripts/ops/go-source-bundle.py --revision "$revision" --output "$bundle"
+          (
+            cd "$RUNNER_TEMP"
+            sha256sum -c "$(basename "$bundle").sha256"
+          )
+          test "$(cat "$bundle.revision")" = "$revision"
+          root=$(mktemp -d)
+          trap 'rm -rf -- "$root"' EXIT
+          tar -xzf "$bundle" -C "$root" --strip-components=1
+          test ! -e "$root/apps/panel-backend"
+          test ! -e "$root/apps/panel-frontend"
+          test -s "$root/apps/panel/api/operator-openapi.json"
+          required=(
+            TestNativeP1ProfileContract
+            TestNativeBindingWrites
+            TestNativeBindingUpdateRollsBackWhenRiverInsertFails
+            TestNativeBindingCreateRollsBackWhenRiverInsertFails
+            TestNativeSubscriptionPreviewScopes
+            TestNativeReadAccessMatrix
+            TestNativeOperatorEndpointsAccess
+          )
+          for test_name in "${required[@]}"; do
+            grep -R -F -- "$test_name" "$root/apps/panel/parity" >/dev/null
+          done
+          (
+            cd "$root"
+            CGO_ENABLED=0 go test -run '^$' ./apps/panel/...
+            CGO_ENABLED=0 go build -trimpath -o iceslab ./apps/panel/cmd/iceslab
+            test -x iceslab
+            pnpm install --offline --frozen-lockfile --filter '@iceslab/panel-web...' --fail-if-no-match
+            pnpm --filter @iceslab/panel-web --fail-if-no-match run build
+            test -s apps/panel-web/dist/index.html
+          )
 
   panel:
     name: panel (Go)
@@ -824,6 +1012,14 @@ jobs:
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U ice -d iceslab_panel_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -874,6 +1070,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Run Go image contract fixtures
+        run: bash scripts/ops/go-images-test.sh
+
+      - name: Run Go queue preflight fixtures
+        run: python3 -I -B scripts/ops/go-queue-preflight-test.py
+
       # The tables the auth store reads, using the shared SQL history via Prisma.
       - name: Generate the Fastify inventory client and apply migrations
         working-directory: apps/panel-backend
@@ -884,20 +1086,64 @@ jobs:
           pnpm exec prisma migrate deploy
           test -s src/generated/prisma/client.ts
 
-      - name: Verify public migration history in both directions and resume after failure
+      - name: Verify public migration history (legacy comparison) and resume after failure
         working-directory: apps/panel
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           PGHOST: 127.0.0.1
           PGPORT: '5432'
           PGUSER: ice
           PGPASSWORD: ice
         run: |
           set -euo pipefail
+          # The released history is append-only. Count full migration names, not
+          # timestamp prefixes, which can legitimately repeat.
+          expected_count=$(python3 -I ../../scripts/ops/go-public-schema.py --migration-count --minimum 115)
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'No previous commit (first push, tag or manual run); enforcing the released minimum and the Go migration digest.'
+          else
+            [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git cat-file -e "$BASE_SHA^{commit}"
+            fi
+            python3 -I - "$BASE_SHA" <<'PY'
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          base = sys.argv[1]
+
+          def git(*args):
+              return subprocess.check_output(("git", *args))
+
+          base_paths = ("apps/panel/db/migrations", "apps/panel-backend/prisma/migrations")
+          root_entries = git("ls-tree", "--full-tree", "-z", base, "--", *base_paths).split(b"\0")
+          paths = {entry.split(b"\t", 1)[1].decode()
+                   for entry in root_entries if entry.startswith(b"040000 tree ")}
+          base_path = next((path for path in base_paths if path in paths), None)
+          if base_path is None:
+              raise SystemExit("Base commit has no public migration directory")
+          base_tree = f"{base}:{base_path}"
+          base_names = sorted(git("ls-tree", "--full-tree", "-d", "--name-only", "-z", base_tree)
+                              .decode().rstrip("\0").split("\0"))
+          migrations = Path("db/migrations")
+          names = sorted(entry.name for entry in migrations.iterdir() if entry.is_dir())
+          if not all(base_names) or names[:len(base_names)] != base_names:
+              raise SystemExit("Public migration names must preserve the exact base prefix")
+          for name in base_names:
+              path = f"{name}/migration.sql"
+              previous = git("show", f"{base_tree}/{path}").replace(b"\r\n", b"\n")
+              current = (migrations / path).read_bytes().replace(b"\r\n", b"\n")
+              if previous != current:
+                  raise SystemExit(f"Public migration SQL changed: {name}")
+          PY
+          fi
           history_digest() {
             psql -XAtq -v ON_ERROR_STOP=1 -d "$1" -c "
               SELECT md5(string_agg(to_jsonb(m)::text, '' ORDER BY migration_name))
               FROM public._prisma_migrations m
-              HAVING count(*) = 115 AND count(DISTINCT migration_name) = 115
+              HAVING count(*) = $expected_count AND count(DISTINCT migration_name) = $expected_count
                 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)"
           }
           check_replay() (
@@ -1045,42 +1291,6 @@ jobs:
             exit 1
           fi
 
-      - name: Run native Go P1 contract on two isolated fixtures
-        working-directory: apps/panel
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: '5432'
-          PGUSER: ice
-          PGPASSWORD: ice
-          ICESLAB_NODE_POLICY_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_node_policy_test
-          ICESLAB_PREVIEW_TEST_DATABASE_URL: postgres://ice:ice@127.0.0.1:5432/iceslab_preview_test
-        run: |
-          set -euo pipefail
-          databases=(iceslab_node_policy_test iceslab_preview_test)
-          cleanup() { for db in "${databases[@]}"; do dropdb --if-exists "$db" >/dev/null 2>&1 || true; done; }
-          trap cleanup EXIT
-          for db in "${databases[@]}"; do
-            dropdb --if-exists "$db" >/dev/null 2>&1 || true
-            createdb "$db"
-            ICESLAB_STAND_DATABASE_URL="postgres://ice:ice@127.0.0.1:5432/$db" \
-              go run ./cmd/iceslab api migrate db/migrations
-          done
-          pattern='^(TestNativeP1ProfileContract|TestNativeBindingWrites|TestNativeBindingUpdateRollsBackWhenRiverInsertFails|TestNativeBindingCreateRollsBackWhenRiverInsertFails|TestNativeSubscriptionPreviewScopes)$'
-          go test -json -count=1 -timeout=4m ./parity -run "$pattern" | tee "$RUNNER_TEMP/native-p1.json"
-          required=(TestNativeP1ProfileContract TestNativeBindingWrites TestNativeBindingUpdateRollsBackWhenRiverInsertFails TestNativeBindingCreateRollsBackWhenRiverInsertFails TestNativeSubscriptionPreviewScopes)
-          for test_name in "${required[@]}"; do
-            count=$(awk -v name="$test_name" 'index($0, "\"Action\":\"pass\"") && index($0, "\"Test\":\"" name "\"") { n++ } END { print n + 0 }' "$RUNNER_TEMP/native-p1.json")
-            test "$count" -eq 1
-            if awk -v name="$test_name" 'index($0, "\"Action\":\"skip\"") && index($0, "\"Test\":\"" name "\"") { found=1 } END { exit(found ? 0 : 1) }' "$RUNNER_TEMP/native-p1.json"; then
-              echo "unexpected native P1 skip: $test_name" >&2
-              exit 1
-            fi
-          done
-          if grep -Fq '"Action":"skip"' "$RUNNER_TEMP/native-p1.json"; then
-            echo 'unexpected native P1 skip' >&2
-            exit 1
-          fi
-
       # The snapshot sqlc reads and the code it writes are committed; a schema
       # that moved without them is what this stops.
       - name: Check the embedded node installation catalog
@@ -1149,16 +1359,23 @@ jobs:
           tail -n +2 "$go_defaults" > "$RUNNER_TEMP/defaults-go.txt"
           tail -n +2 "$root/$delivery/templates/defaults.go" > "$RUNNER_TEMP/defaults-ts.txt"
           cmp "$RUNNER_TEMP/defaults-go.txt" "$RUNNER_TEMP/defaults-ts.txt"
-      - name: The sqlc snapshot matches Prisma's schema
-        working-directory: apps/panel-backend
-        env:
-          DATABASE_URL: ${{ env.PANEL_TEST_DATABASE_URL }}
+      - name: The sqlc snapshot matches the Go-migrated PostgreSQL schema
         run: |
           set -euo pipefail
-          pnpm exec prisma migrate diff --from-empty --to-schema prisma --script -o ../panel/db/public.sql
-          docker run --rm -v "$GITHUB_WORKSPACE/apps/panel:/src" -w /src sqlc/sqlc:1.31.1 generate
-          git -C "$GITHUB_WORKSPACE" add -N -- ':(glob)apps/panel/internal/**/sqlcgen/**'
-          git -C "$GITHUB_WORKSPACE" diff --exit-code -- apps/panel/db/public.sql ':(glob)apps/panel/internal/**/sqlcgen/**'
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$pg_bin/initdb" || ! -x "$pg_bin/pg_dump" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+          fi
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          go build -trimpath -o "$tmp/iceslab" ./apps/panel/cmd/iceslab
+          python3 -I scripts/ops/go-public-schema.py --pg-bin "$pg_bin" --iceslab "$tmp/iceslab" \
+            --output apps/panel/db/public.sql
+          docker run --rm --user "$(id -u):$(id -g)" --network none \
+            -v "$GITHUB_WORKSPACE/apps/panel:/src" -w /src sqlc/sqlc:1.31.1 generate
+          git add -N -- ':(glob)apps/panel/internal/**/sqlcgen/**'
+          git diff --exit-code -- apps/panel/db/public.sql ':(glob)apps/panel/internal/**/sqlcgen/**'
 
       - name: Build and vet the panel
         working-directory: apps/panel
