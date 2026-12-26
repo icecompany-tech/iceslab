@@ -3,6 +3,16 @@
 All notable changes to Iceslab are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are git tags.
 
+## v0.4.0-rc.2 (2026-12-26)
+
+Go RC2 adds four inter-node protocols over GRE, atomic host
+batches, live presence and subscription insights. The panel now ships separate
+backend, frontend and subscription images alongside the node agent. Installation
+and recovery check image identity and legacy state before starting writers.
+
+See the [RC2 release notes](.github/release-notes/v0.4.0-rc.2.md) for protocol
+requirements, upgrade instructions and limitations.
+
 ## v0.4.0-rc.1 (2026-12-14)
 
 The Go panel now runs the operator API, subscription service and four background

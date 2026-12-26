@@ -19,9 +19,11 @@ Go-установщику. Старый установщик оставлен т
 Обычный `bash scripts/iceslab.sh deploy` разрешён только для завершённой
 установки `/opt/iceslab-go[-suffix]`. Если обнаружен `/opt/iceslab` с
 `.env.production` или legacy compose/backend, команда останавливается и не
-переключает writers. Для возврата к legacy нужен явный
-`bash scripts/iceslab.sh legacy-deploy`, и только после проверки схемы,
-резервных копий PostgreSQL/Redis и остановки Go writers. Для параллельной
+переключает writers. Команда `legacy-deploy` блокируется при полной или частичной
+установке Go даже при наличии разрешения на откат. CI проверяет восстановление
+Fastify 0.3.1 на отдельных томах. Для возврата потребуется отдельное окружение
+с проверенными копиями PostgreSQL и Redis и остановленными процессами записи
+в Go. Для параллельной
 подготовки Go на таком хосте `scripts/install-go.sh` принимает только локальный
 gate-файл, переданный через `GO_LEGACY_CUTOVER_GUARD`, со строками
 `direction=legacy-to-go`, проектом, различающими `source-sha` и `target-sha`,
@@ -130,7 +132,7 @@ Compose выполняет `iceslab api migrate` по общей истории 
 обновлении не проходит, скрипт возвращает прежнюю версию.
 Фактическое выполнение заданий проверяется отдельно.
 
-Установщик `scripts/install-go.sh` предназначен для нового проекта. Команда из README выбирает тег `v0.4.0-rc.1` через `ICESLAB_RELEASE`. Без этой переменной установщик берёт ветку `blackhole`. По умолчанию canonical path — `/opt/iceslab-go`; `GO_INSTALL_ROOT` может задать другой абсолютный путь, но не symlink. Установщик помещает исходники в `$GO_INSTALL_ROOT/src`, создаёт `go.env`, сертификаты mTLS и Caddy для HTTPS. Для повторяемой сборки передайте `ICESLAB_REF_SHA` с полным SHA проверенного коммита. Несовпадение остановит запуск. На сервере с настроенным обратным прокси используйте `GO_EXISTING_PROXY=1` и направьте прокси на `127.0.0.1:${GO_HTTP_PORT:-8080}`. Не запускайте установщик поверх существующих контейнеров.
+Установщик `scripts/install-go.sh` предназначен для нового проекта. Команда из README выбирает тег `v0.4.0-rc.2` через `ICESLAB_RELEASE`. Без этой переменной установщик берёт ветку `blackhole`. По умолчанию canonical path — `/opt/iceslab-go`; `GO_INSTALL_ROOT` может задать другой абсолютный путь, но не symlink. Установщик помещает исходники в `$GO_INSTALL_ROOT/src`, создаёт `go.env`, сертификаты mTLS и Caddy для HTTPS. Для повторяемой сборки передайте `ICESLAB_REF_SHA` с полным SHA проверенного коммита. Несовпадение остановит запуск. На сервере с настроенным обратным прокси используйте `GO_EXISTING_PROXY=1` и направьте прокси на `127.0.0.1:${GO_HTTP_PORT:-8080}`. Не запускайте установщик поверх существующих контейнеров.
 
 Подготовка без запуска доступна через `GO_PREPARE_ONLY=1`. После успешной
 подготовки остаются `prepared` и `prepared.meta`, но не `installed` и не
@@ -159,14 +161,28 @@ dc ps
 
 ## Обновление из терминала
 
-В каталоге установленной Go-панели запустите от root
+Для обновления Go RC1 до RC2 сохраните резервные копии PostgreSQL, Redis,
+сертификатов, `go.env` и файлов Compose. Старый скрипт RC1 не собирает отдельный
+образ подписок. Запускайте `deploy-go` из отдельной проверенной копии RC2.
+Для стандартной установки в `/opt/iceslab-go` выполните от root в Bash
 
 ```bash
-cd /opt/iceslab-go/src
-ICESLAB_RELEASE=v0.4.0-rc.1 bash scripts/iceslab.sh deploy
+(
+  set -euo pipefail
+  export ICESLAB_RELEASE=v0.4.0-rc.2
+  checkout=$(mktemp -d)
+  git clone --depth 1 --branch "$ICESLAB_RELEASE" https://github.com/icecompany-tech/iceslab.git "$checkout"
+  cd "$checkout"
+  ICESLAB_REF_SHA=$(git rev-parse --verify HEAD)
+  export ICESLAB_REF_SHA
+  GO_PROJECT=iceslab-go GO_INSTALL_ROOT=/opt/iceslab-go bash scripts/iceslab.sh deploy-go
+)
 ```
 
-Для именованной установки используйте путь вида `/opt/iceslab-go-test/src`, где `iceslab-go-test` совпадает с `GO_PROJECT`. Команда `deploy` выбирает Go только в `/opt/iceslab-go/src` и `/opt/iceslab-go-<суффикс>/src`. Из другой копии репозитория запускайте `GO_PROJECT=iceslab-go-test bash scripts/iceslab.sh deploy-go` с нужным именем проекта и тегом. За пределами завершённой Go-установки обычный `deploy` теперь останавливается: legacy нельзя выбрать неявно. Для старого стека используйте только явно названный `legacy-deploy` после cutover gate. Подставьте тег следующего выпуска. Установки по тегу требуют явного выбора версии. В установке из ветки без этой переменной обновление следует за `blackhole`. Для дополнительной проверки передайте полный SHA коммита через `ICESLAB_REF_SHA`. Если в вашем `deploy-go.sh` ещё нет поддержки `ICESLAB_RELEASE`, используйте `GO_PROJECT=iceslab-go ICESLAB_RELEASE=v0.4.0-rc.1 bash scripts/iceslab.sh deploy-go` из отдельной проверенной копии этого выпуска. Для панели 0.3.x эта команда не подходит.
+Для именованной установки замените `GO_PROJECT` и `GO_INSTALL_ROOT` исходными
+значениями. Для панели 0.3.x эта команда не подходит. Перед переходом с 0.3.1
+проверьте восстановление на отдельных томах. Не запускайте старую и новую
+панели с правом записи в одни хранилища.
 
 Для локальной проверки порядка действий без Docker daemon и без сети запустите
 `bash scripts/ops/test-go-deploy-scenarios.sh`. Harness использует только

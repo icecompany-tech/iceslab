@@ -26,4 +26,4 @@
 
 Для отката на [0.3.1](https://github.com/icecompany-tech/iceslab/tree/v0.3.1) используйте отдельную копию соответствующего тега. Старые приложения и адаптеры доступны в [последней совместной ревизии](https://github.com/icecompany-tech/iceslab/tree/c036f810339e0e0ffab419be1595fb9d2614ca66/apps). Инструкции по [dev container](.devcontainer/README.md) и [общим типам](packages/shared/README.md) относятся к текущей ветке.
 
-Описание [0.4.0-rc.1](.github/release-notes/v0.4.0-rc.1.md) относится к своему тегу. История 0.3.x — [rc.1](.github/release-notes/v0.3.0-rc.1.md), [rc.2](.github/release-notes/v0.3.0-rc.2.md), [0.3.0](.github/release-notes/v0.3.0.md), [0.3.1](.github/release-notes/v0.3.1.md).
+Текущий кандидат [0.4.0-rc.2](.github/release-notes/v0.4.0-rc.2.md). Описание [0.4.0-rc.1](.github/release-notes/v0.4.0-rc.1.md) относится к своему тегу. История 0.3.x — [rc.1](.github/release-notes/v0.3.0-rc.1.md), [rc.2](.github/release-notes/v0.3.0-rc.2.md), [0.3.0](.github/release-notes/v0.3.0.md), [0.3.1](.github/release-notes/v0.3.1.md).

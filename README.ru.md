@@ -7,7 +7,7 @@
   </p>
   <p>
     <a href="https://github.com/icecompany-tech/iceslab/releases/latest"><img src="https://img.shields.io/github/v/release/icecompany-tech/iceslab?label=stable" alt="Стабильная версия"></a>
-    <a href="https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1"><img src="https://img.shields.io/badge/Go_preview-v0.4.0--rc.1-7DD3FC" alt="Версия на Go 0.4.0-rc.1"></a>
+    <a href="https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.2"><img src="https://img.shields.io/badge/Go_preview-v0.4.0--rc.2-7DD3FC" alt="Версия на Go 0.4.0-rc.2"></a>
     <a href="https://github.com/icecompany-tech/iceslab/stargazers"><img src="https://img.shields.io/github/stars/icecompany-tech/iceslab?style=social" alt="Звёзды на GitHub"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/icecompany-tech/iceslab?color=007ec6" alt="Лицензия AGPL-3.0"></a>
     <a href="https://github.com/icecompany-tech/iceslab/releases"><img src="https://img.shields.io/github/downloads/icecompany-tech/iceslab/total?label=downloads&amp;color=007ec6" alt="Загрузки файлов релизов"></a>
@@ -20,16 +20,16 @@
 
 Агент на Go получает настройки от панели по mTLS, применяет их и сообщает результат. На одном сервере могут работать несколько ядер, в том числе Xray, Hysteria 2 и sing-box. Для каждого пользователя можно задать срок доступа, лимит трафика и число устройств.
 
-**Ветка `blackhole`** содержит изменения после `v0.4.0-rc.1`, включая [связь нод через GRE](scripts/ops/gre.md). Команда установки ниже закреплена за тегом. См. [карту документации](DOCUMENTATION.md) и [запуск интерфейса](apps/panel-web/README.md).
+**В `v0.4.0-rc.2`** добавлена [связь нод через GRE](scripts/ops/gre.md). Команда установки ниже закреплена за тегом. См. [карту документации](DOCUMENTATION.md) и [запуск интерфейса](apps/panel-web/README.md).
 
 ## Установка панели
 
-**[v0.4.0-rc.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1)** позволяет попробовать панель на Go. Стабильная версия [v0.3.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.3.1) по-прежнему доступна. Если у вас уже работает панель 0.3.x, сохраните её. Для установки нужен чистый Linux-сервер с Docker Compose v2. [Полный список требований](scripts/ops/go-compose.md#requirements). В A-записи домена укажите IPv4-адрес сервера. Откройте TCP-порты 80 и 443.
+**[v0.4.0-rc.2](https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.2)** позволяет попробовать панель на Go. Стабильная версия [v0.3.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.3.1) по-прежнему доступна. Если у вас уже работает панель 0.3.x, сохраните её. Для установки нужен чистый Linux-сервер с Docker Compose v2. [Полный список требований](scripts/ops/go-compose.md#requirements). В A-записи домена укажите IPv4-адрес сервера. Откройте TCP-порты 80 и 443.
 
 Замените `panel.example.com` на свой домен и запустите установку от имени `root`.
 
 ```bash
-export ICESLAB_RELEASE=v0.4.0-rc.1
+export ICESLAB_RELEASE=v0.4.0-rc.2
 repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/$ICESLAB_RELEASE
 curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
   PANEL_DOMAIN=panel.example.com bash install-go.sh
@@ -37,7 +37,7 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
 
 Откройте свой домен в браузере и войдите в панель под именем `admin`. Временный пароль хранится на сервере в файле `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
 
-Когда выйдет следующая версия Go-панели, укажите её тег в `ICESLAB_RELEASE` и выполните `bash /opt/iceslab-go/src/scripts/iceslab.sh deploy` от имени `root`. [Что изменилось в этой версии](.github/release-notes/v0.4.0-rc.1.md).
+Для перехода с Go RC1 используйте [скрипт обновления из RC2](scripts/ops/go-compose.md#обновление-из-терминала), который собирает отдельный образ подписок. [Что изменилось в этой версии](.github/release-notes/v0.4.0-rc.2.md).
 
 ## Какие образы нужны
 
