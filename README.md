@@ -20,6 +20,8 @@ Choose which protocols each server offers and give each user one subscription li
 
 A Go agent on each server receives configuration updates over mTLS, applies them and reports back to the panel. You can run multiple cores on the same server, including Xray, Hysteria 2 and sing-box. Set an expiry date, traffic quota and device limit for each user.
 
+**Working branch `blackhole`** contains changes after `v0.4.0-rc.1`, including [GRE links](scripts/ops/gre.md). The installation example below targets the tagged preview. See the [documentation map (RU)](DOCUMENTATION.md) and [web development guide](apps/panel-web/README.md).
+
 ## Install the panel
 
 **[v0.4.0-rc.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.4.0-rc.1)** is the Go preview. [v0.3.1](https://github.com/icecompany-tech/iceslab/releases/tag/v0.3.1) is the stable release. Keep your 0.3.x installation intact. Use a fresh Linux server with [Docker Compose v2 and the required tools](scripts/ops/go-compose.md#requirements). Point your domain’s DNS A record to the server’s IPv4 address and open TCP ports 80 and 443.

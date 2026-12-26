@@ -92,18 +92,29 @@ release tag, or the short commit between releases. Without it the agent says
 NODE_PAYLOAD="$(cat payload.b64)" ./iceslab-node
 ```
 
+## GRE links
+
+Check [GRE prerequisites and acceptance](../../scripts/ops/gre.md) before enabling a link. Startup reads `NODE_GRE_STATE_DIR` and `SINGBOX_BINARY`. Installing a core alone does not establish readiness.
+
 ## Endpoints
+
+Selected [panel routes](internal/server/server.go) are listed below. The [legacy user routes](internal/server/entry_http.go) refuse writes if the agent owns the entry configuration or cannot determine ownership. Use the versioned reconciliation routes for the current panel.
 
 All endpoints require panel mTLS client cert (`tls.RequireAndVerifyClientCert`).
 
 | Method | Path | Notes |
 |---|---|---|
-| GET  | `/healthz`     | Returns `{ status, cores: [{name, running}] }`. `status: 'degraded'` if any adapter unhealthy. |
+| GET  | `/healthz` | Inspect `status` even on HTTP 200. A failed configured core, a stopped required chain or a failed resolver probe can cause `degraded`. An idle, unconfigured core alone does not. |
+| POST | `/v2/reconcileUser` | Reconcile a user's desired state. |
+| POST | `/v2/reconcileEntryUser` | Reconcile access at the entry. |
+| POST | `/applyInbounds` | Apply the panel's inbound configuration. |
 | POST | `/addUser`     | Fan-out to all registered adapters. |
 | POST | `/removeUser`  | Fan-out to all registered adapters. |
 | GET  | `/stats`       | Aggregated counters across adapters. |
 
+For GRE, the panel obtains the generation, verifies proof and sends intent and control messages through the [GRE routes](internal/grewire/grewire_gen.go). Check the agent's reported capabilities independently of `status`.
+
 Per-adapter behaviour:
 
 - Hysteria - `AddUser` updates the in-memory password→user map; client reconnects authenticate via the local `/auth` callback. No subprocess restart.
-- Xray - `AddUser` rewrites `config.json` and restarts the xray subprocess (~1s downtime per mutation). Live management via gRPC `proxyman.HandlerService.AlterInbound` is on the roadmap.
+- Xray tries live user updates through `xray api adu` and `rmu` for supported inbounds. The [adapter](internal/core/xray/adapter.go) can fall back to a restart when it cannot confirm the update.

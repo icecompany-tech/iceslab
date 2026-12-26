@@ -37,7 +37,7 @@ pnpm --filter @iceslab/panel-frontend dev    # SPA on :5173
 
 - `main` is the stable release branch. Keep it deployable.
 - `blackhole` contains the Go preview. Base Go panel and panel-web changes on this branch and target it in your pull request.
-- `develop` is where work lands first and gets tested. It publishes rolling
+- `develop` is the integration branch for the 0.3.x line. It publishes rolling
   images to GHCR under the `develop` tag, which is what test servers pull.
 - For the 0.3.x line, branch off `develop` and open your PR back into `develop`. A fix for a
   released bug can target `main` directly; say so in the PR.

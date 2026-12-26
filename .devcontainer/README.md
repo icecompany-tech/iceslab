@@ -1,9 +1,10 @@
 # Dev container
 
-One Linux image with the whole panel toolchain pinned (Node 22, pnpm 10.33.2,
-Prisma, Go 1.22). The point: `pnpm`, `prisma generate`, `tsc` and the tests
-behave the same here, in CI and for every contributor. No Windows/WSL boundary,
-no POSIX-vs-CMD shim mismatch, no stale generated Prisma client.
+This container targets the legacy Node and Prisma workflow. Its Go 1.22
+installation predates the [Go workspace](../go.work) on `blackhole`.
+Before running Go checks, ensure the workspace toolchain is available.
+Run `go version` from the repository root and verify Go 1.27.3.
+See the [web guide](../apps/panel-web/README.md) for the current React UI.
 
 ## Open it
 
@@ -16,7 +17,7 @@ VS Code with the **Dev Containers** extension:
 
 The container reuses the existing dev stack (`../docker-compose.yml`):
 `postgres`, `postgres-test`, `redis`. The `app` container reaches them by
-service name on the shared network, so nothing maps to host ports.
+service name on the shared network. [Compose](../docker-compose.yml) also publishes those services on the host loopback interface. Check for port conflicts before starting the stack.
 
 ## Everyday commands (run inside the container)
 
