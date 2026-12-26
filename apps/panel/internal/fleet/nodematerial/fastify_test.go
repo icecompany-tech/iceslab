@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/testsupport/legacyarchive"
 )
 
 // Enable with PANEL_NODE_MATERIAL_TEST_FASTIFY=1 in an installed workspace.
@@ -18,10 +17,17 @@ func TestFastifyIssuanceRoundTrip(t *testing.T) {
 	if os.Getenv("PANEL_NODE_MATERIAL_TEST_FASTIFY") != "1" {
 		t.Skip("requires the installed Fastify test workspace")
 	}
+	backend := os.Getenv("ICESLAB_BACKEND")
+	if !filepath.IsAbs(backend) {
+		t.Fatal("ICESLAB_BACKEND must point to an absolute archived backend path")
+	}
+	if info, err := os.Stat(filepath.Join(backend, "package.json")); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("archived backend package.json is missing or invalid")
+	}
 	run := func(source string, input []byte) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "node", "--import", "tsx", "--input-type=module", "--eval", source)
-		cmd.Dir = legacyarchive.Root(t)
+		cmd.Dir = backend
 		cmd.Stdin = bytes.NewReader(input)
 		out, e := cmd.Output()
 		if e != nil {
