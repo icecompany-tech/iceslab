@@ -108,14 +108,8 @@ func TestBulkHostsHTTPStandRegression(t *testing.T) {
 	redisServer := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	parts := Parts{Settings: settings.Settings{TSBackend: upstreamURL}, Version: "bulk-host-test", Redis: rdb, Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
+	parts := Parts{Version: "bulk-host-test", Redis: rdb, Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
 		Auth: auth.NewVerifier([]byte(strings.Repeat("a", 32)), auth.NewDBStore(pool, rdb), kernel.SystemClock{}, nil)}
 	newHandler := func() http.Handler {
 		writers, err := newUserManagementWriter(pool, settings.Notifications{}, logger)

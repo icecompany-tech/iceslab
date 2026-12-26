@@ -1,4 +1,4 @@
-package app_test
+package app
 
 import (
 	"context"
@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
@@ -59,12 +58,12 @@ func (s *countedUserUpdate) linkResult(ctx context.Context, id uuid.UUID) (users
 	return users.User{ID: id, SubscriptionToken: "synthetic-link"}, s.linkErr
 }
 
-func userEditParts(t *testing.T) app.Parts {
+func userEditParts(t *testing.T) Parts {
 	t.Helper()
 	cache := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: cache.Addr(), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
-	return app.Parts{
+	return Parts{
 		Settings: settings.Settings{HoneypotBanTTL: time.Hour, CORSOrigins: []string{"https://panel.test"}},
 		Gates:    gate.NewStore(client), Alerts: &alerts{}, Client: clientip.New(0),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test",
@@ -100,7 +99,7 @@ func TestUserUpdateStandAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p.Auth = shadowVerifier{grant: tc.grant}
 			writer := &countedUserUpdate{}
-			h := app.NewUserUpdateHandler(p, writer)
+			h := NewUserUpdateHandler(p, writer)
 			r := httptest.NewRequest(http.MethodPut, tc.path, strings.NewReader(tc.payload))
 			r.Header.Set("Authorization", tc.auth)
 			r.Header.Set("Content-Type", "application/json")
@@ -154,7 +153,7 @@ func TestUserActions(t *testing.T) {
 			t.Run(action+"/"+tc.name, func(t *testing.T) {
 				p.Auth = shadowVerifier{grant: tc.grant}
 				writer := &countedUserUpdate{linkErr: tc.err}
-				h := app.NewUserUpdateHandler(p, writer)
+				h := NewUserUpdateHandler(p, writer)
 				r := httptest.NewRequest(http.MethodPost, "/api/users/"+tc.inputID+"/"+action, strings.NewReader(tc.payload))
 				r.Header.Set("Authorization", tc.auth)
 				if tc.payload != "" {
@@ -192,7 +191,7 @@ func TestUserActionRequestFraming(t *testing.T) {
 	for _, action := range []string{"revoke", "rotate-subscription", "reset-traffic"} {
 		t.Run(action, func(t *testing.T) {
 			writer := &countedUserUpdate{}
-			h := app.NewUserUpdateHandler(p, writer)
+			h := NewUserUpdateHandler(p, writer)
 			handled := make(chan struct{}, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				h.ServeHTTP(w, r)

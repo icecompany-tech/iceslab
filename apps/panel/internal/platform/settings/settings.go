@@ -16,8 +16,6 @@ import (
 type Settings struct {
 	// Listen is the address the edge listens on.
 	Listen string
-	// TSBackend is where everything not yet on Go goes.
-	TSBackend *url.URL
 	// DatabaseURL and RedisURL are the old backend's own stores (01-target.md,
 	// rules 3 and 5).
 	DatabaseURL string
@@ -238,7 +236,6 @@ func FromEnv(lookup func(string) (string, bool)) (Settings, error) {
 	if v, ok := lookup("API_LISTEN"); ok && v != "" {
 		s.Listen = v
 	}
-	backend := required("API_TS_BACKEND")
 	s.DatabaseURL = required("DATABASE_URL")
 	s.RedisURL = required("REDIS_URL")
 	secret := required("JWT_SECRET")
@@ -246,12 +243,6 @@ func FromEnv(lookup func(string) (string, bool)) (Settings, error) {
 	if len(missing) > 0 {
 		return Settings{}, fmt.Errorf("required and not set: %s", strings.Join(missing, ", "))
 	}
-
-	parsed, err := url.Parse(backend)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return Settings{}, errors.New("API_TS_BACKEND must be an http(s) URL with a host")
-	}
-	s.TSBackend = parsed
 
 	if len(secret) < minSecretLength {
 		return Settings{}, fmt.Errorf("JWT_SECRET must be at least %d characters", minSecretLength)

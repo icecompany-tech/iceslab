@@ -7,8 +7,8 @@ import (
 )
 
 func TestAPIStandSettings(t *testing.T) {
-	cfg, err := settings.APIStandFromEnv(standEnv(map[string]string{"API_TS_BACKEND": "invalid", "PUBLIC_URL": "https://ordinary.test", "HWID_MAX_DEVICES_PER_USER": "3"}))
-	if err != nil || cfg.TSBackend != nil || cfg.PublicOrigin != "" || cfg.PathPrefix != "/sub" || cfg.Snapshot.On() || cfg.Snapshot.HWIDMaxDevices != 1000 {
+	cfg, err := settings.APIStandFromEnv(standEnv(map[string]string{"PUBLIC_URL": "https://ordinary.test", "HWID_MAX_DEVICES_PER_USER": "3"}))
+	if err != nil || cfg.PublicOrigin != "" || cfg.PathPrefix != "/sub" || cfg.Snapshot.On() || cfg.Snapshot.HWIDMaxDevices != 1000 {
 		t.Fatal("independent defaults", err)
 	}
 	values := map[string]string{"ICESLAB_STAND_PUBLIC_URL": "https://stand.test/", "ICESLAB_STAND_SUBSCRIPTION_PATH_PREFIX": "/plan", "ICESLAB_STAND_HWID_MAX_DEVICES_PER_USER": "5"}

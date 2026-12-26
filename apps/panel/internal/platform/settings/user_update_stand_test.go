@@ -38,7 +38,7 @@ func TestUserUpdateStandSettings(t *testing.T) {
 		s.RedisURL != "redis://cache:6379/4" || string(s.JWTSecret) != strings.Repeat("j", 32) {
 		t.Fatal("the stand did not use its own listener and credentials")
 	}
-	if s.TSBackend != nil || s.TrustProxyHops != 0 || s.EdgeProbe || s.Snapshot.On() ||
+	if s.TrustProxyHops != 0 || s.EdgeProbe || s.Snapshot.On() ||
 		len(s.CORSOrigins) != 0 || len(s.AdminAllowedCountries) != 0 || s.TelegramToken != "" || s.TelegramChat != "" {
 		t.Fatal("ordinary API configuration reached the stand")
 	}
@@ -161,7 +161,7 @@ func TestStandSettingsCannotEnablePublicWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Listen != ":3000" || s.TSBackend == nil || s.DatabaseURL != "postgres://x@db/x" ||
+	if s.Listen != ":3000" || s.DatabaseURL != "postgres://x@db/x" ||
 		s.RedisURL != "redis://redis:6379/0" || string(s.JWTSecret) != strings.Repeat("s", 32) {
 		t.Fatal("stand settings changed ordinary API configuration")
 	}

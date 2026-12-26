@@ -76,13 +76,7 @@ func TestHostCreateDirectAPISuccessReuseAndRefusal(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := Parts{Settings: settings.Settings{TSBackend: upstreamURL}, Version: "host-create-test", Redis: rdb, Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
+	p := Parts{Version: "host-create-test", Redis: rdb, Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
 		Auth: auth.NewVerifier([]byte(strings.Repeat("a", 32)), auth.NewDBStore(pool, rdb), kernel.SystemClock{}, nil)}
 	writers, err := newUserManagementWriter(pool, settings.Notifications{}, logger)
 	if err != nil {

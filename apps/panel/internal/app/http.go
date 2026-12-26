@@ -1,9 +1,7 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,7 +11,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
@@ -22,7 +19,6 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/cors"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/passthrough"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 )
 
@@ -82,28 +78,6 @@ func edgeGatesWithReadiness(p Parts, onUnavailable func(http.ResponseWriter, *ht
 	return edge, policy, clientOf
 }
 
-// NewHandler is the whole edge: liveness, gates, then own routes or the old backend.
-func NewHandler(p Parts) (http.Handler, error) {
-	edge, policy, clientOf := edgeGates(p)
-	own := policy.Wrap(edge.Limit(ownRoutes(p)))
-	legacy := passthrough.New(p.Settings.TSBackend, clientOf, p.Logger)
-	// With the probe off nothing is served here yet, so the prefix is not special:
-	// the old backend answers it as it answers any path it does not know.
-	isOwn := func(r *http.Request) bool {
-		return p.Settings.EdgeProbe && strings.HasPrefix(r.URL.Path, ownPrefix)
-	}
-	gated := edge.Wrap(isOwn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Not a ServeMux at this level: it would clean and redirect paths that
-		// have to reach the old backend exactly as they came.
-		if isOwn(r) {
-			own.ServeHTTP(w, r)
-			return
-		}
-		legacy.ServeHTTP(w, r)
-	}))
-	return withLiveness(p.Version, gated), nil
-}
-
 func withLiveness(version string, gated http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == livenessPath {
@@ -112,23 +86,6 @@ func withLiveness(version string, gated http.Handler) http.Handler {
 		}
 		gated.ServeHTTP(w, r)
 	})
-}
-
-// Spec is the API description the routes make, for the committed copy and the tests.
-func Spec(p Parts) ([]byte, error) {
-	mux := http.NewServeMux()
-	api := humago.New(mux, apiConfig(p.Version))
-	registerRoutes(api, p, true)
-	blob, err := api.OpenAPI().MarshalJSON()
-	if err != nil {
-		return nil, fmt.Errorf("spec: %w", err)
-	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, blob, "", "  "); err != nil {
-		return nil, fmt.Errorf("spec: %w", err)
-	}
-	out.WriteByte('\n')
-	return out.Bytes(), nil
 }
 
 func apiConfig(version string) huma.Config {
@@ -173,67 +130,6 @@ func upperFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func ownRoutes(p Parts) http.Handler {
-	mux := http.NewServeMux()
-	api := humago.New(mux, apiConfig(p.Version))
-	registerRoutes(api, p, p.Settings.EdgeProbe)
-	return mux
-}
-
-// whoAmIOutput is the service route's answer.
-type whoAmIOutput struct {
-	Body struct {
-		AdminID string   `json:"adminId,omitempty" doc:"The admin the request acts for"`
-		Role    string   `json:"role" doc:"The admin's role"`
-		TokenID string   `json:"tokenId,omitempty" doc:"The API token, when one was used"`
-		Scopes  []string `json:"scopes,omitempty" doc:"The API token's scopes"`
-		Client  string   `json:"client" doc:"The address the edge takes for the client"`
-	}
-}
-
-type whoAmIInput struct {
-	ctxRequest *http.Request
-}
-
-// Resolve keeps the raw request: credentials and the client are read off it by the
-// same functions every route uses.
-func (i *whoAmIInput) Resolve(ctx huma.Context) []error {
-	i.ctxRequest, _ = humago.Unwrap(ctx)
-	return nil
-}
-
-func registerRoutes(api huma.API, p Parts, probe bool) {
-	if !probe {
-		return
-	}
-	// Flag ICESLAB_EDGE_PROBE, internal/platform/flags: the route the C0 gates are checked
-	// through, until C1 brings the first real one.
-	huma.Register(api, huma.Operation{
-		OperationID: "edgeProbeWhoAmI",
-		Method:      http.MethodGet,
-		Path:        ownPrefix + "edge-probe/whoami",
-		Summary:     "Who the edge takes the caller for",
-		Tags:        []string{"edge"},
-	}, func(ctx context.Context, in *whoAmIInput) (*whoAmIOutput, error) {
-		if p.Auth == nil {
-			return nil, huma.Error503ServiceUnavailable("no auth")
-		}
-		principal, refusal := p.Auth.Verify(ctx, auth.CredentialsOf(in.ctxRequest))
-		if refusal != nil {
-			return nil, refusalError{refusal}
-		}
-		out := &whoAmIOutput{}
-		out.Body.AdminID = principal.AdminID
-		out.Body.Role = principal.Role
-		out.Body.Client = p.Client.From(in.ctxRequest.RemoteAddr, in.ctxRequest.Header.Values("X-Forwarded-For"))
-		if principal.Token != nil {
-			out.Body.TokenID = principal.Token.ID
-			out.Body.Scopes = principal.Token.Scopes
-		}
-		return out, nil
-	})
 }
 
 // refusalError answers in the old backend's shape, {error, message}.

@@ -1,4 +1,4 @@
-package app_test
+package app
 
 import (
 	"bytes"
@@ -19,7 +19,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/clientip"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/gate"
@@ -106,9 +105,8 @@ func newStand(t *testing.T, o standOptions) *stand {
 	}
 	client := redis.NewClient(&redis.Options{Addr: s.redis.Addr(), MaxRetries: -1})
 	t.Cleanup(func() { _ = client.Close() })
-	h, err := app.NewHandler(app.Parts{
+	h, err := newLegacyHandler(Parts{
 		Settings: settings.Settings{
-			TSBackend:             backendURL,
 			EdgeProbe:             o.probe,
 			AdminAllowedCountries: o.countries,
 			HoneypotBanTTL:        time.Hour,
@@ -119,7 +117,7 @@ func newStand(t *testing.T, o standOptions) *stand {
 		Alerts:  s.alerts,
 		Auth:    s.auth,
 		Client:  clientip.New(2),
-	})
+	}, backendURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +350,7 @@ func TestARefusalIsInTheOldShape(t *testing.T) {
 // generated from it, starts with the first real route.
 func TestTheSpecIsCommitted(t *testing.T) {
 	const path = "../../api/openapi.json"
-	got, err := app.Spec(app.Parts{Version: "dev"})
+	got, err := legacySpec(Parts{Version: "dev"})
 	if err != nil {
 		t.Fatal(err)
 	}

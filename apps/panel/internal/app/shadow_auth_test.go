@@ -1,4 +1,4 @@
-package app_test
+package app
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/access/auth"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
@@ -25,7 +24,7 @@ func (v shadowVerifier) Verify(_ context.Context, c auth.Credentials) (kernel.Pr
 }
 
 func TestShadowReadsCheckAccess(t *testing.T) {
-	mux := app.ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{})
+	mux := ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{})
 	for _, path := range []string{
 		"/api/nodes", "/api/nodes/id", "/api/nodes/id/sync-status", "/api/nodes/id/chain-secret",
 		"/api/nodes/id/conn-log", "/api/nodes/id/policy-drawing", "/api/nodes/id/exposure",
@@ -51,7 +50,7 @@ func TestShadowReadsCheckAccess(t *testing.T) {
 
 func checkShadowTokenRead(t *testing.T, method, path string, grant kernel.TokenGrant, want int) {
 	t.Helper()
-	mux := app.ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{grant: &grant})
+	mux := ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{grant: &grant})
 	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer fixture")
 	w := httptest.NewRecorder()
@@ -185,7 +184,7 @@ func TestShadowTopologyReadPermissions(t *testing.T) {
 }
 
 func TestShadowReadParamLength(t *testing.T) {
-	mux := app.ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{})
+	mux := ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{})
 	for _, tc := range []struct {
 		value string
 		want  int
@@ -222,7 +221,7 @@ func TestShadowRegionsRefusesBeforeReading(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// No database is supplied: a refused request must stop before the query.
-			mux := app.ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{grant: &tc.grant})
+			mux := ShadowRoutes(nil, nil, kernel.SystemClock{}, nil, "test", shadowVerifier{grant: &tc.grant})
 			req := httptest.NewRequest(tc.method, "/api/regions?source=parity", nil)
 			if tc.bearer != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.bearer)

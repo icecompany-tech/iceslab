@@ -10,7 +10,6 @@ import (
 
 func env(over map[string]string) func(string) (string, bool) {
 	base := map[string]string{
-		"API_TS_BACKEND":       "http://iceslab-prod-backend:3000",
 		"DATABASE_URL":         "postgres://x@db/x",
 		"REDIS_URL":            "redis://redis:6379/0",
 		"JWT_SECRET":           strings.Repeat("s", 32),
@@ -38,7 +37,7 @@ func TestEverythingMissingIsNamedAtOnce(t *testing.T) {
 	if err == nil {
 		t.Fatal("started with nothing set")
 	}
-	for _, name := range []string{"API_TS_BACKEND", "DATABASE_URL", "REDIS_URL", "JWT_SECRET", "API_TRUST_PROXY_HOPS"} {
+	for _, name := range []string{"DATABASE_URL", "REDIS_URL", "JWT_SECRET", "API_TRUST_PROXY_HOPS"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("%s not named in %q", name, err)
 		}
@@ -51,7 +50,6 @@ func TestRefusals(t *testing.T) {
 		"hops over 8":        {"API_TRUST_PROXY_HOPS": "9"},
 		"hops negative":      {"API_TRUST_PROXY_HOPS": "-1"},
 		"short secret":       {"JWT_SECRET": "short"},
-		"backend no host":    {"API_TS_BACKEND": "backend:3000"},
 		"ban under a minute": {"HONEYPOT_BLACKLIST_TTL_SEC": "59"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -84,7 +82,7 @@ func TestParsedValues(t *testing.T) {
 
 func TestTheSnapshotListenerIsAllOrNothing(t *testing.T) {
 	base := map[string]string{
-		"API_TS_BACKEND": "http://backend:3000", "DATABASE_URL": "postgres://x", "REDIS_URL": "redis://x",
+		"DATABASE_URL": "postgres://x", "REDIS_URL": "redis://x",
 		"JWT_SECRET": "0123456789012345678901234567890123456789", "API_TRUST_PROXY_HOPS": "1",
 	}
 	lookup := func(extra map[string]string) func(string) (string, bool) {

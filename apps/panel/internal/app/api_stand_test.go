@@ -12,11 +12,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -61,15 +59,8 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 			t.Error("clean up test region")
 		}
 	})
-	var upstreamCalls atomic.Int64
-	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls.Add(1) }))
-	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	p := Parts{Settings: settings.Settings{TSBackend: upstreamURL}, Version: "test", Redis: rdb,
+	p := Parts{Version: "test", Redis: rdb,
 		Client: clientip.New(0), Gates: gate.NewStore(rdb), Logger: logger,
 		Auth: auth.NewVerifier([]byte(strings.Repeat("a", 32)), auth.NewDBStore(pool, rdb), kernel.SystemClock{}, func(string, error) {}),
 	}
@@ -242,7 +233,25 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 		t.Fatal("read missed committed write")
 	}
 	call("DELETE", "/api/regions/"+row.ID, "", true, 204)
-	call("POST", "/api/nonexistent-operator-action", "", true, 404)
+	// The local handler is the standard net/http mux, so an unknown route must
+	// keep its exact plain-text NotFound contract rather than a legacy JSON body.
+	unknown, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/nonexistent-operator-action", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.Header.Set("Authorization", "Bearer "+token)
+	unknownResp, err := server.Client().Do(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownBody, readErr := io.ReadAll(unknownResp.Body)
+	_ = unknownResp.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if unknownResp.StatusCode != http.StatusNotFound || string(unknownBody) != "404 page not found\n" || unknownResp.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("unexpected local 404 response: status=%d content-type=%q body=%q", unknownResp.StatusCode, unknownResp.Header.Get("Content-Type"), unknownBody)
+	}
 	report := call("GET", "/api/dashboard/http-stats?period=1h", "", true, 200)
 	if !strings.Contains(report, "GET /api/users/:id/endpoints") || !strings.Contains(report, "GET /api/auth/status") || strings.Contains(report, id.String()) || strings.Contains(report, "nonexistent-operator-action") {
 		t.Fatal("HTTP metrics must use registered templates only")
@@ -280,9 +289,6 @@ func TestAPIStandLocalRoutes(t *testing.T) {
 	redisServer.Close()
 	if got := call("GET", "/health", "", false, 503); !strings.Contains(got, `"redis":"down"`) || !strings.Contains(got, `"db":"ok"`) {
 		t.Fatalf("unexpected dependency state %s", got)
-	}
-	if upstreamCalls.Load() != 0 {
-		t.Fatal("stand forwarded a request to the legacy service")
 	}
 }
 
