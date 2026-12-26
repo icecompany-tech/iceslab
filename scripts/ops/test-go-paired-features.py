@@ -152,6 +152,6 @@ def paired(source, target):
 
 
 if __name__ == "__main__":
-    require(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
+    check(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
     with tempfile.TemporaryDirectory() as temp:
         support["main"](Path(temp), scenario=paired, web=os.environ["GO_WEB_IMAGE"])
