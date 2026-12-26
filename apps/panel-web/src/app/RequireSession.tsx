@@ -21,7 +21,7 @@ export function RequireSession() {
 
   // First: after a 401 on a second read the old admin still sits in the cache.
   if (isSignedOut(session.error)) {
-    const state = { from: `${location.pathname}${location.search}`, ...(session.data ? { notice: 'sessionExpired' } : {}) }
+    const state = { from: `${location.pathname}${location.search}${location.hash}`, ...(session.data ? { notice: 'sessionExpired' } : {}) }
     return <Navigate to="/login" replace state={state} />
   }
   if (session.data) return <Outlet />

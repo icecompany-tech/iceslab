@@ -2,6 +2,7 @@ import type { ContourManifest } from '@/lib/contour'
 
 export const manifest: ContourManifest = {
   routes: [
+    { path: '/insights', wide: true, title: { ru: 'Инсайты', en: 'Insights' }, load: () => import('@/contours/insights/screens/InsightsPage') },
     { path: '/sessions', wide: true, nav: 'sessions', title: { ru: 'Сессии', en: 'Sessions' }, load: () => import.meta.env.MODE === 'paper-review'
       ? import('@/contours/paper-review/Sessions')
       : import('./screens/SessionsPage') },

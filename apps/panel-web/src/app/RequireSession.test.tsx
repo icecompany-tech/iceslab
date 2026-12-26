@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { screen } from '@testing-library/react'
-import { Route, Routes, useLocation } from 'react-router-dom'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RequireSession } from '@/app/RequireSession'
+import { ClockProvider } from '@/lib/clock'
 import { readLoginNotice, safeReturnPath } from '@/lib/auth/session'
+import { LocaleProvider } from '@/lib/i18n'
 import { renderApp, stubServer } from '@/test/app'
 
 function Seen() {
@@ -22,6 +25,26 @@ function guarded() {
   )
 }
 
+function guardedAt(route: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <ClockProvider value={() => Date.parse('2026-11-06T12:00:00Z')}>
+      <LocaleProvider locale="ru" setLocale={() => {}}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[route]}>
+            <Routes>
+              <Route element={<RequireSession />}>
+                <Route path="/nodes/cascades/new" element={<div>inside</div>} />
+              </Route>
+              <Route path="/login" element={<Seen />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </LocaleProvider>
+    </ClockProvider>,
+  )
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('the route guard, F-14', () => {
@@ -35,6 +58,12 @@ describe('the route guard, F-14', () => {
     stubServer({ 'GET /api/auth/me': { status: 401, body: { error: 'UNAUTHORIZED' } } })
     guarded()
     await screen.findByText('sign-in')
+  })
+
+  it('a 401 remembers search and hash on the legacy cascade route', async () => {
+    stubServer({ 'GET /api/auth/me': { status: 401, body: { error: 'UNAUTHORIZED' } } })
+    guardedAt('/nodes/cascades/new?tab=1#form')
+    await screen.findByText('/nodes/cascades/new?tab=1#form null')
   })
 
   it('a session lost on the way says so and remembers the screen', async () => {

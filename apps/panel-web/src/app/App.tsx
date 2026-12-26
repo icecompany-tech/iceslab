@@ -2,6 +2,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { Suspense, useCallback, useState } from 'react'
 import { unstable_HistoryRouter as HistoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ROUTES } from '@/app/contours'
+import { LEGACY_REDIRECTS } from '@/app/legacyRoutes'
+import { LegacyRedirect } from '@/app/LegacyRedirect'
 import { createQueryClient } from '@/app/queryClient'
 import { RequireSession } from '@/app/RequireSession'
 import { Shell } from '@/app/shell/Shell'
@@ -53,6 +55,9 @@ export function App() {
                   ))}
                   <Route element={<RequireSession />}>
                     <Route element={<Shell />}>
+                      {LEGACY_REDIRECTS.map(({ from, to }) => (
+                        <Route key={from} path={from} element={<LegacyRedirect to={to} />} />
+                      ))}
                       {ROUTES.filter((route) => !route.public).map(({ path, Screen }) => (
                         <Route key={path} path={path} element={<Screen />} />
                       ))}
