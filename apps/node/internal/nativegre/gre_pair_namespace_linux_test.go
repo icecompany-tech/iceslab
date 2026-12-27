@@ -441,6 +441,19 @@ func preparePairSide(t *testing.T, ns uint64, side Side) (func(), func(), func()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The peer ends of the veth come up independently. Wait for bridge
+	// carrier before observing the underlay, without retrying any writes.
+	deadline := time.Now().Add(2 * time.Second)
+	for link.Flags&net.FlagRunning == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("bridge carrier timeout")
+		}
+		time.Sleep(10 * time.Millisecond)
+		link, err = net.InterfaceByIndex(link.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	now := time.Now().UTC()
 	local.Namespace, local.ObservedAt, local.Underlay.Interface, local.Underlay.MTU = ns, now, link.Index, link.MTU
 	d, err := Compile(f.plan, f.pair, local, peer.Claims, now)
