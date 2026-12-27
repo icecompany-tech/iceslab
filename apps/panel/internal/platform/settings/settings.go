@@ -59,6 +59,7 @@ func (s SnapshotListener) On() bool { return s.Listen != "" }
 
 // Sub is what the role `sub` needs.
 type Sub struct {
+	RequireProductAccess        bool
 	JournalCapacity             int
 	TrustProxyHops              int
 	RateLimitIP, RateLimitToken int
@@ -148,6 +149,12 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 		return Sub{}, err
 	}
 	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin, RateLimitIP: 120, RateLimitToken: 30, JournalCapacity: DefaultJournalCapacity}
+	if raw, ok := lookup("SUB_REQUIRE_PRODUCT_ACCESS"); ok {
+		if raw != "true" && raw != "false" {
+			return Sub{}, errors.New("SUB_REQUIRE_PRODUCT_ACCESS must be true or false")
+		}
+		s.RequireProductAccess = raw == "true"
+	}
 	if raw, ok := lookup("SUB_JOURNAL_CAPACITY"); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || n < 64 || n > 32768 {

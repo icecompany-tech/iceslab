@@ -21,14 +21,24 @@ import (
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 )
 
 // FormatVersion is the snapshot's format. It goes up when a reader of the old
 // format would misread the new one; a field added to a record does not raise it.
 const FormatVersion = 1
 
+// ProductAccessFormat requires a complete, enforced product catalog.
+const ProductAccessFormat = 2
+
+// SupportedFormat reports the two formats understood by this reader.
+func SupportedFormat(version int) bool {
+	return version == FormatVersion || version == ProductAccessFormat
+}
+
 // Snapshot is one build.
 type Snapshot struct {
+	DeviceOnlyAWG  map[string][]string // Per-user profiles issued outside the legacy subscription.
 	Format         int
 	BuiltAt        time.Time
 	Users          []contract.UserRecord
@@ -36,7 +46,8 @@ type Snapshot struct {
 	CascadeRecords []CascadeRecord // nil for producers without cascade projection.
 	AWGPeers       []AWGPeer       // Prepared allocations; older producers supply only existence.
 	DirectSettings *DirectSettings // nil for producers predating multi-host selection.
-	DirectHosts    []DirectHost    // nil denotes a producer without direct host records.
+	ProductAccess  *productaccess.Policy
+	DirectHosts    []DirectHost // nil denotes a producer without direct host records.
 }
 
 // ErrUnknownFormat is a snapshot this reader cannot read: a newer `api`.
@@ -112,6 +123,7 @@ func takeGrant(g contract.SquadHostGrant) (first, rest contract.SquadHostGrant) 
 }
 
 type userLine struct {
+	DeviceOnlyAWG         []string      `json:"deviceOnlyAwg,omitempty"`
 	Devices               *deviceHeader `json:"devices,omitempty"`
 	Kind                  string        `json:"kind"`
 	ID                    string        `json:"id"`
@@ -169,6 +181,9 @@ func content(s Snapshot) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
+	if err := writeProductAccess(enc, s.ProductAccess); err != nil {
+		return nil, err
+	}
 	if s.DirectHosts != nil {
 		if err := enc.Encode(hostCatalogLine{Kind: "directHostCatalog", Count: len(s.DirectHosts), Settings: s.DirectSettings}); err != nil {
 			return nil, fmt.Errorf("encode direct host catalog: %w", err)
@@ -231,7 +246,7 @@ func content(s Snapshot) ([]byte, error) {
 	}
 	for _, u := range s.Users {
 		if err := enc.Encode(userLine{
-			Devices: deviceHeaderFor(u.HWID), Kind: "user", ID: u.ID, ShortID: u.ShortID, Username: u.Username, TokenSHA256: u.TokenSHA256,
+			DeviceOnlyAWG: s.DeviceOnlyAWG[u.ID], Devices: deviceHeaderFor(u.HWID), Kind: "user", ID: u.ID, ShortID: u.ShortID, Username: u.Username, TokenSHA256: u.TokenSHA256,
 			Status: u.Status, ExpireAt: formatTime(u.ExpireAt), RevokedAt: formatTime(u.RevokedAt),
 			TrafficUsedBytes: u.TrafficUsedBytes, TrafficLimitBytes: u.TrafficLimitBytes, TrafficLimitStrategy: u.TrafficLimitStrategy,
 			HwidDeviceLimit: u.HwidDeviceLimit, RoutingPreset: u.RoutingPreset,
@@ -271,7 +286,7 @@ func Lines(s Snapshot) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(header{Kind: "header", Format: s.Format, BuiltAt: formatTime(&s.BuiltAt)}); err != nil {
+	if err := enc.Encode(header{Kind: "header", Format: s.WireFormat(), BuiltAt: formatTime(&s.BuiltAt)}); err != nil {
 		return nil, fmt.Errorf("header: %w", err)
 	}
 	b.Write(c)
@@ -336,8 +351,8 @@ func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 	if err := json.Unmarshal(scan.Bytes(), &h); err != nil || h.Kind != "header" {
 		return Snapshot{}, fmt.Errorf("%w: first line is not a header", ErrBroken)
 	}
-	if h.Format != FormatVersion {
-		return Snapshot{}, fmt.Errorf("%w: %d, this build reads %d", ErrUnknownFormat, h.Format, FormatVersion)
+	if !SupportedFormat(h.Format) {
+		return Snapshot{}, fmt.Errorf("%w: %d", ErrUnknownFormat, h.Format)
 	}
 	built, err := parseTime(h.BuiltAt)
 	if err != nil || built == nil {
@@ -347,6 +362,7 @@ func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 	hostCount, cascadeCount := -1, -1
 	var config configRecordReader
 	var policy requestPolicyReader
+	var products productAccessReader
 	hash := sha256.New()
 	var needParts, receivedParts, deviceRemaining int
 	for scan.Scan() {
@@ -380,6 +396,13 @@ func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 				return Snapshot{}, fmt.Errorf("%w: missing policy settings", ErrBroken)
 			}
 			if err := policy.read(kind.Kind, line, out.DirectSettings.Full); err != nil {
+				return Snapshot{}, err
+			}
+		case "productAccess", "productBinding", "productAssignment":
+			if out.Format != ProductAccessFormat {
+				return Snapshot{}, fmt.Errorf("%w: product records require format %d", ErrBroken, ProductAccessFormat)
+			}
+			if err := products.read(kind.Kind, line); err != nil {
 				return Snapshot{}, err
 			}
 		case "awgPeer":
@@ -436,6 +459,12 @@ func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 			}
 			out.DirectHosts = append(out.DirectHosts, record.Host)
 		case "end":
+			if out.Format == ProductAccessFormat {
+				out.ProductAccess, err = products.complete()
+				if err != nil {
+					return Snapshot{}, err
+				}
+			}
 			if !out.validExtendedGates() {
 				return Snapshot{}, fmt.Errorf("%w: missing host format gates", ErrBroken)
 			}
@@ -508,6 +537,12 @@ func decodeLines(r io.Reader, expected string) (Snapshot, error) {
 				}
 				deviceRemaining = row.Devices.Count
 				u.HWID = &contract.HWIDSnapshot{Limit: row.Devices.Limit, DeviceHashes: []string{}}
+			}
+			if len(row.DeviceOnlyAWG) > 0 {
+				if out.DeviceOnlyAWG == nil {
+					out.DeviceOnlyAWG = make(map[string][]string)
+				}
+				out.DeviceOnlyAWG[u.ID] = row.DeviceOnlyAWG
 			}
 			out.Users = append(out.Users, u)
 		default:

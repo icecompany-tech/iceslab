@@ -72,7 +72,8 @@ func RegisterEndpoints(api huma.API, reader endpointReader, authoritative http.H
 			}
 			return nil, httpjson.Refused(status, kernel.Refuse(denied.Code, message))
 		}
-		if errors.Is(err, ErrEndpointPreparation) {
+		// A managed catalog must never trigger the legacy fallback above.
+		if errors.Is(err, ErrEndpointPreparation) || errors.Is(err, contract.ErrManagedOperatorCatalog) {
 			return nil, httpjson.Refused(http.StatusServiceUnavailable, kernel.Refuse("ENDPOINT_PREPARATION_REQUIRED", "Endpoint preparation required"))
 		}
 		if err != nil {

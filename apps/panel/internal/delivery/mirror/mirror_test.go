@@ -251,7 +251,7 @@ func TestANewerFormatHeaderRaisesTheAlarmWithoutReadingTheBody(t *testing.T) {
 	keys := newPKI(t)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("ETag", `"new"`)
-		w.Header().Set(snapshot.FormatHeader, "2")
+		w.Header().Set(snapshot.FormatHeader, "3")
 		_, _ = w.Write([]byte("not even gzip"))
 	}))
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{keys.server}, ClientCAs: keys.pool, ClientAuth: tls.RequireAndVerifyClientCert}

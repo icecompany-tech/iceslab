@@ -14,6 +14,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/pgconv"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -189,8 +190,11 @@ func readDirectHosts(ctx context.Context, db sqlcgen.DBTX, userID pgtype.UUID) (
 // queries share the transaction that read the account and memberships. An
 // operator endpoint list does not use client templates or response rules.
 func OperatorCatalog(ctx context.Context, db sqlcgen.DBTX, id uuid.UUID, user contract.UserRecord, groups []contract.SquadRecord) (Snapshot, error) {
-	s := Snapshot{Users: []contract.UserRecord{user}, Squads: groups}
-	var err error
+	policy, err := productaccess.Load(ctx, db)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read operator product access: %w", err)
+	}
+	s := Snapshot{Users: []contract.UserRecord{user}, Squads: groups, ProductAccess: policy}
 	s.DirectSettings, err = readDirectBaseSettings(ctx, db)
 	if err != nil {
 		return Snapshot{}, err

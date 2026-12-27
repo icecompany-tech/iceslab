@@ -70,7 +70,7 @@ func Test304ClearsAlarmOnlyAfterCompatibleConfirmation(t *testing.T) {
 		return w.Result(), nil
 	})}
 	puller := NewPuller(client, "https://snapshot.test", m, slog.Default())
-	format, proof = "2", true
+	format, proof = "3", true
 	if err := puller.Once(t.Context()); !errors.Is(err, snapshot.ErrUnknownFormat) {
 		t.Fatalf("accepted incompatible 304: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLate304CannotDismissNewFormatAlarm(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- NewPuller(client, "https://snapshot.test", m, slog.Default()).Once(t.Context()) }()
 	<-started
-	_, gen := m.pollBase()
+	_, gen, _ := m.pollBase()
 	err := m.install("new", snapshot.Snapshot{}, snapshot.ErrUnknownFormat, clock.now, readAfterRequest, &gen)
 	close(release)
 	if !errors.Is(err, snapshot.ErrUnknownFormat) {

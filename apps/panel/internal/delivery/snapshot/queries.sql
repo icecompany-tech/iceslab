@@ -123,7 +123,9 @@ CROSS JOIN LATERAL (
     SELECT CASE WHEN h.security_layer IN ('tls','none') THEN h.security_layer
            WHEN cfg.settings->>'security' IN ('tls','none') THEN cfg.settings->>'security'
            WHEN config_kind.subprotocol = 'vmess' THEN 'none' ELSE 'default' END AS layer,
-           cfg.settings->>'network' AS network,
+           -- Match the agent after binding overrides, keeping other values and JSON types intact.
+           CASE WHEN p.protocol = 'xray' AND lower(cfg.settings->>'network') IN ('xhttp', 'splithttp')
+                THEN '"xhttp"'::jsonb ELSE cfg.settings->'network' END AS network,
            p.protocol='xray' AND config_kind.subprotocol IN ('vless','vmess','trojan') AS is_transport
 ) xray
 -- Only fields copied to Fastify's public endpoint object. SQL NULL is absent;
@@ -148,7 +150,7 @@ CROSS JOIN LATERAL (
     ('path', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.path_override),cfg.settings->'path') END),
     ('hostHeader', CASE WHEN xray.is_transport THEN COALESCE(to_jsonb(h.host_header_override),cfg.settings->'host') END),
     ('serviceName', CASE WHEN xray.is_transport THEN cfg.settings->'serviceName' END),
-    ('xhttpMode', CASE WHEN xray.is_transport AND cfg.settings->>'network'='xhttp' THEN cfg.settings->'xhttpMode' END),
+    ('xhttpMode', CASE WHEN xray.is_transport AND (xray.network #>> '{}') = 'xhttp' THEN cfg.settings->'xhttpMode' END),
     -- Only presence and the empty states of the shared core credential.
     ('obfsState', CASE WHEN p.protocol='hysteria' AND COALESCE(p.engine,'hysteria')<>'xray' AND cfg.settings ? 'obfsPassword' THEN to_jsonb(
         CASE cfg.settings->'obfsPassword' WHEN 'null'::jsonb THEN 'null' WHEN '""'::jsonb THEN 'empty' ELSE 'unavailable' END) END),
@@ -160,7 +162,7 @@ CROSS JOIN LATERAL (
 CROSS JOIN LATERAL (
     SELECT CASE
       WHEN p.protocol = 'xray' AND config_kind.subprotocol IN ('vless','trojan','vmess') THEN jsonb_build_object(
-         'network', cfg.settings->'network',
+         'network', xray.network,
          'securityLayer', xray.layer,
          'sni', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.layer = 'tls' THEN
            COALESCE(to_jsonb(h.sni_override), CASE WHEN cfg.settings->>'realityMode' = 'self-steal' THEN to_jsonb(n.domain)
@@ -171,12 +173,12 @@ CROSS JOIN LATERAL (
          'flow', CASE WHEN config_kind.subprotocol <> 'vmess' THEN cfg.settings->'flow' END,
          'fingerprint', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.layer = 'tls'
            THEN COALESCE(to_jsonb(h.fingerprint_override), cfg.settings->'fingerprint') END,
-         'path', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.network IN ('ws','httpupgrade','xhttp')
+         'path', CASE WHEN config_kind.subprotocol <> 'vmess' OR (xray.network #>> '{}') IN ('ws','httpupgrade','xhttp')
            THEN COALESCE(to_jsonb(h.path_override), cfg.settings->'path') END,
-         'hostHeader', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.network IN ('ws','httpupgrade','xhttp')
+         'hostHeader', CASE WHEN config_kind.subprotocol <> 'vmess' OR (xray.network #>> '{}') IN ('ws','httpupgrade','xhttp')
            THEN COALESCE(to_jsonb(h.host_header_override), cfg.settings->'host') END,
-         'serviceName', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.network = 'grpc' THEN cfg.settings->'serviceName' END,
-         'xhttpMode', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.network = 'xhttp' THEN cfg.settings->'xhttpMode' END,
+         'serviceName', CASE WHEN config_kind.subprotocol <> 'vmess' OR (xray.network #>> '{}') = 'grpc' THEN cfg.settings->'serviceName' END,
+         'xhttpMode', CASE WHEN config_kind.subprotocol <> 'vmess' OR (xray.network #>> '{}') = 'xhttp' THEN cfg.settings->'xhttpMode' END,
          'alpn', CASE WHEN config_kind.subprotocol <> 'vmess' OR xray.layer = 'tls' THEN h.alpn END,
          'allowInsecure', CASE WHEN config_kind.subprotocol <> 'vmess' THEN h.allow_insecure END
        )

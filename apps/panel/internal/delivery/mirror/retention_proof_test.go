@@ -87,7 +87,7 @@ func TestClockCorrectionAcceptsFreshRevocation(t *testing.T) {
 				t.Fatalf("second future proof: %v", err)
 			}
 			second := response
-			_, priorGeneration := m.pollBase()
+			_, priorGeneration, _ := m.pollBase()
 			clock.now = at.Add(delay)
 			m.State()
 			// After the correction the publisher still leads the subscriber by 1ms.
@@ -158,7 +158,7 @@ func TestLateUnknownFormatDoesNotRaiseAnAlarm(t *testing.T) {
 		close(started)
 		<-release
 		w := httptest.NewRecorder()
-		w.Header().Set(snapshot.FormatHeader, "2")
+		w.Header().Set(snapshot.FormatHeader, "3")
 		w.Header().Set(snapshot.ReadProofHeader, r.Header.Get(snapshot.ReadProofHeader))
 		w.WriteHeader(http.StatusOK)
 		return w.Result(), nil

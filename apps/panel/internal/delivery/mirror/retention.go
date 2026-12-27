@@ -3,6 +3,8 @@ package mirror
 import (
 	"errors"
 	"time"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 )
 
 const (
@@ -40,7 +42,7 @@ func (m *Mirror) checkProof(fp string, at, now time.Time, kind proofKind) error 
 			// An old publisher cannot establish the order of its snapshots after
 			// a forward clock jump. Discard its grants pending a verified read.
 			m.requireReadProof = true
-			m.heldData = heldData{}
+			m.discardHeldLocked()
 			m.generation++
 			m.alarm = ErrReadProofRequired.Error()
 			return ErrReadProofRequired
@@ -62,10 +64,21 @@ func (m *Mirror) acceptProof(fp string, at time.Time, kind proofKind) {
 	}
 }
 
-func (m *Mirror) pollBase() (string, uint64) {
+func (m *Mirror) discardHeldLocked() {
+	if m.productCurrent != nil {
+		m.productCurrent.Store(false)
+	}
+	m.heldData = heldData{}
+}
+
+func (m *Mirror) pollBase() (string, uint64, int) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.fingerprint, m.generation
+	format := snapshot.FormatVersion
+	if m.productAccess != nil {
+		format = snapshot.ProductAccessFormat
+	}
+	return m.fingerprint, m.generation, format
 }
 
 func (m *Mirror) expiredLocked(now time.Time) bool {
@@ -84,6 +97,9 @@ func (m *Mirror) confirmAt(fp string, checked time.Time, kind proofKind, request
 	}
 	if err := m.checkProof(fp, checked, m.clock.Now(), kind); err != nil {
 		return err
+	}
+	if m.productAccess != nil && checked.Before(m.checkedAt) {
+		return ErrSnapshotSuperseded
 	}
 	if checked.After(m.checkedAt) || kind == readAfterRequest {
 		m.acceptProof(fp, checked, kind)

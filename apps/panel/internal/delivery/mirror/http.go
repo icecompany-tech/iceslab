@@ -70,7 +70,7 @@ func (p *Puller) Once(ctx context.Context) error {
 	}
 	// Said here, so the transport leaves the gzip body for Decode to check.
 	req.Header.Set("Accept-Encoding", "gzip")
-	have, generation := p.mirror.pollBase()
+	have, generation, heldFormat := p.mirror.pollBase()
 	nonce := uuid.NewString()
 	req.Header.Set(snapshot.ReadProofHeader, nonce)
 	started := p.mirror.clock.Now()
@@ -101,17 +101,29 @@ func (p *Puller) Once(ctx context.Context) error {
 	}
 	tag := res.Header.Get("ETag")
 	fingerprint := strings.Trim(tag, `"`)
+	var format int
 	if headers := res.Header.Values(snapshot.FormatHeader); len(headers) != 0 {
 		f, err := strconv.Atoi(headers[0])
 		if len(headers) != 1 || err != nil {
 			return fmt.Errorf("%w: invalid snapshot format header", snapshot.ErrBroken)
 		}
-		if f != snapshot.FormatVersion {
-			unknown := fmt.Errorf("%w: %d, this build reads %d", snapshot.ErrUnknownFormat, f, snapshot.FormatVersion)
+		format = f
+		if !snapshot.SupportedFormat(f) {
+			unknown := fmt.Errorf("%w: %d", snapshot.ErrUnknownFormat, f)
 			return p.mirror.install(fingerprint, snapshot.Snapshot{}, unknown, started, kind, &generation)
 		}
 	}
 	if res.StatusCode == http.StatusNotModified {
+		if format != 0 && format != heldFormat {
+			return fmt.Errorf("%w: confirmation format differs from held snapshot", snapshot.ErrBroken)
+		}
+		if heldFormat == snapshot.ProductAccessFormat {
+			checked, err := productSourceCheck(res, started, kind)
+			if err != nil {
+				return err
+			}
+			return p.mirror.confirmAt(have, checked, kind, &generation)
+		}
 		if kind == readAfterRequest {
 			return p.mirror.confirmAt(have, started, kind, &generation)
 		}
@@ -130,8 +142,13 @@ func (p *Puller) Once(ctx context.Context) error {
 		return fmt.Errorf("%w: expected a quoted entity tag", snapshot.ErrBroken)
 	}
 	s, err := snapshot.DecodeTagged(res.Body, fingerprint)
+	if err == nil && format != 0 && format != s.Format {
+		err = fmt.Errorf("%w: snapshot header and body formats differ", snapshot.ErrBroken)
+	}
 	checked := s.BuiltAt
-	if kind == readAfterRequest {
+	if err == nil && s.Format == snapshot.ProductAccessFormat {
+		checked, err = productSourceCheck(res, started, kind)
+	} else if kind == readAfterRequest {
 		checked = started
 	} else if stamp := res.Header.Get(snapshot.CheckedAtHeader); stamp != "" && err == nil {
 		checked, err = time.Parse(time.RFC3339Nano, stamp)
@@ -140,4 +157,19 @@ func (p *Puller) Once(ctx context.Context) error {
 		return fmt.Errorf("snapshot: %w", err)
 	}
 	return nil
+}
+
+func productSourceCheck(res *http.Response, started time.Time, kind proofKind) (time.Time, error) {
+	if kind != readAfterRequest {
+		return time.Time{}, ErrReadProofRequired
+	}
+	checked, err := time.Parse(time.RFC3339Nano, res.Header.Get(snapshot.CheckedAtHeader))
+	if err != nil || !started.Before(checked.Add(productAccessFreshness)) {
+		return time.Time{}, fmt.Errorf("%w: managed product source read is stale or missing", snapshot.ErrBroken)
+	}
+	// A publisher timestamp can only shorten the window measured by the sub.
+	if checked.Before(started) {
+		return checked, nil
+	}
+	return started, nil
 }

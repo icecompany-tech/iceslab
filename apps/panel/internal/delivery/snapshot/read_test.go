@@ -113,7 +113,7 @@ func gz(t *testing.T, lines string) []byte {
 }
 
 func TestANewerFormatIsRefusedBeforeItsRecords(t *testing.T) {
-	_, err := snapshot.Decode(bytes.NewReader(gz(t, `{"kind":"header","format":2,"builtAt":"2026-11-10T12:00:00.000Z"}`+"\n"+`{"kind":"user","id":"x"}`+"\n")))
+	_, err := snapshot.Decode(bytes.NewReader(gz(t, `{"kind":"header","format":3,"builtAt":"2026-11-10T12:00:00.000Z"}`+"\n"+`{"kind":"user","id":"x"}`+"\n")))
 	if !errors.Is(err, snapshot.ErrUnknownFormat) {
 		t.Fatalf("%v", err)
 	}

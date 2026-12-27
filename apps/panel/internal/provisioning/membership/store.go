@@ -13,10 +13,13 @@ import (
 	"github.com/google/uuid"
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/addressinventory"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 	"github.com/jackc/pgx/v5"
@@ -39,6 +42,9 @@ func NewQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error) {
 // Enqueue every committed change. Deduplicating against a running job can lose
 // an edit that commits between the worker's read and River's completion.
 func (q *Queue) EnqueueMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if err := invalidateDeniedAWGGrants(ctx, tx, userID); err != nil {
+		return err
+	}
 	_, err := q.client.InsertTx(ctx, tx, Changed{UserID: userID}, &river.InsertOpts{Queue: queueName})
 	if err != nil {
 		return fmt.Errorf("enqueue membership change: %w", err)
@@ -254,10 +260,180 @@ func (w *nodeWorker) deliver(ctx context.Context, job *river.Job[NodeChange]) er
 	}
 	transport := fleet.NewUserTransport(fleet.NewNodes(conn))
 	defer transport.CloseIdleConnections()
+	if target != nil {
+		result, owned, err := reconcilePersonalMembershipLocked(ctx, conn, user, node, transport)
+		if err != nil {
+			if owned {
+				return waitDelivery(ctx, "personal-unconfirmed", result.Revision, 15*time.Second)
+			}
+			return err
+		}
+		if owned {
+			// An ordinary grant must wait for the source worker to finish
+			// the withdrawal. Never replace a personal route with Direct.
+			if result.State != "personal-retained" && target.Action != subscribers.MembershipRemove {
+				return waitDelivery(ctx, "personal-withdrawing", result.Revision, 15*time.Second)
+			}
+			return completeNode(ctx, conn, job, result)
+		}
+	}
 	if target != nil && target.CascadeAdd != nil {
 		return reconcileEntry(ctx, conn, job, transport)
 	}
 	return deliverTarget(ctx, conn, job, transport, target)
+}
+
+// ReconcilePersonalMembership runs the personal part of an ordinary node
+// change. It cannot send a Direct grant. The returned bool reports whether
+// the pair is owned by personal delivery, including a pending withdrawal.
+func ReconcilePersonalMembership(ctx context.Context, pool *pgxpool.Pool, user, node uuid.UUID, agent PersonalWithdrawal) (bool, error) {
+	if agent == nil {
+		return false, errors.New("missing personal membership agent")
+	}
+	var owned bool
+	err := WithPersonalDelivery(ctx, pool, user, node, func(conn *pgxpool.Conn) error {
+		var err error
+		_, owned, err = reconcilePersonalMembershipLocked(ctx, conn, user, node, agent)
+		return err
+	})
+	return owned, err
+}
+
+func reconcilePersonalMembershipLocked(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID, agent PersonalWithdrawal) (deliveryResult, bool, error) {
+	r, owned, err := personalReceiptFor(ctx, conn, user, node)
+	if err != nil || !owned {
+		return deliveryResult{}, false, err
+	}
+	result, err := reconcilePersonalSlot(ctx, conn, agent, r, false)
+	if err != nil {
+		return deliveryResult{Revision: r.Revision}, true, err
+	}
+	return result, true, nil
+}
+
+// The caller holds the shared inbound and member locks, or the exclusive
+// inbound lock and a member lock for this row. All personal sends use these
+// same locks, so the receipt cannot be replaced during the exchange.
+func reconcilePersonalSlot(ctx context.Context, conn *pgxpool.Conn, transport PersonalWithdrawal, r productaccess.PersonalReceipt, recovery bool) (deliveryResult, error) {
+	if err := lockEntryDelivery(ctx, conn, r.NodeID); err != nil {
+		return deliveryResult{}, err
+	}
+	current := false
+	if r.ExpiresAt > time.Now().UnixMilli() {
+		err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			check := r
+			if r.Pending {
+				recovering, err := productaccess.PersonalReceiptRecovering(ctx, tx, r)
+				if err != nil {
+					return fmt.Errorf("check personal recovery: %w", err)
+				}
+				if !recovering {
+					return nil
+				}
+				// Recheck only the historical scope. Never publish this
+				// temporary copy or promote the pending fence to an ACK.
+				check.Pending = false
+			}
+			current = recheckPersonalSlot(ctx, tx, check, time.Now().UTC())
+			return nil
+		})
+		// A read failure cannot make a blocked user eligible. Even if the
+		// snapshot aborted, try a separate durable invalidation before revoke.
+		current = err == nil && current && r.ExpiresAt > time.Now().UnixMilli()
+	}
+	// A queued NodeChange can follow the full push before the next sweep.
+	// Keep the exact recovery fence hidden until a new command is confirmed.
+	if current && r.Pending {
+		return deliveryResult{State: "personal-pending", Revision: r.Revision}, nil
+	}
+	invalidate := func() (int64, error) {
+		revision, err := sqlcgen.New(conn).NextMembershipRevision(ctx)
+		if err != nil || revision <= r.Revision {
+			return 0, errors.New("allocate personal membership fence")
+		}
+		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			fence := productaccess.FencePersonalWithdrawal
+			if recovery && current {
+				fence = productaccess.InvalidatePersonalReceipt
+			}
+			if err := fence(ctx, tx, r.UserID, r.NodeID, revision); err != nil {
+				return fmt.Errorf("invalidate personal membership: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return 0, fmt.Errorf("commit personal membership fence: %w", err)
+		}
+		return revision, nil
+	}
+	// A full push may follow a cold start. The old receipt cannot prove
+	// what is running now. Fence it without adding an ordinary user, so
+	// the next personal sweep must send and confirm a fresh revision.
+	if recovery && current {
+		revision, err := invalidate()
+		if err != nil {
+			return deliveryResult{}, err
+		}
+		return deliveryResult{State: "personal-pending", Revision: revision}, nil
+	}
+	return settlePersonalSlot(r, current, invalidate, func(revision int64) error {
+		if err := transport.RemoveUser(ctx, r.NodeID, r.UserID.String(), revision); err != nil {
+			return fmt.Errorf("withdraw personal membership: %w", err)
+		}
+		return nil
+	})
+}
+
+func recheckPersonalSlot(ctx context.Context, tx pgx.Tx, r productaccess.PersonalReceipt, now time.Time) bool {
+	ordinary, err := subscribers.DesiredNodeMembership(ctx, tx, r.UserID, r.NodeID, now)
+	if err != nil || ordinary == nil || ordinary.Action != subscribers.MembershipRemove || ordinary.Add != nil || ordinary.CascadeAdd != nil {
+		return false
+	}
+	grant, err := subscribers.PersonalSourceGrant(ctx, tx, r.UserID, r.BindingID, r.NodeID, now)
+	if err != nil {
+		return false
+	}
+	identity, err := subscribers.PersonalSourceIdentity(ctx, tx, r.UserID, now)
+	if err != nil || identity != r.XrayUUID {
+		return false
+	}
+	supported, multi, err := fleet.SourceCapabilities(ctx, tx, r.NodeID)
+	if err != nil || !supported || (productaccess.IsSharedTicket(grant.LeaseID) && !multi) {
+		return false
+	}
+	inventory := addressinventory.New(tx)
+	snapshot, err := inventory.VerifiedSnapshot(ctx, r.NodeID, now)
+	if err != nil {
+		return false
+	}
+	var source exitrights.PersonalSource
+	if productaccess.IsSharedTicket(grant.LeaseID) {
+		source, err = ResolveSharedTicket(ctx, tx, grant, r.BindingID, r.NodeID, snapshot, now)
+	} else {
+		source, err = exitrights.ResolvePersonalSource(ctx, tx, grant.LeaseID, grant.LeaseVersion, grant.ProductID, r.UserID, r.NodeID, snapshot, now)
+	}
+	if err != nil {
+		return false
+	}
+	stored, found, err := inventory.Read(ctx, r.NodeID, now)
+	if err != nil || !found || stored.ObservedAt != snapshot.ObservedAt || stored.Generation != snapshot.Generation ||
+		stored.Revision != snapshot.Revision || len(stored.Addresses) != len(snapshot.Addresses) {
+		return false
+	}
+	policy, err := productaccess.Load(ctx, tx)
+	return err == nil && currentPersonalSlot(r, grant, policy, identity, source, stored, now, multi)
+}
+
+func personalReceiptFor(ctx context.Context, conn *pgxpool.Conn, user, node uuid.UUID) (productaccess.PersonalReceipt, bool, error) {
+	rows, err := productaccess.ListPersonalReceipts(ctx, conn)
+	if err != nil {
+		return productaccess.PersonalReceipt{}, false, fmt.Errorf("read personal membership: %w", err)
+	}
+	for _, r := range rows {
+		if r.UserID == user && r.NodeID == node {
+			return r, true, nil
+		}
+	}
+	return productaccess.PersonalReceipt{}, false, nil
 }
 
 var errPeerGrantChanged = errors.New("peer grant changed during reservation")
@@ -576,6 +752,11 @@ func (w *entryRestoreWorker) Work(ctx context.Context, job *river.Job[entryResto
 		return completeNode(ctx, conn, job, deliveryResult{State: "restore-not-required"})
 	}
 	if target.CascadeAdd == nil || drawing == nil {
+		return waitRestore(ctx)
+	}
+	// An epoch restore may not withdraw an unrelated source or replace it
+	// with an ordinary grant. Let the personal worker settle ownership.
+	if _, owned, err := personalReceiptFor(ctx, conn, user, node); err != nil || owned {
 		return waitRestore(ctx)
 	}
 	result, err := applyEntryGrant(ctx, conn, transport, target, drawing, expected, epoch)
@@ -1171,6 +1352,55 @@ func readInboundRoster(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, 
 	return roster, nil
 }
 
+// PersonalWithdrawal is the only agent operation permitted during cold
+// recovery. A new source grant always comes from the personal worker.
+type PersonalWithdrawal interface {
+	RemoveUser(context.Context, uuid.UUID, string, int64) error
+}
+
+// RecoverPersonalRoster fences a node's old personal ACKs after a cold start
+// outside a full inbound push. The full push uses the same recovery while
+// retaining its exclusive lock across ordinary delivery and confirmation.
+func RecoverPersonalRoster(ctx context.Context, pool *pgxpool.Pool, node uuid.UUID, agent PersonalWithdrawal) error {
+	if pool == nil || node == uuid.Nil || agent == nil {
+		return errors.New("invalid personal roster recovery scope")
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire personal roster connection: %w", err)
+	}
+	defer releaseLocks(conn)
+	if err := lockInboundDelivery(ctx, conn, node, true); err != nil {
+		return err
+	}
+	_, err = recoverPersonalRosterLocked(ctx, conn, node, agent)
+	return err
+}
+
+// The caller owns the exclusive inbound lock. Include disabled users missing
+// from the ordinary roster. Return the owner list even on a row failure so
+// unrelated users can still receive their ordinary scopes.
+func recoverPersonalRosterLocked(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, transport PersonalWithdrawal) ([]productaccess.PersonalReceipt, error) {
+	personal, err := productaccess.ListPersonalReceipts(ctx, conn)
+	if err != nil {
+		return nil, fmt.Errorf("read personal roster: %w", err)
+	}
+	var personalErr error
+	for _, r := range personal {
+		if r.NodeID != node {
+			continue
+		}
+		if err := lockMemberDelivery(ctx, conn, r.UserID, node); err != nil {
+			personalErr = err
+			continue
+		}
+		if _, err := reconcilePersonalSlot(ctx, conn, transport, r, true); err != nil {
+			personalErr = err
+		}
+	}
+	return personal, personalErr
+}
+
 func deliverInboundRoster(ctx context.Context, conn *pgxpool.Conn, transport *fleet.UserTransport, node uuid.UUID, revision int64, receipt *fleet.InboundReceipt) error {
 	roster, err := readInboundRoster(ctx, conn, node, revision)
 	if err != nil {
@@ -1183,11 +1413,24 @@ func deliverInboundRoster(ctx context.Context, conn *pgxpool.Conn, transport *fl
 			roster = refreshed
 		}
 	}
+	// The exclusive lock protects this partition through the final
+	// refused-row retry. A failed list read cannot identify safe rows.
+	personal, personalErr := recoverPersonalRosterLocked(ctx, conn, node, transport)
+	if personalErr != nil && personal == nil {
+		return personalErr
+	}
+	roster = ordinaryRoster(roster, personal, node)
 	const batchSize = 250
 	for start := 0; start < len(roster); start += batchSize {
 		batch := inboundRosterBatch(roster[start:min(start+batchSize, len(roster))], receipt)
 		if err := transport.AddInboundRoster(ctx, node, batch, receipt); err != nil {
-			return fmt.Errorf("deliver inbound roster batch: %w", err)
+			var refused *fleet.MembershipRevisionRequired
+			if receipt != nil || !errors.As(err, &refused) {
+				return fmt.Errorf("deliver inbound roster batch: %w", err)
+			}
+			if err := reconcileRefusedRoster(ctx, conn, transport, node, revision, refused.UserIDs); err != nil {
+				return err
+			}
 		}
 	}
 	for _, item := range roster {
@@ -1195,7 +1438,40 @@ func deliverInboundRoster(ctx context.Context, conn *pgxpool.Conn, transport *fl
 			return errors.New("inbound roster has pending WireGuard addresses")
 		}
 	}
-	return nil
+	return personalErr
+}
+
+// The caller owns the exclusive inbound delivery lock. Use its session and
+// nonblocking member locks in normal delivery order. Waiting for NodeChange
+// here would deadlock. A first push also cannot use DesiredNodeMembership,
+// which deliberately waits for the first acknowledged configuration.
+func reconcileRefusedRoster(ctx context.Context, conn *pgxpool.Conn, transport *fleet.UserTransport, node uuid.UUID, revision int64, users []uuid.UUID) error {
+	for _, user := range users {
+		if err := lockMemberDelivery(ctx, conn, user, node); err != nil {
+			return err
+		}
+	}
+	fresh, err := readInboundRoster(ctx, conn, node, revision)
+	if err != nil {
+		return err
+	}
+	return reconcileRosterRows(users, fresh, func(user uuid.UUID, add *wire.AddUserRequest) error {
+		// The per-user fence is independent from the inbound configuration
+		// revision. Both add and removal require the exact new revision ACK.
+		fence, err := sqlcgen.New(conn).NextMembershipRevision(ctx)
+		if err != nil {
+			return fmt.Errorf("allocate roster reconciliation revision: %w", err)
+		}
+		if add == nil {
+			err = transport.RemoveUser(ctx, node, user.String(), fence)
+		} else {
+			err = transport.AddUser(ctx, node, *add, fence)
+		}
+		if err != nil {
+			return fmt.Errorf("confirm roster reconciliation: %w", err)
+		}
+		return nil
+	})
 }
 
 func prepareInboundPeers(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, revision int64, roster []subscribers.InboundRosterEntry) ([]subscribers.InboundRosterEntry, error) {
@@ -1258,4 +1534,80 @@ func resolveGeoManifest(ctx context.Context, tx pgx.Tx, node uuid.UUID, refs map
 	sets := routing.NewGeoSets(nil).WithDB(tx)
 	pins := provision.NewPins(tx)
 	return resolveGeoManifestReaders(ctx, sets, pins, node, refs)
+}
+
+// WithPersonalDelivery serializes a source change with full roster pushes,
+// ordinary membership delivery and entry ownership changes. No transaction
+// needs to stay open during the mTLS exchange. The connection is borrowed
+// only for the lifetime of fn.
+func WithPersonalDelivery(ctx context.Context, pool *pgxpool.Pool, userID, nodeID uuid.UUID, fn func(*pgxpool.Conn) error) error {
+	if pool == nil || userID == uuid.Nil || nodeID == uuid.Nil || fn == nil {
+		return errors.New("invalid personal delivery scope")
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire personal delivery connection: %w", err)
+	}
+	defer releaseLocks(conn)
+	if err := lockInboundDelivery(ctx, conn, nodeID, false); err != nil {
+		return err
+	}
+	if err := lockMemberDelivery(ctx, conn, userID, nodeID); err != nil {
+		return err
+	}
+	if err := lockEntryDelivery(ctx, conn, nodeID); err != nil {
+		return err
+	}
+	return fn(conn)
+}
+
+// NextPersonalRevision uses the same monotonic sequence as /reconcileUser.
+// A withdrawal must fence any request still in flight on the source endpoint.
+func NextPersonalRevision(ctx context.Context, conn *pgxpool.Conn) (int64, error) {
+	revision, err := sqlcgen.New(conn).NextMembershipRevision(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("next personal source revision: %w", err)
+	}
+	return revision, nil
+}
+
+// A membership edit can introduce an existing squad denial. Persist
+// that loss in the same transaction even if the user leaves the squad
+// again before either River job runs.
+func invalidateDeniedAWGGrants(ctx context.Context, tx pgx.Tx, user uuid.UUID) error {
+	grants, err := exitrights.ActiveAWGPeerGrants(ctx, tx, user)
+	if err != nil {
+		return fmt.Errorf("list AWG grants for membership edit: %w", err)
+	}
+	if len(grants) == 0 {
+		return nil
+	}
+	locked, err := productaccess.TryLock(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("serialize AWG product decisions: %w", err)
+	}
+	if !locked {
+		return productaccess.ErrConflict
+	}
+	now := time.Now().UTC()
+	for _, grant := range grants {
+		denied, err := productaccess.AWGProductDenied(ctx, tx, grant.ProductID, user, now)
+		if err != nil {
+			return fmt.Errorf("check AWG grant after membership edit: %w", err)
+		}
+		if !denied {
+			err := subscribers.CheckAWGEntryEntitlement(ctx, tx, user, grant.ProfileID, grant.BindingID, grant.EntryNodeID)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, subscribers.ErrAWGDeviceAccessDenied) {
+				return fmt.Errorf("check AWG entry after membership edit: %w", err)
+			}
+		}
+		grant.Revoked = true
+		if err := exitrights.SaveAWGPeerGrant(ctx, tx, grant, grant.Version); err != nil {
+			return fmt.Errorf("invalidate AWG membership grant: %w", err)
+		}
+	}
+	return nil
 }

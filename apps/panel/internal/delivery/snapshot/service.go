@@ -19,6 +19,7 @@ type Built struct {
 	// answered only when the content differs. A restart of `api` builds the same
 	// fingerprint from the same data, so it does not send everything again.
 	Fingerprint string
+	Format      int
 	BuiltAt     time.Time
 	Users       int
 	Squads      int
@@ -87,7 +88,7 @@ func (p *Publisher) rebuild(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("snapshot records: %w", err)
 	}
-	s.Format, s.BuiltAt = FormatVersion, readAt
+	s.Format, s.BuiltAt = s.WireFormat(), readAt
 	fp, err := Fingerprint(s)
 	if err != nil {
 		return false, err
@@ -106,7 +107,7 @@ func (p *Publisher) rebuild(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	built := &Built{Fingerprint: fp, BuiltAt: s.BuiltAt, Users: len(s.Users), Squads: len(s.Squads), Body: body}
+	built := &Built{Fingerprint: fp, Format: s.Format, BuiltAt: s.BuiltAt, Users: len(s.Users), Squads: len(s.Squads), Body: body}
 	p.mu.Lock()
 	p.current = built
 	p.confirmed = readID
@@ -154,13 +155,13 @@ func (p *Publisher) Current() *Built {
 }
 
 // confirmation pairs a fingerprint with the last successful source read.
-func (p *Publisher) confirmation(fp string) (time.Time, bool) {
+func (p *Publisher) confirmation(fp string) (time.Time, int, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.current == nil || p.current.Fingerprint != fp {
-		return time.Time{}, false
+		return time.Time{}, 0, false
 	}
-	return p.checkedAt, true
+	return p.checkedAt, p.current.Format, true
 }
 
 // Await gives the latest build once its fingerprint differs from have, waiting for

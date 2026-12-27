@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 )
 
 // Mirror is the held snapshot.
@@ -23,28 +25,32 @@ type Mirror struct {
 	heldData
 	alarm string
 	// Keep only the most recent proof, even after all account data has expired.
-	proof               sourceProof
-	requireReadProof    bool // keep the proof requirement across expiry and publisher restarts
-	generation          uint64
-	installed           chan struct{}
-	subscriptionWaiters chan struct{}
+	proof                sourceProof
+	requireProductAccess atomic.Bool // a v1 rollback cannot restore unrestricted bindings
+	requireReadProof     bool        // keep the proof requirement across expiry and publisher restarts
+	generation           uint64
+	installed            chan struct{}
+	subscriptionWaiters  chan struct{}
 }
 
 // Keep all snapshot-derived records together so expiry releases every index.
 type heldData struct {
-	policy       *requestIndex
-	checkedAt    time.Time
-	fingerprint  string
-	builtAt      time.Time
-	receivedAt   time.Time
-	users        map[string]contract.UserRecord
-	squadPresets map[string]presetChoice
-	squads       int
-	grants       map[string]hostGrant
-	hosts        map[string][]indexedHost
-	routes       *cascadeIndex
-	awgPeers     map[awgPeerKey]string
-	settings     *snapshot.DirectSettings
+	productCurrent *atomic.Bool
+	productAccess  *productaccess.Policy
+	policy         *requestIndex
+	checkedAt      time.Time
+	fingerprint    string
+	builtAt        time.Time
+	receivedAt     time.Time
+	users          map[string]contract.UserRecord
+	squadPresets   map[string]presetChoice
+	squads         int
+	grants         map[string]hostGrant
+	hosts          map[string][]indexedHost
+	routes         *cascadeIndex
+	awgPeers       map[awgPeerKey]string
+	deviceOnlyAWG  map[awgPeerKey]bool
+	settings       *snapshot.DirectSettings
 }
 
 type hostGrant struct {
@@ -96,13 +102,30 @@ func (m *Mirror) install(fingerprint string, s snapshot.Snapshot, readErr error,
 	if err := m.validateInstallLocked(fingerprint, nil, checkedAt, now, kind, requestedAt); err != nil {
 		return err
 	}
+	if indexErr == nil && m.requireProductAccess.Load() && next.productAccess == nil {
+		indexErr = fmt.Errorf("%w: product access catalog disappeared", snapshot.ErrBroken)
+	}
+	if indexErr == nil && next.productAccess != nil && kind == readAfterRequest &&
+		m.requireProductAccess.Load() && (checkedAt.Before(m.proof.at) || checkedAt.Equal(m.proof.at) && fingerprint != m.proof.fingerprint) {
+		return ErrSnapshotSuperseded
+	}
 	if indexErr != nil {
 		m.alarm = indexErr.Error()
 		m.generation++
 		return indexErr
 	}
 	next.fingerprint, next.checkedAt, next.receivedAt = fingerprint, checkedAt, now
+	if m.productCurrent != nil {
+		m.productCurrent.Store(false)
+	}
+	if next.productAccess != nil {
+		next.productCurrent = new(atomic.Bool)
+		next.productCurrent.Store(true)
+	}
 	m.heldData = next
+	if next.productAccess != nil {
+		m.requireProductAccess.Store(true)
+	}
 	close(m.installed)
 	m.installed = make(chan struct{})
 	m.acceptProof(fingerprint, checkedAt, kind)
@@ -127,6 +150,16 @@ func (m *Mirror) validateInstallLocked(fingerprint string, readErr error, checke
 }
 
 func indexSnapshot(s snapshot.Snapshot) (heldData, error) {
+	if err := snapshot.ValidateProductAccess(s.ProductAccess); err != nil {
+		return heldData{}, fmt.Errorf("index product access: %w", err)
+	}
+	var products *productaccess.Policy
+	if s.ProductAccess != nil && len(s.ProductAccess.Bindings) > 0 {
+		products = &productaccess.Policy{
+			Bindings:    slices.Clone(s.ProductAccess.Bindings),
+			Assignments: slices.Clone(s.ProductAccess.Assignments),
+		}
+	}
 	users := make(map[string]contract.UserRecord, len(s.Users))
 	for _, u := range s.Users {
 		users[u.TokenSHA256] = cloneUser(u)
@@ -156,25 +189,39 @@ func indexSnapshot(s snapshot.Snapshot) (heldData, error) {
 			peers[key] = peer.IP
 		}
 	}
+	deviceOnly := make(map[awgPeerKey]bool)
+	for user, profiles := range s.DeviceOnlyAWG {
+		for _, profile := range profiles {
+			key := awgPeerKey{user, profile}
+			if _, legacy := peers[key]; !legacy && user != "" && profile != "" {
+				deviceOnly[key] = true
+			}
+		}
+	}
 	settings := cloneSettings(s.DirectSettings)
 	return heldData{
-		builtAt: s.BuiltAt, users: users, squads: len(s.Squads), grants: grants,
-		hosts: directIndex(s.DirectHosts, routes), routes: routes, awgPeers: peers,
+		productAccess: products, builtAt: s.BuiltAt, users: users, squads: len(s.Squads), grants: grants,
+		hosts: directIndex(s.DirectHosts, routes), routes: routes, awgPeers: peers, deviceOnlyAWG: deviceOnly,
 		squadPresets: squadPresets, settings: settings, policy: indexPolicy(settings),
 	}, nil
 }
 
 // Subscriber pairs a user with the immutable squad grants of the same snapshot.
 type Subscriber struct {
-	policy       *requestIndex
-	squadPresets map[string]presetChoice
-	User         contract.UserRecord
-	memberships  []string
-	grants       map[string]hostGrant
-	hosts        map[string][]indexedHost
-	routes       *cascadeIndex
-	awgPeers     map[awgPeerKey]string
-	settings     *snapshot.DirectSettings
+	managedSeen      *atomic.Bool
+	productCurrent   *atomic.Bool
+	productCheckedAt time.Time
+	productAccess    *productaccess.Policy
+	policy           *requestIndex
+	squadPresets     map[string]presetChoice
+	User             contract.UserRecord
+	memberships      []string
+	grants           map[string]hostGrant
+	hosts            map[string][]indexedHost
+	routes           *cascadeIndex
+	awgPeers         map[awgPeerKey]string
+	deviceOnlyAWG    map[awgPeerKey]bool
+	settings         *snapshot.DirectSettings
 }
 
 func clonePtr[T any](p *T) *T {
@@ -214,7 +261,7 @@ func (m *Mirror) lookup(tokenSHA256 string) (Subscriber, error) {
 	if !ok || tokenSHA256 == "" {
 		return Subscriber{}, fmt.Errorf("look up subscriber: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
 	}
-	return Subscriber{policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers}, nil
+	return Subscriber{managedSeen: &m.requireProductAccess, productCurrent: m.productCurrent, productCheckedAt: m.checkedAt, productAccess: m.productAccess, policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers, deviceOnlyAWG: m.deviceOnlyAWG}, nil
 }
 
 // ByToken finds a user by the sha256 of a subscription token.
@@ -263,7 +310,7 @@ func (m *Mirror) State() State {
 	defer m.mu.Unlock()
 	now := m.clock.Now()
 	if m.expiredLocked(now) {
-		m.heldData = heldData{}
+		m.discardHeldLocked()
 		m.generation++
 		m.alarm = ErrSnapshotExpired.Error()
 	}

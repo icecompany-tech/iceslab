@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -62,11 +63,11 @@ func (s Subscriber) OperatorEndpoints(at time.Time, subscriptionURL string) (con
 		return contract.EndpointList{}, err
 	}
 	if s.hosts == nil || s.settings == nil || s.settings.Full == nil || !s.settings.Full.JSONCatalog {
-		return contract.EndpointList{}, ErrCatalogUnavailable
+		return contract.EndpointList{}, s.operatorCatalogError(ErrCatalogUnavailable)
 	}
 	rows, err := s.subscriptionRows(at, "", true, false, 0, "")
 	if err != nil {
-		return contract.EndpointList{}, err
+		return contract.EndpointList{}, s.operatorCatalogError(err)
 	}
 	out := contract.EndpointList{Endpoints: make([]contract.OperatorEndpoint, 0, len(rows))}
 	for _, row := range rows {
@@ -82,7 +83,7 @@ func (s Subscriber) OperatorEndpoints(at time.Time, subscriptionURL string) (con
 		}
 		var engine *string
 		if h.ID == "" || h.NodeID == "" || json.Unmarshal(h.publicJSON["engine"], &engine) != nil || engine == nil {
-			return contract.EndpointList{}, ErrConfigUnavailable
+			return contract.EndpointList{}, s.operatorCatalogError(ErrConfigUnavailable)
 		}
 		e := contract.OperatorEndpoint{Protocol: kind, Engine: *engine, Label: row.name, NodeID: h.NodeID, Host: h.Link.Host, Port: h.Link.Port}
 		switch kind {
@@ -92,7 +93,7 @@ func (s Subscriber) OperatorEndpoints(at time.Time, subscriptionURL string) (con
 			// The file selector uses the stable identity of the host, including
 			// when separate generations live on the same node.
 			if subscriptionURL == "" {
-				return contract.EndpointList{}, ErrConfigUnavailable
+				return contract.EndpointList{}, s.operatorCatalogError(ErrConfigUnavailable)
 			}
 			separator := "?"
 			if strings.Contains(subscriptionURL, "?") {
@@ -109,4 +110,13 @@ func (s Subscriber) OperatorEndpoints(at time.Time, subscriptionURL string) (con
 		out.Endpoints = append(out.Endpoints, e)
 	}
 	return out, nil
+}
+
+func (s Subscriber) operatorCatalogError(err error) error {
+	if s.productAccess == nil && (s.managedSeen == nil || !s.managedSeen.Load()) {
+		return err
+	}
+	// The operator HTTP adapter can fall back to a legacy renderer for an
+	// incomplete projection. That renderer cannot enforce product access.
+	return fmt.Errorf("%w: %v", contract.ErrManagedOperatorCatalog, err)
 }

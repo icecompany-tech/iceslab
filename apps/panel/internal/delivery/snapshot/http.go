@@ -18,8 +18,8 @@ const CheckedAtHeader = "X-Snapshot-Checked-At"
 // ReadProofHeader binds a response to a source read begun after this request.
 const ReadProofHeader = "X-Snapshot-Read-Proof"
 
-func setSnapshotHeaders(h http.Header, fingerprint string, checked time.Time) {
-	h.Set(FormatHeader, strconv.Itoa(FormatVersion))
+func setSnapshotHeaders(h http.Header, fingerprint string, format int, checked time.Time) {
+	h.Set(FormatHeader, strconv.Itoa(format))
 	h.Set("ETag", `"`+fingerprint+`"`)
 	h.Set(CheckedAtHeader, checked.UTC().Format(time.RFC3339Nano))
 }
@@ -54,13 +54,13 @@ func Handler(p *Publisher, hold time.Duration) http.Handler {
 			}
 			w.Header().Set(ReadProofHeader, nonce)
 			if built.Fingerprint == have {
-				setSnapshotHeaders(w.Header(), have, checked)
+				setSnapshotHeaders(w.Header(), have, built.Format, checked)
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 		} else if !ok {
-			if at, confirmed := p.confirmation(have); confirmed {
-				setSnapshotHeaders(w.Header(), have, at)
+			if at, format, confirmed := p.confirmation(have); confirmed {
+				setSnapshotHeaders(w.Header(), have, format, at)
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
@@ -73,11 +73,11 @@ func Handler(p *Publisher, hold time.Duration) http.Handler {
 		h := w.Header()
 		if nonce == "" {
 			checked = built.BuiltAt
-			if at, ok := p.confirmation(built.Fingerprint); ok {
+			if at, _, ok := p.confirmation(built.Fingerprint); ok {
 				checked = at
 			}
 		}
-		setSnapshotHeaders(h, built.Fingerprint, checked)
+		setSnapshotHeaders(h, built.Fingerprint, built.Format, checked)
 		h.Set("Content-Type", "application/x-ndjson")
 		h.Set("Content-Encoding", "gzip")
 		h.Set("Content-Length", strconv.Itoa(len(built.Body)))

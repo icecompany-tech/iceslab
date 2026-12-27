@@ -320,10 +320,16 @@ func (s Subscriber) eligibleHosts(now time.Time) []*indexedHost {
 			seenProfiles[profile] = true
 			for i := range s.hosts[profile] {
 				h := &s.hosts[profile][i]
+				// A separately issued device has no legacy endpoint. Its
+				// node must not spend a top-N slot ahead of a usable host.
+				if h.Extra != nil && (h.Extra.Kind == "amneziawg" || h.Extra.Kind == "awg-pending") &&
+					s.deviceOnlyAWG[awgPeerKey{s.User.ID, h.ProfileID}] {
+					continue
+				}
 				if h.UnreachableSince != nil && !h.UnreachableSince.After(cutoff) {
 					continue
 				}
-				if len(s.reachingSquads(h)) > 0 {
+				if groups := s.reachingSquads(h); len(groups) > 0 && s.productAllowsHost(h, groups, now) {
 					hosts = append(hosts, h)
 				}
 			}
