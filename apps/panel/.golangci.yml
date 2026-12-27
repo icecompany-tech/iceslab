@@ -54,6 +54,7 @@ linters:
         aggregate:
           files:
             - "**/internal/access/auth/auth.go"
+            - "**/internal/provisioning/pathhealth/pathhealth.go"
           deny:
             - pkg: encoding/json
               desc: an aggregate has no json, the read model has (rule 17)
@@ -83,7 +84,7 @@ linters:
         text: not straight to the driver
       # The clock and id rules speak only to aggregate files, the same list as
       # depguard's aggregate rule.
-      - path-except: (^|/)internal/access/auth/auth\.go$
+      - path-except: (^|/)(internal/access/auth/auth\.go|internal/provisioning/pathhealth/pathhealth\.go)$
         linters:
           - forbidigo
         text: (kernel\.Clock|takes ids from outside)
