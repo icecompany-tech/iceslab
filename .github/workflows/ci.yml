@@ -2182,7 +2182,7 @@ jobs:
           binary="$RUNNER_TEMP/ip01.test"
           log="$RUNNER_TEMP/ip01.log"
           go test -mod=readonly -c -o "$binary" ./internal/addressinventory
-          bash internal/addressinventory/run-ip01-netns.sh "$binary" | tee "$log"
+          bash ../../.github/scripts/with-userns.sh bash internal/addressinventory/run-ip01-netns.sh "$binary" | tee "$log"
           test "$(grep -Fxc '=== RUN   TestIP01LinuxNamespaces' "$log")" = 1
           test "$(grep -Ec '^--- PASS: TestIP01LinuxNamespaces \([0-9.]+s\)$' "$log")" = 1
           test "$(grep -Fxc 'PASS' "$log")" = 1

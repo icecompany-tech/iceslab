@@ -9,6 +9,7 @@ on:
       - scripts/ops/test-gre-singbox.sh
       - scripts/ops/test-gre-multiprotocol.sh
       - scripts/ops/test-gre-proof-namespace.sh
+      - .github/scripts/with-userns.sh
       - scripts/ops/test-e4-native-gre.sh
       - scripts/ops/test-e4-native-gre-inventory.sh
       - scripts/ops/test-e4-native-gre-node.sh
@@ -211,7 +212,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/node && GOWORK=off go mod download)
-          bash scripts/ops/test-e4-native-gre-inventory.sh
+          bash .github/scripts/with-userns.sh bash scripts/ops/test-e4-native-gre-inventory.sh
 
       - name: Load ip_gre on hosted runner
         shell: bash
@@ -224,7 +225,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          GOPROXY=off GOTOOLCHAIN=local bash scripts/ops/test-e4-native-gre-node.sh
+          GOPROXY=off GOTOOLCHAIN=local bash .github/scripts/with-userns.sh bash scripts/ops/test-e4-native-gre-node.sh
 
       - name: Build NODE GRE test without sudo
         working-directory: apps/node
@@ -300,7 +301,7 @@ jobs:
         run: |
           set -euo pipefail
           set +e
-          bash scripts/ops/test-e4-native-gre.sh
+          bash .github/scripts/with-userns.sh bash scripts/ops/test-e4-native-gre.sh
           rc=$?
           set -e
           if [[ "$rc" -eq 77 ]]; then
