@@ -47,6 +47,26 @@ describe('field checks', () => {
     for (const value of ['sub.example.test:0', 'sub.example.test:65536', 'sub.example.test/sub', 'sub.example.test/']) expect(publicHostValid(value)).toBe(false)
   })
 
+  it('accepts canonical IPv4 and ASCII DNS names within the full setting length', () => {
+    const longest = [63, 63, 63, 61].map((n) => 'a'.repeat(n)).join('.')
+    for (const value of ['0.0.0.0', '255.255.255.255', 'http://192.0.2.1:80', 'HTTPS://SUB-Test.Example:443', '123.a1', 'a.b', 'localhost', longest]) {
+      expect(publicHostValid(value), value).toBe(true)
+    }
+    for (const value of [longest + 'a', 'https://' + longest, 'a'.repeat(64) + '.test']) {
+      expect(publicHostValid(value), value).toBe(false)
+    }
+  })
+
+  it('refuses malformed hosts and numeric endings the browser rejects or rewrites', () => {
+    for (const value of [
+      '256.256.256.256', '192.0.2.256', '127.1', '127.0.0.01', '0177.0.0.1', '0x7f.0.0.1', '2130706433',
+      'sub.123', 'sub.0Xdead', '0xFF', 'https://sub.example.test.', '.example.test', 'sub..test', '-a.test', 'a-.test',
+      'a_b.test', 'пример.рф', 'xn--a.test', 'ftp://example.test', 'https://user@sub.test', '[::1]', 'host:00000',
+    ]) {
+      expect(publicHostValid(value), value).toBe(false)
+    }
+  })
+
   it('the interval is whole hours inside the server range', () => {
     for (const ok of ['1', '24', '168']) expect(intervalValid(ok)).toBe(true)
     for (const bad of ['0', '169', '1.5', '', 'x']) expect(intervalValid(bad)).toBe(false)

@@ -12,7 +12,17 @@ export function useSaveSettings() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: UpdateSettingsInput) => updateSettings(input),
-    onSuccess: () => {
+    onSuccess: (_, input) => {
+      // Reset cancels the old query and drops its address before active Users views refetch.
+      // A delayed or failed refresh must leave no previous origin available for copying.
+      if (input.subscriptionPublicHost !== undefined) {
+        void client.resetQueries({ queryKey: ['auth', 'status', 'panel'], exact: true })
+        // AWG endpoint URIs embed the origin too. Leave user lists and other details intact.
+        void client.resetQueries({
+          queryKey: ['users'],
+          predicate: ({ queryKey }) => queryKey.length === 3 && typeof queryKey[1] === 'string' && queryKey[2] === 'endpoints',
+        })
+      }
       void client.invalidateQueries({ queryKey: ['settings'] })
       void client.invalidateQueries({ queryKey: ['subscription-preview'] })
     },

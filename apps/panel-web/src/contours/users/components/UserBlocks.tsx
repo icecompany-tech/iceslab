@@ -1,11 +1,12 @@
 // The blocks of the user window that read their own data: each loads, fails and stays empty
 // on its own, its neighbours keep working (F-K1).
 import { HWID_DEVICE_RETENTION_DAYS } from '@iceslab/shared'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import { useDelivery, useDevices, useEndpoints, useResetDevices, useUpdateUser } from '@/contours/users/hooks/useUsers'
 import { withProtocol, type User, type UserEndpoint } from '@/contours/users/lib/users'
+import { qrSvg } from '@/lib/qr'
 import { nodeHealth } from '@/lib/domain/overview'
 import type { NodeRow } from '@/lib/domain/nodes'
 import { narrowingFact, type Squad } from '@/lib/domain/squads'
@@ -135,9 +136,13 @@ export function SubscriptionBlock({ user, url, onRevoke }: { user: User; url: st
   const words = useDict(DICT)
   const endpoints = useEndpoints(user.id)
   const [protocol, setProtocol] = useState<string | null>(null)
+  const [qrKey, setQrKey] = useState<string | null>(null)
   const { done, copy } = useCopy()
   const protocols = [...new Set((endpoints.data ?? []).map((e) => e.protocol))]
   const link = url === null ? null : withProtocol(url, protocol)
+  const currentQrKey = `${user.id}|${url ?? ''}|${protocol ?? ''}`
+  const showQr = qrKey === currentQrKey
+  const qr = showQr && link !== null && user.subRevokedAt === null ? link : null
   return (
     <section className={styles.block}>
       <div className={styles.blockHead}>
@@ -160,6 +165,14 @@ export function SubscriptionBlock({ user, url, onRevoke }: { user: User; url: st
             <span className={styles.groupLabel}>{words.linkGives}</span>
             <Select look="filter" aria-label={words.linkGives} value={protocol ?? ''} onChange={(e) => setProtocol(e.target.value === '' ? null : e.target.value)} options={[{ value: '', label: words.linkAll }, ...protocols.map((p) => ({ value: p, label: p }))]} />
           </div>
+          {!user.subRevokedAt && (
+            <>
+              <Button size="md" wide onClick={() => setQrKey((shown) => (shown === currentQrKey ? null : currentQrKey))}>
+                {showQr ? words.hideQr : words.showQr}
+              </Button>
+              {qr && <SubscriptionQr text={qr} label={words.qrLabel} />}
+            </>
+          )}
           <div className={styles.twoButtons}>
             <Button size="md" wide onClick={() => window.open(link, '_blank', 'noreferrer')}>
               {words.openAsClient}
@@ -171,6 +184,18 @@ export function SubscriptionBlock({ user, url, onRevoke }: { user: User; url: st
         </>
       )}
     </section>
+  )
+}
+
+function SubscriptionQr({ text, label }: { text: string; label: string }) {
+  const qr = useMemo(() => qrSvg(text), [text])
+  return (
+    <div className={styles.qrBox}>
+      <svg className={styles.qrSvg} role="img" aria-label={label} viewBox={`0 0 ${qr.side} ${qr.side}`}>
+        <rect width={qr.side} height={qr.side} fill="white" />
+        <path d={qr.path} fill="black" shapeRendering="crispEdges" />
+      </svg>
+    </div>
   )
 }
 

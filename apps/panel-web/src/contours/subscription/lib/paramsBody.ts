@@ -62,8 +62,22 @@ export function supportUrlValid(url: string): boolean {
 export function publicHostValid(text: string): boolean {
   const host = text.trim()
   if (!host) return true
-  const match = /^(?:https?:\/\/)?[a-z0-9.-]+(?::(\d{1,5}))?$/i.exec(host)
-  return host.length <= 253 && match !== null && (!match[1] || (Number(match[1]) >= 1 && Number(match[1]) <= 65535))
+  if (host.length > 253) return false
+  const match = /^(?:https?:\/\/)?([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec(host)
+  const name = match?.[1]
+  const port = match?.[2]
+  if (!name || (port && (Number(port) < 1 || Number(port) > 65535))) return false
+  const labels = name.split('.')
+  if (labels.some((label) => !label || label.length > 63 || label.startsWith('-') || label.endsWith('-'))) return false
+  // A numeric final label makes the URL parser attempt IPv4, including shorthand and octal.
+  if (/^(?:\d+|0x[0-9a-f]+)$/i.test(labels.at(-1) ?? '')) {
+    if (labels.length !== 4 || labels.some((part) => !/^(?:0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255)) return false
+  }
+  try {
+    return new URL(host.includes('://') ? host : `https://${host}`).hostname === name.toLowerCase()
+  } catch {
+    return false
+  }
 }
 
 export function intervalValid(text: string): boolean {

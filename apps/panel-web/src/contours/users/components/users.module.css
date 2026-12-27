@@ -885,6 +885,20 @@
   margin-bottom: var(--spacing-4);
 }
 
+dialog:has(> div > .windowColumns) {
+  container-type: inline-size;
+}
+
+@container (max-width: 700px) {
+  .windowColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .windowColumns .twoButtons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .newLayout {
   display: flex;
   flex-wrap: wrap;
@@ -1126,6 +1140,13 @@ dialog:has(> div > .newLayout) > header button {
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-3);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.groupHead > :last-child {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .groupLabel {
@@ -1304,10 +1325,30 @@ dialog:has(> div > .newLayout) > header button {
   white-space: nowrap;
 }
 
+.qrBox {
+  display: flex;
+  justify-content: center;
+  padding: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.qrSvg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--color-surface);
+}
+
 .twoButtons {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-filter-field-min)), 1fr));
   gap: var(--spacing-2);
+}
+
+.twoButtons > * {
+  min-width: 0;
 }
 
 .configCount {

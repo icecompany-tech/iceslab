@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '@/contours/users/screens/UsersPage'
+import { qrSvg } from '@/lib/qr'
 import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 import { renderApp, stubServer, NOW } from '@/test/app'
 
@@ -413,6 +414,44 @@ describe('UsersPage', () => {
     expect((within(dialog).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
     expect(s.writes()).toEqual([])
     await within(dialog).findByText('proxy-all, умолчание панели')
+  })
+
+  it('shows the requested QR for the exact link and selected protocol, but never for a revoked link', async () => {
+    server({ 'GET /api/users/u1/endpoints': { body: { endpoints: [{ protocol: 'xray', label: 'xray', nodeId: 'n1', host: 'node.test', port: 443, uri: 'xray://synthetic' }] } } })
+    const rendered = page()
+    await userEvent.click(await screen.findByText('kate_m'))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Показать QR-код' }))
+    const qr = within(dialog).getByRole('img', { name: 'QR-код подписки' })
+    expect(qr.innerHTML).toContain(qrSvg('https://panel.test/sub/tok').path)
+    expect(within(dialog).queryByRole('button', { name: 'Открыть как клиент' })).not.toBeNull()
+    expect(within(dialog).getAllByRole('button', { name: 'Отозвать' })).toHaveLength(2)
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Что отдаёт ссылка' }), 'xray')
+    expect(within(dialog).queryByRole('img', { name: 'QR-код подписки' })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Показать QR-код' }))
+    expect(within(dialog).getByRole('img', { name: 'QR-код подписки' }).innerHTML).toContain(qrSvg('https://panel.test/sub/tok?protocols=xray').path)
+
+    rendered.unmount()
+    server({ 'GET /api/users': { body: { users: [user({ subRevokedAt: iso(-1) })], total: 1 } } })
+    page()
+    await userEvent.click(await screen.findByText('kate_m'))
+    const revoked = await screen.findByRole('dialog')
+    expect(within(revoked).queryByRole('button', { name: 'Показать QR-код' })).toBeNull()
+    expect(within(revoked).queryByRole('img', { name: 'QR-код подписки' })).toBeNull()
+  })
+
+  it('refreshes the copied subscription address after the effective public domain changes', async () => {
+    let host = 'old.example.test'
+    const s = server({ 'GET /api/auth/status': () => ({ body: { panel: { publicUrl: `https://${host}`, subscriptionPathPrefix: '/sub' } } }) })
+    const { client } = page()
+    await userEvent.click(await screen.findByText('kate_m'))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('https://old.example.test/sub/tok')
+
+    host = 'new.example.test'
+    await act(() => client.invalidateQueries({ queryKey: ['auth', 'status', 'panel'] }))
+    await within(dialog).findByText('https://new.example.test/sub/tok')
+    expect(s.sent.filter((request) => request.path === '/api/auth/status')).toHaveLength(2)
   })
 
   it('a fraction of a GB is refused at the field, the server takes whole GB only (Bk-119)', async () => {

@@ -87,15 +87,30 @@ export function accessOutcome(choice: 'active' | 'disabled', facts: { expireAt: 
   return 'active'
 }
 
+const hasUnsafeUrlCharacter = (value: string) => [...value].some((character) => {
+  const code = character.charCodeAt(0)
+  return code < 0x20 || code === 0x7f
+})
+
 /** A subscription link from what /api/auth/status says, or null: no link is better than a wrong one. */
 export function subscriptionUrl(token: string, panel: { publicUrl?: string | null; subscriptionPathPrefix?: string | null } | undefined): string | null {
-  const origin = panel?.publicUrl ?? ''
-  const prefix = panel?.subscriptionPathPrefix ?? ''
-  if (!/^https?:\/\/[^/]/.test(origin) || !prefix.startsWith('/')) return null
-  return `${origin}${prefix}/${token}`
+  if (!token || /[/?#\\]/.test(token) || hasUnsafeUrlCharacter(token)) return null
+  const rawOrigin = panel?.publicUrl ?? ''
+  const rawPrefix = panel?.subscriptionPathPrefix ?? ''
+  let origin: URL
+  try {
+    origin = new URL(rawOrigin)
+  } catch {
+    return null
+  }
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) return null
+  if (!rawPrefix.startsWith('/') || /[?#\\]/.test(rawPrefix) || hasUnsafeUrlCharacter(rawPrefix) || rawPrefix.includes('//')) return null
+  const prefix = rawPrefix.replace(/\/+$/, '')
+  if (!prefix || prefix.split('/').some((part) => part === '.' || part === '..')) return null
+  return `${origin.origin}${prefix}/${encodeURIComponent(token)}`
 }
 
 /** `url` with `protocols` first, as the server writes the same link. */
 export function withProtocol(url: string, protocol: string | null): string {
-  return protocol === null ? url : `${url}?protocols=${protocol}`
+  return protocol === null ? url : `${url}${url.includes('?') ? '&' : '?'}protocols=${encodeURIComponent(protocol)}`
 }

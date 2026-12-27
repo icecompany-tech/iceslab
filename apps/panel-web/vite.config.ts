@@ -29,8 +29,29 @@ function screenGroup(name: string, contours: string[], wordsOnly = false) {
 
 const panelScreens = screenGroup('panel-screens', [...network, ...traffic, ...admin, 'insights', 'users', 'squads', 'profiles'])
 
+const QR_VIRTUAL_ID = 'virtual:iceslab-qrcodegen'
+const QR_RESOLVED_ID = `\0${QR_VIRTUAL_ID}`
+
+export function qrcodegenVirtualModule() {
+  return {
+    name: 'panel-qrcodegen-static',
+    enforce: 'pre' as const,
+    resolveId(id: string) {
+      return id === QR_VIRTUAL_ID ? QR_RESOLVED_ID : undefined
+    },
+    load(id: string) {
+      if (id !== QR_RESOLVED_ID) return undefined
+      const lines = JSON.parse(readFileSync(resolve(here, '../../packages/shared/src/subpage/qrcodegen-min.json'), 'utf8')) as string[]
+      const source = lines[1]
+      if (typeof source !== 'string' || !source.includes('var qrcodegen;')) throw new Error('qrcodegen-min.json is missing the expected static encoder source')
+      return source.replace('var qrcodegen;', 'let qrcodegen;') + '\nexport { qrcodegen };\n'
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [
+    qrcodegenVirtualModule(),
     // React Aria ships its strings for every language it knows; the panel speaks two.
     { ...optimizeLocales.vite({ locales: ['ru-RU', 'en-US'] }), enforce: 'pre' },
     {

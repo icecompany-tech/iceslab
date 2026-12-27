@@ -1,11 +1,12 @@
 import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { qrcodegenVirtualModule } from './vite.config.ts'
 
 const here = import.meta.dirname
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [qrcodegenVirtualModule(), react()],
   resolve: {
     alias: { '@': resolve(here, 'src') },
   },

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryObserver } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,6 +58,99 @@ describe('ParamsPage', () => {
     await userEvent.click(save)
     await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/settings', body: { subscriptionProfileTitle: 'Ice' } }]))
     await waitFor(() => expect(save.disabled).toBe(true))
+  })
+
+  it('refuses an invalid IPv4 address before sending the settings update', async () => {
+    const s = server()
+    renderApp(<ParamsPage />)
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: '256.256.256.256' } })
+    await screen.findByText(/Укажите домен без пути/)
+    expect((await saveButton()).disabled).toBe(true)
+    expect(s.writes()).toEqual([])
+  })
+
+  it('drops the inactive public address cache after a domain save', async () => {
+    const s = server()
+    const { client } = renderApp(<ParamsPage />)
+    client.setQueryData(['auth', 'status', 'panel'], { publicUrl: 'https://old.example.test', subscriptionPathPrefix: '/sub' })
+    const endpointKeys = [['users', 'first', 'endpoints'], ['users', 'second', 'endpoints']]
+    for (const key of endpointKeys) client.setQueryData(key, [{ uri: 'https://old.example.test/sub/awg' }])
+    const preserved = [['users', 'list', { page: 1 }], ['users', 'first', 'devices'], ['users', 'first', 'delivery'], ['auth', 'status']]
+    for (const key of preserved) client.setQueryData(key, 'unchanged')
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
+    await userEvent.click(await saveButton())
+    await waitFor(() => expect(s.writes()).toEqual([{ method: 'PUT', path: '/api/settings', body: { subscriptionPublicHost: 'new.example.test' } }]))
+    await waitFor(() => expect(client.getQueryData(['auth', 'status', 'panel'])).toBeUndefined())
+    for (const key of endpointKeys) expect(client.getQueryData(key)).toBeUndefined()
+    for (const key of preserved) {
+      expect(client.getQueryData(key)).toBe('unchanged')
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+    }
+  })
+
+  it('keeps the old origin on a refused save and drops it when the domain is cleared', async () => {
+    let refused = true
+    const s = server({
+      'GET /api/settings': { body: settings({ subscriptionPublicHost: 'old.example.test' }) },
+      'PUT /api/settings': () => refused ? { status: 503 } : { body: { ok: true, updated: ['subscriptionPublicHost'] } },
+    })
+    const { client } = renderApp(<ParamsPage />)
+    const queryKey = ['auth', 'status', 'panel']
+    const oldAddress = { publicUrl: 'https://old.example.test', subscriptionPathPrefix: '/sub' }
+    client.setQueryData(queryKey, oldAddress)
+    fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: '' } })
+    await userEvent.click(await saveButton())
+    await screen.findByRole('alert')
+    expect(client.getQueryData(queryKey)).toEqual(oldAddress)
+    refused = false
+    await userEvent.click(await saveButton())
+    await waitFor(() => expect(client.getQueryData(queryKey)).toBeUndefined())
+    expect(s.writes().at(-1)?.body).toEqual({ subscriptionPublicHost: null })
+  })
+
+  it.each([
+    ['status', 'success'], ['status', 'error'], ['endpoints', 'success'], ['endpoints', 'error'],
+  ])('cancels the old %s query and ignores its late reply when the new request ends in %s', async (kind, outcome) => {
+    server()
+    const { client } = renderApp(<ParamsPage />)
+    const queryKey = kind === 'status' ? ['auth', 'status', 'panel'] : ['users', 'first', 'endpoints']
+    const address = (host: string) => kind === 'status'
+      ? { publicUrl: `https://${host}`, subscriptionPathPrefix: '/sub' }
+      : [{ uri: `https://${host}/sub/awg` }]
+    const oldAddress = address('old.example.test')
+    const newAddress = address('new.example.test')
+    client.setQueryData(queryKey, oldAddress)
+    let finishOld!: () => void
+    let finishNew!: () => void
+    const oldRequest = new Promise<typeof oldAddress>((resolve) => { finishOld = () => resolve(oldAddress) })
+    const newRequest = new Promise<typeof oldAddress>((resolve, reject) => {
+      finishNew = () => outcome === 'success' ? resolve(newAddress) : reject(new Error('status unavailable'))
+    })
+    const queryFn = vi.fn<(context: { signal: AbortSignal }) => Promise<typeof oldAddress>>()
+      .mockReturnValueOnce(oldRequest).mockReturnValueOnce(newRequest)
+    const observer = new QueryObserver(client, { queryKey, queryFn, staleTime: 300_000 })
+    const unsubscribe = observer.subscribe(() => undefined)
+    try {
+      const pending = observer.refetch()
+      const oldSignal = queryFn.mock.calls[0]?.[0].signal
+      expect(oldSignal?.aborted).toBe(false)
+      expect(observer.getCurrentResult().data).toEqual(oldAddress)
+      fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: 'new.example.test' } })
+      await userEvent.click(await saveButton())
+      await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2))
+      expect(oldSignal?.aborted).toBe(true)
+      expect(observer.getCurrentResult().data).toBeUndefined()
+      expect(client.getQueryData(queryKey)).toBeUndefined()
+      finishNew()
+      await waitFor(() => expect(observer.getCurrentResult().status).toBe(outcome))
+      finishOld()
+      await pending
+      const expected = outcome === 'success' ? newAddress : undefined
+      expect(observer.getCurrentResult().data).toEqual(expected)
+      expect(client.getQueryData(queryKey)).toEqual(expected)
+    } finally {
+      unsubscribe()
+    }
   })
 
   it.each([false, undefined])('toggles and saves TLS fragmentation from %s', async (subscriptionTlsFragment) => {
