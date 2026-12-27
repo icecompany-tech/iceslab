@@ -64,6 +64,9 @@ func (r userEndpointReader) Endpoints(ctx context.Context, id uuid.UUID) (contra
 		if err != nil {
 			return contract.EndpointList{}, fmt.Errorf("build endpoint catalog: %w", err)
 		}
+		if err := projectDeviceProfiles(ctx, tx, &data, id); err != nil {
+			return contract.EndpointList{}, err
+		}
 		held := mirror.New(r.clock)
 		if err := held.Apply("operator", data, nil); err != nil {
 			return contract.EndpointList{}, fmt.Errorf("apply endpoint catalog: %w", err)

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -32,7 +35,7 @@ func NewUserUpdateHandler(p Parts, writer userManagementWriter) http.Handler {
 	api := humago.New(mux, apiConfig(p.Version))
 	api.UseMiddleware(limitReadPathParams)
 	routes := authenticatedRoutes(api, p.Auth, httpjson.ParseBody)
-	registerUserWrites(routes, writer)
+	registerUserWrites(routes, writer, p.Settings.CORSOrigins)
 	edge, policy, _ := edgeGates(p)
 	return edge.Wrap(func(*http.Request) bool { return true }, policy.Wrap(edge.Limit(mux)))
 }
@@ -91,8 +94,46 @@ func RunUserUpdateStand(ctx context.Context, cfg settings.Settings, notify setti
 	})
 }
 
-func registerUserWrites(api huma.API, writer userManagementWriter) {
-	users.RegisterUpdate(api, writer)
+func registerUserWrites(api huma.API, writer userManagementWriter, origins []string) {
+	// Changing this field invalidates the owner's AWG credentials. Authorize
+	// browser writes against the configured panel, never a forwarded Host.
+	// A scoped API token already passed the route's operation checks.
+	trusted := make(map[string]bool)
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+			continue
+		}
+		// Browser Origin serialization omits the scheme's default port.
+		// Normalize configuration only. Keep the incoming match exact.
+		host := strings.TrimSuffix(strings.ToLower(u.Host), ":"+u.Port())
+		if raw := u.Port(); raw != "" {
+			port, err := strconv.ParseUint(raw, 10, 16)
+			if err != nil {
+				continue
+			}
+			if (u.Scheme == "https" && port != 443) || (u.Scheme == "http" && port != 80) {
+				host += ":" + strconv.FormatUint(port, 10)
+			}
+		}
+		trusted[u.Scheme+"://"+host] = true
+	}
+	edits := huma.NewGroup(api)
+	edits.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		body, _ := httpjson.ParsedBody(ctx.Context())
+		fields, _ := body.(map[string]any)
+		if _, linking := fields["telegramId"]; linking {
+			actor, ok := kernel.ActingPrincipal(ctx.Context())
+			req, w := humago.Unwrap(ctx)
+			values := req.Header.Values("Origin")
+			if !ok || (actor.Token == nil && (len(values) != 1 || !trusted[values[0]])) {
+				httpjson.Write(w, http.StatusForbidden, map[string]string{"error": "SAME_ORIGIN_REQUIRED"})
+				return
+			}
+		}
+		next(ctx)
+	})
+	users.RegisterUpdate(edits, writer)
 	users.RegisterActions(api, writer)
 }
 

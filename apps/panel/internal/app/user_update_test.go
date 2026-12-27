@@ -266,3 +266,61 @@ func TestUserUpdateRemainsOwnedByFastifyOnPublicEdge(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramOwnerEditOrigin(t *testing.T) {
+	const path = "/api/users/00000000-0000-4000-8000-000000000001"
+	const local = "https://panel.test"
+	p := userEditParts(t)
+	p.Settings.CORSOrigins = []string{local, "https://Admin.test:443", "http://[::1]:80", "https://stand.test:8443",
+		"https://padded.test:0443", "http://padded.test:00080", "https://custom.test:08443", "https://invalid.test:65536"}
+	for _, tc := range []struct {
+		name    string
+		origins []string
+		scope   string
+		want    int
+	}{
+		{"missing", nil, "", 403},
+		{"opaque", []string{"null"}, "", 403},
+		{"foreign", []string{"https://foreign.example.test"}, "", 403},
+		{"duplicate", []string{local, local}, "", 403},
+		{"trusted", []string{local}, "", 200},
+		{"default HTTPS port", []string{"https://admin.test"}, "", 200},
+		{"default HTTP port IPv6", []string{"http://[::1]"}, "", 200},
+		{"explicit custom port", []string{"https://stand.test:8443"}, "", 200},
+		{"missing custom port", []string{"https://stand.test"}, "", 403},
+		{"foreign port", []string{"https://admin.test:8443"}, "", 403},
+		{"foreign scheme", []string{"http://admin.test"}, "", 403},
+		{"padded HTTPS port", []string{"https://padded.test"}, "", 200},
+		{"padded HTTP port", []string{"http://padded.test"}, "", 200},
+		{"padded custom port", []string{"https://custom.test:8443"}, "", 200},
+		{"padded input rejected", []string{"https://custom.test:08443"}, "", 403},
+		{"out of range", []string{"https://invalid.test:65536"}, "", 403},
+		{"token write", nil, "users:write", 200},
+		{"token read", nil, "users:read", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var grant *kernel.TokenGrant
+			if tc.scope != "" {
+				grant = &kernel.TokenGrant{Scopes: []string{tc.scope}}
+			}
+			p.Auth = shadowVerifier{grant: grant}
+			writer := &countedUserUpdate{}
+			h := NewUserUpdateHandler(p, writer)
+			r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"telegramId":null}`))
+			r.Header.Set("Authorization", "Bearer fixture")
+			r.Header.Set("Content-Type", "application/json")
+			for _, origin := range tc.origins {
+				r.Header.Add("Origin", origin)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			calls := 0
+			if tc.want == 200 {
+				calls = 1
+			}
+			if w.Code != tc.want || writer.calls != calls {
+				t.Fatalf("status %d writes %d", w.Code, writer.calls)
+			}
+		})
+	}
+}

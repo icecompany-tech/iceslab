@@ -1184,6 +1184,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/{id}/address-inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the node's most recent address inventory
+         * @description Requires an interactive operator session. API tokens cannot read this inventory.
+         */
+        get: operations["getNodeAddressInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/address-inventory/{addressId}/expectation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear the expected public IP
+         * @description Requires a same-origin interactive administrator session cookie. Copy the generation, revision and expectation version from the inventory response headers.
+         */
+        put: operations["setNodeAddressExpectation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{id}/addresses/{addressId}/checks/{check}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the last 20 observation definitions */
+        get: operations["getIPCheckVersions"];
+        /** Save an observation definition without running a check or granting access */
+        put: operations["putIPCheckVersion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/{id}/bootstrap": {
         parameters: {
             query?: never;
@@ -1473,6 +1531,162 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restartNodeSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getProductAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/assignments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["putProductAccessAssignment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/assignments/{id}/personal-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["putProductPersonalSource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/awg-devices/{id}/exit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAWGPeerGrant"];
+        put: operations["putAWGPeerGrant"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/awg-devices/{id}/ports/{reservationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAWGPortReservation"];
+        put: operations["putAWGPortReservation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/native-gre-pairs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getNativeGREPair"];
+        put: operations["putNativeGREPair"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["putProductAccessProduct"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/products/{id}/shared-pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read shared address reservations for a product
+         * @description Requires an interactive administrator session. An eligible product without a pool returns revision 0 and empty arrays.
+         */
+        get: operations["getProductSharedPool"];
+        /**
+         * Configure, reserve or revoke a shared address slot
+         * @description Requires an interactive administrator session and a same-origin request. Reservations do not change traffic or subscriptions.
+         */
+        put: operations["putProductSharedPool"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/products/{id}/shared-pool/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview lost shared address moves or commit one reviewed batch
+         * @description Requires an administrator session and the panel origin. Preview never moves a reservation. Each commit requires the current plan digest and invalidates the previous preview. Stop by omitting the next commit.
+         */
+        post: operations["recoverSharedPool"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2718,6 +2932,36 @@ export interface components {
             /** Format: int64 */
             requested?: number;
         };
+        Address: {
+            expectedIp: string;
+            /** Format: uuid */
+            id: string;
+            interface: string;
+            /** @enum {string} */
+            kind: "host" | "internal" | "tunnel" | "container" | "unknown";
+            localIp: string;
+            /** Format: int64 */
+            prefixLength: number;
+            publicIp: string;
+            reason: string;
+            /** @enum {string} */
+            state: "confirmed" | "unverified" | "conflict" | "excluded";
+            up: boolean;
+        };
+        AddressExpectationInputBody: {
+            expectationVersion: string;
+            /** @description Canonical public IP, or the empty string to clear. */
+            expectedIp: string;
+            /** Format: uuid */
+            generation: string;
+            revision: string;
+        };
+        AwgPeerGrantView: {
+            /** @enum {string} */
+            status: "unassigned" | "assigned" | "revoked";
+            /** Format: int64 */
+            version: number;
+        };
         BulkCreateReplyBody: {
             items: components["schemas"]["CatalogHostcreateBulkResult"][] | null;
         };
@@ -3256,6 +3500,41 @@ export interface components {
             payloadOnly: boolean;
             token: string;
         };
+        Inventory: {
+            addresses: components["schemas"]["Address"][] | null;
+            /** Format: uuid */
+            nodeId: string;
+            /** Format: date-time */
+            observedAt?: string;
+            /** @enum {string} */
+            status: "ready" | "stale" | "unsupported" | "unknown";
+        };
+        IpCheckHistory: {
+            check: string;
+            /** @enum {string} */
+            mode: "observe";
+            versions: components["schemas"]["IpCheckVersion"][];
+        };
+        IpCheckLastRun: {
+            /** Format: int64 */
+            durationMs: number;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            observedAt: string;
+            /** @enum {string} */
+            status: "pass" | "fail" | "unknown" | "stale";
+        };
+        IpCheckVersion: {
+            country?: string;
+            lastRun?: components["schemas"]["IpCheckLastRun"];
+            /** Format: int64 */
+            timeoutMs: number;
+            /** Format: int64 */
+            ttlSeconds: number;
+            /** Format: int64 */
+            version: number;
+        };
         JobsOutBody: {
             /** Format: int64 */
             pageSize: number;
@@ -3300,6 +3579,12 @@ export interface components {
         ListResponseBody: {
             tokens: components["schemas"]["AccessTokensPublic"][] | null;
         };
+        NativePairView: {
+            /** @enum {string} */
+            status: "unassigned" | "approved" | "revoked";
+            /** Format: int64 */
+            version: number;
+        };
         OperationsOutputBody: {
             operations: {
                 [key: string]: unknown;
@@ -3307,6 +3592,34 @@ export interface components {
         };
         OrderOutputBody: {
             ids: string[] | null;
+        };
+        ProductAccessAssignment: {
+            denied: boolean;
+            id: string;
+            leaseVerified?: boolean;
+            productId: string;
+            revoked: boolean;
+            sharedSource?: boolean;
+            squadId?: string;
+            userId?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProductAccessProduct: {
+            bindingIds: string[] | null;
+            id: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProductAccessResult: {
+            /** @enum {string} */
+            status: "queued";
+            /** Format: int64 */
+            version: number;
+        };
+        ProductAccessView: {
+            assignments: components["schemas"]["ProductAccessAssignment"][] | null;
+            products: components["schemas"]["ProductAccessProduct"][] | null;
         };
         ProfileConnectResult: {
             alpn?: string;
@@ -3338,6 +3651,12 @@ export interface components {
         ProfileTestConnectReplyBody: {
             results: components["schemas"]["ProfileConnectResult"][] | null;
         };
+        ProvisioningAwgportsStatus: {
+            /** @enum {string} */
+            status: "reserved" | "applying" | "active" | "withdrawing" | "released";
+            /** Format: int64 */
+            version: number;
+        };
         ProvisioningRenderRuleNotDrawn: {
             reason: string;
             ruleId: string;
@@ -3346,6 +3665,20 @@ export interface components {
             /** Format: int64 */
             expectedRevision: number;
             recipe: unknown;
+        };
+        RecoveryMoveView: {
+            /** Format: uuid */
+            fromAddressId: string;
+            /** Format: uuid */
+            toAddressId: string;
+            /** Format: uuid */
+            userId: string;
+        };
+        RecoveryView: {
+            digest: string;
+            moves: components["schemas"]["RecoveryMoveView"][];
+            /** Format: int64 */
+            revision: number;
         };
         ReorderedHostsBody: {
             hosts: components["schemas"]["CatalogBindingsOrderedHost"][] | null;
@@ -3439,6 +3772,38 @@ export interface components {
             revision: number;
             source: string;
             url: string | null;
+        };
+        SharedPoolAssignmentView: {
+            /** Format: uuid */
+            addressId: string;
+            /** Format: uuid */
+            squadId: string;
+            /** Format: uuid */
+            userId: string;
+        };
+        SharedPoolCandidateView: {
+            /** Format: uuid */
+            addressId: string;
+            /** Format: int64 */
+            assigned: number;
+            confirmed: boolean;
+            /** Format: int64 */
+            hardLimit: number;
+            healthy: boolean;
+            /** Format: int64 */
+            softLimit: number;
+            /** Format: int64 */
+            weight: number;
+        };
+        SharedPoolView: {
+            assignments: components["schemas"]["SharedPoolAssignmentView"][];
+            candidates: components["schemas"]["SharedPoolCandidateView"][];
+            /** Format: uuid */
+            nodeId: string;
+            /** Format: uuid */
+            productId: string;
+            /** Format: int64 */
+            revision: number;
         };
         SourceCreateInputBody: {
             enabled?: boolean;
@@ -8119,6 +8484,387 @@ export interface operations {
             };
         };
     };
+    getNodeAddressInventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "X-Iceslab-Expectation-Version"?: string;
+                    "X-Iceslab-Inventory-Generation"?: string;
+                    "X-Iceslab-Inventory-Revision"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    setNodeAddressExpectation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                addressId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressExpectationInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "X-Iceslab-Expectation-Version"?: string;
+                    "X-Iceslab-Inventory-Generation"?: string;
+                    "X-Iceslab-Inventory-Revision"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getIPCheckVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                addressId: string;
+                check: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpCheckHistory"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putIPCheckVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                addressId: string;
+                check: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Required only for e4.country.v1. Omit for other templates. */
+                    country?: string;
+                    expectationVersion: string;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: uuid */
+                    generation: string;
+                    revision: string;
+                    timeoutMs: number;
+                    ttlSeconds: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpCheckHistory"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     bootstrapNode: {
         parameters: {
             query?: never;
@@ -8860,6 +9606,777 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getProductAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductAccessView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putProductAccessAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    denied: boolean;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: uuid */
+                    productId: string;
+                    revoked: boolean;
+                    /** Format: uuid */
+                    squadId?: string;
+                    /** Format: uuid */
+                    userId?: string;
+                } & (unknown | unknown);
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductAccessResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putProductPersonalSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "attach";
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: uuid */
+                    leaseId: string;
+                    /** Format: int64 */
+                    leaseVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "attachShared";
+                    /** Format: uuid */
+                    addressId: string;
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductAccessResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getAWGPeerGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwgPeerGrantView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putAWGPeerGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "assign";
+                    /** Format: uuid */
+                    bindingId: string;
+                    /** Format: int64 */
+                    deliveryRevision: number;
+                    /** Format: int64 */
+                    deviceRevision: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: uuid */
+                    leaseId: string;
+                    /** Format: int64 */
+                    leaseVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwgPeerGrantView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getAWGPortReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                reservationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisioningAwgportsStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putAWGPortReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                reservationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "reserve";
+                    /** Format: int64 */
+                    deliveryRevision: number;
+                    /** Format: int64 */
+                    deviceRevision: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    firstPort: number;
+                    /** Format: int64 */
+                    grantVersion: number;
+                    lastPort: number;
+                    peerFirst: number;
+                    /** Format: uuid */
+                    routeAttemptId: string;
+                    /** Format: int64 */
+                    routeRevision: number;
+                    /** @enum {string} */
+                    transport: "tcp" | "udp";
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisioningAwgportsStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getNativeGREPair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativePairView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putNativeGREPair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "approve";
+                    /** Format: uuid */
+                    entryNodeId: string;
+                    /** Format: ipv4 */
+                    entryOuter: string;
+                    /** Format: uuid */
+                    exitNodeId: string;
+                    /** Format: ipv4 */
+                    exitOuter: string;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "rotate";
+                    /** Format: uuid */
+                    entryNodeId: string;
+                    /** Format: ipv4 */
+                    entryOuter: string;
+                    /** Format: uuid */
+                    exitNodeId: string;
+                    /** Format: ipv4 */
+                    exitOuter: string;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativePairView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putProductAccessProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    bindingIds: string[];
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductAccessResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getProductSharedPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPoolView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    putProductSharedPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "configure";
+                    /** @description Address IDs must be unique. A new pool requires at least one candidate. An explicit soft limit cannot exceed its hard limit. */
+                    candidates: ({
+                        /** Format: uuid */
+                        addressId: string;
+                        weight: number;
+                    } | {
+                        /** Format: uuid */
+                        addressId: string;
+                        hardLimit: number;
+                        softLimit: number;
+                        weight: number;
+                    })[];
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    hardLimit: number;
+                    softLimit: number;
+                } | {
+                    /** @enum {string} */
+                    action: "assign";
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    /** Format: uuid */
+                    squadId: string;
+                    /** Format: uuid */
+                    userId: string;
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    /** Format: uuid */
+                    userId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPoolView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    recoverSharedPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "preview";
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    /** Format: uuid */
+                    failedAddressId: string;
+                } | {
+                    /** @enum {string} */
+                    action: "commit";
+                    batchSize: number;
+                    digest: string;
+                    /** Format: int64 */
+                    expectedRevision: number;
+                    /** Format: uuid */
+                    failedAddressId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

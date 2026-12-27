@@ -19,6 +19,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profiles"
 	delivery "github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/contract"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/addressinventory"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/regions"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
@@ -87,6 +88,7 @@ func operatorRoutes(pool *pgxpool.Pool, rdb *redis.Client, clock kernel.Clock, a
 		Pushed: catalog.NewPushed(pool), Geo: geoView, People: subscribers.NewPeople(pool), Agent: agent,
 		Drawings: provisioning.NewDrawings(pool),
 	}))
+	viewnodes.RegisterAddressInventory(authenticatedGroup(api, caller, nil, observationSession), addressinventory.New(pool), clock)
 	viewoutbounds.Register(secured, snapshotCollection[viewoutbounds.Outbound]{pool, func(tx pgx.Tx) collection[viewoutbounds.Outbound] {
 		return viewoutbounds.New(routing.NamedOutbounds(tx), topology.NewReader(tx))
 	}})

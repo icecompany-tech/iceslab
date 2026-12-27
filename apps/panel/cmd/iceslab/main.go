@@ -72,6 +72,14 @@ func run(args []string) error {
 				return exportOperatorOpenAPI(args[2:])
 			}
 			return runAPIStand(ctx, args[1:], logger)
+		case "awg-owner":
+			if len(args) != 1 {
+				return fmt.Errorf("usage: iceslab awg-owner")
+			}
+			if err := app.RunAWGOwner(ctx, os.LookupEnv); err != nil {
+				return fmt.Errorf("awg-owner: %w", err)
+			}
+			return nil
 		case "user-update-stand":
 			return runUserUpdateStand(ctx, args[1:], logger)
 		case "worker":
@@ -93,7 +101,7 @@ func run(args []string) error {
 		}
 	}
 	if !renderSub && (len(args) != 1 || args[0] != "sub") {
-		return fmt.Errorf("usage: iceslab api [migrate [directory] | migrate-public [directory] | verify-public [directory] | first-admin username | openapi [path]] | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
+		return fmt.Errorf("usage: iceslab api [migrate [directory] | migrate-public [directory] | verify-public [directory] | first-admin username | openapi [path]] | iceslab awg-owner | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
 	}
 	cfg, err := settings.SubFromEnv(os.LookupEnv)
 	if err != nil {

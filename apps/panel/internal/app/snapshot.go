@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,9 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/publicsub"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
@@ -25,6 +25,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/mtls"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/squads"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 )
@@ -50,6 +51,13 @@ func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
 			if err != nil {
 				return fmt.Errorf("read direct settings: %w", err)
 			}
+			result.ProductAccess, err = productaccess.Load(ctx, tx)
+			if err != nil {
+				return fmt.Errorf("read subscription product access: %w", err)
+			}
+			if err := projectPersonalSources(ctx, tx, result.ProductAccess, kernel.SystemClock{}.Now()); err != nil {
+				return fmt.Errorf("project subscription personal sources: %w", err)
+			}
 			result.DirectHosts, err = snapshot.ReadDirectHosts(ctx, tx)
 			if err != nil {
 				return fmt.Errorf("read direct hosts: %w", err)
@@ -57,6 +65,9 @@ func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
 			result.AWGPeers, err = snapshot.ReadAWGPeers(ctx, tx, result.DirectHosts)
 			if err != nil {
 				return fmt.Errorf("read AWG peers: %w", err)
+			}
+			if err := projectDeviceProfiles(ctx, tx, &result, uuid.Nil); err != nil {
+				return err
 			}
 			result.CascadeRecords, err = snapshot.ReadCascadeRecords(ctx, tx, result.DirectHosts)
 			if err != nil {
@@ -138,6 +149,9 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	defer workers.Wait()
 	defer cancel()
 	held := mirror.New(kernel.SystemClock{})
+	if cfg.RequireProductAccess {
+		held.RequireProductAccess()
+	}
 	puller := mirror.NewPuller(client, cfg.SnapshotURL, held, logger)
 	workers.Go(func() { puller.Run(ctx) })
 
