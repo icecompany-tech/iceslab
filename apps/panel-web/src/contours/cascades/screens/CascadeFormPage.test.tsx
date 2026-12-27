@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import CascadeFormPage from '@/contours/cascades/screens/CascadeFormPage'
+import { DICT } from '@/contours/cascades/dict'
 import { renderApp, stubServer } from '@/test/app'
 
 const node = (id: string, name: string, over: object = {}) => ({ id, name, address: `${id}:1337`, protocol: 'xray', countryCode: 'DE', status: 'online', lastStatusChange: null, intendedEngines: ['xray'], coreVersion: '26.3.27', ...over })
@@ -124,6 +125,17 @@ describe('CascadeFormPage', () => {
     expect(screen.getByText(/GRE сам по себе не шифрует трафик/)).toBeTruthy()
     expect((screen.getByRole('radio', { name: 'напрямую' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('radio', { name: 'внутри AmneziaWG' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps the GRE warning explicit in both locales', () => {
+    for (const warning of [DICT.ru.underlayGreWarning, DICT.en.underlayGreWarning]) {
+      expect(warning).toMatch(/encrypt|шифрует/i)
+      expect(warning).toMatch(/authenticat|аутентифиц/i)
+      expect(warning).toMatch(/proxy|прокс/i)
+      expect(warning).toMatch(/(native TCP\/UDP\/ICMP|Нативная передача TCP\/UDP\/ICMP).*(недоступн|not available)/i)
+      expect(warning).toMatch(/VLESS/i)
+      expect(warning).toMatch(/automatic|автоматическ/i)
+    }
   })
 
   it('enables GRE when the server admits both ends, while MTU stays explicit', async () => {
