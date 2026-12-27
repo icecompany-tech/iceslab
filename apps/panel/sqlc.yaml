@@ -494,3 +494,15 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/fleet/contract/addressinventory/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00004_ip_checks.sql
+      - internal/platform/schema/migrations/provisioning/00005_ip_check_expectations.sql
+    queries: internal/provisioning/ipchecks/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/ipchecks/sqlcgen
