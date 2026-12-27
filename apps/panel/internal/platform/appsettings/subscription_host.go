@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"strings"
+
+	whatwg "github.com/nlnwa/whatwg-url/url"
 )
 
 var subscriptionHost = regexp.MustCompile(`^(?:[Hh][Tt][Tt][Pp][Ss]?://)?([a-zA-Z0-9.-]+(?::([0-9]{1,5}))?)$`)
@@ -33,6 +36,21 @@ func NormalizeSubscriptionHost(host string) string {
 		if port < 1 || port > 65535 {
 			return ""
 		}
+	}
+	name, _, _ := strings.Cut(match[1], ":")
+	if len(name) > 253 {
+		return ""
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return ""
+		}
+	}
+	// Browsers reject invalid numeric hosts and expand shorthand, octal
+	// and hexadecimal IPv4 forms. Never send a token to a rewritten host.
+	parsed, err := whatwg.Parse("https://" + match[1])
+	if err != nil || !strings.EqualFold(parsed.Hostname(), name) {
+		return ""
 	}
 	return match[1]
 }

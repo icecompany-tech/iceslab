@@ -2,11 +2,11 @@ package snapshot
 
 import (
 	"encoding/json"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/appsettings"
 )
 
 // PageSettings holds the shared public page configuration. Page nil means the
@@ -46,7 +46,7 @@ func pageSettings(raw []byte) *PageSettings {
 	return &PageSettings{
 		DefaultLocale: pageLocale(fields["defaultLocale"]),
 		PageLocale:    pageLocale(fields["subscriptionPageLocale"]),
-		PublicHost:    pagePublicHost(publicText(fields["subscriptionPublicHost"], 253)),
+		PublicHost:    appsettings.NormalizeSubscriptionHost(publicText(fields["subscriptionPublicHost"], 253)),
 		AppIDs:        pageApps(fields["subscriptionPageApps"]),
 		DeadTexts:     pageDeadTexts(fields["subscriptionDeadTexts"]),
 	}
@@ -58,22 +58,6 @@ func pageLocale(raw json.RawMessage) string {
 		return v
 	}
 	return ""
-}
-
-var pageHostPattern = regexp.MustCompile(`^(?:[Hh][Tt][Tt][Pp][Ss]?://)?([a-zA-Z0-9.-]+(?::([0-9]{1,5}))?)$`)
-
-func pagePublicHost(raw string) string {
-	match := pageHostPattern.FindStringSubmatch(raw)
-	if match == nil {
-		return ""
-	}
-	if match[2] != "" {
-		port, err := strconv.Atoi(match[2])
-		if err != nil || port < 1 || port > 65535 {
-			return ""
-		}
-	}
-	return match[1]
 }
 
 func pageApps(raw json.RawMessage) *[]string {
