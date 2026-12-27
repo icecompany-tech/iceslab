@@ -210,7 +210,7 @@ func isPortRefusal(err error) bool {
 		return false
 	}
 	code, _ := refusal.Body["error"].(string)
-	return code == "PORT_TAKEN_PROFILE" || code == "PORT_TAKEN_CORE_SERVICE" || code == "PORT_TAKEN_CASCADE"
+	return code == "PORT_IN_USE" || code == "PORT_TAKEN_PROFILE" || code == "PORT_TAKEN_CORE_SERVICE" || code == "PORT_TAKEN_CASCADE"
 }
 
 func bulkIndexError(index int, err error) error {
@@ -221,7 +221,7 @@ func bulkIndexError(index int, err error) error {
 	var refusal *Refusal
 	if errors.As(err, &refusal) {
 		code, _ := refusal.Body["error"].(string)
-		if code == "PORT_TAKEN_PROFILE" || code == "PORT_TAKEN_CORE_SERVICE" || code == "PORT_TAKEN_CASCADE" {
+		if isPortRefusal(err) {
 			code = "PORT_CONFLICT"
 		}
 		return &BulkError{Status: refusal.Status, Code: code, Index: intPtr(index), Message: "Bulk item rejected"}

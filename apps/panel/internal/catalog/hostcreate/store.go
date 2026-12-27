@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,6 +58,22 @@ func parsed(s *string) (uuid.UUID, error) {
 		}
 	}
 	return uuid.Nil, errors.New("invalid host reference")
+}
+
+// AWGPortListenerRefusal maps the reservation trigger's public error.
+// The trigger only identifies a port number, so the response carries no
+// listener identity or transport.
+func AWGPortListenerRefusal(err error) *Refusal {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr == nil || pgErr.Code != "23505" || pgErr.ConstraintName != "awg_port_listener_conflict" {
+		return nil
+	}
+	message := "A port conflicts with an AWG port reservation. Pick a different port."
+	port, parseErr := strconv.ParseUint(pgErr.Detail, 10, 16)
+	if parseErr == nil && port != 0 && strconv.FormatUint(port, 10) == pgErr.Detail {
+		message = fmt.Sprintf("Port %d conflicts with an AWG port reservation. Pick a different port.", port)
+	}
+	return &Refusal{Status: 409, Body: map[string]any{"error": "PORT_IN_USE", "message": message}}
 }
 
 type bindingResolution uint8
@@ -184,6 +201,9 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create, mo
 		return b, nil
 	}
 	b.id, err = q.InsertHostBinding(ctx, sqlcgen.InsertHostBindingParams{ProfileID: pid, NodeID: b.node, Port: b.port, Transport: tr})
+	if refusal := AWGPortListenerRefusal(err); refusal != nil {
+		return b, refusal
+	}
 	if mode == resolveNew {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return b, bulkPlanChanged()
@@ -322,6 +342,9 @@ func (w *Writer) Create(ctx context.Context, in hostinput.Create) (Host, error) 
 		return zero, err
 	}
 	if err = tx.Commit(ctx); err != nil {
+		if refusal := AWGPortListenerRefusal(err); refusal != nil {
+			return zero, refusal
+		}
 		return zero, errors.New("commit host creation failed")
 	}
 	return h, nil
@@ -366,6 +389,9 @@ func (w *Writer) insertTx(ctx context.Context, tx pgx.Tx, in hostinput.Create, b
 	}
 	h, err := sqlcgen.New(tx).InsertHost(ctx, sqlcgen.InsertHostParams{BindingID: b.id, Remark: in.Remark, Priority: int32(in.Priority), Enabled: in.Enabled, AddressOverride: in.AddressOverride, PortOverride: override, SniOverride: in.SNIOverride, HostHeaderOverride: in.HostHeaderOverride, PathOverride: in.PathOverride, FingerprintOverride: in.FingerprintOverride, Alpn: alpn, AllowInsecure: in.AllowInsecure, SecurityLayer: in.SecurityLayer, DisableForFormats: formats, ServerDescription: in.ServerDescription, IsHidden: in.IsHidden})
 	if err != nil {
+		if refusal := AWGPortListenerRefusal(err); refusal != nil {
+			return zero, refusal
+		}
 		return zero, errors.New("insert host failed")
 	}
 	hidden, err := w.deps.HiddenByNode(ctx, tx, b.node)
@@ -537,6 +563,9 @@ func (w *Writer) Update(ctx context.Context, id uuid.UUID, raw string, in hostin
 		return nil
 	})
 	if err != nil {
+		if refusal := AWGPortListenerRefusal(err); refusal != nil {
+			return Host{}, refusal
+		}
 		return Host{}, fmt.Errorf("update host: %w", err)
 	}
 	return result, nil

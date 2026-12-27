@@ -45,6 +45,7 @@ func TestRegisterUpdateBindingHTTP(t *testing.T) {
 		{name: "missing", body: `{}`, err: ErrNoRow, status: http.StatusNotFound, code: "NOT_FOUND"},
 		{name: "adapter", body: `{}`, err: &hostcreate.Refusal{Status: http.StatusConflict, Body: map[string]any{"error": "ADAPTER_SLOT_TAKEN", "message": "slot"}}, status: http.StatusConflict, code: "ADAPTER_SLOT_TAKEN"},
 		{name: "core", body: `{}`, err: &fleet.CoreGateError{Body: map[string]any{"error": "CORE_NOT_ON_NODE", "message": "core"}}, status: http.StatusConflict, code: "CORE_NOT_ON_NODE"},
+		{name: "AWG port listener", body: "{}", err: awgListenerBindingHTTPRefusal(), status: http.StatusConflict, code: "PORT_IN_USE"},
 		{name: "internal", body: `{}`, err: errors.New("secret detail"), status: http.StatusInternalServerError, code: "INTERNAL_ERROR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

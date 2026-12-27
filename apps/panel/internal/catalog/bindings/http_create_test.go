@@ -49,6 +49,7 @@ func TestRegisterCreateBindingHTTP(t *testing.T) {
 		{name: "adapter slot", body: payload, err: &hostcreate.Refusal{Status: http.StatusConflict, Body: map[string]any{"error": "ADAPTER_SLOT_TAKEN", "message": "slot"}}, status: http.StatusConflict, code: "ADAPTER_SLOT_TAKEN"},
 		{name: "mieru mtu", body: payload, err: &hostcreate.Refusal{Status: http.StatusConflict, Body: map[string]any{"error": "MIERU_MTU_MISMATCH", "message": "mtu"}}, status: http.StatusConflict, code: "MIERU_MTU_MISMATCH"},
 		{name: "core gate", body: payload, err: &fleet.CoreGateError{Body: map[string]any{"error": "CORE_NOT_ON_NODE", "message": "core"}}, status: http.StatusConflict, code: "CORE_NOT_ON_NODE"},
+		{name: "AWG port listener", body: payload, err: awgListenerBindingHTTPRefusal(), status: http.StatusConflict, code: "PORT_IN_USE"},
 		{name: "internal", body: payload, err: errors.New("secret detail"), status: http.StatusInternalServerError, code: "INTERNAL_ERROR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

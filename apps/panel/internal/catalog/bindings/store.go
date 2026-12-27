@@ -258,6 +258,9 @@ func (w *CreateWriter) Create(ctx context.Context, in CreateInput) (Binding, err
 		return nil
 	})
 	if err != nil {
+		if refusal := hostcreate.AWGPortListenerRefusal(err); refusal != nil {
+			return Binding{}, fmt.Errorf("binding listener: %w", refusal)
+		}
 		return Binding{}, fmt.Errorf("create binding: %w", err)
 	}
 	return out, nil
@@ -440,6 +443,9 @@ func (w *UpdateWriter) Update(ctx context.Context, id uuid.UUID, in UpdateInput)
 		return nil
 	})
 	if err != nil {
+		if refusal := hostcreate.AWGPortListenerRefusal(err); refusal != nil {
+			return Binding{}, fmt.Errorf("binding listener: %w", refusal)
+		}
 		return Binding{}, fmt.Errorf("update binding: %w", err)
 	}
 	return out, nil
