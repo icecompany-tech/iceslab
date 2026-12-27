@@ -1,14 +1,18 @@
 package amneziawg
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -41,6 +45,14 @@ type Config struct {
 	AwgQuickBin  string
 	SystemctlBin string
 
+	// MultiDevice enables the explicit versioned multi-device API. Legacy
+	// AddUser/RemoveUser remains unchanged when it is false.
+	MultiDevice bool
+	// DevicePSK resolves a versioned device's local PSK by public key. Empty
+	// with no error means that the device has no PSK. The lookup must not
+	// reenter the adapter. Both AWG generations share the same provider.
+	DevicePSK func(publicKey string) (key string, err error)
+
 	// SyncTimeout caps how long `awg syncconf` may run before we bail out
 	// and trigger the systemctl-restart fallback. Default 10s.
 	//
@@ -51,11 +63,11 @@ type Config struct {
 	// ModuleVersion and ModuleSrcVersion: the module bootstrap-amneziawg.sh
 	// built, from its env block (AMNEZIAWG_MODULE_VERSION,
 	// AMNEZIAWG_MODULE_SRCVERSION). See CoreVersion. Empty on a node installed
-	// before Ф7.1.
+	// before Р В Р’В¤7.1.
 	ModuleVersion    string
 	ModuleSrcVersion string
 
-	// runCmd is an injection point for tests. nil → real exec.CommandContext.
+	// runCmd is an injection point for tests. nil Р Р†РІР‚В РІР‚в„ў real exec.CommandContext.
 	runCmd func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Optional injection for failures on either side of the atomic state rename.
 	writeStateFile func(string, []byte, os.FileMode) error
@@ -71,10 +83,23 @@ type Adapter struct {
 	// guards only the in-memory state below and is NEVER held across a CLI
 	// fork. Lock order is always restartMu -> mu; no path upgrades mu to
 	// restartMu, so the two can't deadlock (AWG#10).
-	restartMu sync.Mutex
-	mu        sync.Mutex
-	peers     map[string]Peer // key: userId
-	started   bool
+	restartMu          sync.Mutex
+	statsMu            sync.Mutex // serializes dump and delta calculation without holding mu over I/O
+	mu                 sync.Mutex
+	peers              map[string]Peer // key: userId
+	multiPeers         map[string]map[string]Peer
+	deviceJournal      string
+	multiVersions      map[string]uint64
+	dormantVersions    map[string]map[string]uint64
+	multiPending       map[string]UserDeviceSet
+	multiPendingRevoke map[string]string
+	multiStateDirty    bool
+	// A full account withdrawal has a different revision domain from
+	// device reservations. No device-set version can reopen this fence.
+	multiBlocked   map[string]bool
+	removalPending map[string]bool
+	removalOnly    map[string]uint64
+	started        bool
 	// lastStats holds the previous cumulative kernel counters per peer, keyed
 	// by PublicKey to match `awg show dump`. GetStats diffs against it so the
 	// panel ingests per-poll DELTAS (the same contract the xray adapter meets
@@ -114,6 +139,7 @@ type Adapter struct {
 	// carrying it. Empty from a panel that sends no id: then nothing is
 	// retired by id, as before.
 	inboundID           string
+	pendingBinding      string
 	inboundUnconfirmed  bool   // a failed reload requires a complete binding apply
 	retiredConfigDigest string // hash of our last bootable render, before discarding its key
 	pendingRetiredPeer  string // a failed state write may already have renamed the file
@@ -136,9 +162,6 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 	if cfg.SyncTimeout == 0 {
 		cfg.SyncTimeout = defaultSyncTimeout
 	}
-	if cfg.runCmd == nil {
-		cfg.runCmd = realRunCmd
-	}
 	a := newOne(cfg, logger)
 	if cfg.Inbound.Interface != V3Interface {
 		v3 := cfg
@@ -151,10 +174,15 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 
 func newOne(cfg Config, logger *slog.Logger) *Adapter {
 	a := &Adapter{
-		cfg:       cfg,
-		logger:    logger,
-		peers:     make(map[string]Peer),
-		lastStats: make(map[string]peerCounters),
+		cfg:           cfg,
+		logger:        logger,
+		peers:         make(map[string]Peer),
+		multiPeers:    make(map[string]map[string]Peer),
+		multiVersions: make(map[string]uint64),
+		multiBlocked:  make(map[string]bool), removalPending: make(map[string]bool), removalOnly: make(map[string]uint64),
+		multiPending:       make(map[string]UserDeviceSet),
+		multiPendingRevoke: make(map[string]string),
+		lastStats:          make(map[string]peerCounters),
 	}
 	// Before Start and before the first push: the interface the kernel kept
 	// up is matched by what the previous agent applied to it (A-114).
@@ -170,10 +198,11 @@ func (a *Adapter) both() []*Adapter {
 	return []*Adapter{a, a.v3}
 }
 
-func realRunCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
-	return out, err
+func (cfg *Config) command(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if cfg.runCmd != nil {
+		return cfg.runCmd(ctx, name, args...)
+	}
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
 func (a *Adapter) Name() string { return Name }
@@ -272,14 +301,41 @@ func (a *Adapter) startOne(ctx context.Context) error {
 		return nil
 	}
 	inbound := a.cfg.Inbound
-	peers := sortedPeers(a.peers)
+	peers := a.sortedConfiguredPeersLocked()
+	pendingDeviceWithdrawals := a.pendingDeviceWithdrawalsLocked()
+	// A terminal account fence prevents new grants, but the running interface
+	// may still hold its old peers until the pending removal is synchronized.
+	pendingWithdrawals := pendingDeviceWithdrawals
+	for id, pending := range a.removalPending {
+		if pending && a.multiBlocked[id] {
+			pendingWithdrawals = append(pendingWithdrawals, id)
+		}
+	}
 	managed := a.cfg.AwgQuickBin != ""
 	a.mu.Unlock()
 
-	if err := a.writeConfigSnapshot(inbound, peers); err != nil {
+	var err error
+	if len(pendingWithdrawals) != 0 {
+		// This also covers a retry in the same process after a failed save.
+		if err := a.saveState(); err != nil {
+			return err
+		}
+		err = a.writeWithdrawalConfig(inbound, peers)
+		if len(pendingDeviceWithdrawals) != 0 && errors.Is(err, ErrDevicePSK) && !a.onlyPendingRemovals() {
+			peers = a.discardUnconfirmedReplacements(pendingDeviceWithdrawals)
+			if err := a.saveState(); err != nil {
+				return err
+			}
+			err = a.writeWithdrawalConfig(inbound, peers)
+		}
+	} else {
+		err = a.writeConfigSnapshot(inbound, peers)
+	}
+	if err != nil {
 		return err
 	}
 
+	alreadyUp := false
 	if managed {
 		// The sweep only before an up that will run the hooks: an interface
 		// still up from the last agent answers "already exists" below and runs
@@ -289,17 +345,29 @@ func (a *Adapter) startOne(ctx context.Context) error {
 				return err
 			}
 		}
-		if out, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "up", inbound.Interface); err != nil {
+		if out, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "up", inbound.Interface); err != nil {
 			// awg-quick up is idempotent-ish, failing because the iface is
 			// already up is fine. Anything else is a real error.
 			if !strings.Contains(strings.ToLower(string(out)), "already exists") {
-				return fmt.Errorf("awg-quick up %s failed: %w (%s)", inbound.Interface, err, strings.TrimSpace(string(out)))
+				return awgCommandError("awg-quick up", err)
 			}
+			alreadyUp = true
 		}
 		// An agent restart after the update is where an interface still up from
 		// the old config meets the new agent first: "already exists" above, no
 		// hooks run, the wide rule stays unless taken here.
 		a.dropLegacyMasquerade(ctx, inbound.Interface)
+	}
+	if len(pendingWithdrawals) != 0 || alreadyUp && slices.ContainsFunc(peers, func(peer Peer) bool { return peer.PSKSHA256 != "" }) {
+		// An already-up interface still has the old roster after an agent crash.
+		if err := a.syncDeviceWithdrawal(ctx, inbound.Interface); err != nil {
+			return err
+		}
+		for _, id := range pendingWithdrawals {
+			if err := a.confirmRemoval(id); err != nil {
+				return err
+			}
+		}
 	}
 
 	a.setStarted(true)
@@ -375,8 +443,8 @@ func (a *Adapter) finishRetirement(ctx context.Context) error {
 	iface := a.cfg.Inbound.Interface
 	a.mu.Unlock()
 	if managed && !peerInterfaceAbsent(iface) {
-		if _, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
-			a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", err)
+		if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
+			a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", awgCommandError("awg-quick down", err))
 		}
 	}
 	if err := a.reconcileRetiredPeer("", false); err != nil {
@@ -421,9 +489,9 @@ func (a *Adapter) stopOne(ctx context.Context) error {
 	if !managed {
 		return nil
 	}
-	if _, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
+	if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
 		// "iface not running" is expected on a clean stop after a failed start
-		a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", err)
+		a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", awgCommandError("awg-quick down", err))
 	}
 	return nil
 }
@@ -463,7 +531,7 @@ func (a *Adapter) addPeer(user core.User) error {
 		PublicKey: user.AmneziaWGPublicKey,
 		AllowedIP: ensureCIDR(user.AmneziaWGAllowedIP),
 	}
-	// Checked before it is kept. П-3, 22.10: a peer the render refuses sat in
+	// Checked before it is kept. Р В РЎСџ-3, 22.10: a peer the render refuses sat in
 	// the map, and every later render of the interface failed on it: nobody
 	// added, nobody removed, the config frozen until the agent restarted. Now
 	// it is this call that fails, and only it.
@@ -472,11 +540,19 @@ func (a *Adapter) addPeer(user core.User) error {
 	}
 
 	a.mu.Lock()
+	if _, versioned := a.multiVersions[user.UserID]; versioned {
+		a.mu.Unlock()
+		return ErrMultiDeviceConflict
+	}
 	if existing, ok := a.peers[user.UserID]; ok && existing == desired {
+		if err := peerConflict(a.allPeersLocked(), user.UserID, desired); err != nil {
+			a.mu.Unlock()
+			return err
+		}
 		a.mu.Unlock()
 		return nil // no change, no IO
 	}
-	if err := peerConflict(a.peers, user.UserID, desired); err != nil {
+	if err := peerConflict(a.allPeersLocked(), user.UserID, desired); err != nil {
 		a.mu.Unlock()
 		return err
 	}
@@ -536,8 +612,16 @@ func (a *Adapter) AddUserOn(user core.User, inboundIDs []string) error {
 
 // removeOne drops the peer from this interface alone.
 func (a *Adapter) removeOne(userID string) error {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	if _, ok := a.peers[userID]; !ok {
+	_, legacy := a.peers[userID]
+	if a.cfg.Inbound.PrivateKey == "" && (a.retiredConfigDigest != "" || a.cfg.MultiDevice && !legacy) {
+		a.mu.Unlock()
+		return a.reconcileRetiredPeer(userID, false)
+	}
+	blocked := a.blockDevicesLocked(userID)
+	if !legacy && !blocked && !a.removalPending[userID] {
 		a.mu.Unlock()
 		return nil
 	}
@@ -546,9 +630,17 @@ func (a *Adapter) removeOne(userID string) error {
 		a.mu.Unlock()
 		return nil
 	}
+	a.removalPending[userID] = true
+	inbound := a.cfg.Inbound
+	peers := a.sortedConfiguredPeersLocked()
 	a.mu.Unlock()
-
-	return a.syncConfigState(context.Background())
+	if err := a.writeWithdrawalConfig(inbound, peers); err != nil {
+		return err
+	}
+	if err := a.syncWrittenConfig(context.Background(), inbound, peers, true); err != nil {
+		return err
+	}
+	return a.confirmRemoval(userID)
 }
 
 // GetStats parses `awg show <iface> dump` and maps per-peer RX/TX counters
@@ -611,6 +703,8 @@ func mergeStats(a, b *core.Stats) *core.Stats {
 }
 
 func (a *Adapter) statsOne() (*core.Stats, error) {
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
 	// AWG#10 - read what we need under mu, then release it for the `awg show`
 	// fork so a slow/hung dump no longer blocks AddUser/RemoveUser. The delta
 	// accounting below re-acquires mu and runs verbatim (E4 contract preserved).
@@ -618,9 +712,13 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 	configOnly := a.cfg.AwgBin == ""
 	iface := a.cfg.Inbound.Interface
 	if configOnly {
-		users := make([]core.UserStats, 0, len(a.peers))
-		for id := range a.peers {
-			users = append(users, core.UserStats{UserID: id})
+		seen := make(map[string]struct{})
+		users := make([]core.UserStats, 0, len(a.peers)+len(a.multiPeers))
+		for _, owned := range a.ownedPeersLocked() {
+			if _, ok := seen[owned.UserID]; !ok {
+				seen[owned.UserID] = struct{}{}
+				users = append(users, core.UserStats{UserID: owned.UserID})
+			}
 		}
 		a.mu.Unlock()
 		return &core.Stats{Users: users}, nil
@@ -634,12 +732,11 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := a.cfg.runCmd(ctx, a.cfg.AwgBin, "show", iface, "dump")
+	out, err := a.cfg.command(ctx, a.cfg.AwgBin, "show", iface, "dump")
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	users := make([]core.UserStats, 0, len(a.peers))
 	if err != nil {
 		// An interface nothing configured has nothing to count: zero counters.
 		// One that is configured and did not answer is NoData (A-163), so the
@@ -647,8 +744,13 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 		if configured {
 			return &core.Stats{NoData: true}, nil
 		}
-		for id := range a.peers {
-			users = append(users, core.UserStats{UserID: id})
+		seen := make(map[string]struct{})
+		users := make([]core.UserStats, 0, len(a.peers)+len(a.multiPeers))
+		for _, owned := range a.ownedPeersLocked() {
+			if _, ok := seen[owned.UserID]; !ok {
+				seen[owned.UserID] = struct{}{}
+				users = append(users, core.UserStats{UserID: owned.UserID})
+			}
 		}
 		return &core.Stats{Users: users}, nil
 	}
@@ -656,10 +758,12 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 	rxByPub, txByPub := parseAwgDump(string(out))
 
 	var totalIn, totalOut int64
+	usersByID := make(map[string]core.UserStats, len(a.peers)+len(a.multiPeers))
 	// Rebuild the snapshot from scratch each poll so removed peers drop out and
 	// a re-added peer (its kernel counter reset to 0) is treated as first-sight.
-	next := make(map[string]peerCounters, len(a.peers))
-	for id, peer := range a.peers {
+	next := make(map[string]peerCounters, len(a.peers)+len(a.multiPeers))
+	for _, owned := range a.ownedPeersLocked() {
+		peer := owned.Peer
 		curRx := rxByPub[peer.PublicKey]
 		curTx := txByPub[peer.PublicKey]
 		next[peer.PublicKey] = peerCounters{rx: curRx, tx: curTx}
@@ -679,15 +783,24 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 		}
 		// else: first sight, baseline recorded above, count nothing this tick.
 
-		users = append(users, core.UserStats{
-			UserID:   id,
-			BytesIn:  dRx,
-			BytesOut: dTx,
-		})
+		userStats := usersByID[owned.UserID]
+		userStats.UserID = owned.UserID
+		userStats.BytesIn += dRx
+		userStats.BytesOut += dTx
+		usersByID[owned.UserID] = userStats
 		totalIn += dRx
 		totalOut += dTx
 	}
 	a.lastStats = next
+	users := make([]core.UserStats, 0, len(usersByID))
+	userIDs := make([]string, 0, len(usersByID))
+	for userID := range usersByID {
+		userIDs = append(userIDs, userID)
+	}
+	sort.Strings(userIDs)
+	for _, userID := range userIDs {
+		users = append(users, usersByID[userID])
+	}
 
 	return &core.Stats{
 		Users:         users,
@@ -701,7 +814,7 @@ func (a *Adapter) statsOne() (*core.Stats, error) {
 //
 //	<pubkey> <psk> <endpoint> <allowed-ips> <latest-handshake> <rx> <tx> <keepalive>
 //
-// Returns maps pubkey→rx-bytes and pubkey→tx-bytes. From the server's
+// Returns maps pubkeyР Р†РІР‚В РІР‚в„ўrx-bytes and pubkeyР Р†РІР‚В РІР‚в„ўtx-bytes. From the server's
 // perspective: peer's "rx" is what the server received from the client
 // (BytesIn for our user), peer's "tx" is what the server sent back
 // (BytesOut for our user). Malformed lines are skipped silently.
@@ -801,7 +914,7 @@ func (a *Adapter) healthyOne() bool {
 func (a *Adapter) probeHealth(iface string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := a.cfg.runCmd(ctx, a.cfg.AwgBin, "show", iface)
+	_, err := a.cfg.command(ctx, a.cfg.AwgBin, "show", iface)
 	ok := err == nil
 	a.mu.Lock()
 	a.healthResult = ok
@@ -812,11 +925,11 @@ func (a *Adapter) probeHealth(iface string) bool {
 
 // ApplyInbound parses panel-pushed AmneziaWG config, classifies the diff vs
 // the live cfg.Inbound, and triggers the appropriate reload:
-//   - diffNone → no-op
-//   - diffSyncconf (S1-S4 / Jc/Jmin/Jmax changed) → rewrite + `awg syncconf`
-//   - diffRestart (H1-H4 / private key / port / iface changed) → rewrite +
+//   - diffNone Р Р†РІР‚В РІР‚в„ў no-op
+//   - diffSyncconf (S1-S4 / Jc/Jmin/Jmax changed) Р Р†РІР‚В РІР‚в„ў rewrite + `awg syncconf`
+//   - diffRestart (H1-H4 / private key / port / iface changed) Р Р†РІР‚В РІР‚в„ў rewrite +
 //     `systemctl restart awg-quick@<iface>` (interface bounces all peers)
-//   - diffSubnet (Address from subnet changed) → reject with error when
+//   - diffSubnet (Address from subnet changed) Р Р†РІР‚В РІР‚в„ў reject with error when
 //     peers are already allocated; admins must drain peers first
 //
 // Background context for the reload, the inbound HTTP request that triggered
@@ -868,9 +981,22 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 	// inbound's: ApplyCascade set it earlier in this same push.
 	newInbound.Chain = a.cfg.Inbound.Chain
 	prior, priorID := a.cfg.Inbound, a.inboundID
+	if priorID != wire.InboundID {
+		retry := a.pendingBinding != "" && a.pendingBinding == wire.InboundID
+		if len(a.removalPending) != 0 || a.multiStateDirty || a.cfg.MultiDevice && a.inboundUnconfirmed && !retry {
+			a.mu.Unlock()
+			return ErrMultiDeviceUnconfirmed
+		}
+		for _, devices := range a.multiPeers {
+			if len(devices) > 0 {
+				a.mu.Unlock()
+				return ErrMultiDeviceConflict
+			}
+		}
+	}
 	kind := classifyDiff(prior, newInbound)
-	if kind == diffSubnet && len(a.peers) > 0 && prior.Address != "" {
-		n := len(a.peers)
+	if kind == diffSubnet && len(a.allPeersLocked()) > 0 && prior.Address != "" {
+		n := len(a.allPeersLocked())
 		a.mu.Unlock()
 		return fmt.Errorf("amneziawg ApplyInbound: subnet change rejected, %d peer(s) already allocated; drain peers before changing subnet", n)
 	}
@@ -878,6 +1004,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 	if wasUnconfirmed {
 		kind = diffRestart
 	}
+	a.swapDeviceVersionsLocked(priorID, wire.InboundID)
 	a.inboundID = wire.InboundID
 	// A failed reload can already have written its config to disk. Keep its
 	// binding out of local receipts and force a full apply on the next push.
@@ -886,9 +1013,14 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 		if applyErr != nil {
 			// Legacy peer pushes may finish bringing up the staged geometry.
 			// Revisioned grants wait for its binding to be accepted explicitly.
+			a.swapDeviceVersionsLocked(wire.InboundID, priorID)
 			a.inboundID = priorID
 		}
 		a.inboundUnconfirmed = applyErr != nil
+		a.pendingBinding = ""
+		if a.cfg.MultiDevice && applyErr != nil && priorID != wire.InboundID {
+			a.pendingBinding = wire.InboundID
+		}
 		a.mu.Unlock()
 		if applyErr != nil || wasUnconfirmed {
 			if err := a.saveState(); err != nil {
@@ -915,7 +1047,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 		// re-attach the new IP to the interface.
 		a.cfg.Inbound = newInbound
 		inbound := a.cfg.Inbound
-		peers := sortedPeers(a.peers)
+		peers := a.sortedConfiguredPeersLocked()
 		a.mu.Unlock()
 		a.logger.Info("amneziawg ApplyInbound: subnet change with no peers, restarting interface",
 			"address", newInbound.Address)
@@ -923,14 +1055,14 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 	case diffSyncconf:
 		a.cfg.Inbound = newInbound
 		inbound := a.cfg.Inbound
-		peers := sortedPeers(a.peers)
+		peers := a.sortedConfiguredPeersLocked()
 		a.mu.Unlock()
 		a.logger.Info("amneziawg ApplyInbound: syncconf-eligible change", "iface", newInbound.Interface)
 		return a.syncFromSnapshot(context.Background(), inbound, peers)
 	case diffRestart:
 		a.cfg.Inbound = newInbound
 		inbound := a.cfg.Inbound
-		peers := sortedPeers(a.peers)
+		peers := a.sortedConfiguredPeersLocked()
 		a.mu.Unlock()
 		a.logger.Info("amneziawg ApplyInbound: interface-level change, full restart",
 			"iface", newInbound.Interface)
@@ -962,10 +1094,14 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 // the actual bounce, that's what the unit tests rely on, and what dev
 // machines without amneziawg installed need.
 func (a *Adapter) restartInterfaceFrom(parent context.Context, inbound InboundConfig, peers []Peer, also *ChainTProxy) error {
-	blob, err := renderConfig(inbound, peers)
+	blob, err := a.renderConfig(inbound, peers)
 	if err != nil {
 		return fmt.Errorf("render amneziawg config: %w", err)
 	}
+	return a.restartInterfaceWithConfig(parent, inbound, blob, also)
+}
+
+func (a *Adapter) restartInterfaceWithConfig(parent context.Context, inbound InboundConfig, blob string, also *ChainTProxy) error {
 	if a.cfg.AwgQuickBin == "" {
 		if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 			return err
@@ -980,10 +1116,10 @@ func (a *Adapter) restartInterfaceFrom(parent context.Context, inbound InboundCo
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
-	if out, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "down", inbound.Interface); err != nil {
+	if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", inbound.Interface); err != nil {
 		// "iface not running" is fine, we're about to bring it up.
 		a.logger.Warn("awg-quick down returned non-zero (often safe)",
-			"err", err, "out", strings.TrimSpace(string(out)))
+			"err", awgCommandError("awg-quick down", err))
 	}
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return err
@@ -996,8 +1132,8 @@ func (a *Adapter) restartInterfaceFrom(parent context.Context, inbound InboundCo
 			return err
 		}
 	}
-	if out, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "up", inbound.Interface); err != nil {
-		return fmt.Errorf("awg-quick up %s: %w (%s)", inbound.Interface, err, strings.TrimSpace(string(out)))
+	if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "up", inbound.Interface); err != nil {
+		return awgCommandError("awg-quick up", err)
 	}
 	a.logChain(ctx, inbound.Interface, inbound.Chain)
 	// Mark started so Healthy() returns true and main.go's heartbeat sees
@@ -1020,7 +1156,7 @@ func (a *Adapter) syncConfigState(ctx context.Context) error {
 
 	a.mu.Lock()
 	inbound := a.cfg.Inbound
-	peers := sortedPeers(a.peers)
+	peers := a.sortedConfiguredPeersLocked()
 	a.mu.Unlock()
 
 	return a.syncFromSnapshot(ctx, inbound, peers)
@@ -1031,8 +1167,25 @@ func (a *Adapter) syncConfigState(ctx context.Context) error {
 // awg-quick@<iface>` on failure or timeout. Caller MUST hold restartMu and MUST
 // NOT hold mu.
 func (a *Adapter) syncFromSnapshot(ctx context.Context, inbound InboundConfig, peers []Peer) error {
-	if err := a.writeConfigSnapshot(inbound, peers); err != nil {
+	return a.syncFromSnapshotWithState(ctx, inbound, peers, true)
+}
+
+func (a *Adapter) syncFromSnapshotWithoutState(ctx context.Context, inbound InboundConfig, peers []Peer) error {
+	return a.syncFromSnapshotWithState(ctx, inbound, peers, false)
+}
+
+func (a *Adapter) syncFromSnapshotWithState(ctx context.Context, inbound InboundConfig, peers []Peer, persistState bool) error {
+	if err := a.writeConfigOnly(inbound, peers); err != nil {
 		return err
+	}
+	return a.syncWrittenConfig(ctx, inbound, peers, persistState)
+}
+
+func (a *Adapter) syncWrittenConfig(ctx context.Context, inbound InboundConfig, peers []Peer, persistState bool) error {
+	if persistState {
+		if err := a.saveState(); err != nil {
+			return err
+		}
 	}
 
 	if a.cfg.AwgQuickBin == "" {
@@ -1150,10 +1303,11 @@ func (a *Adapter) applyCascadeOne(next *ChainTProxy) error {
 	}
 	inbound := a.cfg.Inbound
 	inbound.Chain = next
-	peers := sortedPeers(a.peers)
+	peers := a.sortedConfiguredPeersLocked()
 	// Rendered before it is stored: a hand-off the renderer refuses must not
 	// become what the next ApplyInbound renders against.
-	if _, err := renderConfig(inbound, peers); err != nil {
+	blob, err := a.renderConfig(inbound, peers)
+	if err != nil {
 		a.mu.Unlock()
 		return fmt.Errorf("amneziawg ApplyCascade: render: %w", err)
 	}
@@ -1182,7 +1336,7 @@ func (a *Adapter) applyCascadeOne(next *ChainTProxy) error {
 			a.mu.Unlock()
 			return fmt.Errorf("amneziawg ApplyCascade: %w; the interface keeps the hand-off it had", err)
 		}
-		if err := writeConfig(a.cfg.ConfigPath, mustRender(inbound, peers)); err != nil {
+		if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 			return err
 		}
 		a.saveState()
@@ -1193,14 +1347,7 @@ func (a *Adapter) applyCascadeOne(next *ChainTProxy) error {
 	}
 	a.logger.Info("amneziawg ApplyCascade: hand-off to the chain changed, bringing the interface up with it",
 		"interface", inbound.Interface, "chain", next != nil)
-	return a.restartInterfaceFrom(context.Background(), inbound, peers, prev)
-}
-
-// mustRender renders a snapshot ApplyCascade has already rendered once under
-// mu; the second render cannot fail on the same input.
-func mustRender(inbound InboundConfig, peers []Peer) string {
-	blob, _ := renderConfig(inbound, peers)
-	return blob
+	return a.restartInterfaceWithConfig(context.Background(), inbound, blob, prev)
 }
 
 // swapChainLive moves a running interface from one hand-off to another with
@@ -1228,7 +1375,7 @@ func (a *Adapter) swapChainLive(ctx context.Context, iface string, prev, next *C
 	}
 	for _, l := range without(nextUp, prevUp) {
 		argv := strings.Fields(forInterface(l, iface))
-		if out, err := a.cfg.runCmd(ctx, argv[0], argv[1:]...); err != nil {
+		if out, err := a.cfg.command(ctx, argv[0], argv[1:]...); err != nil {
 			return fmt.Errorf("%s: %w (%s)", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -1274,7 +1421,7 @@ func without(lines, other []string) []string {
 
 func (a *Adapter) sweepLines(ctx context.Context, iface string, down []string) error {
 	return sweepChainTProxy(iface, down, func(argv []string) error {
-		_, err := a.cfg.runCmd(ctx, argv[0], argv[1:]...)
+		_, err := a.cfg.command(ctx, argv[0], argv[1:]...)
 		return err
 	})
 }
@@ -1309,7 +1456,7 @@ func (a *Adapter) logChain(ctx context.Context, iface string, t *ChainTProxy) {
 	}
 	mark := fmt.Sprintf("0x%x", t.Mark)
 	var rules []string
-	if out, err := a.cfg.runCmd(ctx, "iptables", "-t", "mangle", "-S", "PREROUTING"); err == nil {
+	if out, err := a.cfg.command(ctx, "iptables", "-t", "mangle", "-S", "PREROUTING"); err == nil {
 		for _, l := range strings.Split(string(out), "\n") {
 			if strings.Contains(l, "-i "+iface+" ") {
 				rules = append(rules, strings.TrimSpace(l))
@@ -1320,7 +1467,7 @@ func (a *Adapter) logChain(ctx context.Context, iface string, t *ChainTProxy) {
 	// stand greps for it on a node with ufw: without it every steered packet
 	// dies in INPUT.
 	var input []string
-	if out, err := a.cfg.runCmd(ctx, "iptables", "-S", "INPUT"); err == nil {
+	if out, err := a.cfg.command(ctx, "iptables", "-S", "INPUT"); err == nil {
 		for _, l := range strings.Split(string(out), "\n") {
 			if strings.Contains(l, "-i "+iface+" ") && strings.Contains(l, "--mark "+mark) {
 				input = append(input, strings.TrimSpace(l))
@@ -1328,7 +1475,7 @@ func (a *Adapter) logChain(ctx context.Context, iface string, t *ChainTProxy) {
 		}
 	}
 	var iprule []string
-	if out, err := a.cfg.runCmd(ctx, "ip", "rule", "show", "fwmark", mark); err == nil {
+	if out, err := a.cfg.command(ctx, "ip", "rule", "show", "fwmark", mark); err == nil {
 		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if l = strings.TrimSpace(l); l != "" {
 				iprule = append(iprule, l)
@@ -1381,7 +1528,7 @@ func (a *Adapter) dropLegacyMasquerade(ctx context.Context, iface string) {
 	}
 	removed := 0
 	for i := 0; i < legacyDropAttempts; i++ {
-		if _, err := a.cfg.runCmd(ctx, "iptables", legacyMasqueradeDelete(iface)...); err != nil {
+		if _, err := a.cfg.command(ctx, "iptables", legacyMasqueradeDelete(iface)...); err != nil {
 			break
 		}
 		removed++
@@ -1393,13 +1540,52 @@ func (a *Adapter) dropLegacyMasquerade(ctx context.Context, iface string) {
 	}
 }
 
+// Tool output (even on failure) and wrapped launcher errors may include
+// the complete configuration. Preserve only safe command and failure classes.
+func awgCommandError(operation string, err error) error {
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%s: %w", operation, context.Canceled)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: %w", operation, context.DeadlineExceeded)
+	case errors.As(err, &exit) && exit.ProcessState != nil:
+		return fmt.Errorf("%s: exit status %d", operation, exit.ExitCode())
+	default:
+		return fmt.Errorf("%s failed", operation)
+	}
+}
+
 func (a *Adapter) syncconf(parent context.Context, iface string) error {
 	ctx, cancel := context.WithTimeout(parent, a.cfg.SyncTimeout)
 	defer cancel()
 
-	stripped, err := a.cfg.runCmd(ctx, a.cfg.AwgQuickBin, "strip", a.cfg.ConfigPath)
+	// The Linux CLI can read its config from an inherited pipe. Separate
+	// diagnostics from the config and never create a second file of keys.
+	if runtime.GOOS == "linux" && a.cfg.runCmd == nil {
+		strip := exec.CommandContext(ctx, a.cfg.AwgQuickBin, "strip", a.cfg.ConfigPath)
+		strip.Stderr = io.Discard
+		strip.WaitDelay = time.Second
+		stripped, err := strip.Output()
+		defer clear(stripped)
+		if err != nil {
+			return awgCommandError("awg-quick strip", err)
+		}
+		if len(bytes.TrimSpace(stripped)) == 0 {
+			return errors.New("awg-quick strip returned empty config")
+		}
+		sync := exec.CommandContext(ctx, a.cfg.AwgBin, "syncconf", iface, "/proc/self/fd/0")
+		sync.Stdin = bytes.NewReader(stripped)
+		sync.WaitDelay = time.Second
+		if err := sync.Run(); err != nil {
+			return awgCommandError("awg syncconf", err)
+		}
+		return nil
+	}
+
+	stripped, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "strip", a.cfg.ConfigPath)
 	if err != nil {
-		return fmt.Errorf("awg-quick strip: %w (%s)", err, strings.TrimSpace(string(stripped)))
+		return awgCommandError("awg-quick strip", err)
 	}
 
 	tmp, err := os.CreateTemp("", "ice-awg-syncconf-*.conf")
@@ -1416,9 +1602,9 @@ func (a *Adapter) syncconf(parent context.Context, iface string) error {
 		return fmt.Errorf("close temp: %w", err)
 	}
 
-	out, err := a.cfg.runCmd(ctx, a.cfg.AwgBin, "syncconf", iface, tmpPath)
+	_, err = a.cfg.command(ctx, a.cfg.AwgBin, "syncconf", iface, tmpPath)
 	if err != nil {
-		return fmt.Errorf("awg syncconf: %w (%s)", err, strings.TrimSpace(string(out)))
+		return awgCommandError("awg syncconf", err)
 	}
 	return nil
 }
@@ -1429,23 +1615,33 @@ func (a *Adapter) restartViaSystemctl(parent context.Context, iface string) erro
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
+	if a.cfg.MultiDevice && !a.privateUnit(ctx, iface) {
+		return errDeviceStartup
+	}
 	unit := "awg-quick@" + iface
-	out, err := a.cfg.runCmd(ctx, a.cfg.SystemctlBin, "restart", unit)
+	_, err := a.cfg.command(ctx, a.cfg.SystemctlBin, "restart", unit)
 	if err != nil {
-		return fmt.Errorf("systemctl restart %s: %w (%s)", unit, err, strings.TrimSpace(string(out)))
+		return awgCommandError("systemctl restart", err)
 	}
 	return nil
 }
 
 func (a *Adapter) writeConfigSnapshot(inbound InboundConfig, peers []Peer) error {
-	blob, err := renderConfig(inbound, peers)
+	if err := a.writeConfigOnly(inbound, peers); err != nil {
+		return err
+	}
+	return a.saveState()
+}
+
+func (a *Adapter) writeConfigOnly(inbound InboundConfig, peers []Peer) error {
+	blob, err := a.renderConfig(inbound, peers)
 	if err != nil {
 		return fmt.Errorf("render amneziawg config: %w", err)
 	}
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return err
 	}
-	return a.saveState()
+	return nil
 }
 
 // sortedPeers returns peers in deterministic AllowedIP order so successive
@@ -1476,7 +1672,7 @@ func ensureCIDR(ip string) string {
 // exists to stop. So a disagreement reports false and says which half is
 // missing, rather than true on the strength of the half that is there.
 //
-// ⚠ The userspace amneziawg-go implementation needs no module and would be
+// Р Р†РЎв„ўР’В  The userspace amneziawg-go implementation needs no module and would be
 // reported false here. Nothing refuses anything on this field, it is shown, and
 // the log line says what was found; a node running amneziawg-go is a case to
 // teach this function about when one actually exists, not one to guess at now.
@@ -1527,7 +1723,7 @@ func (a *Adapter) toolsAreAmneziawg() bool {
 
 // toolsAnswer is what `awg --version` printed and whether it names amneziawg.
 func (a *Adapter) toolsAnswer() (string, bool) {
-	out, ok := a.tools.Answer(a.cfg.AwgBin, []string{"--version"}, core.RunForOutput(a.cfg.runCmd))
+	out, ok := a.tools.Answer(a.cfg.AwgBin, []string{"--version"}, core.RunForOutput(a.cfg.command))
 	return out, ok && strings.Contains(strings.ToLower(out), "amneziawg")
 }
 
@@ -1555,7 +1751,7 @@ func (a *Adapter) ToolsVersion() string {
 // folded into this string; two numbers in one field are one the panel cannot
 // compare. Empty when the module is not loaded.
 //
-// Ф7.1: every generation's module calls itself 1.0.0 there (Ф7.0 on se-02), so
+// Р В Р’В¤7.1: every generation's module calls itself 1.0.0 there (Р В Р’В¤7.0 on se-02), so
 // the version the bootstrap INSTALLED wins, from AMNEZIAWG_MODULE_VERSION, but
 // only while the loaded module is that build: its srcversion has to match
 // AMNEZIAWG_MODULE_SRCVERSION. A module swapped since (a reinstall by hand, a
@@ -1580,7 +1776,7 @@ func (a *Adapter) CoreVersion() string {
 // DKMS without the bootstrap's env says 3.1.20260812, still 3.
 //
 // 1.0.0 is not 1. It is what a raw build of EITHER generation writes to
-// /sys/module (Ф7.0 on se-02), and ru-02 carried such a module; reading it as 1
+// /sys/module (Р В Р’В¤7.0 on se-02), and ru-02 carried such a module; reading it as 1
 // would refuse a 3.1 profile on a node that may well serve it. Unknown instead:
 // the panel refuses on a fact only. So is 2.x, which nothing here measured.
 var _ core.AwgProtocolReporter = (*Adapter)(nil)

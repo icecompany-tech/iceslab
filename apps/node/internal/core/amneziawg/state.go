@@ -3,6 +3,7 @@ package amneziawg
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
@@ -24,18 +25,27 @@ node's push.
 The config file alone cannot be read back into memory: a [Peer] carries a key
 and an address, and the adapter needs the user id to remove a peer later. So
 the inbound as applied and the peers by user id go here, 0600 like the config
-(the server key is in both), written after every config write that succeeded.
+(the server key is in both). A versioned device withdrawal writes the desired
+roster and its pending marker before the config or the running interface.
 
 ⚠ A node whose agent predates this file has none on its first restart after
 the update, and that restart still comes up with no peers, as before.
 */
 
 type savedState struct {
-	RetiredConfigDigest string          `json:"retiredConfigDigest,omitempty"`
-	InboundUnconfirmed  bool            `json:"inboundUnconfirmed,omitempty"`
-	Inbound             InboundConfig   `json:"inbound"`
-	InboundID           string          `json:"inboundId,omitempty"`
-	Peers               map[string]Peer `json:"peers"`
+	DeviceJournal       string                       `json:"deviceJournal,omitempty"`
+	RetiredConfigDigest string                       `json:"retiredConfigDigest,omitempty"`
+	PendingBinding      string                       `json:"pendingBinding,omitempty"`
+	InboundUnconfirmed  bool                         `json:"inboundUnconfirmed,omitempty"`
+	Inbound             InboundConfig                `json:"inbound"`
+	InboundID           string                       `json:"inboundId,omitempty"`
+	Peers               map[string]Peer              `json:"peers"`
+	MultiPeers          map[string]map[string]Peer   `json:"multiPeers,omitempty"`
+	RemovalOnly         map[string]uint64            `json:"removalOnly,omitempty"`
+	RemovalPending      map[string]bool              `json:"removalPending,omitempty"`
+	MultiBlocked        map[string]bool              `json:"multiBlocked,omitempty"`
+	DormantVersions     map[string]map[string]uint64 `json:"dormantVersions,omitempty"`
+	MultiVersions       map[string]uint64            `json:"multiVersions,omitempty"`
 }
 
 // statePath sits beside the config, under a name awg-quick does not read
@@ -57,15 +67,45 @@ func (a *Adapter) saveState() error {
 	return a.writeState(st)
 }
 
+// A successful file write alone does not confirm a kernel removal.
+// Called under restartMu, after applying the peer set. On failure retain
+// the pending record so an identical request must perform the sync again.
+func (a *Adapter) confirmRemoval(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.stateLocked()
+	delete(st.RemovalPending, id)
+	delete(st.RemovalOnly, id)
+	if err := a.writeState(st); err != nil {
+		return err
+	}
+	delete(a.removalPending, id)
+	delete(a.removalOnly, id)
+	delete(a.multiPending, id)
+	delete(a.multiPendingRevoke, id)
+	return nil
+}
+
 func (a *Adapter) stateLocked() savedState {
 	st := savedState{
+		DeviceJournal:      a.deviceJournal,
 		Inbound:            a.cfg.Inbound,
 		InboundID:          a.inboundID,
+		PendingBinding:     a.pendingBinding,
 		InboundUnconfirmed: a.inboundUnconfirmed,
 		Peers:              make(map[string]Peer, len(a.peers)),
+		MultiPeers:         cloneMultiPeers(a.multiPeers),
+		MultiBlocked:       maps.Clone(a.multiBlocked),
+		RemovalPending:     maps.Clone(a.removalPending),
+		RemovalOnly:        maps.Clone(a.removalOnly),
+		DormantVersions:    maps.Clone(a.dormantVersions),
+		MultiVersions:      make(map[string]uint64, len(a.multiVersions)),
 	}
 	for id, p := range a.peers {
 		st.Peers[id] = p
+	}
+	for userID, version := range a.multiVersions {
+		st.MultiVersions[userID] = version
 	}
 	if st.Inbound.PrivateKey == "" {
 		st.RetiredConfigDigest = a.retiredConfigDigest
@@ -83,7 +123,7 @@ func (a *Adapter) writeState(st savedState) error {
 		err = write(a.statePath(), body, 0o600)
 	}
 	if err != nil {
-		a.logger.Error("amneziawg: state not saved, an agent restart will come up without these peers",
+		a.logger.Error("amneziawg: could not persist interface state",
 			"path", a.statePath(), "err", err)
 	}
 	return err
@@ -125,11 +165,66 @@ func (a *Adapter) loadState() {
 		}
 		peers[id] = p
 	}
+	a.deviceJournal = st.DeviceJournal
 	a.cfg.Inbound = inbound
 	a.retiredConfigDigest = st.RetiredConfigDigest
 	a.inboundID = st.InboundID
+	a.pendingBinding = st.PendingBinding
 	a.inboundUnconfirmed = st.InboundUnconfirmed
 	a.peers = peers
+	a.multiPeers = make(map[string]map[string]Peer)
+	a.multiVersions = make(map[string]uint64)
+	a.dormantVersions = st.DormantVersions
+	maps.Copy(a.multiBlocked, st.MultiBlocked)
+	maps.Copy(a.removalPending, st.RemovalPending)
+	for user, version := range st.RemovalOnly {
+		if version > 0 && st.RemovalPending[user] && st.MultiVersions[user] == version {
+			a.removalOnly[user] = version
+		}
+	}
+	if a.cfg.MultiDevice {
+		// Retain empty multi-device sets as tombstones. RemoveUser deliberately
+		// drops the live peers but keeps the version, so a restarted agent must
+		// still reject an old replay.
+		for userID, version := range st.MultiVersions {
+			if userID != "" && strings.IndexByte(userID, 0) < 0 && version != 0 {
+				a.multiVersions[userID] = version
+			}
+		}
+		for userID, devices := range st.MultiPeers {
+			if a.multiBlocked[userID] || userID == "" || strings.IndexByte(userID, 0) >= 0 || st.MultiVersions[userID] == 0 {
+				continue
+			}
+			valid := make(map[string]Peer, len(devices))
+			occupied := a.peersExcludingMultiLocked(userID)
+			ok := true
+			for deviceID, peer := range devices {
+				if deviceID == "" || strings.IndexByte(deviceID, 0) >= 0 {
+					ok = false
+					break
+				}
+				canonical, err := allocatedPeer(a.cfg.Inbound, peer.PublicKey, peer.AllowedIP)
+				if err != nil {
+					ok = false
+					break
+				}
+				// Retain the expected fingerprint even if the local key is
+				// unavailable. Startup must fail instead of restoring a bare peer.
+				canonical.PSKSHA256 = peer.PSKSHA256
+				canonical.device = true
+				key := userID + "\x00" + deviceID
+				if peerConflict(occupied, key, canonical) != nil {
+					ok = false
+					break
+				}
+				occupied[key] = canonical
+				valid[deviceID] = canonical
+			}
+			if ok {
+				a.multiPeers[userID] = valid
+			}
+		}
+	}
 	a.logger.Info("amneziawg: state of the previous agent restored",
 		"interface", inbound.Interface, "peers", len(peers), "configured", inbound.PrivateKey != "")
 }

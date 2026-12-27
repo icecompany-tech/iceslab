@@ -94,22 +94,39 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 		if in.Interface == V3Interface {
 			raw = user.AmneziaWGAllowedIP3
 		}
-		desired, invalid = allocatedPeer(in, user.AmneziaWGPublicKey, raw)
+		if _, versioned := a.multiVersions[user.UserID]; versioned {
+			invalid = ErrMultiDeviceConflict
+		} else {
+			desired, invalid = allocatedPeer(in, user.AmneziaWGPublicKey, raw)
+		}
 		if invalid == nil {
-			invalid = peerConflict(a.peers, user.UserID, desired)
+			invalid = peerConflict(a.allPeersLocked(), user.UserID, desired)
 		}
 		if a.inboundUnconfirmed {
 			invalid = errors.New("WireGuard binding is not confirmed")
 		}
 	}
+	multiRemoved := false
+	if !on && a.cfg.MultiDevice && user.UserID != "" {
+		if checkOnly && (!a.multiBlocked[user.UserID] || a.removalPending[user.UserID] || len(a.multiPeers[user.UserID]) != 0) {
+			a.mu.Unlock()
+			return false, errors.New("WireGuard device withdrawal is unconfirmed")
+		}
+		if !checkOnly {
+			multiRemoved = a.blockDevicesLocked(user.UserID) || a.removalPending[user.UserID]
+			if multiRemoved {
+				a.removalPending[user.UserID] = true
+			}
+		}
+	}
 	current, had := a.peers[user.UserID]
 	wanted := on && invalid == nil
-	changed := had != wanted || wanted && current != desired
+	changed := had != wanted || wanted && current != desired || multiRemoved
 	if checkOnly && (invalid != nil || changed) {
 		a.mu.Unlock()
 		return on, errors.New("WireGuard peer scope changed")
 	}
-	if changed && had && sharedPeerKey(a.peers, user.UserID, current.PublicKey) {
+	if changed && had && sharedPeerKey(a.allPeersLocked(), user.UserID, current.PublicKey) {
 		// A legacy shared key would still authenticate as the other user.
 		// Keep its ownership evidence until the operator rotates the keys.
 		a.mu.Unlock()
@@ -122,14 +139,21 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 			delete(a.peers, user.UserID)
 		}
 	}
-	peers := sortedPeers(a.peers)
+	peers := a.sortedConfiguredPeersLocked()
 	a.mu.Unlock()
 
 	iface := in.withDefaults().Interface
 	managed := a.cfg.AwgBin != "" && a.cfg.AwgQuickBin != ""
 	if !checkOnly && (changed || recover) {
 		// Persist even a down interface's revocation for its next bring-up.
-		if err := a.writeConfigSnapshot(in, peers); err != nil {
+		if !wanted && changed {
+			if err := a.writeWithdrawalConfig(in, peers); err != nil {
+				return on, err
+			}
+			if err := a.saveState(); err != nil {
+				return on, err
+			}
+		} else if err := a.writeConfigSnapshot(in, peers); err != nil {
 			return on, err
 		}
 		if managed {
@@ -143,14 +167,17 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 			}
 		}
 	}
-	if !managed {
-		if !wanted && peerInterfaceAbsent(iface) {
-			return on, invalid
+	if managed {
+		if err := a.verifyPeerDevice(in, peers, wanted); err != nil {
+			return on, errors.Join(err, invalid)
 		}
+	} else if wanted || !peerInterfaceAbsent(iface) {
 		return on, errors.New("WireGuard management tools unavailable")
 	}
-	err := a.verifyPeerDevice(in, peers, wanted)
-	return on, errors.Join(err, invalid)
+	if multiRemoved {
+		return on, a.confirmRemoval(user.UserID)
+	}
+	return on, invalid
 }
 
 func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool) error {
@@ -158,7 +185,7 @@ func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool)
 	defer cancel()
 	iface := in.withDefaults().Interface
 	read := func(field string) (string, error) {
-		out, err := a.cfg.runCmd(ctx, a.cfg.AwgBin, "show", iface, field)
+		out, err := a.cfg.command(ctx, a.cfg.AwgBin, "show", iface, field)
 		if err != nil {
 			return "", errors.New("cannot read WireGuard interface state")
 		}
