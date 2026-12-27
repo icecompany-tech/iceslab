@@ -8,7 +8,7 @@ on:
     # main. Without it a merge into develop reached that server having passed
     # nothing but whatever the PR happened to run.
     # `blackhole` is the rewrite's branch, and the stand runs its images
-    # (docs: 01-target, "Поставка"), so it is gated and published the same way.
+    # (docs: 01-target, "Р В РЎСџР В РЎвЂўР РЋР С“Р РЋРІР‚С™Р В Р’В°Р В Р вЂ Р В РЎвЂќР В Р’В°"), so it is gated and published the same way.
     branches: [main, develop, blackhole]
     # Tag runs check the whole tree and may publish a new immutable Go release.
     tags: ['v*']
@@ -31,19 +31,19 @@ env:
   GO_CI_IMAGE_PREFIX: ghcr.io/icecompany-tech
 
 jobs:
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # What this commit touched.
   #
   # Every job below that can be skipped asks this one, and none of them infers
   # it for itself: one filter, read in one place, so "why did the backend not
   # run" has a single answer on the run page.
   #
-  # ⚠ A skipped job is GREEN in the checks list, and green is what branch
+  # Р Р†РЎв„ўР’В  A skipped job is GREEN in the checks list, and green is what branch
   # protection reads. That is why `gate` exists at the bottom and why it takes
   # these outputs: skipped-because-nothing-changed and skipped-because-a-
   # dependency-failed look identical from outside, and only one of them may
   # pass.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -133,9 +133,14 @@ jobs:
               - 'scripts/ops/test-go-stand-upgrade.sh'
               - 'scripts/ops/check-go-stand-subscription.py'
               - 'scripts/ops/test-go-stand-workers.sh'
+              - 'scripts/ops/test-e4-awg-*.sh'
               - 'packages/contract/**'
               - 'apps/node/go.mod'
               - 'apps/node/internal/dto/**'
+              - 'apps/node/internal/nativegre/**'
+              - 'apps/node/internal/server/native_gre*.go'
+              - 'apps/node/internal/addressinventory/**'
+              - 'apps/node/internal/server/address_inventory*.go'
               - 'apps/panel-backend/src/modules/cascades/__testdata__/**'
               - 'apps/panel-backend/prisma/**'
               - 'apps/panel-backend/prisma.config.ts'
@@ -168,13 +173,13 @@ jobs:
             echo "| panel (Go) | ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') || steps.filter.outputs.panel }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # Dependency audit. Its own job on purpose: the lockfile is one per
   # workspace, so the audit belongs to neither app, and when it was the first
   # step of a combined panel job a fresh advisory hid whether typecheck and
   # tests passed at all (2026-09-09, fast-uri + mysql2). Now a red audit and a
   # red test suite are two different lights.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   audit:
     name: audit (deps, high+)
     runs-on: ubuntu-latest
@@ -188,7 +193,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # ⚠ From .nvmrc, never a literal. The workflow and the backend image
+          # Р Р†РЎв„ўР’В  From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
           node-version-file: .nvmrc
@@ -215,7 +220,7 @@ jobs:
         run: pnpm audit --prod --audit-level high
         continue-on-error: false
 
-  # ⚠ FOUR PARTS, each with its own Postgres and Redis. The suite runs its
+  # Р Р†РЎв„ўР’В  FOUR PARTS, each with its own Postgres and Redis. The suite runs its
   # files strictly one after another (`fileParallelism: false` in
   # vitest.config.ts: every file calls cleanDatabase() on the one test
   # database), so one job spent ~530 s on tests on one core while three sat
@@ -294,7 +299,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # ⚠ From .nvmrc, never a literal. The workflow and the backend image
+          # Р Р†РЎв„ўР’В  From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
           node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
@@ -333,7 +338,7 @@ jobs:
       # Pinned, not "latest": a moving core version would make CI fail for
       # reasons unrelated to the commit under test. Bump deliberately.
       #
-      # ⚠ RETRIED, and retries live on the two downloads and nowhere else. A
+      # Р Р†РЎв„ўР’В  RETRIED, and retries live on the two downloads and nowhere else. A
       # GitHub release download is the one step here that fails for reasons
       # having nothing to do with the commit. A retry around a TEST would hide
       # the races we spend our time hunting, so the suites get none.
@@ -417,7 +422,7 @@ jobs:
       # itself, and geo-dat.test.ts compares that, key by key, with sing-box's
       # own export of a sing-geosite release built from the SAME dlc.dat.
       #
-      # ⚠ Not the product pin (GEO_BUILTIN in packages/shared/src/geo.ts).
+      # Р Р†РЎв„ўР’В  Not the product pin (GEO_BUILTIN in packages/shared/src/geo.ts).
       # sing-geosite keeps only its recent releases: on 2026-10-22 the one
       # matching the pin, 20260922112956, answered 404 and develop went red
       # from 3dee885 for a reason no commit had touched. The test checks the
@@ -537,14 +542,14 @@ jobs:
             echo "- geo rule-sets compared on the release pair ${{ steps.geo.outputs.tag || '-' }} (dlc.dat and sing-geosite of one tag)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # The four backend parts, added up. Each part is green about ITS files, and
   # nothing in a part knows whether another part ran at all: a shard that
   # came out empty, or a file that fell between two, would leave four green
   # ticks over tests nobody ran. So the files every part reports are counted
   # against the test files in the tree, and a difference fails this job. The
   # tree is counted with the include globs of vitest.config.ts.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   backend-files:
     name: legacy backend reference (file count)
     runs-on: ubuntu-latest
@@ -653,7 +658,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # ⚠ From .nvmrc, never a literal. The workflow and the backend image
+          # Р Р†РЎв„ўР’В  From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
           # a resolution difference the workflow could not see.
           node-version-file: ${{ env.LEGACY_ROOT }}/.nvmrc
@@ -1021,6 +1026,49 @@ jobs:
             pnpm --filter @iceslab/panel-web --fail-if-no-match run build
             test -s apps/panel-web/dist/index.html
           )
+
+  awg-devices:
+    name: AWG devices and owner mTLS (config only)
+    needs: [changes]
+    if: needs.changes.outputs.panel == 'true' || needs.changes.outputs.node == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/panel/go.mod
+          cache-dependency-path: |
+            apps/panel/go.sum
+            apps/node/go.sum
+      - name: Prepare PostgreSQL 16 and Go dependencies for offline tests
+        run: |
+          set -euo pipefail
+          if ! command -v pg_virtualenv || ! test -x /usr/lib/postgresql/16/bin/postgres; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          go list -mod=readonly -deps -test ./apps/panel/awgowner ./apps/panel/cmd/iceslab ./apps/panel/internal/app ./apps/panel/parity \
+            ./apps/panel/internal/platform/settings ./apps/panel/internal/platform/schema ./apps/panel/internal/provisioning/awgdevices ./apps/panel/internal/provisioning/nativegre \
+            ./apps/panel/internal/delivery/render ./apps/panel/internal/fleet/contract \
+            ./apps/panel/internal/subscribers/contract ./packages/contract > /dev/null
+          (cd apps/node && GOWORK=off go mod download)
+      - name: Verify AWG access, delivery and withdrawal
+        run: bash scripts/ops/test-e4-awg-devices.sh
+      - name: Verify separate owner process and node over mTLS
+        # Only setup of the fresh network namespace runs as root. Drop
+        # privileges before executing anything in the checkout.
+        run: |
+          set -euo pipefail
+          sudo -n /usr/bin/unshare --net -- /bin/bash -euc '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" PATH="$4" /bin/bash scripts/ops/test-e4-awg-mtls.sh isolated
+          ' awg-isolated "$(id -u)" "$(id -g)" "$HOME" "$PATH"
 
   panel:
     name: panel (Go)
@@ -1461,6 +1509,333 @@ jobs:
           go test -C packages/contract -count=1 -v ./...
           python3 -I apps/panel/api/check-agent-json.py
 
+      # The worker fixture checks inet_server_addr(), so use a disposable
+      # loopback cluster instead of a port forwarded into the service container.
+      # Run in the full checkout for the panel/agent shared wire fixture.
+      - name: Require address inventory transport, operator and worker tests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          socket_dir=$(mktemp -d)
+          # Some pg_virtualenv versions already remove the private socket directory.
+          trap 'if [[ -d "$socket_dir" ]]; then rmdir -- "$socket_dir"; fi' EXIT
+          PGPORT=55441 pg_virtualenv -t -v 16 -o listen_addresses=localhost -o "unix_socket_directories=$socket_dir" bash -euo pipefail <<'SH'
+          export PGHOST=127.0.0.1
+          base="postgres://$PGHOST:$PGPORT"
+          export ICESLAB_NATIVEGRE_RIVER_TEST_DATABASE_URL="$base/iceslab_nativegre_river_test?sslmode=disable"
+          export ICESLAB_ADDRESS_INVENTORY_TEST_DATABASE_URL="$base/iceslab_address_inventory_test"
+          export ICESLAB_NODE_POLICY_TEST_DATABASE_URL="$base/iceslab_node_policy_test"
+          export ICESLAB_FLEET_INVENTORY_TEST_DATABASE_URL="$base/iceslab_fleet_inventory_test"
+          export ICESLAB_ADDRESS_WORKER_TEST_DATABASE_URL="$base/iceslab_address_worker_test"
+          export ICESLAB_EXIT_LEASE_TEST_DATABASE_URL="$base/iceslab_exit_lease_test"
+          export ICESLAB_EXIT_RACE_TEST_DATABASE_URL="$base/iceslab_exit_race_test"
+          export ICESLAB_PERSONAL_SOURCE_TEST_DATABASE_URL="$base/iceslab_personal_source_test"
+          export ICESLAB_PERSONAL_GRANT_TEST_DATABASE_URL="$base/iceslab_personal_grant_test?sslmode=disable"
+          export ICESLAB_PERSONAL_RECEIPT_TEST_DATABASE_URL="$base/iceslab_personal_receipt_test?sslmode=disable"
+          export ICESLAB_SHARED_POOL_TEST_DATABASE_URL="$base/iceslab_shared_pool_test"
+          export ICESLAB_SHARED_CONFLICT_TEST_DATABASE_URL="$base/iceslab_shared_conflict_test"
+          export ICESLAB_SHARED_AUTH_TEST_DATABASE_URL="$base/iceslab_shared_auth_test?sslmode=disable"
+          export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$base/iceslab_product_access_test"
+          export ICESLAB_ASSIGNMENT_PROOF_TEST_DATABASE_URL="$base/iceslab_assignment_proof_test"
+          export ICESLAB_PRODUCT_ADMISSIONS_TEST_DATABASE_URL="$base/iceslab_product_admissions_test"
+          export ICESLAB_PRODUCT_ACCESS_ROLLBACK_TEST_DATABASE_URL="$base/iceslab_product_access_rollback_test"
+          export ICESLAB_PRODUCT_STORE_TEST_DATABASE_URL="$base/iceslab_product_store_test"
+          export ICESLAB_NATIVEGRE_TEST_DATABASE_URL="$base/iceslab_nativegre_test?sslmode=disable"
+          # Unlike TestRunSubDeviceJournal, this test bootstraps an empty database.
+          export PANEL_SUB_RUNTIME_TEST_DATABASE_URL="$base/iceslab_sub_runtime_test?sslmode=disable"
+          for db in iceslab_nativegre_river_test iceslab_address_inventory_test iceslab_node_policy_test iceslab_fleet_inventory_test \
+            iceslab_address_worker_test iceslab_sub_runtime_test iceslab_exit_lease_test iceslab_exit_race_test \
+            iceslab_personal_source_test iceslab_personal_grant_test iceslab_personal_receipt_test \
+            iceslab_shared_pool_test iceslab_shared_conflict_test \
+            iceslab_shared_auth_test \
+            iceslab_product_access_test iceslab_assignment_proof_test iceslab_product_admissions_test \
+            iceslab_product_access_rollback_test iceslab_product_store_test iceslab_nativegre_test; do
+            createdb "$db"
+          done
+          # Transactional readers require separate migrated, empty catalogs.
+          # The other fixtures explicitly require pristine databases.
+          for dsn in "$ICESLAB_PERSONAL_GRANT_TEST_DATABASE_URL" "$ICESLAB_PERSONAL_RECEIPT_TEST_DATABASE_URL" "$ICESLAB_SHARED_AUTH_TEST_DATABASE_URL"; do
+            ICESLAB_STAND_DATABASE_URL="$dsn" go run ./apps/panel/cmd/iceslab api migrate apps/panel/db/migrations
+          done
+          go test -json -count=1 -timeout=3m \
+            -run '^Test(AddressInventory.*|E4AddressInventoryOperatorRead|ScheduledAddressInventoryPostgres|NativeGRERecoveryRiverPostgres|NativeGRETransportMTLS|NativeGREInventoryTransportMTLS|NativeGREInventoryTransportRejectsOversizedBody|IP03.*|ACL01SevenCases|ConcurrentLastSlotHasOneWinner|ExitLeaseStorePostgres|ExitLeaseFirstSaleRacePostgres|VerifyAssignmentPostgres|ResolvePersonalSourcePostgres|PersonalSourceGrantPostgres|PersonalReceiptFencingPostgres|SharedPoolStorePostgres|SharedExitConflictPostgres|SharedAuthorizationPostgres|SharedAuthorityExactBinding|SharedPoolStrictRequests|SharedPoolAdminSessionAndOrigin|SharedPoolSuccessAndErrorContract|SharedPoolOperatorOpenAPI|SharedSourceTicketIdentity|SharedSourceChangesAndIsolation|E4ProductAccessOperatorReadWrite|ProductBindingAdmissionsPostgres|ManagedProductNarrowsSubscriptionAndOperatorEndpoints|ProductAccessRollbackAndPrivateLeasePostgres|ProductAccessSessionAndStrictBody|ProductAccessInputsAndOwnership|ProductAccessViewAndNodeEffects|ProductAccessStorePostgres|InboundRosterBatchPreservesOnlyCompleteAddresslessGrants|InboundRosterRequiresExactRevisionRefusal|ReconcileOnlyRefusedRosterRows|SubRequireProductAccess|RequireProductAccessColdStart|ManagedProductPostgresOperatorCatalog|ProductAccessWireNormalizesExpiryAndNeverExpandsExpiredGrant|PersonalChangeStrictInput|PersonalSourceProjectionRequiresCurrentReceipt|PersonalSourceWireStaysPrivateForOlderReaders|PersonalSourceSubscriptionOnlyAfterExactProof|AddressSnapshotJSON|AssessAddressSources)$' \
+            ./apps/panel/parity ./apps/panel/internal/app ./apps/panel/internal/fleet/contract \
+            ./apps/panel/internal/provisioning/exitrights ./apps/panel/internal/subscribers/contract ./apps/panel/internal/subscribers/contract/productaccess ./apps/panel/internal/delivery/mirror ./apps/panel/internal/provisioning/membership ./apps/panel/internal/platform/settings ./apps/panel/internal/delivery/snapshot ./packages/contract \
+            | tee "$RUNNER_TEMP/address-inventory.jsonl"
+          # TestE4PersonalDeliveryPostgres uses the same DSN variable and the
+          # same database name as TestE4ProductAccessOperatorReadWrite, but its
+          # fixture guard requires a fresh empty database. Recreate it only
+          # after the primary set and run this exact test in a separate process.
+          dropdb --if-exists iceslab_product_access_test
+          createdb iceslab_product_access_test
+          export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$base/iceslab_product_access_test"
+          go test -json -count=1 -timeout=3m \
+            -run '^TestE4PersonalDeliveryPostgres$' ./apps/panel/parity \
+            | tee "$RUNNER_TEMP/e4-personal-delivery.jsonl"
+          python3 -I - "$RUNNER_TEMP/e4-personal-delivery.jsonl" <<'PY'
+          import json
+          import sys
+
+          package = "github.com/icecompany-tech/iceslab/apps/panel/parity"
+          test = "TestE4PersonalDeliveryPostgres"
+          runs = passes = 0
+          with open(sys.argv[1], encoding="utf-8") as report:
+              for line in report:
+                  event = json.loads(line)
+                  if event["Action"] in {"skip", "fail", "build-fail"}:
+                      raise SystemExit(f"personal delivery {event['Action']}: {(event.get('Package'), event.get('Test'))}")
+                  if event.get("Package") == package and event.get("Test") not in {None, test}:
+                      raise SystemExit(f"unexpected personal delivery test: {event.get('Test')}")
+                  if (event.get("Package"), event.get("Test")) == (package, test):
+                      if event["Action"] == "run":
+                          runs += 1
+                      elif event["Action"] == "pass":
+                          passes += 1
+          if runs != 1 or passes != 1:
+              raise SystemExit(f"expected exactly one personal delivery run/pass, got run={runs} pass={passes}")
+          PY
+          for test_name in TestE4SharedPoolOperatorPostgres TestE4SharedDeliveryPostgres TestE4SharedRecoveryPostgres TestE4SharedRecoveryBatchPostgres TestE4NativeGREJournalMTLS; do
+            # withProductAccessOperator deliberately accepts only this canonical
+            # loopback database name. Recreate it before every shared E4 test.
+            dropdb --if-exists iceslab_product_access_test
+            createdb iceslab_product_access_test
+            export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$base/iceslab_product_access_test"
+            report="$RUNNER_TEMP/$test_name.jsonl"
+            go test -json -count=1 -timeout=3m \
+              -run "^${test_name}$" ./apps/panel/parity \
+              | tee "$report"
+          python3 -I - "$report" "$test_name" <<'PY'
+          import json
+          import sys
+
+          package = "github.com/icecompany-tech/iceslab/apps/panel/parity"
+          test = sys.argv[2]
+          expected_by_test = {
+              "TestE4SharedPoolOperatorPostgres": {
+                  "TestE4SharedPoolOperatorPostgres",
+                  "TestE4SharedPoolOperatorPostgres/admin_session_and_same_origin",
+              },
+              "TestE4SharedDeliveryPostgres": {
+                  "TestE4SharedDeliveryPostgres",
+                  "TestE4SharedDeliveryPostgres/stale_pool_revision_409_preserves_assignment",
+                  "TestE4SharedDeliveryPostgres/foreign_address_409_preserves_assignment",
+                  "TestE4SharedDeliveryPostgres/old_node_without_shared_capability_409",
+                  "TestE4SharedDeliveryPostgres/attach_shared_pending_hides_direct_until_ack",
+                  "TestE4SharedDeliveryPostgres/worker_ack_publishes_reserved_address",
+                  "TestE4SharedDeliveryPostgres/ordinary_personal_revoke_removes_shared_publication",
+              },
+              "TestE4NativeGREJournalMTLS": {"TestE4NativeGREJournalMTLS"},
+              "TestE4SharedRecoveryBatchPostgres": {"TestE4SharedRecoveryBatchPostgres"},
+              "TestE4SharedRecoveryPostgres": {
+                  "TestE4SharedRecoveryPostgres",
+                  "TestE4SharedRecoveryPostgres/foreign_origin_403_no_mutation",
+                  "TestE4SharedRecoveryPostgres/preview_failed_address_is_read_only",
+                  "TestE4SharedRecoveryPostgres/healthy_address_and_stale_revision_are_409",
+                  "TestE4SharedRecoveryPostgres/healthy_address_and_stale_revision_are_409/healthy",
+                  "TestE4SharedRecoveryPostgres/healthy_address_and_stale_revision_are_409/stale",
+                  "TestE4SharedRecoveryPostgres/tampered_digest_is_409_without_mutation",
+                  "TestE4SharedRecoveryPostgres/commit_moves_only_actual_assignment",
+                  "TestE4SharedRecoveryPostgres/attach_shared_then_recover_and_ack_again",
+              },
+          }
+          expected = expected_by_test[test]
+          runs = {name: 0 for name in expected}
+          passes = {name: 0 for name in expected}
+          with open(sys.argv[1], encoding="utf-8") as report:
+              for line in report:
+                  event = json.loads(line)
+                  if event["Action"] in {"skip", "fail", "build-fail"}:
+                      raise SystemExit(f"{test} {event['Action']}: {(event.get('Package'), event.get('Test'))}")
+                  if event.get("Package") == package and event.get("Test") not in {None, *expected}:
+                      raise SystemExit(f"unexpected {test} test: {event.get('Test')}")
+                  key = (event.get("Package"), event.get("Test"))
+                  if key[0] == package and key[1] in expected:
+                      if event["Action"] == "run":
+                          runs[key[1]] += 1
+                      elif event["Action"] == "pass":
+                          passes[key[1]] += 1
+          for name in expected:
+              if runs[name] != 1 or passes[name] != 1:
+                  raise SystemExit(f"expected exactly one run/pass for {name}, got run={runs[name]} pass={passes[name]}")
+          PY
+          done
+          export ICESLAB_NATIVEGRE_TEST_DATABASE_URL="$base/iceslab_nativegre_test?sslmode=disable"
+          export ICESLAB_AWG_PORTS_TEST_DATABASE_URL="$base/iceslab_awg_ports_test"
+          for native_test in TestNativeGREPostgresStore TestNativeGREConcurrentAdmissionPostgres TestAWGPortsSchemaPostgres; do
+            db=iceslab_nativegre_test
+            package=apps/panel/internal/provisioning/nativegre
+            if [[ "$native_test" == TestAWGPortsSchemaPostgres ]]; then
+              db=iceslab_awg_ports_test
+              package=apps/panel/internal/platform/schema
+            fi
+            dropdb --if-exists "$db"
+            createdb "$db"
+            report="$RUNNER_TEMP/$native_test.jsonl"
+            go test -json -count=1 -timeout=3m \
+              -run "^$native_test$" "./$package" \
+              | tee "$report"
+            python3 -I - "$report" "$native_test" "$package" <<'PY'
+          import json
+          import sys
+
+          package = "github.com/icecompany-tech/iceslab/" + sys.argv[3]
+          parent = sys.argv[2]
+          children = {
+              "TestAWGPortsSchemaPostgres": (
+                  "TCP_and_UDP_coexist",
+                  "different_local_address_on_same_node",
+                  "same_local_address_is_exclusive",
+                  "one_concurrent_overlapping_reservation_wins",
+                  "withdrawing_holds_lease_until_released",
+                  "immutable_lifecycle_and_invalid_ranges",
+                  "immutable_lifecycle_and_invalid_ranges/identity",
+                  "immutable_lifecycle_and_invalid_ranges/revision_jump",
+                  "immutable_lifecycle_and_invalid_ranges/direct_active",
+              ),
+              "TestNativeGREPostgresStore": (
+                  "session_lock_and_committed_journal_during_agent_call",
+                  "restart_recovers_ambiguous_and_timed_out_records",
+                  "database_fences_stale_transitions_and_reused_plans",
+              ),
+              "TestNativeGREConcurrentAdmissionPostgres": (
+                  "same_pair",
+                  "reversed_roles_on_shared_nodes",
+                  "same_pair_with_disjoint_replacement_nodes",
+              ),
+          }
+          expected = {parent} | {f"{parent}/{child}" for child in children[parent]}
+          runs = {name: 0 for name in expected}
+          passes = {name: 0 for name in expected}
+          with open(sys.argv[1], encoding="utf-8") as report:
+              for line in report:
+                  event = json.loads(line)
+                  if event["Action"] in {"skip", "fail", "build-fail"}:
+                      raise SystemExit(f"{parent} postgres {event['Action']}: {(event.get('Package'), event.get('Test'))}")
+                  if event.get("Package") == package and event.get("Test") not in {None, *expected}:
+                      raise SystemExit(f"unexpected {parent} postgres test: {event.get('Test')}")
+                  key = (event.get("Package"), event.get("Test"))
+                  if key[0] == package and key[1] in expected:
+                      if event["Action"] == "run":
+                          runs[key[1]] += 1
+                      elif event["Action"] == "pass":
+                          passes[key[1]] += 1
+          for name in expected:
+              if runs[name] != 1 or passes[name] != 1:
+                  raise SystemExit(f"expected exactly one {parent} run/pass for {name}, got run={runs[name]} pass={passes[name]}")
+          PY
+          done
+          SH
+          python3 -I - "$RUNNER_TEMP/address-inventory.jsonl" <<'PY'
+          from collections import Counter
+          import json
+          import sys
+
+          required = {
+              "apps/panel/parity": [
+                  "TestAddressInventoryContract",
+                  "TestAddressInventoryMTLSRead",
+                  "TestE4AddressInventoryOperatorRead",
+                  "TestE4ProductAccessOperatorReadWrite",
+                  "TestE4ProductAccessOperatorReadWrite/subscription_origin_owner_links_and_clear",
+                  *[f"TestE4ProductAccessOperatorReadWrite/subscription_origin_owner_links_and_clear/user_{user}_{mode}_owner_link"
+                    for user in ("a", "b") for mode in ("exact", "fallback")],
+              ],
+              "apps/panel/internal/app": [
+                  "TestAddressInventoryOperatorAccess",
+                  "TestAddressInventoryLifecyclePostgres",
+                  "TestAddressInventoryNotPublishedInSubscription",
+                  "TestScheduledAddressInventoryPostgres",
+                  "TestNativeGRERecoveryRiverPostgres",
+                  "TestProductAccessRollbackAndPrivateLeasePostgres",
+                  "TestProductAccessSessionAndStrictBody",
+                  "TestProductAccessInputsAndOwnership",
+                  "TestProductAccessViewAndNodeEffects",
+                   "TestPersonalChangeStrictInput",
+                   "TestPersonalSourceProjectionRequiresCurrentReceipt",
+                  "TestSharedAuthorityExactBinding",
+                  "TestSharedAuthorizationPostgres",
+                   "TestSharedPoolStrictRequests",
+                   "TestSharedPoolAdminSessionAndOrigin",
+                   "TestSharedPoolSuccessAndErrorContract",
+                   "TestSharedPoolOperatorOpenAPI",
+                   "TestSharedSourceTicketIdentity",
+                   "TestSharedSourceChangesAndIsolation",
+              ],
+              "apps/panel/internal/fleet/contract": ["TestAddressInventoryRegisteredMTLS", "TestAddressInventoryNodeWireV1", "TestInboundRosterRequiresExactRevisionRefusal", "TestNativeGRETransportMTLS", "TestNativeGREInventoryTransportMTLS", "TestNativeGREInventoryTransportRejectsOversizedBody"],
+              "apps/panel/internal/provisioning/exitrights": [
+                  "TestACL01SevenCases",
+                  "TestConcurrentLastSlotHasOneWinner",
+                  "TestIP03Balances300UsersAcrossFourEqualAddresses",
+                  "TestIP03RejectsThe401stUserAtCapacity",
+                  "TestIP03RestoreAndRecoverOnlyFailedAddress",
+                  "TestIP03RestoreRejectsInvalidCheckpointsAtomically",
+                  "TestIP03RecoveryRechecksGrantsAndRejectsStalePlans",
+                  "TestIP03RecoveryKeepsSquadPoolAndPrivateOwnership",
+                  "TestIP03RecoveryConcurrentApprovalAndLastSlot",
+                  "TestIP03SharedPoolLimits",
+                  "TestIP03BatchedRecovery",
+                  "TestIP03CancelWhileWaiting",
+                  "TestIP03ExplicitRevocationThenFreshRecovery",
+                  "TestIP03RecoveryOneSlotShortLeavesAllAssignments",
+                  "TestIP03RecoveryRespectsRevisedWeightsWithoutRebalancing",
+                  "TestIP03RestoreIsolatesMissingOrUnverifiedSharedIP",
+                  "TestIP03RestoreRejectsSubstitutedOrReusedInventory",
+                  "TestIP03RevocationRejectsUnknownAndStaleRights",
+                  "TestIP03SquadChangeMovesSharedOnlyAfterSuccess",
+                  "TestExitLeaseStorePostgres",
+                  *[f"TestExitLeaseStorePostgres/reauthorize/{state}/{change}"
+                    for state in ("applying", "active", "paused")
+                    for change in ("acl", "protocol", "both")],
+                  "TestExitLeaseFirstSaleRacePostgres",
+                  "TestExitLeaseFirstSaleRacePostgres/same_public_ip",
+                  "TestExitLeaseFirstSaleRacePostgres/dedicated_vs_personal",
+                  "TestVerifyAssignmentPostgres",
+                  "TestResolvePersonalSourcePostgres",
+                  "TestResolvePersonalSourcePostgres/AWG_source_is_protocol_scoped",
+                  "TestSharedPoolStorePostgres",
+                  "TestSharedPoolStorePostgres/grant_withdrawn_while_waiting_for_pool_lock",
+                  "TestSharedPoolStorePostgres/recovery_missing_address_two_batches",
+                  "TestSharedExitConflictPostgres",
+                  "TestSharedExitConflictPostgres/separate_addresses_same_node",
+                  "TestSharedExitConflictPostgres/rejected_catalog_replacement_is_atomic",
+                  "TestSharedExitConflictPostgres/two_pools_same_ip",
+                  *[f"TestSharedExitConflictPostgres/{scope}{case}"
+                    for scope in ("personal", "dedicated_node")
+                    for case in ("", "/private_first_until_release", "/catalog_first",
+                                 "/race_catalog_first", "/race_private_first")],
+              ],
+              "apps/panel/internal/subscribers/contract": ["TestProductBindingAdmissionsPostgres", "TestPersonalSourceGrantPostgres"],
+              "apps/panel/internal/subscribers/contract/productaccess": ["TestProductAccessStorePostgres", "TestPersonalReceiptFencingPostgres"],
+              "apps/panel/internal/delivery/mirror": ["TestManagedProductNarrowsSubscriptionAndOperatorEndpoints", "TestRequireProductAccessColdStart", "TestPersonalSourceSubscriptionOnlyAfterExactProof"],
+              "apps/panel/internal/provisioning/membership": [
+                  "TestInboundRosterBatchPreservesOnlyCompleteAddresslessGrants",
+                  "TestReconcileOnlyRefusedRosterRows",
+              ],
+              "apps/panel/internal/platform/settings": ["TestSubRequireProductAccess"],
+              "apps/panel/internal/delivery/snapshot": ["TestManagedProductPostgresOperatorCatalog", "TestProductAccessWireNormalizesExpiryAndNeverExpandsExpiredGrant", "TestPersonalSourceWireStaysPrivateForOlderReaders"],
+              "packages/contract": ["TestAddressSnapshotJSON", "TestAssessAddressSources"],
+          }
+          runs = Counter()
+          passed = Counter()
+          with open(sys.argv[1], encoding="utf-8") as report:
+              for line in report:
+                  event = json.loads(line)
+                  key = (event.get("Package"), event.get("Test"))
+                  if event["Action"] in {"skip", "fail", "build-fail"}:
+                      raise SystemExit(f"address inventory {event['Action']}: {key}")
+                  if event["Action"] == "run":
+                      runs[key] += 1
+                  if event["Action"] == "pass":
+                      passed[key] += 1
+          for package, tests in required.items():
+              for test in [None, *tests]:
+                  key = ("github.com/icecompany-tech/iceslab/" + package, test)
+                  if passed[key] != 1:
+                      raise SystemExit(f"expected exactly one PASS for {key}, got {passed[key]}")
+                  if test is not None and runs[key] != 1:
+                      raise SystemExit(f"expected exactly one RUN for {key}, got {runs[key]}")
+          PY
+
       - name: Test metrics cache with a dedicated Redis
         working-directory: apps/panel
         timeout-minutes: 4
@@ -1779,6 +2154,42 @@ jobs:
           docker build --target runtime -f apps/panel/Dockerfile .
           docker build --target sub -f apps/panel/Dockerfile .
 
+  # The opt-in fixture changes links and addresses only after proving that
+  # both the user and network namespaces are new and contain only loopback.
+  node-inventory-netns:
+    name: Node address inventory (isolated Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    needs: [changes]
+    if: needs.changes.outputs.node == 'true'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: apps/node/go.sum
+      - name: Test bound sources and network changes in a private namespace
+        working-directory: apps/node
+        env:
+          GOWORK: 'off'
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/ip01.test"
+          log="$RUNNER_TEMP/ip01.log"
+          go test -mod=readonly -c -o "$binary" ./internal/addressinventory
+          bash internal/addressinventory/run-ip01-netns.sh "$binary" | tee "$log"
+          test "$(grep -Fxc '=== RUN   TestIP01LinuxNamespaces' "$log")" = 1
+          test "$(grep -Ec '^--- PASS: TestIP01LinuxNamespaces \([0-9.]+s\)$' "$log")" = 1
+          test "$(grep -Fxc 'PASS' "$log")" = 1
+          if grep -Eq -- '--- (SKIP|FAIL):|no tests to run' "$log"; then
+            exit 1
+          fi
+
   node-agent:
     name: node-agent (Go)
     runs-on: ubuntu-latest
@@ -1833,7 +2244,7 @@ jobs:
           echo "HYSTERIA_BIN=/tmp/hysteria" >> "$GITHUB_ENV"
           /tmp/hysteria version | grep '^Version:'
 
-      # ⚠ xray and sing-box here too, not only in the backend job. Until
+      # Р Р†РЎв„ўР’В  xray and sing-box here too, not only in the backend job. Until
       # 2026-10-22 this job installed hysteria alone, so every agent test that
       # asks xray or sing-box (the live REALITY client of A-129, `xray -test`,
       # `sing-box check`, the direct-resolver live tests) skipped itself on
@@ -1948,7 +2359,8 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          go test -json ./... > /tmp/go-test.json || status=$?
+          # node-inventory-netns runs this exact opt-in test in isolation.
+          go test -json -skip '^TestIP01LinuxNamespaces$' ./... > /tmp/go-test.json || status=$?
           jq -r 'select(.Action == "output" and .Test == null) | .Output' /tmp/go-test.json | grep -E '^(ok|FAIL|---|\?)' || true
           if [ "$status" != 0 ]; then
             echo "== failing tests, full output:"
@@ -2018,7 +2430,7 @@ jobs:
       # the three engines that have named pass contracts below.
       # Named pass contracts below also catch a silently removed live test.
       # The single stdlib JSONL pass keeps the gate reproducible without jq.
-      - name: No engine test skipped for want of its binary
+      - name: Require node inventory and live engine tests
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
@@ -2029,6 +2441,20 @@ jobs:
           import sys
 
           required = {
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestAddressInventoryRequiresPinnedPanelMTLS"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestReconcilePersonalSourceRejectsClosedProofAfterClockRollback"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestPersonalSourceHandoffRequiresConfirmedReleaseAndPreservesBindingHistory"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestPersonalSourceExpiryDoesNotWaitForPushLock"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/core/xray", "TestRestartSessionsUsesCommittedPersonalSourceDeadline"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/core/xray", "TestPersonalSourceDeadlineClosesChildStreamWhileRestartLocked"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/core/xray", "TestPersonalSourceOldDeadlineCannotRemoveRenewal"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressInventoryReobservesAfterNetworkChangeAndPeriodically"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressSnapshotNoReflectorsContainsEmptyArrays"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressNetlinkIPv4IPv6LocalPeerAndRouteTables"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestReflectorUsesBoundSourceAndFixedFamilyWithoutRedirect"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressInventorySnapshotWireV1"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressNetlinkRejectsMalformedKernelNameWithoutDisclosure"),
+              ("github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory", "TestAddressInventoryEscapesKernelNamesOnlyOnWire"),
               ("github.com/icecompany-tech/iceslab/apps/node/internal/core/hysteria", "TestEngineServesThePanelsSelfSignedPair"),
               ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestEntryRoutingWithLocalVLESSClients/legacy"),
               ("github.com/icecompany-tech/iceslab/apps/node/internal/server", "TestEntryRoutingWithLocalVLESSClients/handover"),
@@ -2064,12 +2490,12 @@ jobs:
               raise SystemExit(1)
           absent = sorted(required - passed)
           if absent:
-              print("::error::required engine tests did not pass:")
+              print("::error::required node tests did not pass:")
               for package, test in absent:
                   print(f"{package} {test}")
               raise SystemExit(1)
           for package, test in sorted(required):
-              print(f"engine test PASS: {package} {test}")
+              print(f"node test PASS: {package} {test}")
           print("no required engine test skipped for want of its binary")
           PY
 
@@ -2105,20 +2531,20 @@ jobs:
   docker:
     name: docker (build + publish)
     runs-on: ubuntu-latest
-    # ⚠ EVERY check, not the three that happen to be about code. Until
+    # Р Р†РЎв„ўР’В  EVERY check, not the three that happen to be about code. Until
     # 2026-09-22 this waited on audit/backend/frontend/node-agent only, so a RED
     # SECRETS SCAN still published `develop` to GHCR and the operator's test
     # server pulled it. A pipeline that ships past its own alarm is not a
     # pipeline. go-lint is in the list for the same reason while it is still
     # report-only: the day it starts failing is the day it must stop a publish.
-    needs: [changes, audit, backend, backend-files, frontend, panel-web, panel, standalone-panel, node-agent, secrets-scan, go-lint]
+    needs: [changes, audit, backend, backend-files, frontend, panel-web, panel, standalone-panel, awg-devices, node-agent, node-inventory-netns, secrets-scan, go-lint]
     # Runs on a pull request too, but only BUILDS there (see `push:` below).
     # A Dockerfile break used to surface after merge, when the job first ran on
     # develop - which is also the branch the operator's test server pulls from,
     # so the first sign of trouble was a deploy that had nothing to deploy.
     # Building on the PR moves that discovery before the merge; publishing stays
     # restricted, because an image from an unmerged branch has nowhere to go.
-    # ⚠ Same-repo pull requests only. `docker build` executes whatever the
+    # Р Р†РЎв„ўР’В  Same-repo pull requests only. `docker build` executes whatever the
     # Dockerfile says, so building an arbitrary fork's PR would run a stranger's
     # code on our runner. The repo is public and fork PRs are routine here, so
     # that is not theoretical. A fork PR still gets the panel and node-agent
@@ -2292,11 +2718,11 @@ jobs:
           if [[ "$PUBLISH" == true ]]; then docker push "$IMAGE"; fi
           printf 'Validated %s (publish=%s)\n' "$IMAGE" "$PUBLISH" >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # Secrets. The repository is PUBLIC, so a leaked node key or JWT secret is
   # not "fix it in the next commit": it is already in the history and in every
   # clone. Cheap to run, and the one check whose absence is unrecoverable.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   secrets-scan:
     name: secrets
     runs-on: ubuntu-latest
@@ -2320,7 +2746,7 @@ jobs:
       # --redact so a finding does not print the secret into a public build log,
       # which would leak it a second time to a wider audience.
       #
-      # ⚠ Pinned by version AND digest. This image is handed the whole history
+      # Р Р†РЎв„ўР’В  Pinned by version AND digest. This image is handed the whole history
       # of a public repository, so `:latest` was the one place where whatever
       # the registry served that day ran over everything we ever committed.
       # Dependabot does not update a `docker run` line, so a bump is by hand:
@@ -2373,12 +2799,12 @@ jobs:
             echo "- fixtures are allowed by VALUE in \`.gitleaks.toml\`, never by directory"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # Go static analysis. `go vet` in the node-agent job is the bare minimum;
   # this agent runs on other people's machines and holds their traffic, so
   # data races and leaked resources cost more here than in the panel. Newly
   # relevant after the memory watchdog added a goroutine and more locking.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   go-lint:
     name: go lint
     runs-on: ubuntu-latest
@@ -2418,14 +2844,14 @@ jobs:
             echo "- it still gates the image build, so the day it starts failing it stops a publish"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # Smoke: does the BUILT IMAGE actually come up?
   #
   # The suite exercises source; the image is a different execution path with
   # its own install, its own module resolution and its own entrypoint. That
   # gap bit us in production once already, when @iceslab/shared failed to
   # resolve inside the container while every test and build was green.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   #
   # Boot the published API and sub together (same-repo PRs build both locally).
   smoke:
@@ -2513,7 +2939,7 @@ jobs:
           jq -e '.checkedAt != null' "$tls/sub-live.json"
           echo 'PASS: shipped Go migration, API and sub health' >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # Does the FRONTEND image send subscriptions to the backend at the prefix
   # the operator set?
   #
@@ -2866,7 +3292,7 @@ jobs:
             echo "- /s2;x, sub and /api: the container refuses to start"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   # One check to protect the branch with.
   #
   # Branch protection reads the checks list, and a SKIPPED job is green there.
@@ -2881,7 +3307,7 @@ jobs:
   #
   # So it takes the filter OUTPUTS as well as the results and reads them
   # together. Protect `develop` and `main` with THIS check and nothing else.
-  # ───────────────────────────────────────────────────────────────────────
+  # Р Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљР Р†РІР‚СњР вЂљ
   docker-release:
     name: Publish immutable Go release tags
     runs-on: ubuntu-latest
@@ -2973,7 +3399,7 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs:
-      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, panel, standalone-panel, node-agent, go-lint, docker, smoke, frontend-proxy, docker-release]
+      [changes, audit, secrets-scan, backend, backend-files, frontend, panel-web, panel, standalone-panel, awg-devices, node-agent, node-inventory-netns, go-lint, docker, smoke, frontend-proxy, docker-release]
     steps:
       - name: Every check accounted for
         env:
@@ -3018,7 +3444,9 @@ jobs:
           check backend-files "$([ "$RUNS_BACKEND" = "true" ] && echo no || echo yes)"
           check frontend "$([ "$RUNS_FRONTEND" = "true" ] && echo no || echo yes)"
           check panel-web "$([ "$RUNS_WEB" = "true" ] && echo no || echo yes)"
+          check awg-devices "$([[ "$RUNS_PANEL" == "true" || "$RUNS_NODE" == "true" ]] && echo no || echo yes)"
           check node-agent "$([ "$RUNS_NODE" = "true" ] && echo no || echo yes)"
+          check node-inventory-netns "$([ "$RUNS_NODE" = "true" ] && echo no || echo yes)"
           check panel "$([ "$RUNS_PANEL" = "true" ] && echo no || echo yes)"
           check go-lint "$([ "$RUNS_NODE" = "true" ] && echo no || echo yes)"
 

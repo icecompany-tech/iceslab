@@ -9,15 +9,26 @@ on:
       - scripts/ops/test-gre-singbox.sh
       - scripts/ops/test-gre-multiprotocol.sh
       - scripts/ops/test-gre-proof-namespace.sh
+      - scripts/ops/test-e4-native-gre.sh
+      - scripts/ops/test-e4-native-gre-inventory.sh
+      - scripts/ops/test-e4-native-gre-node.sh
+      - apps/node/gre_inventory*.go
+      - apps/node/main.go
       - .github/workflows/gre-smoke.yml
       - apps/node/internal/chain/gre*.go
       - apps/node/internal/server/gre*.go
+      - apps/node/internal/server/native_gre*.go
       - apps/node/internal/grewire/**
+      - apps/node/internal/nativegre/**
       - apps/panel/internal/topology/cascades/gre*.go
       - apps/panel/internal/provisioning/render/chain.go
       - apps/panel/internal/provisioning/contract/gre*.go
+      - apps/panel/internal/provisioning/nativegre/**
       - apps/panel/internal/app/gre_worker.go
+      - apps/panel/internal/app/native_gre*.go
+      - apps/panel/internal/fleet/contract/native_gre*.go
       - packages/contract/gre*.go
+      - packages/contract/native_gre*.go
 
 permissions:
   contents: read
@@ -97,7 +108,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo --non-interactive modprobe ip_gre
+          if [[ ! -d /sys/module/ip_gre ]]; then
+            sudo --non-interactive modprobe ip_gre
+          fi
           test -d /sys/module/ip_gre
 
       - name: Run isolated two-netns GRE smoke
@@ -193,12 +206,25 @@ jobs:
           fi
           command -v nft
 
+      - name: Check kernel inventory and pinned mTLS without host root
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd apps/node && GOWORK=off go mod download)
+          bash scripts/ops/test-e4-native-gre-inventory.sh
+
       - name: Load ip_gre on hosted runner
         shell: bash
         run: |
           set -euo pipefail
           sudo --non-interactive modprobe ip_gre
           test -d /sys/module/ip_gre
+
+      - name: Check native GRE kernel ownership in disposable namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOPROXY=off GOTOOLCHAIN=local bash scripts/ops/test-e4-native-gre-node.sh
 
       - name: Build NODE GRE test without sudo
         working-directory: apps/node
@@ -236,3 +262,49 @@ jobs:
             cat "$log"
             exit 1
           fi
+
+  e4-native-gre:
+    name: E4 native GRE isolated smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact push
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check E4 native GRE tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          for command_name in bash grep ip iptables mount nsenter ping python3 readlink sysctl unshare mktemp; do
+            command -v "$command_name"
+          done
+
+      - name: Load ip_gre on hosted runner if needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -d /sys/module/ip_gre ]]; then
+            command -v modprobe
+            sudo --non-interactive modprobe ip_gre
+          fi
+          test -d /sys/module/ip_gre
+
+      - name: Run E4 native GRE without host root
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          bash scripts/ops/test-e4-native-gre.sh
+          rc=$?
+          set -e
+          if [[ "$rc" -eq 77 ]]; then
+            echo 'E4 native GRE smoke is BLOCKED, not PASS' >&2
+            exit 77
+          fi
+          exit "$rc"
