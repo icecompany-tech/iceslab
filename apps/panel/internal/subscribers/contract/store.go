@@ -11,14 +11,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	metering "github.com/icecompany-tech/iceslab/apps/panel/internal/metering/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/sqlcgen"
 	touchgen "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/touch/sqlcgen"
+	userqueries "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users/sqlcgen"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
@@ -106,7 +109,219 @@ func NodeAdmissions(ctx context.Context, pool *pgxpool.Pool, node uuid.UUID, at 
 // NodeAdmissionsInTx computes a node's desired scope from the caller's snapshot.
 func NodeAdmissionsInTx(ctx context.Context, tx pgx.Tx, node uuid.UUID, at time.Time) ([]NodeAdmission, error) {
 	gates := NewGates(tx, GateSources{Bindings: catalog.NewPushed(tx), Nodes: fleet.NewNodes(tx), Topology: topology.NewReader(tx)})
-	return gates.nodeAdmissions(ctx, node, at.Truncate(time.Millisecond))
+	return gates.nodeAdmissions(ctx, node, at)
+}
+
+// LockAWGDeviceOwner verifies the subscriber pair supplied by the trusted
+// caller and keeps it stable through commit. The caller authenticates the
+// request and checks entitlement separately. Roll back on any error.
+func LockAWGDeviceOwner(ctx context.Context, tx pgx.Tx, ownerID uuid.UUID, telegramID int64) error {
+	if tx == nil || ownerID == uuid.Nil || telegramID <= 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+	if _, err := sqlcgen.New(tx).LockAWGDeviceOwnerIdentity(ctx, sqlcgen.LockAWGDeviceOwnerIdentityParams{
+		OwnerID: ownerID, TelegramID: telegramID,
+	}); err != nil {
+		return awgDeviceAccessLockError("owner identity", err)
+	}
+	return nil
+}
+
+// LockAWGDeviceAccess fences the state used by CheckAWGDeviceAccess through
+// receipt commit. Call it in a short Read Committed transaction, after the
+// agent call and before a fresh CheckAWGDeviceAccess in the same transaction.
+// Roll back the transaction on any error. ErrAWGDeviceAccessBusy permits a
+// bounded retry in a new transaction; a denied grant must not be retried.
+func LockAWGDeviceAccess(ctx context.Context, tx pgx.Tx, userID, profileID, bindingID, nodeID uuid.UUID) error {
+	if tx == nil || userID == uuid.Nil || profileID == uuid.Nil || bindingID == uuid.Nil || nodeID == uuid.Nil {
+		return ErrAWGDeviceAccessDenied
+	}
+	// Writers can take the product fence before the membership lock. Use
+	// nonblocking acquisition because the caller may already own a receipt row.
+	q := sqlcgen.New(tx)
+	locked, err := q.TryLockAWGDeviceAccessProducts(ctx)
+	if err != nil {
+		return awgDeviceAccessLockError("product policy", err)
+	}
+	if !locked {
+		return ErrAWGDeviceAccessBusy
+	}
+	locked, err = TryMembershipWrite(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return ErrAWGDeviceAccessBusy
+	}
+
+	if _, err := q.LockAWGDeviceAccessUser(ctx, userID); err != nil {
+		return awgDeviceAccessLockError("subscriber", err)
+	}
+	groups, err := q.LockAWGDeviceAccessGroups(ctx, userID)
+	if err != nil {
+		return awgDeviceAccessLockError("squads", err)
+	}
+	if len(groups) == 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+	if _, err := q.LockAWGDeviceAccessGrants(ctx, sqlcgen.LockAWGDeviceAccessGrantsParams{
+		UserID: userID, GroupIds: groups, ProfileID: profileID,
+	}); err != nil {
+		return awgDeviceAccessLockError("grants and traffic", err)
+	}
+
+	if _, err := q.LockAWGDeviceAccessNode(ctx, nodeID); err != nil {
+		return awgDeviceAccessLockError("node", err)
+	}
+	if _, err := q.LockAWGDeviceAccessBinding(ctx, sqlcgen.LockAWGDeviceAccessBindingParams{
+		BindingID: bindingID, ProfileID: profileID, NodeID: nodeID,
+	}); err != nil {
+		return awgDeviceAccessLockError("target binding", err)
+	}
+	if _, err := q.LockAWGDeviceAccessTopology(ctx, sqlcgen.LockAWGDeviceAccessTopologyParams{
+		NodeID: nodeID, ProfileID: profileID, BindingID: bindingID,
+	}); err != nil {
+		return awgDeviceAccessLockError("bindings, hosts and entries", err)
+	}
+	if _, err := q.LockAWGDeviceAccessProfiles(ctx, nodeID); err != nil {
+		return awgDeviceAccessLockError("profiles", err)
+	}
+	return nil
+}
+
+func awgDeviceAccessLockError(subject string, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return ErrAWGDeviceAccessBusy
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrAWGDeviceAccessDenied
+	}
+	return fmt.Errorf("lock AWG device access %s: %w", subject, err)
+}
+
+// CheckAWGDeviceAccess authorizes the exact standalone AWG binding for one
+// subscriber. Before delivery, use a fresh read-only Repeatable Read transaction.
+// After ACK, call it after LockAWGDeviceAccess in the receipt transaction. On refusal,
+// the caller must withdraw and withhold publication. Device identity, reservation
+// revision and agent acknowledgement are checked by the caller separately.
+func CheckAWGDeviceAccess(ctx context.Context, tx pgx.Tx, userID, profileID, bindingID, nodeID uuid.UUID) error {
+	return checkAWGAccess(ctx, tx, userID, profileID, bindingID, nodeID, true)
+}
+
+// CheckAWGEntryEntitlement evaluates account and squad rights only. An
+// unavailable node cannot authorize traffic but must not permanently erase
+// an operator decision during an unrelated membership change. Never use
+// this narrower check for issue, route admission, or an acknowledgement.
+func CheckAWGEntryEntitlement(ctx context.Context, tx pgx.Tx, userID, profileID, bindingID, nodeID uuid.UUID) error {
+	return checkAWGAccess(ctx, tx, userID, profileID, bindingID, nodeID, false)
+}
+
+func checkAWGAccess(ctx context.Context, tx pgx.Tx, userID, profileID, bindingID, nodeID uuid.UUID, requireReady bool) error {
+	if tx == nil || userID == uuid.Nil || profileID == uuid.Nil || bindingID == uuid.Nil || nodeID == uuid.Nil {
+		return ErrAWGDeviceAccessDenied
+	}
+
+	users := userqueries.New(tx)
+	accounts, err := users.LiveUsers(ctx, &userID)
+	if err != nil {
+		return fmt.Errorf("read AWG device subscriber: %w", err)
+	}
+	now := kernel.SystemClock{}.Now()
+	if len(accounts) != 1 || accounts[0].ID != userID || !awgDeviceSubscriberEligible(accounts[0], now) {
+		return ErrAWGDeviceAccessDenied
+	}
+	memberships, err := users.Memberships(ctx, &userID)
+	if err != nil {
+		return fmt.Errorf("read AWG device squad memberships: %w", err)
+	}
+	groups := make([]uuid.UUID, 0, len(memberships))
+	for _, member := range memberships {
+		if member.UserID != userID || member.GroupID == uuid.Nil {
+			return ErrAWGDeviceAccessDenied
+		}
+		groups = append(groups, member.GroupID)
+	}
+	if len(groups) == 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+
+	if requireReady {
+		nodes := fleet.NewNodes(tx)
+		node, found, err := nodes.Live(ctx, nodeID)
+		if err != nil {
+			return fmt.Errorf("read AWG device node: %w", err)
+		}
+		if !found || (node.Status != "online" && node.Status != "degraded") {
+			return ErrAWGDeviceAccessDenied
+		}
+		configured, err := nodes.MembershipNodes(ctx, &nodeID)
+		if err != nil {
+			return fmt.Errorf("read AWG device inbound state: %w", err)
+		}
+		if len(configured) != 1 || configured[0].ID != nodeID || !configured[0].Configured {
+			return ErrAWGDeviceAccessDenied
+		}
+
+	}
+	graph := topology.NewReader(tx)
+	entries, err := graph.MembershipCascadeEntries(ctx, []uuid.UUID{nodeID})
+	if err != nil {
+		return fmt.Errorf("check AWG device cascade entry: %w", err)
+	}
+	// Existing cascade delivery also needs a receipt for the entry policy.
+	// This check has no such receipt and cannot authorize cascade delivery.
+	if len(entries) != 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+
+	pushed := catalog.NewPushed(tx)
+	bindings, err := pushed.ServedOn(ctx, []uuid.UUID{nodeID})
+	if err != nil {
+		return fmt.Errorf("read AWG device bindings: %w", err)
+	}
+	binding, ok := awgDeviceServingBinding(bindings, profileID, bindingID, nodeID)
+	if !ok || len(binding.HostIDs) == 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+	if requireReady {
+		// The catalog's socket lookup can exclude one binding. The UDP row must
+		// disappear when this binding is excluded, even if TCP uses the same port.
+		sockets, err := catalog.NodePortBindings(ctx, tx, nodeID, binding.Port, nil)
+		if err != nil {
+			return fmt.Errorf("read AWG device binding transport: %w", err)
+		}
+		if !hasAWGDeviceUDP(sockets) {
+			return ErrAWGDeviceAccessDenied
+		}
+		otherSockets, err := catalog.NodePortBindings(ctx, tx, nodeID, binding.Port, &bindingID)
+		if err != nil {
+			return fmt.Errorf("verify exact AWG device binding transport: %w", err)
+		}
+		if hasAWGDeviceUDP(otherSockets) {
+			return ErrAWGDeviceAccessDenied
+		}
+	}
+	gates := NewGates(tx, GateSources{Topology: graph})
+	reach, err := gates.reachedBindings(ctx, groups, []catalog.ServedBinding{binding})
+	if err != nil {
+		return err
+	}
+	if len(reach.bySquad) == 0 || len(reach.forUser(userID, groups, now)) == 0 {
+		return ErrAWGDeviceAccessDenied
+	}
+
+	if !requireReady {
+		return nil
+	}
+	subnets, err := gates.store.queries.AWGDeviceBindingSubnets(ctx, profileID)
+	if err != nil {
+		return fmt.Errorf("read AWG device profile subnets: %w", err)
+	}
+	if !awgDeviceNetworksAgree(binding, subnets) || !awgDeviceSubscriberEligible(accounts[0], kernel.SystemClock{}.Now()) {
+		return ErrAWGDeviceAccessDenied
+	}
+	return nil
 }
 
 // DesiredMembership reconciles the current subscriber regardless of which event
@@ -330,7 +545,7 @@ func (s *store) byXrayNames(ctx context.Context, ids []uuid.UUID, userNames []st
 
 // NewGates reads the squads and asks the sources for the rest.
 func NewGates(db sqlcgen.DBTX, src GateSources) *Gates {
-	return &Gates{store: &store{queries: sqlcgen.New(db)}, src: src}
+	return &Gates{db: db, store: &store{queries: sqlcgen.New(db)}, src: src}
 }
 
 // LockMembership serializes membership writes with node reconciliation for one
@@ -450,7 +665,7 @@ func InboundRoster(ctx context.Context, tx pgx.Tx, node uuid.UUID, at time.Time)
 		return nil, err
 	}
 	queries := sqlcgen.New(tx)
-	users, err := queries.InboundRosterUsers(ctx, at)
+	users, err := queries.InboundRosterUsers(ctx, at.Truncate(time.Millisecond))
 	if err != nil {
 		return nil, fmt.Errorf("read full roster users: %w", err)
 	}
@@ -588,4 +803,14 @@ func PruneDeletedUsers(ctx context.Context, pool *pgxpool.Pool, now time.Time) (
 			return total, nil
 		}
 	}
+}
+
+// TryMembershipWrite is for operations that already hold an exit-pool row.
+// A delivery may hold the shared membership lock while checking that row.
+func TryMembershipWrite(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (bool, error) {
+	locked, err := sqlcgen.New(tx).TryMembershipWrite(ctx, MembershipLockName(userID))
+	if err != nil {
+		return false, fmt.Errorf("try membership write: %w", err)
+	}
+	return locked, nil
 }

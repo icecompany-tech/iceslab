@@ -12,6 +12,7 @@ import (
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/sqlcgen"
 	topology "github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract"
 )
@@ -35,6 +36,7 @@ type GateSources struct {
 
 // Gates answers who may take which tag at an xray entry (A-134).
 type Gates struct {
+	db    sqlcgen.DBTX
 	store *store
 	src   GateSources
 	asOf  *time.Time
@@ -98,37 +100,37 @@ func (g *Gates) EntryGate(ctx context.Context, node, cascade uuid.UUID) (Gate, e
 	if err != nil {
 		return Gate{}, err
 	}
-	bySet := map[string][]uuid.UUID{}
-	var keys []string
+	at := time.Now()
+	if g.asOf != nil {
+		at = *g.asOf
+	}
+	// A personal restriction may split users with identical memberships.
+	// Only squads that still speak here can grant exit tags or policies.
+	bySet := map[string]map[int]bool{}
+	out := Gate{Kind: GateByPeople, AllowedTagsOf: map[string]map[int]bool{}}
 	for _, u := range users {
-		groups := groupsOf[u]
-		if !slices.ContainsFunc(groups, func(x uuid.UUID) bool { return len(reaches[x]) != 0 }) {
+		speaking := reaches.forUser(u, groupsOf[u], at)
+		if len(speaking) == 0 {
 			continue
 		}
-		sorted := make([]string, len(groups))
-		for i, x := range groups {
-			sorted[i] = x.String()
+		// entryMemberships orders each user's memberships by squad ID.
+		groups := make([]uuid.UUID, 0, len(speaking))
+		var key strings.Builder
+		for _, group := range groupsOf[u] {
+			if len(speaking[group]) > 0 {
+				groups = append(groups, group)
+				key.Write(group[:])
+			}
 		}
-		slices.Sort(sorted)
-		key := strings.Join(sorted, ",")
-		if _, seen := bySet[key]; !seen {
-			keys = append(keys, key)
+		tags, ok := bySet[key.String()]
+		if !ok {
+			tags, err = g.tagsAt(ctx, shape, groups)
+			if err != nil {
+				return Gate{}, err
+			}
+			bySet[key.String()] = tags
 		}
-		bySet[key] = append(bySet[key], u)
-	}
-	out := Gate{Kind: GateByPeople, AllowedTagsOf: map[string]map[int]bool{}}
-	for _, key := range keys {
-		var groups []uuid.UUID
-		for _, s := range strings.Split(key, ",") {
-			groups = append(groups, uuid.MustParse(s))
-		}
-		tags, err := g.tagsAt(ctx, shape, groups, reaches)
-		if err != nil {
-			return Gate{}, err
-		}
-		for _, u := range bySet[key] {
-			out.AllowedTagsOf[u.String()] = tags
-		}
+		out.AllowedTagsOf[u.String()] = tags
 	}
 	return out, nil
 }
@@ -162,44 +164,34 @@ func (g *Gates) entryMemberships(ctx context.Context) ([]sqlcgen.ActiveMembershi
 	return memberships, nil
 }
 
-// reachedAt returns the exact binding IDs each squad reaches on one node
+// reachedAt returns the exact bindings each squad reaches on one node
 // (bindingsReachedBySquads in user-reach.ts). Both the cascade gate and the
 // desired user roster must use the same host narrowing and chain-only switch.
-func (g *Gates) reachedAt(ctx context.Context, groups []uuid.UUID, node uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
-	out := map[uuid.UUID][]uuid.UUID{}
+func (g *Gates) reachedAt(ctx context.Context, groups []uuid.UUID, node uuid.UUID) (bindingReach, error) {
 	if len(groups) == 0 {
-		return out, nil
+		return bindingReach{}, nil
 	}
 	row, found, err := g.src.Nodes.Live(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("node: %w", err)
+		return bindingReach{}, fmt.Errorf("node: %w", err)
 	}
 	if !found || row.Status == "disabled" {
-		return out, nil
+		return bindingReach{}, nil
 	}
 	bindings, err := g.src.Bindings.ServedOn(ctx, []uuid.UUID{node})
 	if err != nil {
-		return nil, fmt.Errorf("resolve entry bindings: %w", err)
+		return bindingReach{}, fmt.Errorf("resolve entry bindings: %w", err)
 	}
-	reached, err := g.reachedBindings(ctx, groups, bindings)
-	if err != nil {
-		return nil, err
-	}
-	for grp, bs := range reached {
-		for _, b := range bs {
-			out[grp] = append(out[grp], b.ID)
-		}
-	}
-	return out, nil
+	return g.reachedBindings(ctx, groups, bindings)
 }
 
 // reachedBindings applies profile, host and chain grants within the same squad.
 // Callers restrict bindings to live nodes. It serves both membership sync and the cascade gate.
-func (g *Gates) reachedBindings(ctx context.Context, groups []uuid.UUID, bindings []catalog.ServedBinding) (map[uuid.UUID][]catalog.ServedBinding, error) {
+func (g *Gates) reachedBindings(ctx context.Context, groups []uuid.UUID, bindings []catalog.ServedBinding) (bindingReach, error) {
 	out := map[uuid.UUID][]catalog.ServedBinding{}
 	grants, err := g.store.queries.ProfilesOfSquads(ctx, groups)
 	if err != nil {
-		return nil, fmt.Errorf("profiles of squads: %w", err)
+		return bindingReach{}, fmt.Errorf("profiles of squads: %w", err)
 	}
 	profilesOf := map[uuid.UUID]map[uuid.UUID]bool{}
 	for _, x := range grants {
@@ -210,7 +202,7 @@ func (g *Gates) reachedBindings(ctx context.Context, groups []uuid.UUID, binding
 	}
 	hostRows, err := g.store.queries.HostRowsOfSquads(ctx, groups)
 	if err != nil {
-		return nil, fmt.Errorf("host rows of squads: %w", err)
+		return bindingReach{}, fmt.Errorf("host rows of squads: %w", err)
 	}
 	narrowed := map[uuid.UUID]map[uuid.UUID]bool{}
 	for _, x := range hostRows {
@@ -221,7 +213,7 @@ func (g *Gates) reachedBindings(ctx context.Context, groups []uuid.UUID, binding
 	}
 	off, err := g.switchedOff(ctx, groups)
 	if err != nil {
-		return nil, err
+		return bindingReach{}, err
 	}
 	for _, grp := range groups {
 		profiles := profilesOf[grp]
@@ -238,7 +230,14 @@ func (g *Gates) reachedBindings(ctx context.Context, groups []uuid.UUID, binding
 			out[grp] = append(out[grp], b)
 		}
 	}
-	return out, nil
+	if len(out) == 0 {
+		return bindingReach{}, nil
+	}
+	products, err := productaccess.Load(ctx, g.db)
+	if err != nil {
+		return bindingReach{}, fmt.Errorf("load binding product access: %w", err)
+	}
+	return bindingReach{bySquad: out, products: products}, nil
 }
 
 // switchedOff is entriesSwitchedOff (user-reach.ts:42-72): per squad, the entries
@@ -273,17 +272,16 @@ func (g *Gates) switchedOff(ctx context.Context, groups []uuid.UUID) (map[uuid.U
 }
 
 // tagsAt is getRouteProfilesByEntryNode (cascade.service.ts:1124-1343) for one
-// cascade with directions at one entry, for one set of squads, as tags: the
+// cascade with directions at one entry, for one set of speaking squads, as tags: the
 // direction lines, each with the policies granted for it, and Auto first when the
 // operator turned it on and the user may take every exit.
 //
 //nolint:gocognit,gocyclo,cyclop,funlen // one rule of the old code, kept whole to be compared line by line
-func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []uuid.UUID, reaches map[uuid.UUID][]uuid.UUID) (map[int]bool, error) {
+func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []uuid.UUID) (map[int]bool, error) {
 	tags := map[int]bool{}
 	if !shape.Live || len(shape.Directions) == 0 {
 		return tags, nil
 	}
-	speaksHere := func(grp uuid.UUID) bool { return len(reaches[grp]) != 0 }
 	offRows, err := g.store.queries.CascadesOffOfSquads(ctx, groups)
 	if err != nil {
 		return nil, fmt.Errorf("cascades off: %w", err)
@@ -295,18 +293,8 @@ func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []
 		}
 	}
 	// cascadeIsOffAt: every squad that hands the entry out switched it off.
-	if len(off) > 0 {
-		speaking := 0
-		allOff := true
-		for _, grp := range groups {
-			if speaksHere(grp) {
-				speaking++
-				allOff = allOff && off[grp]
-			}
-		}
-		if speaking > 0 && allOff {
-			return tags, nil
-		}
+	if len(off) == len(groups) {
+		return tags, nil
 	}
 	exitRows, err := g.store.queries.ExitRowsOfSquads(ctx, sqlcgen.ExitRowsOfSquadsParams{GroupIds: groups, CascadeID: shape.ID})
 	if err != nil {
@@ -330,13 +318,12 @@ func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []
 	// exitAllowAt: nil is every exit.
 	var allowed map[uuid.UUID]bool
 	{
-		speaks, every := false, false
+		every := false
 		union := map[uuid.UUID]bool{}
 		for _, grp := range groups {
-			if !speaksHere(grp) || off[grp] {
+			if off[grp] {
 				continue
 			}
-			speaks = true
 			allows, ok := allowBy[grp]
 			if !ok {
 				every = true
@@ -346,7 +333,7 @@ func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []
 				union[k] = true
 			}
 		}
-		if speaks && !every {
+		if !every {
 			allowed = union
 		}
 	}
@@ -373,7 +360,7 @@ func (g *Gates) tagsAt(ctx context.Context, shape *topology.GateShape, groups []
 	policiesFor := func(directions []uuid.UUID) []int {
 		var out []int
 		for _, grp := range groups {
-			if !speaksHere(grp) || off[grp] {
+			if off[grp] {
 				continue
 			}
 			if allows, ok := allowBy[grp]; ok && !slices.ContainsFunc(directions, func(d uuid.UUID) bool { return allows[d] }) {

@@ -12,6 +12,54 @@ import (
 	"github.com/google/uuid"
 )
 
+const aWGDeviceBindingSubnets = `-- name: AWGDeviceBindingSubnets :many
+SELECT coalesce(
+    CASE WHEN jsonb_typeof(b.overrides) = 'object' AND b.overrides ? 'subnet'
+         THEN b.overrides ->> 'subnet' ELSE p.config ->> 'subnet' END, '')::text AS subnet
+FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.profile_id = $1 AND b.enabled
+ORDER BY b.id
+`
+
+func (q *Queries) AWGDeviceBindingSubnets(ctx context.Context, profileID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, aWGDeviceBindingSubnets, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var subnet string
+		if err := rows.Scan(&subnet); err != nil {
+			return nil, err
+		}
+		items = append(items, subnet)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const aWGDeviceLegacyConflict = `-- name: AWGDeviceLegacyConflict :one
+SELECT (EXISTS (SELECT 1 FROM amneziawg_peers
+                WHERE profile_id = $1 AND ip = $2::text)
+        OR EXISTS (SELECT 1 FROM users WHERE amneziawg_public_key = $3::text))::boolean
+`
+
+type AWGDeviceLegacyConflictParams struct {
+	ProfileID uuid.UUID
+	PeerIp    string
+	PublicKey string
+}
+
+func (q *Queries) AWGDeviceLegacyConflict(ctx context.Context, arg AWGDeviceLegacyConflictParams) (bool, error) {
+	row := q.db.QueryRow(ctx, aWGDeviceLegacyConflict, arg.ProfileID, arg.PeerIp, arg.PublicKey)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const aWGPeerCommitSnapshot = `-- name: AWGPeerCommitSnapshot :one
 WITH requested_profile AS MATERIALIZED (
     SELECT p.id, p.awg_protocol, p.config
@@ -312,6 +360,50 @@ func (q *Queries) ExitRowsOfSquads(ctx context.Context, arg ExitRowsOfSquadsPara
 	return items, nil
 }
 
+const findAWGDeviceFreeIP = `-- name: FindAWGDeviceFreeIP :one
+WITH occupied AS MATERIALIZED (
+    SELECT p.ip::text AS ip FROM amneziawg_peers p WHERE p.profile_id = $3::uuid
+    UNION ALL
+    SELECT host(d.peer_ip) AS ip FROM panel.awg_devices d WHERE d.profile_id = $3::uuid
+    UNION ALL
+    SELECT host($4::text::inet) AS ip
+)
+SELECT host($1::text::inet + candidate)::text AS ip
+FROM generate_series(
+    0::bigint,
+    least(
+        $2::text::inet - $1::text::inet,
+        (SELECT count(*) FROM occupied)
+    )
+) AS candidate
+WHERE NOT EXISTS (
+    SELECT 1 FROM occupied p
+    WHERE p.ip = host($1::text::inet + candidate)
+)
+ORDER BY candidate
+LIMIT 1
+`
+
+type FindAWGDeviceFreeIPParams struct {
+	FirstIp   string
+	LastIp    string
+	ProfileID uuid.UUID
+	Gateway   string
+}
+
+// The caller holds LockAWGPeerPool in the reservation transaction.
+func (q *Queries) FindAWGDeviceFreeIP(ctx context.Context, arg FindAWGDeviceFreeIPParams) (string, error) {
+	row := q.db.QueryRow(ctx, findAWGDeviceFreeIP,
+		arg.FirstIp,
+		arg.LastIp,
+		arg.ProfileID,
+		arg.Gateway,
+	)
+	var ip string
+	err := row.Scan(&ip)
+	return ip, err
+}
+
 const hostRowsOfSquads = `-- name: HostRowsOfSquads :many
 SELECT group_id, host_id
 FROM group_hosts
@@ -426,6 +518,245 @@ func (q *Queries) InboundRosterUsers(ctx context.Context, asOf time.Time) ([]Inb
 	return items, nil
 }
 
+const lockAWGDeviceAccessBinding = `-- name: LockAWGDeviceAccessBinding :one
+SELECT b.id FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.id = $1::uuid AND b.profile_id = $2::uuid
+  AND b.node_id = $3::uuid
+FOR UPDATE OF b, p NOWAIT
+`
+
+type LockAWGDeviceAccessBindingParams struct {
+	BindingID uuid.UUID
+	ProfileID uuid.UUID
+	NodeID    uuid.UUID
+}
+
+// Fence changes to the target, new hosts on it, and new bindings of the
+// selected profile on other nodes.
+func (q *Queries) LockAWGDeviceAccessBinding(ctx context.Context, arg LockAWGDeviceAccessBindingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceAccessBinding, arg.BindingID, arg.ProfileID, arg.NodeID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAWGDeviceAccessGrants = `-- name: LockAWGDeviceAccessGrants :one
+WITH memberships AS MATERIALIZED (
+    SELECT m.group_id FROM group_members m WHERE m.user_id = $1::uuid
+    ORDER BY m.group_id FOR SHARE NOWAIT
+),
+profiles AS MATERIALIZED (
+    SELECT gp.group_id FROM group_profiles gp
+    WHERE gp.group_id = ANY($2::uuid[]) AND gp.profile_id = $3::uuid
+    ORDER BY gp.group_id FOR SHARE NOWAIT
+),
+hosts AS MATERIALIZED (
+    SELECT gh.host_id FROM group_hosts gh WHERE gh.group_id = ANY($2::uuid[])
+    ORDER BY gh.group_id, gh.host_id FOR SHARE NOWAIT
+),
+disabled_cascades AS MATERIALIZED (
+    SELECT off.cascade_id FROM group_cascades_off off WHERE off.group_id = ANY($2::uuid[])
+    ORDER BY off.group_id, off.cascade_id FOR SHARE NOWAIT
+),
+traffic AS MATERIALIZED (
+    SELECT t.user_id FROM user_traffic t WHERE t.user_id = $1::uuid
+    FOR SHARE NOWAIT
+)
+SELECT ((SELECT count(*) FROM memberships) + (SELECT count(*) FROM profiles) +
+        (SELECT count(*) FROM hosts) + (SELECT count(*) FROM disabled_cascades) +
+        (SELECT count(*) FROM traffic))::bigint
+`
+
+type LockAWGDeviceAccessGrantsParams struct {
+	UserID    uuid.UUID
+	GroupIds  []uuid.UUID
+	ProfileID uuid.UUID
+}
+
+// Parent locks fence inserts. Take locks on existing rows as well because
+// a direct delete of a child need not take a lock on its parent.
+func (q *Queries) LockAWGDeviceAccessGrants(ctx context.Context, arg LockAWGDeviceAccessGrantsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceAccessGrants, arg.UserID, arg.GroupIds, arg.ProfileID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lockAWGDeviceAccessGroups = `-- name: LockAWGDeviceAccessGroups :many
+SELECT g.id
+FROM groups g JOIN group_members m ON m.group_id = g.id
+WHERE m.user_id = $1::uuid
+ORDER BY g.id FOR UPDATE OF g NOWAIT
+`
+
+// FOR UPDATE conflicts with the FK key-share lock on new squad grants.
+func (q *Queries) LockAWGDeviceAccessGroups(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAWGDeviceAccessGroups, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAWGDeviceAccessNode = `-- name: LockAWGDeviceAccessNode :one
+SELECT id FROM nodes WHERE id = $1::uuid AND deleted_at IS NULL
+FOR UPDATE NOWAIT
+`
+
+// Also fences insertion of a competing binding or cascade entry on this node.
+func (q *Queries) LockAWGDeviceAccessNode(ctx context.Context, nodeID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceAccessNode, nodeID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAWGDeviceAccessProfiles = `-- name: LockAWGDeviceAccessProfiles :many
+SELECT p.id FROM profiles p
+WHERE EXISTS (
+    SELECT 1 FROM profile_node_bindings b WHERE b.node_id = $1::uuid AND b.profile_id = p.id
+)
+ORDER BY p.id FOR SHARE NOWAIT
+`
+
+// Read the competing profiles after locking the node's bindings, so an
+// in-flight reassignment cannot leave a newly referenced profile unlocked.
+func (q *Queries) LockAWGDeviceAccessProfiles(ctx context.Context, nodeID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAWGDeviceAccessProfiles, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAWGDeviceAccessTopology = `-- name: LockAWGDeviceAccessTopology :one
+WITH bindings AS MATERIALIZED (
+    SELECT b.id FROM profile_node_bindings b
+    WHERE b.node_id = $1::uuid OR b.profile_id = $2::uuid
+    ORDER BY b.id FOR SHARE NOWAIT
+),
+hosts AS MATERIALIZED (
+    SELECT h.id FROM hosts h WHERE h.binding_id = $3::uuid
+    ORDER BY h.id FOR SHARE NOWAIT
+),
+entries AS MATERIALIZED (
+    SELECT m.position_id FROM cascade_position_nodes m
+    JOIN cascade_positions p ON p.id = m.position_id
+    JOIN cascades c ON c.id = p.cascade_id
+    WHERE m.node_id = $1::uuid
+    ORDER BY m.position_id FOR SHARE OF m, p, c NOWAIT
+)
+SELECT ((SELECT count(*) FROM bindings) + (SELECT count(*) FROM hosts) +
+        (SELECT count(*) FROM entries))::bigint
+`
+
+type LockAWGDeviceAccessTopologyParams struct {
+	NodeID    uuid.UUID
+	ProfileID uuid.UUID
+	BindingID uuid.UUID
+}
+
+// All bindings on the selected node can affect ranking or socket identity.
+// All bindings of the selected profile can affect subnet consistency.
+func (q *Queries) LockAWGDeviceAccessTopology(ctx context.Context, arg LockAWGDeviceAccessTopologyParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceAccessTopology, arg.NodeID, arg.ProfileID, arg.BindingID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lockAWGDeviceAccessUser = `-- name: LockAWGDeviceAccessUser :one
+SELECT id FROM users WHERE id = $1::uuid AND deleted_at IS NULL
+FOR UPDATE NOWAIT
+`
+
+// Exclude account edits and new FK references for this owner.
+func (q *Queries) LockAWGDeviceAccessUser(ctx context.Context, userID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceAccessUser, userID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAWGDeviceOwner = `-- name: LockAWGDeviceOwner :one
+SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR SHARE
+`
+
+// Storage validates identity, not entitlement. Lock against deletion and
+// credential changes while reserving a device.
+func (q *Queries) LockAWGDeviceOwner(ctx context.Context, ownerID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceOwner, ownerID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAWGDeviceOwnerIdentity = `-- name: LockAWGDeviceOwnerIdentity :one
+SELECT id FROM users
+WHERE id = $1::uuid
+  AND telegram_id = $2::bigint
+  AND deleted_at IS NULL
+FOR SHARE NOWAIT
+`
+
+type LockAWGDeviceOwnerIdentityParams struct {
+	OwnerID    uuid.UUID
+	TelegramID int64
+}
+
+// Match the full identity before locking the row against relinking or deletion.
+func (q *Queries) LockAWGDeviceOwnerIdentity(ctx context.Context, arg LockAWGDeviceOwnerIdentityParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceOwnerIdentity, arg.OwnerID, arg.TelegramID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAWGDeviceProfileSubnet = `-- name: LockAWGDeviceProfileSubnet :one
+SELECT coalesce(config ->> 'subnet', $1::text)::text AS subnet
+FROM profiles
+WHERE id = $2 AND protocol = 'amneziawg' AND enabled
+FOR UPDATE
+`
+
+type LockAWGDeviceProfileSubnetParams struct {
+	DefaultSubnet string
+	ProfileID     uuid.UUID
+}
+
+// Binding writes take a profile row lock. Lock exclusively so a new
+// binding cannot change the effective pools while the reservation is made.
+func (q *Queries) LockAWGDeviceProfileSubnet(ctx context.Context, arg LockAWGDeviceProfileSubnetParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockAWGDeviceProfileSubnet, arg.DefaultSubnet, arg.ProfileID)
+	var subnet string
+	err := row.Scan(&subnet)
+	return subnet, err
+}
+
 const lockAWGPeerPool = `-- name: LockAWGPeerPool :exec
 SELECT pg_advisory_xact_lock(hashtextextended('iceslab.awg-pool:' || $1::uuid::text, 0))
 `
@@ -532,7 +863,7 @@ func (q *Queries) MembershipPeerIPs(ctx context.Context, userID uuid.UUID) ([]Me
 }
 
 const membershipUser = `-- name: MembershipUser :one
-SELECT u.id,u.short_id,u.username,u.hysteria_password,u.naive_password,u.xray_uuid,u.amneziawg_public_key,
+SELECT u.id,u.short_id,u.username,u.hysteria_password,u.naive_password,u.xray_uuid,u.amneziawg_public_key,u.expire_at,
        ARRAY(SELECT m.group_id FROM group_members m WHERE m.user_id=u.id ORDER BY m.group_id)::uuid[] AS groups
 FROM users u
 WHERE u.id = $1 AND u.status='active' AND u.deleted_at IS NULL
@@ -552,6 +883,7 @@ type MembershipUserRow struct {
 	NaivePassword      string
 	XrayUuid           uuid.UUID
 	AmneziawgPublicKey string
+	ExpireAt           *time.Time
 	Groups             []uuid.UUID
 }
 
@@ -566,6 +898,7 @@ func (q *Queries) MembershipUser(ctx context.Context, arg MembershipUserParams) 
 		&i.NaivePassword,
 		&i.XrayUuid,
 		&i.AmneziawgPublicKey,
+		&i.ExpireAt,
 		&i.Groups,
 	)
 	return i, err
@@ -840,25 +1173,30 @@ func (q *Queries) SquadsOfProfiles(ctx context.Context, profileIds []uuid.UUID) 
 }
 
 const tryAllocateAWGPeer = `-- name: TryAllocateAWGPeer :one
-WITH free AS (
-    SELECT host(($1::text::inet) + candidate) AS ip
+WITH occupied AS (
+    SELECT p.ip::text AS ip FROM amneziawg_peers p WHERE p.profile_id = $1::uuid
+    UNION ALL
+    SELECT host(d.peer_ip) AS ip FROM panel.awg_devices d WHERE d.profile_id = $1::uuid
+),
+free AS (
+    SELECT host(($2::text::inet) + candidate) AS ip
     FROM generate_series(
         0::bigint,
         least(
-            $2::text::inet - $1::text::inet,
-            (SELECT count(*) FROM amneziawg_peers occupied WHERE occupied.profile_id = $3)
+            $3::text::inet - $2::text::inet,
+            (SELECT count(*) FROM occupied)
         )
     ) AS candidate
     WHERE NOT EXISTS (
-        SELECT 1 FROM amneziawg_peers p
-        WHERE p.profile_id = $3 AND p.ip = host(($1::text::inet) + candidate)
+        SELECT 1 FROM occupied p
+        WHERE p.ip = host(($2::text::inet) + candidate)
     )
     ORDER BY candidate
     LIMIT 1
 ),
 inserted AS (
     INSERT INTO amneziawg_peers (id, profile_id, user_id, ip)
-    SELECT gen_random_uuid(), $3, $4, free.ip
+    SELECT gen_random_uuid(), $1, $4, free.ip
     FROM free
     ON CONFLICT DO NOTHING
     RETURNING ip
@@ -868,9 +1206,9 @@ FROM free
 `
 
 type TryAllocateAWGPeerParams struct {
+	ProfileID uuid.UUID
 	FirstIp   string
 	LastIp    string
-	ProfileID uuid.UUID
 	UserID    uuid.UUID
 }
 
@@ -881,14 +1219,37 @@ type TryAllocateAWGPeerRow struct {
 
 func (q *Queries) TryAllocateAWGPeer(ctx context.Context, arg TryAllocateAWGPeerParams) (TryAllocateAWGPeerRow, error) {
 	row := q.db.QueryRow(ctx, tryAllocateAWGPeer,
+		arg.ProfileID,
 		arg.FirstIp,
 		arg.LastIp,
-		arg.ProfileID,
 		arg.UserID,
 	)
 	var i TryAllocateAWGPeerRow
 	err := row.Scan(&i.Ip, &i.Inserted)
 	return i, err
+}
+
+const tryLockAWGDeviceAccessProducts = `-- name: TryLockAWGDeviceAccessProducts :one
+SELECT pg_try_advisory_xact_lock_shared(hashtextextended('iceslab.product-access', 0))::boolean
+`
+
+// Use the same advisory key as productaccess.Lock. Readers can share it.
+func (q *Queries) TryLockAWGDeviceAccessProducts(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockAWGDeviceAccessProducts)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const tryMembershipWrite = `-- name: TryMembershipWrite :one
+SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0))::boolean
+`
+
+func (q *Queries) TryMembershipWrite(ctx context.Context, lockName string) (bool, error) {
+	row := q.db.QueryRow(ctx, tryMembershipWrite, lockName)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const userPresetColumns = `-- name: UserPresetColumns :one

@@ -90,7 +90,7 @@ func desiredMembership(ctx context.Context, tx sqlcgen.DBTX, userID uuid.UUID, n
 	if err != nil {
 		return nil, err
 	}
-	idsByNode := membershipScopes(grants)
+	idsByNode := membershipScopes(grants.forUser(userID, u.Groups, at))
 	if len(idsByNode) == 0 {
 		return targets, nil
 	}

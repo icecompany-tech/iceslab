@@ -21,7 +21,7 @@ type NodeAdmission struct {
 func (g *Gates) nodeAdmissions(ctx context.Context, node uuid.UUID, at time.Time) ([]NodeAdmission, error) {
 	// A LEFT JOIN retains users that lost their last membership. No subscriber
 	// credentials or tokens are selected in this comparison.
-	rows, err := g.store.queries.NodeRosterMemberships(ctx, at)
+	rows, err := g.store.queries.NodeRosterMemberships(ctx, at.Truncate(time.Millisecond))
 	if err != nil {
 		return nil, fmt.Errorf("roster memberships: %w", err)
 	}
@@ -40,12 +40,18 @@ func (g *Gates) nodeAdmissions(ctx context.Context, node uuid.UUID, at time.Time
 	roster := make([]NodeAdmission, 0)
 	for i := 0; i < len(rows); {
 		id := rows[i].UserID
-		bindings := make([]uuid.UUID, 0)
+		var memberships []uuid.UUID
 		for i < len(rows) && rows[i].UserID == id {
 			if group := rows[i].GroupID; group != nil {
-				bindings = append(bindings, reached[*group]...)
+				memberships = append(memberships, *group)
 			}
 			i++
+		}
+		bindings := make([]uuid.UUID, 0)
+		for _, grants := range reached.forUser(id, memberships, at) {
+			for _, b := range grants {
+				bindings = append(bindings, b.ID)
+			}
 		}
 		// reachOfUsers unions all speaking squads and sorts canonical UUIDs.
 		slices.SortFunc(bindings, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })

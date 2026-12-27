@@ -44,7 +44,7 @@ SELECT id FROM users WHERE id = ANY(sqlc.arg(user_ids)::uuid[]) AND deleted_at I
 ORDER BY id FOR KEY SHARE;
 
 -- name: MembershipUser :one
-SELECT u.id,u.short_id,u.username,u.hysteria_password,u.naive_password,u.xray_uuid,u.amneziawg_public_key,
+SELECT u.id,u.short_id,u.username,u.hysteria_password,u.naive_password,u.xray_uuid,u.amneziawg_public_key,u.expire_at,
        ARRAY(SELECT m.group_id FROM group_members m WHERE m.user_id=u.id ORDER BY m.group_id)::uuid[] AS groups
 FROM users u
 WHERE u.id = @user_id AND u.status='active' AND u.deleted_at IS NULL
@@ -88,29 +88,157 @@ SELECT group_id, policy_id
 FROM group_route_policies
 WHERE group_id = ANY(@group_ids::uuid[]);
 
+-- name: TryMembershipWrite :one
+SELECT pg_try_advisory_xact_lock(hashtextextended(sqlc.arg(lock_name)::text, 0))::boolean;
+
 -- name: LockMembership :exec
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(lock_name)::text, 0));
 
 -- name: LockAWGPeerPool :exec
 SELECT pg_advisory_xact_lock(hashtextextended('iceslab.awg-pool:' || sqlc.arg(profile_id)::uuid::text, 0));
 
+-- name: TryLockAWGDeviceAccessProducts :one
+-- Use the same advisory key as productaccess.Lock. Readers can share it.
+SELECT pg_try_advisory_xact_lock_shared(hashtextextended('iceslab.product-access', 0))::boolean;
+-- name: LockAWGDeviceAccessUser :one
+-- Exclude account edits and new FK references for this owner.
+SELECT id FROM users WHERE id = sqlc.arg(user_id)::uuid AND deleted_at IS NULL
+FOR UPDATE NOWAIT;
+
+-- name: LockAWGDeviceAccessGroups :many
+-- FOR UPDATE conflicts with the FK key-share lock on new squad grants.
+SELECT g.id
+FROM groups g JOIN group_members m ON m.group_id = g.id
+WHERE m.user_id = sqlc.arg(user_id)::uuid
+ORDER BY g.id FOR UPDATE OF g NOWAIT;
+
+-- name: LockAWGDeviceAccessGrants :one
+-- Parent locks fence inserts. Take locks on existing rows as well because
+-- a direct delete of a child need not take a lock on its parent.
+WITH memberships AS MATERIALIZED (
+    SELECT m.group_id FROM group_members m WHERE m.user_id = sqlc.arg(user_id)::uuid
+    ORDER BY m.group_id FOR SHARE NOWAIT
+),
+profiles AS MATERIALIZED (
+    SELECT gp.group_id FROM group_profiles gp
+    WHERE gp.group_id = ANY(sqlc.arg(group_ids)::uuid[]) AND gp.profile_id = sqlc.arg(profile_id)::uuid
+    ORDER BY gp.group_id FOR SHARE NOWAIT
+),
+hosts AS MATERIALIZED (
+    SELECT gh.host_id FROM group_hosts gh WHERE gh.group_id = ANY(sqlc.arg(group_ids)::uuid[])
+    ORDER BY gh.group_id, gh.host_id FOR SHARE NOWAIT
+),
+disabled_cascades AS MATERIALIZED (
+    SELECT off.cascade_id FROM group_cascades_off off WHERE off.group_id = ANY(sqlc.arg(group_ids)::uuid[])
+    ORDER BY off.group_id, off.cascade_id FOR SHARE NOWAIT
+),
+traffic AS MATERIALIZED (
+    SELECT t.user_id FROM user_traffic t WHERE t.user_id = sqlc.arg(user_id)::uuid
+    FOR SHARE NOWAIT
+)
+SELECT ((SELECT count(*) FROM memberships) + (SELECT count(*) FROM profiles) +
+        (SELECT count(*) FROM hosts) + (SELECT count(*) FROM disabled_cascades) +
+        (SELECT count(*) FROM traffic))::bigint;
+
+-- name: LockAWGDeviceAccessNode :one
+-- Also fences insertion of a competing binding or cascade entry on this node.
+SELECT id FROM nodes WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL
+FOR UPDATE NOWAIT;
+
+-- name: LockAWGDeviceAccessProfiles :many
+-- Read the competing profiles after locking the node's bindings, so an
+-- in-flight reassignment cannot leave a newly referenced profile unlocked.
+SELECT p.id FROM profiles p
+WHERE EXISTS (
+    SELECT 1 FROM profile_node_bindings b WHERE b.node_id = sqlc.arg(node_id)::uuid AND b.profile_id = p.id
+)
+ORDER BY p.id FOR SHARE NOWAIT;
+
+-- name: LockAWGDeviceAccessBinding :one
+-- Fence changes to the target, new hosts on it, and new bindings of the
+-- selected profile on other nodes.
+SELECT b.id FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.id = sqlc.arg(binding_id)::uuid AND b.profile_id = sqlc.arg(profile_id)::uuid
+  AND b.node_id = sqlc.arg(node_id)::uuid
+FOR UPDATE OF b, p NOWAIT;
+
+-- name: LockAWGDeviceAccessTopology :one
+-- All bindings on the selected node can affect ranking or socket identity.
+-- All bindings of the selected profile can affect subnet consistency.
+WITH bindings AS MATERIALIZED (
+    SELECT b.id FROM profile_node_bindings b
+    WHERE b.node_id = sqlc.arg(node_id)::uuid OR b.profile_id = sqlc.arg(profile_id)::uuid
+    ORDER BY b.id FOR SHARE NOWAIT
+),
+hosts AS MATERIALIZED (
+    SELECT h.id FROM hosts h WHERE h.binding_id = sqlc.arg(binding_id)::uuid
+    ORDER BY h.id FOR SHARE NOWAIT
+),
+entries AS MATERIALIZED (
+    SELECT m.position_id FROM cascade_position_nodes m
+    JOIN cascade_positions p ON p.id = m.position_id
+    JOIN cascades c ON c.id = p.cascade_id
+    WHERE m.node_id = sqlc.arg(node_id)::uuid
+    ORDER BY m.position_id FOR SHARE OF m, p, c NOWAIT
+)
+SELECT ((SELECT count(*) FROM bindings) + (SELECT count(*) FROM hosts) +
+        (SELECT count(*) FROM entries))::bigint;
+
 -- name: AWGPeerIP :one
 SELECT ip FROM amneziawg_peers
 WHERE profile_id = sqlc.arg(profile_id) AND user_id = sqlc.arg(user_id);
 
+-- name: LockAWGDeviceProfileSubnet :one
+-- Binding writes take a profile row lock. Lock exclusively so a new
+-- binding cannot change the effective pools while the reservation is made.
+SELECT coalesce(config ->> 'subnet', sqlc.arg(default_subnet)::text)::text AS subnet
+FROM profiles
+WHERE id = sqlc.arg(profile_id) AND protocol = 'amneziawg' AND enabled
+FOR UPDATE;
+
+-- name: AWGDeviceBindingSubnets :many
+SELECT coalesce(
+    CASE WHEN jsonb_typeof(b.overrides) = 'object' AND b.overrides ? 'subnet'
+         THEN b.overrides ->> 'subnet' ELSE p.config ->> 'subnet' END, '')::text AS subnet
+FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
+WHERE b.profile_id = sqlc.arg(profile_id) AND b.enabled
+ORDER BY b.id;
+-- name: LockAWGDeviceOwner :one
+-- Storage validates identity, not entitlement. Lock against deletion and
+-- credential changes while reserving a device.
+SELECT id FROM users WHERE id = sqlc.arg(owner_id) AND deleted_at IS NULL FOR SHARE;
+
+-- name: LockAWGDeviceOwnerIdentity :one
+-- Match the full identity before locking the row against relinking or deletion.
+SELECT id FROM users
+WHERE id = sqlc.arg(owner_id)::uuid
+  AND telegram_id = sqlc.arg(telegram_id)::bigint
+  AND deleted_at IS NULL
+FOR SHARE NOWAIT;
+
+-- name: AWGDeviceLegacyConflict :one
+SELECT (EXISTS (SELECT 1 FROM amneziawg_peers
+                WHERE profile_id = sqlc.arg(profile_id) AND ip = sqlc.arg(peer_ip)::text)
+        OR EXISTS (SELECT 1 FROM users WHERE amneziawg_public_key = sqlc.arg(public_key)::text))::boolean;
+
 -- name: TryAllocateAWGPeer :one
-WITH free AS (
+WITH occupied AS (
+    SELECT p.ip::text AS ip FROM amneziawg_peers p WHERE p.profile_id = sqlc.arg(profile_id)::uuid
+    UNION ALL
+    SELECT host(d.peer_ip) AS ip FROM panel.awg_devices d WHERE d.profile_id = sqlc.arg(profile_id)::uuid
+),
+free AS (
     SELECT host((sqlc.arg(first_ip)::text::inet) + candidate) AS ip
     FROM generate_series(
         0::bigint,
         least(
             sqlc.arg(last_ip)::text::inet - sqlc.arg(first_ip)::text::inet,
-            (SELECT count(*) FROM amneziawg_peers occupied WHERE occupied.profile_id = sqlc.arg(profile_id))
+            (SELECT count(*) FROM occupied)
         )
     ) AS candidate
     WHERE NOT EXISTS (
-        SELECT 1 FROM amneziawg_peers p
-        WHERE p.profile_id = sqlc.arg(profile_id) AND p.ip = host((sqlc.arg(first_ip)::text::inet) + candidate)
+        SELECT 1 FROM occupied p
+        WHERE p.ip = host((sqlc.arg(first_ip)::text::inet) + candidate)
     )
     ORDER BY candidate
     LIMIT 1
@@ -124,6 +252,30 @@ inserted AS (
 )
 SELECT free.ip::text AS ip, EXISTS (SELECT 1 FROM inserted)::boolean AS inserted
 FROM free;
+
+-- name: FindAWGDeviceFreeIP :one
+-- The caller holds LockAWGPeerPool in the reservation transaction.
+WITH occupied AS MATERIALIZED (
+    SELECT p.ip::text AS ip FROM amneziawg_peers p WHERE p.profile_id = sqlc.arg(profile_id)::uuid
+    UNION ALL
+    SELECT host(d.peer_ip) AS ip FROM panel.awg_devices d WHERE d.profile_id = sqlc.arg(profile_id)::uuid
+    UNION ALL
+    SELECT host(sqlc.arg(gateway)::text::inet) AS ip
+)
+SELECT host(sqlc.arg(first_ip)::text::inet + candidate)::text AS ip
+FROM generate_series(
+    0::bigint,
+    least(
+        sqlc.arg(last_ip)::text::inet - sqlc.arg(first_ip)::text::inet,
+        (SELECT count(*) FROM occupied)
+    )
+) AS candidate
+WHERE NOT EXISTS (
+    SELECT 1 FROM occupied p
+    WHERE p.ip = host(sqlc.arg(first_ip)::text::inet + candidate)
+)
+ORDER BY candidate
+LIMIT 1;
 
 -- name: AWGPeerCommitSnapshot :one
 -- Use the same scope as reachedBindings and the last unambiguous port

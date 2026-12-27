@@ -5,6 +5,7 @@
 package sqlcgen
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -522,6 +523,17 @@ type OperatorRecipe struct {
 	SourceUrl *string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type PanelAwgDevice struct {
+	DeviceID  uuid.UUID
+	OwnerID   uuid.UUID
+	ProfileID uuid.UUID
+	PublicKey string
+	PeerIp    netip.Addr
+	Revision  int64
+	Revoked   bool
+	PskSha256 string
 }
 
 type Profile struct {
