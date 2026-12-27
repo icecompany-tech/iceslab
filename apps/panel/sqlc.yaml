@@ -567,3 +567,21 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/provisioning/awgdevices/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00001_exit_leases.sql
+      - internal/platform/schema/migrations/provisioning/00003_native_gre_journal.sql
+      - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
+      - internal/platform/schema/migrations/provisioning/00007_awg_deliveries.sql
+      - internal/platform/schema/migrations/provisioning/00013_native_gre_awg.sql
+      - internal/platform/schema/migrations/provisioning/00015_awg_peer_grants.sql
+      - internal/platform/schema/migrations/provisioning/00016_native_gre_pairs.sql
+      - internal/platform/schema/migrations/provisioning/00017_awg_port_reservations.sql
+    queries: internal/provisioning/awgports/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/awgports/sqlcgen
