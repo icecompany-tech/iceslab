@@ -541,6 +541,19 @@ sql:
   - engine: postgresql
     schema:
       - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00003_native_gre_journal.sql
+      - internal/platform/schema/migrations/provisioning/00013_native_gre_awg.sql
+      - internal/platform/schema/migrations/provisioning/00016_native_gre_pairs.sql
+    queries: internal/provisioning/nativegre/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/nativegre/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
       - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
       - internal/platform/schema/migrations/provisioning/00007_awg_deliveries.sql
       - internal/platform/schema/migrations/provisioning/00008_awg_delivery_checks.sql
