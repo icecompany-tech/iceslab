@@ -1262,6 +1262,20 @@ CREATE TRIGGER check_node_policy_rule_lists BEFORE INSERT OR UPDATE OF match_dom
 
 CREATE TRIGGER check_route_policy_lists BEFORE INSERT OR UPDATE OF direct_domains, block_domains ON public.route_policies FOR EACH ROW EXECUTE FUNCTION public.verify_editable_rule_references();
 
+CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR DELETE OR UPDATE ON public.cascade_hops FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR UPDATE OF to_node_id, port, config ON public.cascade_links FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR UPDATE OF to_node_id, port ON public.cascade_tunnels FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR UPDATE OF binding_id, port_override ON public.hosts FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR UPDATE OF profile_id, node_id, transport, port, public_port ON public.profile_node_bindings FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_listener AFTER UPDATE OF protocol ON public.profiles FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
+
+CREATE TRIGGER iceslab_awg_owner_epoch AFTER DELETE OR UPDATE OF telegram_id, id ON public.users FOR EACH ROW EXECUTE FUNCTION panel.bump_awg_owner_epoch();
+
 ALTER TABLE ONLY public.admin_audit_events
     ADD CONSTRAINT admin_audit_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.admin_users(id) ON UPDATE CASCADE ON DELETE SET NULL;
 
