@@ -42,6 +42,12 @@ var subscriberMigrations embed.FS
 //go:embed migrations/topology/*.sql
 var topologyMigrations embed.FS
 
+//go:embed migrations/fleet/*.sql
+var fleetMigrations embed.FS
+
+//go:embed migrations/provisioning/*.sql
+var provisioningMigrations embed.FS
+
 // moduleMigrations names each module's migrations and its version table.
 func moduleMigrations() (map[string]fs.FS, error) {
 	platform, err := fs.Sub(platformMigrations, "migrations/platform")
@@ -64,7 +70,15 @@ func moduleMigrations() (map[string]fs.FS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("topology migrations: %w", err)
 	}
-	return map[string]fs.FS{"metering": metering, "platform": platform, "delivery": delivery, "subscribers": subscribers, "topology": topology}, nil
+	fleet, err := fs.Sub(fleetMigrations, "migrations/fleet")
+	if err != nil {
+		return nil, fmt.Errorf("fleet migrations: %w", err)
+	}
+	provisioning, err := fs.Sub(provisioningMigrations, "migrations/provisioning")
+	if err != nil {
+		return nil, fmt.Errorf("provisioning migrations: %w", err)
+	}
+	return map[string]fs.FS{"fleet": fleet, "metering": metering, "platform": platform, "delivery": delivery, "subscribers": subscribers, "topology": topology, "provisioning": provisioning}, nil
 }
 
 // Up brings every module to its newest version, under an advisory lock so two
@@ -90,6 +104,12 @@ func Up(ctx context.Context, databaseURL string) error {
 		if _, err := provider.Up(ctx); err != nil {
 			return fmt.Errorf("migrate %s: %w", name, err)
 		}
+	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_awg_owner_hook()"); err != nil {
+		return fmt.Errorf("install AWG account history: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_awg_port_hooks()"); err != nil {
+		return fmt.Errorf("install AWG port guards: %w", err)
 	}
 	return nil
 }

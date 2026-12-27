@@ -99,6 +99,15 @@ func nodeColumns() map[string]string {
 
 // ownerOf is who writes a column of a table.
 func ownerOf(table, column string) string {
+	if strings.HasPrefix(table, "panel.exit_lease") || strings.HasPrefix(table, "panel.shared_exit_") || table == "panel.native_gre_journal" || table == "panel.native_gre_awg" || table == "panel.native_gre_pairs" || table == "panel.native_gre_pair_history" {
+		return "provisioning"
+	}
+	if strings.HasPrefix(table, "panel.ip_check_") {
+		return "provisioning"
+	}
+	if strings.HasPrefix(table, "panel.product_access_") {
+		return "subscribers"
+	}
 	if table == "panel.node_counter_snapshots" {
 		return "metering"
 	}
@@ -113,7 +122,13 @@ func ownerOf(table, column string) string {
 	if table == "panel.gre_links" || table == "panel.gre_attempts" {
 		return "topology"
 	}
-	if table == "panel.entry_roster_epochs" {
+	if table == "panel.node_address_inventory" || table == "panel.node_address_expectations" {
+		return "fleet"
+	}
+	if strings.HasPrefix(table, "panel.awg_port_") {
+		return "provisioning"
+	}
+	if table == "panel.entry_roster_epochs" || table == "panel.awg_devices" || table == "panel.awg_deliveries" || table == "panel.awg_owner_issues" || table == "panel.awg_owner_epochs" {
 		return "provisioning"
 	}
 	if table == "nodes" {
