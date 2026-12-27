@@ -144,7 +144,7 @@ set -euo pipefail
 log()  { printf '\033[1;34m[iceslab-node]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
-ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m  вњ“\033[0m %s\n' "$*"; }
 
 INSTALL_START_TS=$(date +%s)
 LAST_STEP_TS=$INSTALL_START_TS
@@ -180,7 +180,7 @@ on_error() {
   local exit_code=$?
   local line_no=$1
   local cmd=$2
-  printf '\n\033[1;31m✗ install-iceslab-node.sh failed\033[0m\n' >&2
+  printf '\n\033[1;31mвњ— install-iceslab-node.sh failed\033[0m\n' >&2
   printf '  Step:    [%d/%d] %s\n' "$STEP_N" "$STEP_TOTAL" "$LAST_STEP_LABEL" >&2
   printf '  Where:   %s line %d\n' "${BASH_SOURCE[0]:-script}" "$line_no" >&2
   printf '  Command: %s\n' "$cmd" >&2
@@ -191,7 +191,7 @@ on_error() {
   if [[ -r /tmp/install-node.log ]]; then
     printf '  Last 30 log lines (/tmp/install-node.log):\n' >&2
     tail -60 /tmp/install-node.log \
-      | grep -v -E '^(✗ install-iceslab.*failed|  (Step|Where|Command|Exit|Step time|Total time|Last [0-9]+ log lines|  Re-run with):|    )' \
+      | grep -v -E '^(вњ— install-iceslab.*failed|  (Step|Where|Command|Exit|Step time|Total time|Last [0-9]+ log lines|  Re-run with):|    )' \
       | tail -30 \
       | sed "s/^/    /" >&2
     printf '\n' >&2
@@ -208,11 +208,29 @@ banner() {
   printf '  | | (__| _|\\__ \\| |__ / _ \\| _ \\\n'
   printf ' |___\\___|___|___/|____/_/ \\_\\___/\033[0m  node-agent\n'
   printf '\n'
-  printf '  v0.3.1  ·  github.com/icecompany-tech/iceslab\n'
+  printf '  v0.3.1  В·  github.com/icecompany-tech/iceslab\n'
   printf '\n'
 }
 
 [[ $EUID -eq 0 ]] || fail "Must run as root (sudo bash $0)"
+
+# Handover can execute an installer that predates versioned device withdrawals.
+# Reset and uninstall also remove journals. Stop before any of these actions.
+if [[ -e /etc/amnezia/amneziawg/device-scope.json || -L /etc/amnezia/amneziawg/device-scope.json ]]; then
+  fail "AWG devices enrolled. Preserve both journals and use a compatible in-place agent update."
+fi
+# One journal can survive an interrupted enrollment. Only grep status 1
+# proves that an existing regular file has no device marker.
+for journal in /etc/amnezia/amneziawg/awg0.state.json /etc/amnezia/amneziawg/awg3.state.json; do
+  [[ ! -L "$journal" ]] || fail "Cannot verify AWG device journal"
+  [[ -e "$journal" ]] || continue
+  [[ -f "$journal" ]] || fail "Cannot verify AWG device journal"
+  if LC_ALL=C /usr/bin/grep -sF deviceJournal "$journal" >/dev/null; then
+    fail "AWG device journal requires a compatible in-place update"
+  elif [[ $? -ne 1 ]]; then
+    fail "Cannot read AWG device journal"
+  fi
+done
 
 ICESLAB_NODE_REPO=${ICESLAB_NODE_REPO:-https://github.com/icecompany-tech/iceslab.git}
 ICESLAB_NODE_REF=${ICESLAB_NODE_REF:-v0.3.1}
@@ -220,7 +238,7 @@ ICESLAB_NODE_REF=${ICESLAB_NODE_REF:-v0.3.1}
 # fetched for, whatever its own default is.
 export ICESLAB_NODE_REF
 
-# ───── The installer of the version being installed ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ The installer of the version being installed в”Ђв”Ђв”Ђв”Ђв”Ђ
 # The panel prints this script's URL on main (a v0.2.1 panel always did),
 # and main moves on: on 27.10 main carried the v0.3.0-rc.1 installer while
 # the default checkout was still v0.2.1, so a node got one version's steps
@@ -236,7 +254,7 @@ export ICESLAB_NODE_REF
 # always fetched, never read back from itself.
 #
 # ICESLAB_SCRIPT_REF is the tag this script is released with, not the
-# default ref above: it moves with every tag (RELEASING §4b), the default
+# default ref above: it moves with every tag (RELEASING В§4b), the default
 # moves only with a final. The same function is in install-iceslab.sh
 # (apps/node/installer_handover_test.go holds the two together).
 ICESLAB_SCRIPT_REF="v0.3.1"
@@ -273,7 +291,7 @@ handover_to_ref "$ICESLAB_NODE_REF" "$ICESLAB_NODE_REPO" scripts/install-iceslab
 
 banner
 
-# ───── Concurrency + apt lock hygiene ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ Concurrency + apt lock hygiene в”Ђв”Ђв”Ђв”Ђв”Ђ
 # flock against concurrent runs, apt's own wait (DPkg::Lock::Timeout) on every
 # apt call, and a wait for a running apt before the first one (wait_for_apt).
 exec 9>/var/run/iceslab-node-install.lock || fail "cannot open install lockfile"
@@ -363,7 +381,7 @@ wait_for_apt
 ICESLAB_NODE_DIR=${ICESLAB_NODE_DIR:-/opt/iceslab-node}
 # ICESLAB_NODE_REPO and ICESLAB_NODE_REF are set above, before the handover.
 
-# ───── Cores ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ Cores в”Ђв”Ђв”Ђв”Ђв”Ђ
 #
 # Every core, its pin, its checksum and its download live in its bootstrap
 # (apps/node/scripts/bootstrap-<core>.sh), generated from the version manifest
@@ -616,7 +634,7 @@ do_uninstall() {
   fi
 }
 
-# ───── --uninstall: the cores too ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ --uninstall: the cores too в”Ђв”Ђв”Ђв”Ђв”Ђ
 #
 # E41, 25.09 on ru-01: --uninstall stopped at the agent (do_uninstall above
 # keeps upstream binaries by design). xray, sing-box, hysteria and the AWG
@@ -765,7 +783,7 @@ resolve_bootstrap() {
   tr -d '\n\r \t' < "$value"
 }
 
-# ───── Cores: which, and how each goes on ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ Cores: which, and how each goes on в”Ђв”Ђв”Ђв”Ђв”Ђ
 
 KNOWN_ENGINES="xray singbox hysteria amneziawg mtproto mieru naive tproxy-server"
 
@@ -1080,7 +1098,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# ───── -1. Uninstall fast-path ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ -1. Uninstall fast-path в”Ђв”Ђв”Ђв”Ђв”Ђ
 # Run BEFORE bootstrap-token redemption, otherwise `--uninstall` would
 # pointlessly consume a one-shot bootstrap token.
 if [[ $UNINSTALL -eq 1 ]]; then
@@ -1168,7 +1186,7 @@ EOF
   fi
 }
 
-# ───── 0. Existing-install handling ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 0. Existing-install handling в”Ђв”Ђв”Ђв”Ђв”Ђ
 # Detect a prior installation. The env file is the canonical marker: if
 # it's there, the agent has at least been bootstrapped against some panel
 # before. Re-using it against a different (or freshly-rebuilt) panel is the
@@ -1221,14 +1239,14 @@ case "${ID:-}" in
   ubuntu|debian) ;;
   *) fail "Only Ubuntu/Debian supported here" ;;
 esac
-ok "$PRETTY_NAME · cores: ${ENGINES[*]:-none, the agent alone}"
+ok "$PRETTY_NAME В· cores: ${ENGINES[*]:-none, the agent alone}"
 
 # RAM / swap check, same insurance as install-iceslab.sh. Go build itself is
 # light, but the protocol bootstrap scripts (xcaddy compile for Naive, DKMS
 # build for AmneziaWG) can spike past 1 GB. Tiny VPS without swap gets killed.
 TOTAL_RAM_MB=$(free -m | awk '/^Mem:/ {print $2}')
 CURRENT_SWAP_MB=$(free -m | awk '/^Swap:/ {print $2}')
-ok "RAM: ${TOTAL_RAM_MB} MB · swap: ${CURRENT_SWAP_MB} MB"
+ok "RAM: ${TOTAL_RAM_MB} MB В· swap: ${CURRENT_SWAP_MB} MB"
 
 if [[ "$TOTAL_RAM_MB" -lt 1500 && "$CURRENT_SWAP_MB" -lt 500 ]]; then
   if [[ "${SKIP_SWAP:-0}" == "1" ]]; then
@@ -1255,7 +1273,7 @@ if [[ "$TOTAL_RAM_MB" -lt 1500 && "$CURRENT_SWAP_MB" -lt 500 ]]; then
   fi
 fi
 
-# ───── network tuning (QUIC buffers + BBR) ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ network tuning (QUIC buffers + BBR) в”Ђв”Ђв”Ђв”Ђв”Ђ
 # Hysteria2 and TUIC ride QUIC over UDP; the distro-default net.core.rmem_max
 # (~208 KiB) caps quic-go's receive buffer and throttles throughput on high-BDP
 # (fast + distant) links, so cross-continent nodes feel slow despite headroom.
@@ -1280,7 +1298,7 @@ if [[ -n "$_ICE_IFACE" ]]; then
 fi
 ok "network tuning applied (rmem/wmem 16 MiB, fq + BBR)"
 
-# ───── 2a. OS upgrade ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 2a. OS upgrade в”Ђв”Ђв”Ђв”Ђв”Ђ
 # Pull pending security + package updates before laying down node-agent.
 # Opt-in: dist-upgrade is intrusive on alpha (reboots kernel, restarts sshd).
 # Pass DO_OS_UPGRADE=1 if you actually want it; default is now off.
@@ -1291,7 +1309,7 @@ if [[ "${DO_OS_UPGRADE:-0}" == "1" ]]; then
   "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" autoremove -y
 fi
 
-# ───── 2b. Prereqs ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 2b. Prereqs в”Ђв”Ђв”Ђв”Ђв”Ђ
 # `unzip` is required by the XTLS/Xray-install bootstrap (step 4 for xray
 # and shadowsocks). When apt doesn't have unzip preinstalled, that script
 # tries to install it itself and fails with "Installation of unzip failed,
@@ -1308,7 +1326,7 @@ log "Refreshing apt package list"
 log "Installing apt prereqs"
 "${APT_ENV[@]}" apt-get "${APT_OPTS[@]}" install -y git curl ca-certificates ufw unzip
 
-# ───── 3. Go ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 3. Go в”Ђв”Ђв”Ђв”Ђв”Ђ
 # The agent's toolchain, the same as `toolchain` in apps/node/go.mod and as
 # CI, release.yml and the agent's Dockerfile; bootstrap_checks_test.go holds
 # all of them to go.mod. A Go older than this would only download it again on
@@ -1669,7 +1687,7 @@ if [[ "${SKIP_FIREWALL:-0}" != "1" ]]; then
   log "ufw status: $(ufw status | head -1)"
 fi
 
-# ───── Optional: fail2ban ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ Optional: fail2ban в”Ђв”Ђв”Ђв”Ђв”Ђ
 # Zashchita (hardening): fail2ban. Gated on --fail2ban so the base install
 # stays lean (fail2ban is intentionally NOT in the apt prereqs line) and an
 # install without the flag (FAIL2BAN=0, the default) is byte-identical.
@@ -1741,6 +1759,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=${ENV_FILE}
+# Keep an in-place binary rollback from silently discarding AWG tombstones.
+ExecStartPre=:/bin/sh -ec 'enrolled=0; for f in /etc/amnezia/amneziawg/awg0.state.json /etc/amnezia/amneziawg/awg3.state.json; do [ ! -L "\$f" ] || exit 1; [ -e "\$f" ] || continue; [ -f "\$f" ] || exit 1; if LC_ALL=C /usr/bin/grep -sF deviceJournal "\$f" >/dev/null; then enrolled=1; elif [ \$? -ne 1 ]; then exit 1; fi; done; if [ "\$enrolled" = 1 ] || [ -e /etc/amnezia/amneziawg/device-scope.json ] || [ -L /etc/amnezia/amneziawg/device-scope.json ]; then exec /usr/bin/env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-awg-device-journal-v1; fi'
 ExecStart=/usr/local/bin/iceslab-node
 Restart=always
 RestartSec=5
@@ -1797,7 +1817,7 @@ systemctl daemon-reload
 systemctl enable iceslab-node.service
 systemctl restart iceslab-node.service
 
-# ───── 9b. Hysteria: nothing to start here ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 9b. Hysteria: nothing to start here в”Ђв”Ђв”Ђв”Ђв”Ђ
 # E34, 25.09 on nl-01: this step used to write /etc/hysteria/config.yaml and
 # START hysteria on 443/udp before the panel had said anything. The panel did
 # not know that port was taken; its first push put an AmneziaWG host on
@@ -1809,7 +1829,7 @@ systemctl restart iceslab-node.service
 # --hysteria-port-range as HYSTERIA_PORT_RANGE, so a hysteria added to a node
 # later from the panel gets it too.
 if core_ok hysteria; then
-  # ⚠ Old checkout ONLY: its bootstrap-hysteria.sh installs the binary and
+  # вљ  Old checkout ONLY: its bootstrap-hysteria.sh installs the binary and
   # nothing else, so the unit the agent restarts comes from here. Enabled, not
   # started, and only once a config exists. Delete with legacy_primary_env.
   HY_UNIT=/etc/systemd/system/hysteria.service
@@ -1868,9 +1888,9 @@ PUBLIC_IP=$(curl -fsSL https://api.ipify.org 2>/dev/null || hostname -I | awk '{
 printf '\033[2m       step %d done in %s\033[0m\n' "$STEP_N" "$(elapsed_step)"
 
 printf '\n'
-printf '\033[1;32m──────────────────────────────────────────────────────────────\033[0m\n'
-printf '\033[1;32m  ✓ Iceslab node-agent is up\033[0m  \033[2m(total %s)\033[0m\n' "$(elapsed_total)"
-printf '\033[1;32m──────────────────────────────────────────────────────────────\033[0m\n'
+printf '\033[1;32mв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ\033[0m\n'
+printf '\033[1;32m  вњ“ Iceslab node-agent is up\033[0m  \033[2m(total %s)\033[0m\n' "$(elapsed_total)"
+printf '\033[1;32mв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ\033[0m\n'
 printf '\n'
 cores_summary
 printf '  Public IP    %s\n' "$PUBLIC_IP"

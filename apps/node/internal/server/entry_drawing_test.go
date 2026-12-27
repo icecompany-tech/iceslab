@@ -233,7 +233,11 @@ func TestEntryFenceConflictsNoopMixedAndHandback(t *testing.T) {
 	}
 	entryCall(t, s, "/releaseEntryDrawing", nil, v.state, 409)
 	entryCall(t, s, "/reconcileEntryUser", second, "", 409)
-	entryCall(t, s, "/addUser", first.Add, "", 200)
+	entryCall(t, s, "/addUser", first.Add, "", 409)
+	legacy := *first.Add
+	legacy.UserID = "abcdef00-0000-4000-8000-000000000003"
+	legacy.Credentials.XrayUUID = legacy.UserID
+	entryCall(t, s, "/addUser", legacy, "", 200)
 	assertExpired()
 	rosterEpoch(t, s, false)
 	claim := entryRequestFor(t, s, entryAlice, entryAlice, 15, []string{entryBinding}, both)

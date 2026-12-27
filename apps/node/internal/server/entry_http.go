@@ -213,6 +213,10 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 		entryUnavailable(w)
 		return
 	}
+	if user.PersonalSource != nil {
+		entryConflict(w)
+		return
+	}
 	signature := entryDigest(map[string]any{"userId": q.UserID, "add": q.Add, "drawingDigest": q.Digest})
 	fence := v.st.Entry
 	if user.Revision > q.Revision || user.Revision == q.Revision && user.Digest != signature ||

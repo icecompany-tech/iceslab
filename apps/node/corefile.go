@@ -32,6 +32,8 @@ const (
 // directory and removes it on any failure. No archive member supplies a host path.
 func coreFile(args []string) error {
 	switch {
+	case len(args) == 1 && args[0] == "supports-awg-device-journal-v1":
+		return nil
 	case len(args) == 1 && (args[0] == "supports-github-releases" || args[0] == "supports-mieru-release" || args[0] == "supports-mtg-release" || args[0] == "supports-core-recipes"):
 		return nil
 	case len(args) == 2 && args[0] == "check-elf":

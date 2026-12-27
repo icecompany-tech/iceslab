@@ -1,0 +1,424 @@
+//go:build linux
+
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core/xray"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
+)
+
+const bridgePersonalIP = "10.77.0.11"
+
+// Shared only by the disposable panel and node fixtures. Don't include a
+// credential, process output, or paths from this directory in diagnostics.
+type personalBridgeDir string
+
+func (d personalBridgeDir) wait(t *testing.T, name string, timeout time.Duration) {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		fi, err := os.Lstat(filepath.Join(string(d), name))
+		if err == nil {
+			if fi.Mode() != 0600 {
+				t.Fatalf("unsafe bridge signal %s", name)
+			}
+			// The writer creates the URI file before its first write. Unlike
+			// the empty lifecycle markers, it must contain a profile.
+			if name != "client.uri" || fi.Size() != 0 {
+				return
+			}
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("invalid bridge signal %s", name)
+		}
+		select {
+		case <-t.Context().Done():
+			t.Fatal("bridge cancelled")
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s", name)
+		case <-tick.C:
+		}
+	}
+}
+
+func (d personalBridgeDir) signal(t *testing.T, name string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(string(d), name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil || f.Close() != nil {
+		t.Fatalf("cannot create bridge signal %s", name)
+	}
+}
+
+func (d personalBridgeDir) read(t *testing.T, name string) []byte {
+	t.Helper()
+	const limit = 8192
+	path := filepath.Join(string(d), name)
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > limit {
+		t.Fatal("invalid bridge file")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal("cannot read bridge file")
+	}
+	defer func() {
+		if f.Close() != nil {
+			t.Error("cannot close bridge file")
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(before, info) || info.Size() != before.Size() ||
+		((name == "client.uri" || name == "server.key") && info.Mode() != 0600) {
+		t.Fatal("unexpected bridge file identity or permissions")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	// The live Xray namespace maps the runner to root. The config-only AWG
+	// fixture keeps the same unprivileged UID on both ends of the bridge.
+	if !ok || stat.Nlink != 1 || int(stat.Uid) != os.Geteuid() {
+		t.Fatal("expected a private file owned by the runner")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(b)) != info.Size() {
+		t.Fatal("incomplete bridge file")
+	}
+	return b
+}
+
+func bridgeUUID(t *testing.T, value string) string {
+	t.Helper()
+	id, err := uuid.Parse(value)
+	if err != nil || id == uuid.Nil || id.String() != value {
+		t.Fatal("invalid bridge UUID")
+	}
+	return value
+}
+
+func (d personalBridgeDir) profile(t *testing.T, binding string) personalSourceProfile {
+	t.Helper()
+	raw := strings.TrimSuffix(string(d.read(t, "client.uri")), "\n")
+	u, err := url.Parse(raw)
+	if err != nil || strings.ContainsAny(raw, "\r\n\t ") || u.Scheme != "vless" || u.User == nil || u.Host != "127.0.0.1:443" || u.Path != "" {
+		t.Fatal("expected one issued loopback VLESS URI")
+	}
+	id := bridgeUUID(t, u.User.Username())
+	if u.User.String() != id || !strings.HasPrefix(raw, "vless://"+id+"@") {
+		t.Fatal("invalid VLESS credential")
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(q) != 3 || len(q["type"]) != 1 || len(q["security"]) != 1 || len(q["encryption"]) != 1 ||
+		(q.Get("type") != "tcp" && q.Get("type") != "raw") || q.Get("security") != "none" || q.Get("encryption") != "none" {
+		t.Fatal("unexpected issued VLESS options")
+	}
+	return personalSourceProfile{user: core.User{UserID: id, XrayUUID: id}, binding: binding, localIP: bridgePersonalIP,
+		host: u.Hostname(), port: 443, network: q.Get("type"), security: q.Get("security"), encryption: q.Get("encryption")}
+}
+
+func (d personalBridgeDir) serverTLS(t *testing.T, s *Server) *tls.Config {
+	t.Helper()
+	ca, cert, key := d.read(t, "ca.crt"), d.read(t, "server.crt"), d.read(t, "server.key")
+	roots := x509.NewCertPool()
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil || !roots.AppendCertsFromPEM(ca) {
+		t.Fatal("invalid synthetic node certificate material")
+	}
+	block, tail := pem.Decode(d.read(t, "client.crt"))
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(tail)) != 0 {
+		t.Fatal("expected one panel leaf certificate")
+	}
+	client, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || client.IsCA {
+		t.Fatal("invalid panel leaf certificate")
+	}
+	pin := sha256.Sum256(client.Raw)
+	s.cfg.Payload.CACertPem, s.cfg.Payload.NodeCertPem, s.cfg.Payload.NodeKeyPem = string(ca), string(cert), string(key)
+	s.cfg.Payload.PanelClientFingerprint = hex.EncodeToString(pin[:])
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 || !client.Equal(state.PeerCertificates[0]) {
+				return errors.New("unexpected panel certificate")
+			}
+			return nil
+		},
+	}
+}
+
+// Observe only successful commands handled by the real routes. A timeout
+// of the original grant cannot be mistaken for an acknowledged revocation.
+type personalBridgeCommand struct {
+	UserID    string          `json:"userId"`
+	Revision  int64           `json:"revision"`
+	BindingID string          `json:"bindingId"`
+	XrayUUID  string          `json:"xrayUuid"`
+	LocalIP   string          `json:"localIp"`
+	ExpiresAt int64           `json:"expiresAt"`
+	Add       json.RawMessage `json:"add"`
+}
+
+type personalBridgeStatus struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *personalBridgeStatus) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config) *atomic.Pointer[personalBridgeCommand] {
+	t.Helper()
+	var last atomic.Pointer[personalBridgeCommand]
+	routes := s.routes()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || (r.URL.Path != "/v2/reconcilePersonalSource" && r.URL.Path != "/reconcileUser") {
+			http.NotFound(w, r)
+			return
+		}
+		var body bytes.Buffer
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(r.Body, &body), r.Body}
+		out := &personalBridgeStatus{ResponseWriter: w}
+		routes.ServeHTTP(out, r)
+		if out.status == http.StatusOK {
+			var cmd personalBridgeCommand
+			if json.Unmarshal(body.Bytes(), &cmd) != nil || len(cmd.Add) != 0 || (r.URL.Path == "/reconcileUser") != (cmd.ExpiresAt == 0) {
+				t.Error("unexpected accepted bridge command")
+				return
+			}
+			last.Store(&cmd)
+		}
+	})
+	listener, err := net.Listen("unix", filepath.Join(string(d), "agent.sock"))
+	if err != nil {
+		t.Fatal("cannot start local agent socket")
+	}
+	srv := &http.Server{Handler: handler, TLSConfig: config, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.ServeTLS(listener, "", "") }()
+	t.Cleanup(func() {
+		if srv.Close() != nil {
+			t.Error("cannot close bridge server")
+		}
+		if err := <-stopped; !errors.Is(err, http.ErrServerClosed) {
+			t.Error("bridge server failed")
+		}
+	})
+	return &last
+}
+
+func TestLivePersonalDeliveryBridge(t *testing.T) {
+	dir := personalBridgeDir(os.Getenv("ICESLAB_E4_BRIDGE_DIR"))
+	if dir == "" || os.Getenv("ICESLAB_DIRECT_PRODUCT_LIVE") != "1" {
+		t.Skip("opt-in: needs a private panel bridge and isolated Xray fixture")
+	}
+	binary := directProductCore(t)
+	recordFirewall(t)
+	path := string(dir)
+	fi, err := os.Lstat(path)
+	if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || fi.Mode() != os.ModeDir|0700 {
+		t.Fatal("expected an absolute private 0700 bridge directory")
+	}
+	stat, ok := fi.Sys().(*syscall.Stat_t)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path || !ok || stat.Uid != 0 {
+		t.Fatal("expected the runner's private bridge directory")
+	}
+	addrs, err := net.InterfaceAddrs()
+	found := false
+	for _, addr := range addrs {
+		if addr.String() == bridgePersonalIP+"/32" {
+			found = true
+		}
+	}
+	if err != nil || !found {
+		t.Fatal("missing personal address on isolated loopback")
+	}
+
+	dir.wait(t, "setup", 50*time.Second)
+	for _, name := range []string{"ready", "client.uri", "connected", "revoked", "done", "agent.sock"} {
+		if _, err := os.Lstat(filepath.Join(path, name)); !os.IsNotExist(err) {
+			t.Fatal("unexpected stale bridge state")
+		}
+	}
+	binding := bridgeUUID(t, strings.TrimSuffix(string(dir.read(t, "binding.id")), "\n"))
+	node := bridgeUUID(t, strings.TrimSuffix(string(dir.read(t, "node.id")), "\n"))
+	tmp := t.TempDir()
+	a := xray.New(xray.Config{BinaryPath: binary, ConfigPath: filepath.Join(tmp, "server.json"),
+		Inbound: xray.InboundConfig{ListenHost: "127.0.0.1", ApiPort: revisionTCPPort(t)}}, slog.New(slog.DiscardHandler))
+	if a.CoreVersion() != "26.3.27" {
+		t.Fatal("expected pinned Xray 26.3.27")
+	}
+	t.Cleanup(func() {
+		if a.Stop(context.Background()) != nil {
+			t.Error("cannot stop isolated server")
+		}
+	})
+	s := newServerWith(t, a)
+	s.cfg.Payload.NodeID = node
+	s.cfg.InboundsStorePath = filepath.Join(tmp, "inbounds.json")
+	s.revisions = newUserRevisionStore(s.cfg.InboundsStorePath)
+	s.cfg.AWGAbsent = func() bool { return true }
+	config := dir.serverTLS(t, s)
+	in := dto.InboundDto{ID: binding, Protocol: dto.ProtocolXray, Port: 443,
+		Config: entryJSON(map[string]string{"subprotocol": "vless", "network": "raw", "security": "none", "inboundId": binding})}
+	req := httptest.NewRequest(http.MethodPost, "/applyInbounds", bytes.NewReader(entryJSON(dto.ApplyInboundsRequest{Inbounds: []dto.InboundDto{in}})))
+	out := httptest.NewRecorder()
+	s.routes().ServeHTTP(out, req)
+	if out.Code != http.StatusOK || s.accepted[binding] != a || !a.Healthy() {
+		t.Fatal("VLESS binding not accepted by live Xray")
+	}
+	checkBridgePersonalTraffic(t, dir, s, config, a, binary, binding)
+	dir.signal(t, "done")
+}
+
+// Install an unrelated ordinary user on the very same inbound through the
+// revision handler. This grant is never replayed, even when Xray restarts.
+func bridgeOrdinaryClient(t *testing.T, s *Server, binary, binding string) (*http.Client, string) {
+	t.Helper()
+	id := uuid.NewString()
+	add := dto.AddUserRequest{
+		UserID: id, Username: "ordinary", InboundIDs: &[]string{binding},
+		Credentials: dto.ProtocolCredentials{XrayUUID: id},
+	}
+	grant := reconcileRequest{UserID: id, Revision: 1, Add: entryJSON(add)}
+	req := httptest.NewRequest(http.MethodPost, "/reconcileUser", bytes.NewReader(entryJSON(grant)))
+	out := httptest.NewRecorder()
+	s.routes().ServeHTTP(out, req)
+	var ack struct {
+		OK       bool   `json:"ok"`
+		UserID   string `json:"userId"`
+		Revision int64  `json:"revision"`
+	}
+	if out.Code != http.StatusOK || out.Header().Get(awgReceiptHeader) != "1" ||
+		json.Unmarshal(out.Body.Bytes(), &ack) != nil || !ack.OK || ack.UserID != id || ack.Revision != grant.Revision {
+		t.Fatal("ordinary control grant was not acknowledged")
+	}
+	client, _ := personalSourceClient(t, binary, personalSourceProfile{
+		user: core.User{UserID: id, XrayUUID: id}, binding: binding, host: "127.0.0.1", port: 443,
+		network: "raw", security: "none", encryption: "none",
+	})
+	return client, id
+}
+
+func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, config *tls.Config, a *xray.Adapter, binary, binding string) {
+	t.Helper()
+	const marker = "personal-delivery-proof/"
+	var hits atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, marker+host)
+	}))
+	defer target.Close()
+	if target.Listener.Addr().(*net.TCPAddr).IP.String() != "127.0.0.1" {
+		t.Fatal("expected IPv4 loopback marker")
+	}
+	allow := func(client *http.Client, source, phase string) {
+		t.Helper()
+		for until := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+			res, err := client.Get(target.URL)
+			if err != nil {
+				if time.Now().After(until) {
+					t.Fatalf("%s: HTTP marker unavailable", phase)
+				}
+				continue
+			}
+			body, err := io.ReadAll(io.LimitReader(res.Body, 128))
+			closeErr := res.Body.Close()
+			if err != nil || closeErr != nil || res.StatusCode != http.StatusOK || string(body) != marker+source {
+				t.Fatalf("%s: unexpected HTTP marker or address", phase)
+			}
+			return
+		}
+	}
+	const ordinaryIP = "127.0.0.1"
+	ordinary, ordinaryID := bridgeOrdinaryClient(t, s, binary, binding)
+	allow(ordinary, ordinaryIP, "ordinary before personal grant")
+
+	last := dir.serve(t, s, config)
+	dir.signal(t, "ready")
+	dir.wait(t, "client.uri", 55*time.Second)
+	profile := dir.profile(t, binding)
+	grant := last.Load()
+	if grant == nil || grant.UserID == ordinaryID || grant.XrayUUID == ordinaryID || grant.Revision <= 0 || grant.UserID != profile.user.UserID || grant.BindingID != binding || grant.XrayUUID != profile.user.XrayUUID ||
+		grant.LocalIP != profile.localIP || grant.ExpiresAt <= time.Now().UnixMilli() {
+		t.Fatal("issued profile has no matching live personal delivery")
+	}
+	client, ready := personalSourceClient(t, binary, profile)
+	allow(client, bridgePersonalIP, "personal grant")
+	allow(ordinary, ordinaryIP, "ordinary alongside personal grant")
+	if _, err := os.Lstat(filepath.Join(string(dir), "revoked")); !os.IsNotExist(err) {
+		t.Fatal("premature revocation signal")
+	}
+	dir.signal(t, "connected")
+	dir.wait(t, "revoked", 55*time.Second)
+	revoke := last.Load()
+	if revoke == nil || revoke.UserID != grant.UserID || revoke.Revision <= grant.Revision || revoke.ExpiresAt != 0 || time.Now().UnixMilli() >= grant.ExpiresAt {
+		t.Fatal("missing newer withdrawal before grant expiry")
+	}
+	live := func() {
+		t.Helper()
+		if !ready() || !a.Healthy() {
+			t.Fatal("client or server stopped before withdrawal check")
+		}
+		conn, err := net.DialTimeout("tcp4", "127.0.0.1:443", time.Second)
+		if err != nil || conn.Close() != nil {
+			t.Fatal("VLESS listener unavailable after withdrawal")
+		}
+	}
+	deny := func() {
+		t.Helper()
+		live()
+		before := hits.Load()
+		res, err := client.Get(target.URL)
+		if err == nil {
+			_ = res.Body.Close()
+			t.Fatal("revoked profile received an HTTP response")
+		}
+		live()
+		if hits.Load() != before {
+			t.Fatal("revoked profile reached the HTTP marker")
+		}
+	}
+	deny()
+	allow(ordinary, ordinaryIP, "ordinary after personal withdrawal")
+	deny()
+	if last.Load() != revoke || time.Now().UnixMilli() >= grant.ExpiresAt {
+		t.Fatal("withdrawal did not isolate the old profile during its original grant")
+	}
+}

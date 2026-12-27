@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -110,21 +111,81 @@ func (s *Server) handleConfirmedUsers(w http.ResponseWriter, r *http.Request) {
 	results := make([]dto.AddUsersResult, 0, len(req.Users))
 	for _, u := range req.Users {
 		res := dto.AddUsersResult{UserID: u.UserID, OK: true}
-		selected := s.inboundsByAdapter(*u.InboundIDs)
-		for _, a := range scope.adapters {
-			ids := selected[a]
-			var err error
-			if len(ids) == 0 {
-				err = a.RemoveUser(u.UserID)
-			} else {
-				err = a.(core.ScopedUserAdder).AddUserOn(asCoreUser(u), ids)
+		err := s.withRosterRevision(u.UserID, func(id string, current userRevision) error {
+			u.UserID = id
+			if current.Revision != 0 {
+				return s.restoreConfirmedRosterRevision(scope, u, current)
 			}
-			if err != nil {
-				res.OK = false
-				res.Error = "confirmed adapter refused roster update"
+			selected := s.inboundsByAdapter(*u.InboundIDs)
+			var failed bool
+			for _, a := range scope.adapters {
+				ids := selected[a]
+				var err error
+				if len(ids) == 0 {
+					err = a.RemoveUser(id)
+				} else {
+					err = a.(core.ScopedUserAdder).AddUserOn(asCoreUser(u), ids)
+				}
+				failed = failed || err != nil
 			}
+			if failed {
+				return errors.New("confirmed adapter refused roster update")
+			}
+			return nil
+		})
+		if err != nil {
+			res.OK = false
+			res.Error = err.Error()
 		}
 		results = append(results, res)
 	}
 	writeJSON(w, 200, dto.AddUsersResponse{Results: results})
+}
+
+// The push and revision locks are held. A bounded receipt can restore an
+// existing grant only when it contains that grant in full.
+func (s *Server) restoreConfirmedRosterRevision(scope *confirmedRoster, u dto.AddUserRequest, current userRevision) error {
+	if current.AppliedBy == "" || current.AccountingOnly || u.InboundIDs == nil ||
+		u.Credentials.AmneziaWGAllowedIP != "" || u.Credentials.AmneziaWGAllowedIP3 != "" {
+		return errMembershipRevisionRequired
+	}
+	count := len(*u.InboundIDs)
+	if !normalizeRevisionGrant(&u, u.UserID) || len(*u.InboundIDs) != count ||
+		!current.PersonalSource.permitsOrdinary(*u.InboundIDs, current.Revision) || current.Digest != revisionGrantDigest(&u) {
+		return errMembershipRevisionRequired
+	}
+	for _, id := range *u.InboundIDs {
+		a := s.accepted[id]
+		if a == nil || s.owners[id] != a || !slices.Contains(scope.ids, id) || !slices.Contains(scope.adapters, a) {
+			return errMembershipRevisionRequired
+		}
+	}
+	access := s.revisionAccess(u.UserID, &u)
+	if !access.ready() {
+		return errMembershipRevisionRequired
+	}
+	// An adapter may update its cache before reporting a failed live write.
+	// Persist pending first so another partial receipt cannot ACK that cache.
+	// A successful bounded repair preserves the original full receipt's epoch.
+	pending := current
+	pending.AppliedBy = ""
+	if err := s.revisions.save(u.UserID, pending); err != nil {
+		return errRevisionStoreUnavailable
+	}
+	for _, a := range scope.adapters {
+		ids := access.grants[a]
+		if len(ids) == 0 {
+			continue
+		}
+		if err := setReleasedUserAccess(a, access.user, ids, false, current.PersonalSource); err != nil {
+			return errors.New("confirmed adapter refused roster update")
+		}
+		if verifier, ok := a.(userAccessVerifier); ok && !verifier.UserAccessMatches(access.user, ids) {
+			return errors.New("confirmed adapter did not verify roster update")
+		}
+	}
+	if err := s.revisions.save(u.UserID, current); err != nil {
+		return errRevisionStoreUnavailable
+	}
+	return nil
 }

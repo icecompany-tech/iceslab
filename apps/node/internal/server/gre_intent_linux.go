@@ -84,7 +84,7 @@ func (s *Server) installGREEndpointsWithClock(resolve resolveGRE, clock func() t
 				writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "wrong request method")
 				return
 			}
-			if !pinnedGREPanel(r, s.cfg.Payload.PanelClientFingerprint) {
+			if !pinnedPanelClient(r, s.cfg.Payload.PanelClientFingerprint) {
 				writeError(w, http.StatusUnauthorized, "GRE_UNAUTHORIZED", "panel mTLS identity required")
 				return
 			}

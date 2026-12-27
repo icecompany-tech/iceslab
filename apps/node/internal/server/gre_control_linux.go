@@ -2,9 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -64,7 +61,7 @@ func (s *Server) greControlHandlerWithClock(admit greControlAdmission, clock fun
 			http.NotFound(w, r)
 			return
 		}
-		if !pinnedGREPanel(r, s.cfg.Payload.PanelClientFingerprint) {
+		if !pinnedPanelClient(r, s.cfg.Payload.PanelClientFingerprint) {
 			writeError(w, http.StatusUnauthorized, "GRE_UNAUTHORIZED", "panel mTLS identity required")
 			return
 		}
@@ -109,17 +106,6 @@ func (s *Server) greControlHandlerWithClock(admit greControlAdmission, clock fun
 		}
 		writeJSON(w, http.StatusOK, ack)
 	})
-}
-
-func pinnedGREPanel(r *http.Request, fingerprint string) bool {
-	pin, err := hex.DecodeString(fingerprint)
-	if err != nil || len(pin) != sha256.Size || r.TLS == nil || !r.TLS.HandshakeComplete ||
-		len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
-		return false
-	}
-	leaf := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
-	verified := sha256.Sum256(r.TLS.VerifiedChains[0][0].Raw)
-	return leaf == verified && subtle.ConstantTimeCompare(pin, leaf[:]) == 1
 }
 
 func decodeGRECommand(r io.Reader) (greControlCommand, error) {

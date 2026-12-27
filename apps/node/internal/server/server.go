@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/hopguard"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/metrics"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/nativegre"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/payload"
 )
 
@@ -96,6 +98,8 @@ type Config struct {
 	// AWGAbsent proves the absence of both managed devices and their persisted
 	// files in the node namespace when no AWG verifier was registered.
 	AWGAbsent func() bool
+	// AWGDevices admits one or two explicit profile and binding pairs. Nil keeps its route absent.
+	AWGDevices *AWGDevicesConfig
 	// InboundsStorePath is where /applyInbounds persists the latest pushed
 	// state to disk so it survives node-agent restarts. Default
 	// `/etc/iceslab-node/inbounds.json`. Empty means in-memory only
@@ -109,6 +113,15 @@ type Config struct {
 	// GRE supplies the authenticated controller and slot-state directory for
 	// the guarded GRE control plane. A nil configuration leaves it closed.
 	GRE *GREStartup
+	// NativeGRE is independently configured after its kernel and journal
+	// are verified. Nil keeps native GRE requests unavailable.
+	NativeGRE *nativegre.Control
+	// NativeGREInventory reads a local snapshot independently of control requests.
+	NativeGREInventory NativeGREInventorySource
+	// AddressInventory supplies cached diagnostics for the authenticated panel.
+	AddressInventory interface {
+		Snapshot() (dto.AddressSnapshot, bool)
+	}
 	// Geo is the geo directory (phase 9). Nil means this agent keeps none:
 	// /assets answers 404 and a push carrying geo is refused.
 	Geo *geo.Store
@@ -134,6 +147,7 @@ type Config struct {
 }
 
 type Server struct {
+	awgDevices   http.HandlerFunc
 	greControl   http.Handler
 	greAuthorize greDrawingAuthorizer
 	greRetired   func([]dto.ChainGRETunnel) bool
@@ -181,9 +195,10 @@ type Server struct {
 	owners   map[string]core.CoreAdapter
 
 	// accepted excludes inbounds refused by the most recent push (under pushMu).
-	confirmed atomic.Pointer[confirmedRoster]
-	accepted  map[string]core.CoreAdapter
-	revisions *userRevisionStore
+	confirmed      atomic.Pointer[confirmedRoster]
+	accepted       map[string]core.CoreAdapter
+	revisions      *userRevisionStore
+	personalSource personalSourceRegistry
 }
 
 // inboundsByAdapter groups the inbound ids an addUser names by the adapter
@@ -213,6 +228,14 @@ func New(cfg Config) (*Server, error) {
 		revisions: newUserRevisionStore(cfg.InboundsStorePath),
 		logger:    cfg.Logger,
 		collector: metrics.New("/"),
+	}
+	if cfg.AWGDevices != nil {
+		payload := *cfg.Payload
+		s.cfg.Payload = &payload
+		s.cfg.Adapters = slices.Clone(cfg.Adapters)
+		if err := s.configureAWGDevices(*cfg.AWGDevices); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.GRE != nil {
 		if err := s.configureGREStartup(*cfg.GRE); err != nil {
@@ -434,6 +457,9 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
+	if s.cfg.AddressInventory != nil {
+		mux.HandleFunc(dto.AddressInventoryPath, s.handleAddressInventory)
+	}
 	mux.HandleFunc("/core-installations/", func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Payload == nil {
 			writeError(w, 503, "INSTALLER_UNAVAILABLE", "missing enrollment")
@@ -446,6 +472,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v2/addConfirmedUsers", s.handleConfirmedUsers)
 	mux.HandleFunc("/reconcileUser", s.handleReconcileUser)
 	mux.HandleFunc("/v2/reconcileUser", s.handleReconcileUser)
+	if s.awgDevices != nil {
+		mux.HandleFunc(awgDevicesReconcilePath, s.awgDevices)
+	}
+	mux.HandleFunc(dto.PersonalSourcePath, s.handleReconcilePersonalSource)
 	mux.HandleFunc("/entryDrawingState", s.handleEntryState)
 	mux.HandleFunc("/entryRosterEpoch", s.handleEntryRosterEpoch)
 	mux.HandleFunc("/reconcileEntryUser", s.handleEntryUser)
@@ -456,6 +486,8 @@ func (s *Server) routes() http.Handler {
 	if s.greControl != nil {
 		mux.Handle("/gre/", s.greControl)
 	}
+	s.registerNativeGRE(mux)
+	mux.HandleFunc(nativegre.NativeGREInventoryPath, s.handleNativeGREInventory)
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/sessions", s.handleSessions)
 	mux.HandleFunc("/sessions/restart", s.handleSessions)
@@ -595,6 +627,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// serial probing stacked the per-core timeouts into one slow healthcheck.
 	// Fixed-index slots avoid a shared-write race and preserve adapter order.
 	cores := make([]dto.CoreStatus, len(s.cfg.Adapters))
+	var sharedSourceV1 atomic.Bool
 	var wg sync.WaitGroup
 	// The host's resolver, asked beside the cores rather than after them, so a
 	// dead one costs the healthcheck its 2 s once and not on top of the rest.
@@ -619,6 +652,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 				Name:    dto.ProtocolName(adapter.Name()),
 				Running: adapter.Healthy(),
 				Engine:  adapter.Engine(),
+			}
+			if x, ok := adapter.(interface {
+				leasedPersonalSourceAdapter
+				SharedSourceReady() bool
+			}); ok && cs.Name == "xray" && cs.Engine == "xray" && cs.Running && s.revisions != nil && s.revisions.dir != "" &&
+				x.Installed() && x.SharedSourceReady() {
+				sharedSourceV1.Store(true)
 			}
 			idle := s.isIdle(adapter)
 			// Whether its per-user numbers are bytes or presence.
@@ -823,27 +863,51 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		installations = coreinstall.Capability(r.Context(), s.cfg.Payload.NodeID)
 	}
 	greReady := s.cfg.GRE != nil && s.cfg.GRE.compatible && s.greControl != nil && s.greAuthorize != nil
-	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
-		GRETunnelV1:        greReady,
-		GREApplyV1:         greReady,
-		GRERenewalV1:       greReady,
-		GREMultiProtocolV1: greReady && s.cfg.GRE.multiProtocol,
-		CoreInstallations:  installations,
-		Status:             status,
-		Cores:              cores,
-		Chain:              chainStatus,
-		Arch:               core.MachineArch(),
-		Geo:                s.geoStatus(),
-		GeoRestorePending:  s.geoRestorePendingStatus(),
-		Reason:             reason,
-		// The cores the env declares, read now: a bootstrap run or a --remove
-		// since the agent started shows on the next healthcheck (E42).
-		DeclaredEngines: declaredEngines(s.cfg.EnvFile),
-		ChainEngine:     s.chainEngine(),
-		CertNotAfter:    s.certNotAfter(),
-		AgentVersion:    s.cfg.AgentVersion,
-		Policy:          s.policyDrawn(),
+	writeJSON(w, http.StatusOK, healthcheckResponse{
+		HealthcheckResponse: dto.HealthcheckResponse{
+			GRETunnelV1:        greReady,
+			GREApplyV1:         greReady,
+			GRERenewalV1:       greReady,
+			GREMultiProtocolV1: greReady && s.cfg.GRE.multiProtocol,
+			CoreInstallations:  installations,
+			Status:             status,
+			Cores:              cores,
+			Chain:              chainStatus,
+			Arch:               core.MachineArch(),
+			Geo:                s.geoStatus(),
+			GeoRestorePending:  s.geoRestorePendingStatus(),
+			Reason:             reason,
+			// The cores the env declares, read now: a bootstrap run or a --remove
+			// since the agent started shows on the next healthcheck (E42).
+			DeclaredEngines: declaredEngines(s.cfg.EnvFile),
+			ChainEngine:     s.chainEngine(),
+			CertNotAfter:    s.certNotAfter(),
+			AgentVersion:    s.cfg.AgentVersion,
+			Policy:          s.policyDrawn(),
+		},
+		PersonalSourceV1: personalSourceSupported(s.cfg.Adapters),
+		SharedSourceV1:   sharedSourceV1.Load(),
 	})
+}
+
+// healthcheckResponse is kept local to the server package so this health-only
+// capability does not widen the node DTO surface or affect non-health routes.
+type healthcheckResponse struct {
+	dto.HealthcheckResponse
+	PersonalSourceV1 bool `json:"personalSourceV1,omitempty"`
+	SharedSourceV1   bool `json:"sharedSourceV1,omitempty"`
+}
+
+func personalSourceSupported(adapters []core.CoreAdapter) bool {
+	for _, adapter := range adapters {
+		if adapter.Name() == "xray" {
+			_, ok := adapter.(personalSourceAdapter)
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // policyDrawnReporter is the core that renders the node policy into its own
@@ -974,9 +1038,8 @@ func (s *Server) handleAddUser(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		return
 	}
-	if healthyFailed := s.addUser(req); len(healthyFailed) > 0 {
-		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
-			fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", ")))
+	if err := s.applyRosterUser(req, false); err != nil {
+		replyRosterWriteError(w, err)
 		return
 	}
 	// Debug and without the username (A-265): a line per user per push in the
@@ -1003,9 +1066,9 @@ func (s *Server) handleAddUsers(w http.ResponseWriter, r *http.Request) {
 	failed := 0
 	for _, u := range req.Users {
 		res := dto.AddUsersResult{UserID: u.UserID, OK: true}
-		if healthyFailed := s.addUser(u); len(healthyFailed) > 0 {
+		if err := s.applyRosterUser(u, true); err != nil {
 			res.OK = false
-			res.Error = fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", "))
+			res.Error = err.Error()
 			failed++
 		}
 		results = append(results, res)
@@ -1089,21 +1152,28 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Same best-effort semantics as handleAddUser, see comment there.
-	var healthyFailed []string
-	for _, adapter := range s.cfg.Adapters {
-		isHealthy := adapter.Healthy()
-		if err := adapter.RemoveUser(req.UserID); err != nil {
-			if isHealthy {
-				s.logger.Error("adapter removeUser failed", "core", adapter.Name(), "err", err)
-				healthyFailed = append(healthyFailed, adapter.Name())
-			} else {
-				s.logger.Warn("adapter removeUser failed (dormant, ignored)", "core", adapter.Name(), "err", err)
+	if err := s.withRosterRevision(req.UserID, func(id string, current userRevision) error {
+		if current.Revision != 0 {
+			return errMembershipRevisionRequired
+		}
+		var failed []string
+		for _, adapter := range s.cfg.Adapters {
+			isHealthy := adapter.Healthy()
+			if err := adapter.RemoveUser(id); err != nil {
+				if isHealthy {
+					s.logger.Error("adapter removeUser failed", "core", adapter.Name(), "err", err)
+					failed = append(failed, adapter.Name())
+				} else {
+					s.logger.Warn("adapter removeUser failed (dormant, ignored)", "core", adapter.Name(), "err", err)
+				}
 			}
 		}
-	}
-	if len(healthyFailed) > 0 {
-		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
-			fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", ")))
+		if len(failed) != 0 {
+			return fmt.Errorf("active adapters failed: %s", strings.Join(failed, ", "))
+		}
+		return nil
+	}); err != nil {
+		replyRosterWriteError(w, err)
 		return
 	}
 
@@ -1239,6 +1309,10 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		s.replyAWGRetirement(w, req, !owned && failed == 0 && !o.rosterUnconfirmed)
 		return
 	}
+	if o.xrayRetirementPending {
+		writeError(w, http.StatusServiceUnavailable, "ADAPTER_FAILED", "Xray inbound retirement is not confirmed")
+		return
+	}
 	if failed > 0 {
 		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
 			fmt.Sprintf("%d/%d inbounds failed to apply: %s",
@@ -1301,13 +1375,14 @@ func (s *Server) applyPush(
 // pushOutcome is applyPush with the parts the cores refused named, which is
 // what persistAccepted needs to store only what they took.
 type pushOutcome struct {
-	greRefused           bool
-	rosterUnconfirmed    bool
-	stageFailed          bool
-	awgRetirementPending bool
-	entryRefused         bool // protected handover was unavailable before any inbound was applied
-	applied, failed      int
-	reasons              []string
+	greRefused            bool
+	rosterUnconfirmed     bool
+	stageFailed           bool
+	awgRetirementPending  bool
+	xrayRetirementPending bool
+	entryRefused          bool // protected handover was unavailable before any inbound was applied
+	applied, failed       int
+	reasons               []string
 	// refused holds indexes into req.Inbounds whose adapter returned an error.
 	refused map[int]bool
 	// chainRefused: the chain block did not apply (or this agent runs no
@@ -1745,6 +1820,9 @@ func (s *Server) applyPushKept(
 				s.idleMu.Unlock()
 			} else {
 				o.rosterUnconfirmed = true
+				if adapter.Name() == "xray" {
+					o.xrayRetirementPending = true
+				}
 			}
 			for id, owner := range s.accepted {
 				if owner == adapter {

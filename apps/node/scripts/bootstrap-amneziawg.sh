@@ -58,7 +58,7 @@ amneziawg_loaded() { grep -q '^amneziawg ' /proc/modules 2>/dev/null; }
 # ties it to a module file, since both generations report version 1.0.0.
 MARKER="${AWG_MODULE_MARKER:-/var/lib/iceslab-node/amneziawg-module}"
 
-# The module this script built, as a fact the agent can check (Ф7.1): its
+# The module this script built, as a fact the agent can check (Р¤7.1): its
 # version (the tag without the v, the manifest's form) and the srcversion of
 # that build. The agent reports the version only while the loaded module has
 # that srcversion; /sys/module says 1.0.0 for every generation.
@@ -80,6 +80,38 @@ unwire_env() {
     AMNEZIAWG_MODULE_VERSION AMNEZIAWG_MODULE_SRCVERSION
 }
 
+# awg-quick may echo configuration lines to either stream. Keep systemd's
+# start/stop and exit-status records, but do not journal these two tools'
+# raw output for the agent-managed interfaces.
+awg_unit_privacy() {
+  local root=$1 action=$2 iface dir file tmp
+  local content=$'# Managed by IceSLab AWG\n[Service]\nStandardOutput=null\nStandardError=null'
+  [[ "$action" == install || "$action" == remove ]] || return 1
+  for iface in awg0 awg3; do
+    dir="$root/awg-quick@$iface.service.d"
+    file="$dir/90-iceslab-awg-privacy.conf"
+    [[ ! -L "$dir" && ! -L "$file" ]] || return 1
+    if [[ -e "$file" ]]; then
+      if [[ ! -f "$file" ]] || ! cmp -s "$file" <(printf '%s\n' "$content"); then
+        [[ "$action" == remove ]] && continue
+        return 1
+      fi
+      if [[ "$action" == remove ]]; then
+        rm -f -- "$file" || return 1
+        rmdir -- "$dir" 2>/dev/null || true
+      fi
+    elif [[ "$action" == install ]]; then
+      [[ -d "$dir" ]] || mkdir -m 0755 -- "$dir" || return 1
+      tmp=$(mktemp "$dir/.iceslab.XXXXXXXX") || return 1
+      if ! printf '%s\n' "$content" >"$tmp" || ! chmod 0644 "$tmp" || ! ln -T -- "$tmp" "$file"; then
+        rm -f -- "$tmp"
+        return 1
+      fi
+      rm -f -- "$tmp" || return 1
+    fi
+  done
+}
+
 # --remove: the tools (awg, awg-quick, their unit template, man pages and
 # completions), the kernel module from DKMS with its sources, the build trees,
 # and the interface configs the agent rendered (the panel pushes them again,
@@ -93,6 +125,21 @@ unwire_env() {
 # Running = any AmneziaWG interface up, the users' awg0 and a cascade leg's
 # awg-l<n> alike.
 remove_core() {
+  if [[ -e /etc/amnezia/amneziawg/device-scope.json || -L /etc/amnezia/amneziawg/device-scope.json ]]; then
+    fail "AWG devices enrolled. Preserve both journals and use a compatible in-place agent update."
+  fi
+  # One journal can survive an interrupted enrollment. Only grep status 1
+  # proves that an existing regular file has no device marker.
+  for journal in /etc/amnezia/amneziawg/awg0.state.json /etc/amnezia/amneziawg/awg3.state.json; do
+    [[ ! -L "$journal" ]] || fail "Cannot verify AWG device journal"
+    [[ -e "$journal" ]] || continue
+    [[ -f "$journal" ]] || fail "Cannot verify AWG device journal"
+    if LC_ALL=C /usr/bin/grep -sF deviceJournal "$journal" >/dev/null; then
+      fail "AWG device journal requires a compatible in-place update"
+    elif [[ $? -ne 1 ]]; then
+      fail "Cannot read AWG device journal"
+    fi
+  done
   local up="" v
   up="$(ip -o link show type amneziawg 2>/dev/null | awk -F': ' '{print $2}' | tr '\n' ' ' || true)"
   if [[ -z "${up// /}" ]] && command -v awg >/dev/null 2>&1; then
@@ -100,6 +147,7 @@ remove_core() {
   fi
   up="${up% }"
   node_env_refuse_if_running amneziawg "${up:+interfaces up: $up}"
+  awg_unit_privacy /etc/systemd/system remove || fail "check AWG unit overrides before removal"
   rm -f "$(command -v awg-quick 2>/dev/null || echo /usr/bin/awg-quick)" "$(command -v awg 2>/dev/null || echo /usr/bin/awg)"
   rm -f /usr/lib/systemd/system/awg-quick@.service /lib/systemd/system/awg-quick@.service \
     /usr/share/man/man8/awg.8 /usr/share/man/man8/awg-quick.8 \
@@ -135,7 +183,7 @@ if [[ "$NODE_ENV_REMOVE" == 1 ]]; then
   exit 0
 fi
 
-# ───── 1. Distro check ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 1. Distro check в”Ђв”Ђв”Ђв”Ђв”Ђ
 [[ -r /etc/os-release ]] || fail "Cannot read /etc/os-release; unsupported distro"
 . /etc/os-release
 case "${ID:-}" in
@@ -144,7 +192,7 @@ case "${ID:-}" in
 esac
 if [[ $probe == 0 ]]; then log "Detected $PRETTY_NAME"; fi
 
-# ───── Pinned upstream refs ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ Pinned upstream refs в”Ђв”Ђв”Ђв”Ђв”Ђ
 #
 # Both of these used to be `git clone --depth 1` of the default branch, so the
 # module a node got was whatever upstream had pushed that morning. Two nodes
@@ -152,7 +200,7 @@ if [[ $probe == 0 ]]; then log "Detected $PRETTY_NAME"; fi
 # no way to know: the fleet drifted silently and only DPI would ever have said
 # so.
 #
-# Ф7.1 (owner's decision 23.09, measured in Ф7.0 on se-02 26.09,
+# Р¤7.1 (owner's decision 23.09, measured in Р¤7.0 on se-02 26.09,
 # docs/plan/f70-results.md): the 3.1 module and the 3.1 tools. The 3.1 module
 # carries a 1.x interface and a 3.1 interface side by side, and the 1.x
 # interface this node already serves keeps working as the agent renders it:
@@ -160,17 +208,17 @@ if [[ $probe == 0 ]]; then log "Detected $PRETTY_NAME"; fi
 # controls. So moving a node to this pin re-issues nothing; a 3.1 interface is
 # a separate, later step.
 #
-# ⚠ The tag carries the AmneziaWG PROTOCOL generation (the v1 / v3 in front).
+# вљ  The tag carries the AmneziaWG PROTOCOL generation (the v1 / v3 in front).
 # Moving to another one is not a version bump: the test beside this file holds
 # the generation to v3.1, and moving it is a decision about the operator's
 # PEOPLE, taken with that test in the same commit.
 #
-# ⚠ Both module generations call themselves 1.0.0 (/sys/module, modinfo), so
+# вљ  Both module generations call themselves 1.0.0 (/sys/module, modinfo), so
 # the version the agent reports comes from what THIS script installed, kept
 # with the build's srcversion (MARKER below) and honoured by the agent only
 # while the loaded module is that build.
 #
-# ⚠ The tools tag ends in `-2` and that is part of the TAG, not a packaging
+# вљ  The tools tag ends in `-2` and that is part of the TAG, not a packaging
 # suffix: upstream has both v1.0.20260618 and v1.0.20260618-2, at different
 # commits. Verified against the GitHub API before this was written.
 #
@@ -232,14 +280,14 @@ if amneziawg_loaded && ! module_matches; then
   [[ -z "$active" ]] || fail "a different AWG module is serving interfaces; schedule maintenance before replacing it"
 fi
 
-# ───── 2. Prereqs ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 2. Prereqs в”Ђв”Ђв”Ђв”Ђв”Ђ
 log "Installing apt prereqs"
 DEBIAN_FRONTEND=noninteractive apt-get update -y
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
   software-properties-common gnupg ca-certificates curl \
   build-essential dkms git libmnl-dev pkg-config wireguard-tools
 
-# ───── 2a. Packages of the Amnezia PPA ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 2a. Packages of the Amnezia PPA в”Ђв”Ђв”Ђв”Ђв”Ђ
 #
 # Stand, ru-02 26.09: a node set up by hand earlier still carried the PPA's
 # amneziawg 1.0.20210914, its dkms package and tools from 2021 next to the
@@ -257,7 +305,7 @@ ppa_packages() {
     | awk '$2 == "installed" { print $1 }' || true
 }
 # Secure Boot refuses an unsigned module at load time, after a build that took
-# minutes and looked fine (Ф7.0: our DKMS build is unsigned, "tainting
+# minutes and looked fine (Р¤7.0: our DKMS build is unsigned, "tainting
 # kernel"). Asked BEFORE anything is built. mokutil where it exists; else the
 # EFI variable itself, whose last byte is 1 when Secure Boot is on.
 secure_boot_on() {
@@ -311,7 +359,7 @@ clone_pinned() {
   log "$repo pinned at $tag ($sha)"
 }
 
-# ───── 3. Kernel module via DKMS ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 3. Kernel module via DKMS в”Ђв”Ђв”Ђв”Ђв”Ђ
 AWG_MODULE_REPO=https://github.com/amnezia-vpn/amneziawg-linux-kernel-module.git
 AWG_MODULE_DIR=/usr/src/amneziawg-src
 
@@ -393,13 +441,13 @@ fi
 
 module_matches || fail "the running kernel did not confirm the selected module"
 
-# ───── 4. AWG userspace tools ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 4. AWG userspace tools в”Ђв”Ђв”Ђв”Ђв”Ђ
 AWG_TOOLS_REPO=https://github.com/amnezia-vpn/amneziawg-tools.git
 AWG_TOOLS_DIR=/usr/src/amneziawg-tools-build
 
 # The tools already there, if they are the wanted tag: `awg --version` says
 # "amneziawg-tools v3.1.20260812 - ...". Anything else (the 1.x tools of a
-# node from before Ф7.1, wireguard-tools under the name awg) is rebuilt.
+# node from before Р¤7.1, wireguard-tools under the name awg) is rebuilt.
 TOOLS_NOW=""
 if command -v awg >/dev/null && command -v awg-quick >/dev/null; then
   TOOLS_NOW="$(awg --version 2>&1 || true)"
@@ -425,13 +473,25 @@ else
   log "awg-quick: $(command -v awg-quick)"
 fi
 
-# ───── 5. Verify ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 5. Verify в”Ђв”Ђв”Ђв”Ђв”Ђ
 command -v awg     >/dev/null || fail "awg binary not found after install"
 command -v awg-quick >/dev/null || fail "awg-quick binary not found after install"
 
 module_matches && tools_match || fail "the running module and installed tools did not match the requested pair"
 
-# ───── 6. IP forwarding ─────
+if [[ -d /etc/systemd/system ]]; then
+  awg_unit_privacy /etc/systemd/system install || fail "cannot protect AWG unit output"
+  if [[ -d /run/systemd/system ]]; then
+    systemctl daemon-reload
+    for iface in awg0 awg3; do
+      for property in StandardOutput StandardError; do
+        [[ "$(systemctl show "awg-quick@$iface.service" --property="$property" --value)" == null ]] || fail "check AWG unit output overrides"
+      done
+    done
+  fi
+fi
+
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 6. IP forwarding в”Ђв”Ђв”Ђв”Ђв”Ђ
 SYSCTL_CONF=/etc/sysctl.d/99-awg.conf
 if [[ ! -f "$SYSCTL_CONF" ]]; then
   log "Enabling IP forwarding"
@@ -440,9 +500,9 @@ if [[ ! -f "$SYSCTL_CONF" ]]; then
   sysctl --system >/dev/null
 fi
 
-# ───── 7. Agent env ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 7. Agent env в”Ђв”Ђв”Ђв”Ђв”Ђ
 wire_env
 node_env_done amneziawg
 
-# ───── 8. Summary ─────
+# в”Ђв”Ђв”Ђв”Ђв”Ђ 8. Summary в”Ђв”Ђв”Ђв”Ђв”Ђ
 log "AmneziaWG is ready: module $(marker_tag) (srcversion $(loaded_src)), tools $AWG_TOOLS_TAG"

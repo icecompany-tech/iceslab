@@ -62,26 +62,12 @@ func (s *Server) handleReconcileUser(w http.ResponseWriter, r *http.Request) {
 	var add *dto.AddUserRequest
 	if req.Add != nil {
 		add = new(dto.AddUserRequest)
-		if err := readStrictJSON(bytes.NewReader(req.Add), add); err != nil || !strings.EqualFold(add.UserID, req.UserID) || add.InboundIDs == nil || len(*add.InboundIDs) == 0 {
+		if err := readStrictJSON(bytes.NewReader(req.Add), add); err != nil || !normalizeRevisionGrant(add, req.UserID) {
 			writeError(w, 400, "INVALID_BODY", "expected matching user and nonempty inboundIds")
 			return
 		}
-		add.UserID = req.UserID
-		ids := *add.InboundIDs
-		for _, id := range ids {
-			if strings.TrimSpace(id) == "" || strings.Contains(id, ",") {
-				writeError(w, 400, "INVALID_BODY", "invalid inbound id")
-				return
-			}
-		}
-		slices.Sort(ids)
-		*add.InboundIDs = slices.Compact(ids)
 	}
-	// Marshal the typed, normalized set. Whitespace, object key order and
-	// repeated inbound IDs do not turn an identical retry into a conflict.
-	data, _ := json.Marshal(add)
-	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
+	digest := revisionGrantDigest(add)
 	// Both reconcile handlers lock node ownership before the per-user file.
 	s.pushMu.RLock()
 	defer s.pushMu.RUnlock()
@@ -114,6 +100,10 @@ func (s *Server) handleReconcileUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "REVISION_CONFLICT", "different desired state at the same revision")
 		return
 	}
+	if add != nil && !current.PersonalSource.permitsOrdinary(*add.InboundIDs, req.Revision) {
+		writeError(w, 409, "PERSONAL_SOURCE_REQUIRES_REVOCATION", "ordinary access requires a confirmed release and different bindings")
+		return
+	}
 	if add != nil {
 		owned, err := s.storedEntryOwner()
 		if err != nil {
@@ -127,62 +117,130 @@ func (s *Server) handleReconcileUser(w http.ResponseWriter, r *http.Request) {
 	}
 	accountingOnly := s.sharedSecretAccess()
 	access := s.revisionAccess(req.UserID, add)
-	// An unrepresentable scope must take the normal apply path so any old
-	// whole-core grant is removed even if the ledger still has a receipt.
-	applied := access.complete && current.Revision == req.Revision &&
-		current.AppliedBy == store.epoch && current.AccountingOnly == accountingOnly
-	if applied && !s.receiptReady(access) {
-		// A stopped core can lose live membership without a binding push. Mark
-		// the receipt pending so the next attempt repairs it before confirming.
-		current.AppliedBy = ""
-		if err := store.save(req.UserID, current); err != nil {
-			stateFailure()
-			return
-		}
-		writeError(w, 503, "ADAPTER_FAILED", "requested inbounds are unavailable")
+	if add != nil && current.PersonalSource != nil && !access.complete {
+		writeError(w, 409, "PERSONAL_SOURCE_BINDINGS_UNAVAILABLE", "all alternate bindings must be accepted")
 		return
 	}
-	if !applied {
-		// The initial transition may follow a legacy failure that already
-		// updated the process cache. Require repair on first contact as well.
-		pending := current.Revision != 0 && current.AppliedBy == ""
-		recovering := pending || store.syncedEpoch.Load() != store.epoch
-		next := userRevision{Revision: req.Revision, Digest: digest}
-		if err := store.save(req.UserID, next); err != nil {
+	if err := s.applyUserRevision(access, current, req.Revision, digest, accountingOnly); err != nil {
+		if errors.Is(err, errRevisionStoreUnavailable) {
 			stateFailure()
-			return
+		} else {
+			writeError(w, 503, "ADAPTER_FAILED", err.Error())
 		}
-		if !s.setRevisionUser(access, recovering) {
-			writeError(w, 503, "ADAPTER_FAILED", "desired state was not applied to all requested inbounds")
-			return
-		}
-		if recovering {
-			store.syncedEpoch.Store(store.epoch)
-		}
-		next.AccountingOnly = accountingOnly
-		next.AppliedBy = store.epoch
-		if err := store.save(req.UserID, next); err != nil {
-			stateFailure()
-			return
-		}
-	} else if err := syncRevisionDirectory(store.dir); err != nil {
-		// An earlier atomic rename might have succeeded while the final
-		// directory fsync failed. Never turn that result into a durable ACK.
-		stateFailure()
 		return
+	}
+	if add == nil && current.PersonalSource != nil {
+		s.forgetPersonalSourceLocked(req.UserID)
 	}
 	if accountingOnly {
 		writeError(w, http.StatusNotImplemented, "ACCOUNTING_ONLY", "MTProto membership is accounting only; the inbound uses a shared secret")
 		return
 	}
-	if !s.markAWGReceipt(w, r, add) {
+	provedAWG := s.canProveAWG(add)
+	if !markAWGReceipt(w, r, add, provedAWG) {
 		return
+	}
+	if add == nil && current.PersonalSource != nil && current.PersonalSource.RevokedAt != req.Revision {
+		if !provedAWG {
+			writeError(w, 503, "AWG_CHECK_UNAVAILABLE", "cannot confirm WireGuard state after personal source release")
+			return
+		}
+		confirmed, err := store.load(req.UserID)
+		if err != nil || confirmed.PersonalSource == nil || confirmed.Revision != req.Revision ||
+			confirmed.Digest != digest || confirmed.AppliedBy != store.epoch {
+			w.Header().Del(awgReceiptHeader)
+			stateFailure()
+			return
+		}
+		confirmed.PersonalSource.RevokedAt = req.Revision
+		if err := store.save(req.UserID, confirmed); err != nil {
+			w.Header().Del(awgReceiptHeader)
+			stateFailure()
+			return
+		}
 	}
 	writeJSON(w, 200, struct {
 		OK       bool   `json:"ok"`
 		UserID   string `json:"userId"`
 		Revision int64  `json:"revision"`
 	}{true, req.UserID, req.Revision})
+}
+
+func normalizeRevisionGrant(add *dto.AddUserRequest, userID string) bool {
+	if !strings.EqualFold(add.UserID, userID) || add.InboundIDs == nil || len(*add.InboundIDs) == 0 {
+		return false
+	}
+	ids := slices.Clone(*add.InboundIDs)
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || strings.Contains(id, ",") {
+			return false
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	add.UserID, add.InboundIDs = userID, &ids
+	return true
+}
+
+func revisionGrantDigest(add *dto.AddUserRequest) string {
+	// Order and repetition in the normalized scope do not change the grant.
+	data, _ := json.Marshal(add)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+var errRevisionStoreUnavailable = errors.New("REVISION_STORE_UNAVAILABLE")
+
+// Called with pushMu and the subject's revision lock held. An exact full-roster
+// restore uses the same durable apply and live checks as normal reconciliation.
+func (s *Server) applyUserRevision(access revisionAccess, current userRevision, revision int64, digest string, accountingOnly bool) error {
+	store := s.revisions
+	id := access.user.UserID
+	// An unrepresentable scope must take the normal apply path so any old
+	// whole-core grant is removed even if the ledger still has a receipt.
+	applied := access.complete && current.Revision == revision &&
+		current.AppliedBy == store.epoch && current.AccountingOnly == accountingOnly
+	if applied && !s.receiptReady(access) {
+		// A stopped core can lose live membership without a binding push. Mark
+		// the receipt pending so the next attempt repairs it before confirming.
+		current.AppliedBy = ""
+		if err := store.save(id, current); err != nil {
+			return errRevisionStoreUnavailable
+		}
+		return errors.New("requested inbounds are unavailable")
+	}
+	if !applied {
+		// The initial transition may follow a legacy failure that already
+		// updated the process cache. Require repair on first contact as well.
+		pending := current.Revision != 0 && current.AppliedBy == ""
+		recovering := pending || store.syncedEpoch.Load() != store.epoch
+		next := userRevision{Revision: revision, Digest: digest}
+		if current.PersonalSource != nil {
+			closed := *current.PersonalSource
+			closed.Closed = true
+			next.PersonalSource = &closed
+		}
+		if err := store.save(id, next); err != nil {
+			return errRevisionStoreUnavailable
+		}
+		access.personalSource = current.PersonalSource
+		if !s.setRevisionUser(access, recovering) {
+			return errors.New("desired state was not applied to all requested inbounds")
+		}
+		if recovering {
+			store.syncedEpoch.Store(store.epoch)
+		}
+		next.AccountingOnly = accountingOnly
+		next.AppliedBy = store.epoch
+		if err := store.save(id, next); err != nil {
+			return errRevisionStoreUnavailable
+		}
+	} else if err := syncRevisionDirectory(store.dir); err != nil {
+		// An earlier atomic rename might have succeeded while the final
+		// directory fsync failed. Never turn that result into a durable ACK.
+		return errRevisionStoreUnavailable
+	}
+	return nil
 }
 
 // An unsuccessful application can change a core's cache before IO fails.
@@ -197,9 +255,10 @@ type synchronousUserAdapter interface {
 }
 
 type revisionAccess struct {
-	user     core.User
-	grants   map[core.CoreAdapter][]string
-	complete bool
+	user           core.User
+	grants         map[core.CoreAdapter][]string
+	complete       bool
+	personalSource *personalSourceRevision
 }
 
 // The push lock protects both accepted and owners through the receipt. All
@@ -316,7 +375,11 @@ func (s *Server) requireAWGProof(w http.ResponseWriter, r *http.Request, add *dt
 // Called only after every adapter applied or rechecked the revision and the
 // receipt is durable. Recheck an absent device as the configuration can change.
 func (s *Server) markAWGReceipt(w http.ResponseWriter, r *http.Request, add *dto.AddUserRequest) bool {
-	if s.canProveAWG(add) {
+	return markAWGReceipt(w, r, add, s.canProveAWG(add))
+}
+
+func markAWGReceipt(w http.ResponseWriter, r *http.Request, add *dto.AddUserRequest, proved bool) bool {
+	if proved {
 		w.Header().Set(awgReceiptHeader, "1")
 	} else if requiresAWGProof(r, add) {
 		writeError(w, 503, "AWG_CHECK_UNAVAILABLE", "cannot confirm WireGuard state")
@@ -357,30 +420,52 @@ func (s *Server) setRevisionUser(access revisionAccess, recover bool) bool {
 	ok := true
 	for _, a := range s.cfg.Adapters {
 		ids := access.grants[a]
-		scoped, isScoped := a.(core.ScopedUserAdder)
-		var err error
-		if strict, yes := a.(synchronousUserAdapter); yes {
-			err = strict.SetUserAccess(user, ids, recover)
-		} else {
-			switch {
-			case len(ids) == 0:
-				err = a.RemoveUser(user.UserID)
-			case isScoped:
-				err = scoped.AddUserOn(user, ids)
-			default:
-				err = a.AddUser(user)
-			}
-			if err == nil && recover {
-				if syncer, yes := a.(userStateResyncer); yes {
-					err = syncer.SyncUserState(user.UserID)
-				}
-			}
-		}
-		if err != nil {
+		if err := setReleasedUserAccess(a, user, ids, recover, access.personalSource); err != nil {
 			ok = false
 		}
 	}
 	return ok && access.ready()
+}
+
+type releasedPersonalSourceAdder interface {
+	AddUserOnAfterPersonalSource(core.User, []string, []string) error
+}
+
+func setReleasedUserAccess(a core.CoreAdapter, user core.User, ids []string, recover bool, personal *personalSourceRevision) error {
+	if personal == nil || len(ids) == 0 || a.Name() != "xray" || a.Engine() != "xray" {
+		return setAdapterUserAccess(a, user, ids, recover)
+	}
+	adder, ok := a.(releasedPersonalSourceAdder)
+	if !ok {
+		return errMembershipRevisionRequired
+	}
+	if err := adder.AddUserOnAfterPersonalSource(user, ids, personal.Bindings); err != nil {
+		return err
+	}
+	if syncer, ok := a.(userStateResyncer); ok && recover {
+		return syncer.SyncUserState(user.UserID)
+	}
+	return nil
+}
+
+func setAdapterUserAccess(a core.CoreAdapter, user core.User, ids []string, recover bool) error {
+	if strict, ok := a.(synchronousUserAdapter); ok {
+		return strict.SetUserAccess(user, ids, recover)
+	}
+	scoped, isScoped := a.(core.ScopedUserAdder)
+	var err error
+	switch {
+	case len(ids) == 0:
+		err = a.RemoveUser(user.UserID)
+	case isScoped:
+		err = scoped.AddUserOn(user, ids)
+	default:
+		err = a.AddUser(user)
+	}
+	if syncer, ok := a.(userStateResyncer); ok && err == nil && recover {
+		return syncer.SyncUserState(user.UserID)
+	}
+	return err
 }
 
 // A configured mtg secret keeps working independently of individual roster

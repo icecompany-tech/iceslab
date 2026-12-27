@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -33,8 +34,65 @@ type userRevision struct {
 	Digest   string `json:"digest"`
 	// Empty between acceptance and successful application. A different process
 	// must replay even an applied request to rebuild volatile adapter rosters.
-	AppliedBy      string `json:"appliedBy,omitempty"`
-	AccountingOnly bool   `json:"accountingOnly,omitempty"`
+	AppliedBy      string                  `json:"appliedBy,omitempty"`
+	AccountingOnly bool                    `json:"accountingOnly,omitempty"`
+	PersonalSource *personalSourceRevision `json:"personalSource,omitempty"`
+}
+
+type personalSourceRevision struct {
+	LeaseID      string `json:"leaseId"`
+	LeaseVersion int64  `json:"leaseVersion"`
+	ExpiresAt    int64  `json:"expiresAt"`
+	Closed       bool   `json:"closed,omitempty"`
+	// Empty history means the record predates binding tracking. It cannot
+	// authorize a transition to ordinary access.
+	Bindings  []string `json:"bindings,omitempty"`
+	RevokedAt int64    `json:"revokedAt,omitempty"`
+}
+
+const maxPersonalBindingHistory = 128
+
+func (p *personalSourceRevision) valid(revision int64) bool {
+	if !canonicalPersonalUUID(p.LeaseID) || p.LeaseVersion <= 0 || p.ExpiresAt <= 0 ||
+		p.RevokedAt < 0 || p.RevokedAt > revision || p.RevokedAt != 0 && !p.Closed || len(p.Bindings) > maxPersonalBindingHistory {
+		return false
+	}
+	for i, id := range p.Bindings {
+		if !canonicalPersonalUUID(id) || i > 0 && p.Bindings[i-1] >= id {
+			return false
+		}
+	}
+	return true
+}
+
+func personalBindingHistory(previous *personalSourceRevision, binding string) ([]string, bool) {
+	if previous == nil {
+		return []string{binding}, true
+	}
+	if len(previous.Bindings) == 0 || slices.Contains(previous.Bindings, binding) {
+		return previous.Bindings, true
+	}
+	if len(previous.Bindings) == maxPersonalBindingHistory {
+		return nil, false
+	}
+	ids := append(slices.Clone(previous.Bindings), binding)
+	slices.Sort(ids)
+	return ids, true
+}
+
+func (p *personalSourceRevision) permitsOrdinary(ids []string, revision int64) bool {
+	if p == nil {
+		return true
+	}
+	if p.RevokedAt <= 0 || revision <= p.RevokedAt || len(p.Bindings) == 0 || len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		if !canonicalPersonalUUID(id) || slices.Contains(p.Bindings, id) {
+			return false
+		}
+	}
+	return true
 }
 
 func newUserRevisionStore(inboundStore string) *userRevisionStore {
@@ -96,7 +154,7 @@ func (s *userRevisionStore) load(id string) (userRevision, error) {
 	if err != nil {
 		return state, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 512 {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 8192 {
 		return state, errors.New("invalid stored revision file")
 	}
 	data, err := os.ReadFile(path)
@@ -109,6 +167,9 @@ func (s *userRevisionStore) load(id string) (userRevision, error) {
 	d, err := hex.DecodeString(state.Digest)
 	if err != nil || len(d) != sha256.Size || state.Revision <= 0 {
 		return state, errors.New("invalid stored revision")
+	}
+	if p := state.PersonalSource; p != nil && !p.valid(state.Revision) {
+		return state, errors.New("invalid personal source revision")
 	}
 	return state, nil
 }

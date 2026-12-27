@@ -14,6 +14,37 @@ The agent reads the following environment variables.
 | `NODE_HOST` | `0.0.0.0` | Listen address for the panel-facing mTLS HTTPS server. |
 | `NODE_PORT` | `1337` | Listen port for the mTLS HTTPS server. |
 
+### Address inventory (Linux)
+
+`GET /v1/address-inventory` serves a cached snapshot to the verified, pinned
+panel mTLS client. The agent reads rtnetlink on startup, every minute and after
+link, address or route changes. A refresh can temporarily leave the endpoint
+unavailable.
+
+External measurements are disabled when `NODE_ADDRESS_REFLECTORS` is unset.
+To enable them, configure a JSON array of two operator-controlled reflectors
+with distinct IDs, hosts and destination IPs. Supply `ipv4` and/or `ipv6` for
+each, or use a literal IP in the HTTPS URL. Example with documentation addresses:
+
+```json
+[
+  {"id":"egress-a","url":"https://observer-a.example/peer","ipv4":"192.0.2.10","ipv6":"2001:db8::10"},
+  {"id":"egress-b","url":"https://observer-b.example/peer","ipv4":"198.51.100.20","ipv6":"2001:db8::20"}
+]
+```
+
+Each observer returns HTTP 200 with one plain-text source IP in the request's
+family. The agent verifies the HTTPS certificate for the configured host with
+system trust roots. It uses fixed destinations, without DNS, proxy or redirects,
+and binds both the source address and its interface. Bind or transport failures
+are reported as unavailable. Invalid configuration leaves external measurements
+off.
+
+Interface labels in both addresses and routes keep ordinary Linux names.
+Names that cannot be represented as plain inventory labels use `ifname:`
+followed by lowercase hex of the original bytes. These labels are for display
+and correlation only. Address IDs and socket binding use the kernel name.
+
 ### Hysteria
 
 | Var | Default | Description |
@@ -74,6 +105,15 @@ sudo bash apps/node/scripts/bootstrap-amneziawg.sh
 ```
 
 Installs the upstream PPA (Ubuntu/Debian only), pulls `amneziawg`, `amneziawg-tools`, `amneziawg-dkms`, then verifies the kernel module loads. On DKMS failure (ARM containers, custom kernels) the script prints the userspace `amneziawg-go` fallback path; throughput drops from kernel-native (~92 Mbps) to userspace (~33 Mbps) but the inbound still works.
+
+### Multiple AWG devices on a lab node
+
+The Linux agent can register one or two explicit profile and binding pairs.
+This requires a pinned panel, the current systemd unit and both
+`NODE_AWG_DEVICES` and `NODE_AWG_DEVICE_KEY_DIR`. Enrollment persists
+across restarts and prevents an ordinary reset or downgrade. Review
+[the AWG device procedure](../../scripts/ops/e4-awg-devices-ru.md)
+before enabling it. Keep the variables unset on existing legacy nodes.
 
 ## Build
 
