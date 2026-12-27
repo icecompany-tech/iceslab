@@ -161,8 +161,9 @@ func (p pairPeer) step(t *testing.T, phase byte) {
 	pairWait(t, p.control, phase)
 }
 
+// Keep the failing assertion line in each phase. The CI runner reports
+// source locations and known error classes, never the raw process log.
 func runPairPeer(t *testing.T, ns uint64) {
-	t.Helper()
 	control := pairSocket(t, os.NewFile(3, "pair"))
 	pairSend(t, control, 'R')
 	pairWait(t, control, 'P')
@@ -205,7 +206,6 @@ func runPairPeer(t *testing.T, ns uint64) {
 }
 
 func observePairTraffic(t *testing.T, control net.Conn) {
-	t.Helper()
 	greTestIP(t, "addr", "add", "198.51.100.2/24", "dev", "pairobs")
 	greTestIP(t, "link", "set", "pairobs", "up")
 	conn, err := net.ListenPacket("udp4", "198.51.100.2:18112")
@@ -267,7 +267,6 @@ func observePairTraffic(t *testing.T, control net.Conn) {
 }
 
 func runPairEntry(t *testing.T, ns uint64) {
-	t.Helper()
 	t.Setenv("ICESLAB_GRE_PAIR_START", time.Now().UTC().Format(time.RFC3339Nano))
 	ex := startPairPeer(t, "exit")
 	obs := startPairPeer(t, "observer")
@@ -358,7 +357,6 @@ func runPairEntry(t *testing.T, ns uint64) {
 }
 
 func verifyPairTCPAndICMP(t *testing.T) {
-	t.Helper()
 	dial := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("10.82.1.9")}, Timeout: 3 * time.Second}
 	conn, err := dial.DialContext(t.Context(), "tcp4", "198.51.100.2:18113")
 	if err != nil {
@@ -417,7 +415,6 @@ func pairSelectors(f *fixture) {
 }
 
 func preparePairSide(t *testing.T, ns uint64, side Side) (func(), func(), func()) {
-	t.Helper()
 	ctx := t.Context()
 	f := testFixture()
 	start, err := time.Parse(time.RFC3339Nano, os.Getenv("ICESLAB_GRE_PAIR_START"))
@@ -499,7 +496,6 @@ func preparePairSide(t *testing.T, ns uint64, side Side) (func(), func(), func()
 }
 
 func checkPairInventoryPartition(t *testing.T, routes *LinuxRPDB, fence *LinuxNFTFence, drawing Drawing, phase Phase) {
-	t.Helper()
 	owners, err := routes.inventoryClaims(fence.inventoryReceipts())
 	if err != nil {
 		t.Fatalf("inventory owners at phase %d: %v", phase, err)
@@ -570,7 +566,6 @@ func checkPairPartitionValues[T comparable](t *testing.T, kind string, foreign, 
 	}
 }
 func pairBackends(t *testing.T, plan FencePlan) (*LinuxNFTFence, *LinuxGRELink) {
-	t.Helper()
 	owner := plan.Owner
 	endpoint := Endpoint{Namespace: owner.Namespace, NodeID: owner.NodeID, Generation: owner.Generation}
 	id := JournalIdentity{StoreID: testID(90), NodeID: owner.NodeID, Namespace: owner.Namespace}
@@ -607,7 +602,6 @@ func pairBackends(t *testing.T, plan FencePlan) (*LinuxNFTFence, *LinuxGRELink) 
 // Only this test writes policy tables in its fresh, isolated namespace.
 // The priority range is empty and no higher-priority override is installed.
 func pairRoutes(t *testing.T, fence *LinuxNFTFence, plan NetlinkPlan, index int) (*LinuxRPDB, func()) {
-	t.Helper()
 	ctx := t.Context()
 	owner := plan.Owner
 	endpoint := Endpoint{Namespace: owner.Namespace, NodeID: owner.NodeID, Generation: owner.Generation}

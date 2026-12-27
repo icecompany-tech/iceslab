@@ -43,7 +43,7 @@ for test in TestLinuxGRELinkInterruptedNamespace TestLinuxGRELinkOwnedNamespace 
       [[ $(grep -Fxc -- "=== RUN   $test" "$work/result") != 1 ]] ||
       [[ $(grep -Fc -- "--- PASS: $test (" "$work/result") != 1 ]]; then
     printf 'FAIL %s\n' "$test" >&2
-    grep -Eo '[[:alnum:]_]+\.go:[0-9]+' "$work/result" >&2 || true
+    grep -Eo '[[:alnum:]_]+\.go:[0-9]+|native GRE (resource conflict|path not confirmed)|invalid native GRE plan|operation not permitted|permission denied|network is unreachable|i/o timeout|context deadline exceeded|invalid argument|file exists|no such device|operation not supported|unexpected inventory owner|wrong (TCP )?SNAT|packet [A-Z] allowed=(true|false)|wait [A-Z]:' "$work/result" >&2 || true
     exit 1
   fi
   printf 'PASS %s\n' "$test"
