@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import styles from '@/contours/profiles/components/profiles.module.css'
 import { profileFacts } from '@/contours/profiles/lib/profileFacts'
@@ -23,6 +23,9 @@ import { Select } from '@/ui/Select/Select'
 import { useRegistryAutoRows, useRegistryGridTracks } from '@/lib/registry/useRegistryLayout'
 import { RegistryColumnsPanel } from '@/ui/ColumnsPanel/ColumnsPanel'
 import { registryColumnDrag } from '@/lib/registry/columns'
+import { useSession } from '@/lib/auth/session'
+
+const ProductAccessDialog = lazy(() => import('@/contours/profiles/components/ProductAccessDialog'))
 
 type View = 'cards' | 'list'
 const allColumns = PROFILE_COLUMNS
@@ -32,6 +35,7 @@ export default function ProfilesPage() {
   const words = useDict(DICT)
   const { locale } = useLocale()
   const navigate = useNavigate()
+  const session = useSession()
   const profiles = useProfilesList()
   const bindings = useAllBindings()
   const hosts = useAllHosts()
@@ -83,7 +87,18 @@ export default function ProfilesPage() {
     return counts
   }, [bindings.data, bindings.isError, hosts.data, hosts.isError])
 
-  const all = profiles.data?.profiles ?? []
+  const profileData = profiles.data?.profiles
+  const all = useMemo(() => profileData ?? [], [profileData])
+  const [productAccessOpen, setProductAccessOpen] = useState(false)
+  const directBindings = useMemo(() => {
+    const xrayProfiles = new Map(all.filter((profile) => profile.enabled && profile.protocol === 'xray' && profile.effectiveEngine === 'xray').map((profile) => [profile.id, profile.name]))
+    return (bindings.data?.bindings ?? []).filter((binding) => binding.enabled && xrayProfiles.has(binding.profileId)).map((binding) => ({
+      id: binding.id,
+      profileName: xrayProfiles.get(binding.profileId) ?? binding.profileId,
+      port: binding.port,
+      nodeId: binding.nodeId,
+    }))
+  }, [all, bindings.data])
   const countOf = (id: string) => (hostCount ? (hostCount.get(id) ?? 0) : null)
   const without = hostCount ? all.filter((p) => countOf(p.id) === 0).length : undefined
   const needle = search.trim().toLowerCase()
@@ -194,6 +209,7 @@ export default function ProfilesPage() {
             <Icon name="plus" size="md" />
             {words.create}
           </Link>
+          {session.data?.role === 'admin' && <Button onClick={() => setProductAccessOpen(true)}>{locale === 'ru' ? 'Доступ продуктов' : 'Product access'}</Button>}
         </div>
       </div>
       {profiles.isPending && <QueryLoading label={words.loading} />}
@@ -240,6 +256,7 @@ export default function ProfilesPage() {
           </tr>)}</tbody>
         </table></div>{pager}
       </section>)}
+      {productAccessOpen && session.data?.role === 'admin' && <Suspense fallback={null}><ProductAccessDialog directBindings={directBindings} onClose={() => setProductAccessOpen(false)} /></Suspense>}
     </div>
   )
 }

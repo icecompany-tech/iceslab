@@ -848,3 +848,115 @@
 .revisionPreview p { margin: 0; padding: var(--spacing-2) var(--spacing-4); }
 
 .revisionDraft { flex: 1 1 auto; font-size: var(--text-sm); }
+
+.productAccessHint,
+.productAccessWarning,
+.productAccessQueued { margin: 0 0 var(--spacing-3); }
+
+.productAccessHint { color: var(--color-text-secondary); }
+
+.productAccessWarning {
+  padding: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-amber);
+  border-radius: var(--radius-md);
+  color: var(--color-amber);
+}
+
+.productAccessQueued { color: var(--color-accent); }
+
+.productAccessSection {
+  display: grid;
+  gap: var(--spacing-3);
+  margin-block: var(--spacing-4);
+  min-width: 0;
+}
+
+.productAccessSection h3 { margin: 0; }
+
+.productAccessList { display: grid; gap: var(--spacing-2); }
+
+.productAccessRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.productAccessRow code { min-width: 0; overflow-wrap: anywhere; }
+
+.productAccessRow span { flex: 1 1 auto; color: var(--color-text-secondary); }
+
+.productAccessPrivateNote { flex-basis: 100%; font-size: var(--text-sm); }
+
+.productAccessGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-unit-label)), 1fr));
+  gap: var(--spacing-3);
+}
+
+.productAccessGrid > * { min-width: 0; }
+
+.productAccessActions select {
+  flex: 1 1 var(--size-unit-label);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.productAccessTextarea { min-height: var(--size-field-lg); resize: vertical; }
+
+.productAccessActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+.productAccessSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.productAccessSectionHead h3 { margin: 0; }
+
+.sharedPoolSection {
+  display: grid;
+  gap: var(--spacing-3);
+  margin-block: var(--spacing-4);
+  padding: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.sharedPoolCandidates {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.sharedPoolCandidate {
+  display: grid;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-2);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.sharedPoolCandidate code { min-width: 0; overflow-wrap: anywhere; }
+.sharedPoolCandidate span { color: var(--color-text-secondary); font-size: var(--text-sm); }
+.sharedPoolCandidate label { display: grid; gap: var(--spacing-1); min-width: 0; }
+
+.sharedPoolCandidate .sharedPoolIdentity {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--spacing-2);
+}
+
+.sharedPoolIdentity span { grid-column: 2; }

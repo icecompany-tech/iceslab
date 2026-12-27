@@ -12,7 +12,7 @@ const server = (over: Record<string, object> = {}) =>
   stubServer({
     'GET /api/profiles': { body: { profiles: [profile(), profile({ id: 'p2', name: 'hy-1', protocol: 'hysteria', effectiveEngine: 'hysteria', bindingCount: 0, userCount: 0 })] } },
     'GET /api/profile-node-bindings': { body: { bindings: [{ id: 'b1', profileId: 'p1', nodeId: 'n1', port: 443 }] } },
-    'GET /api/bindings': { body: { bindings: [{ id: 'b1', profileId: 'p1', nodeId: 'n1', port: 443 }] } },
+    'GET /api/bindings': { body: { bindings: [{ id: 'b1', profileId: 'p1', nodeId: 'n1', port: 443, enabled: true }] } },
     'GET /api/hosts': { body: { hosts: [{ id: 'h1', bindingId: 'b1', remark: 'Direct' }] } },
     ...over,
   })
@@ -34,6 +34,32 @@ const largeServer = (count = 31) => stubServer({
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ProfilesPage', () => {
+  it('opens product access only from the explicit admin action', async () => {
+    const s = server({
+      'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
+      'GET /api/product-access': { body: { products: [], assignments: [] } },
+    })
+    renderApp(<ProfilesPage />, { route: '/profiles' })
+    await screen.findByText('vless-1')
+    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Доступ продуктов' }))
+    await screen.findByText('Привязки продукта')
+    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(1)
+  })
+
+  it('opens product access for an admin even when no direct binding is loaded', async () => {
+    const s = server({
+      'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
+      'GET /api/bindings': { body: { bindings: [] } },
+      'GET /api/product-access': { body: { products: [], assignments: [] } },
+    })
+    renderApp(<ProfilesPage />, { route: '/profiles' })
+    await screen.findByText('vless-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Доступ продуктов' }))
+    await screen.findByText('Привязки продукта')
+    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(1)
+  })
+
   it('загрузка', () => {
     server()
     renderApp(<ProfilesPage />, { route: '/profiles' })
