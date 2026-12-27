@@ -1146,6 +1146,19 @@ func (q *Queries) NodePage(ctx context.Context, arg NodePageParams) ([]NodePageR
 	return items, nil
 }
 
+const nodePersonalSourceCapabilities = `-- name: NodePersonalSourceCapabilities :one
+SELECT cores
+FROM nodes
+WHERE id = $1 AND deleted_at IS NULL AND status <> 'disabled'
+`
+
+func (q *Queries) NodePersonalSourceCapabilities(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, nodePersonalSourceCapabilities, id)
+	var cores []byte
+	err := row.Scan(&cores)
+	return cores, err
+}
+
 const nodePortInventory = `-- name: NodePortInventory :one
 SELECT cores FROM nodes WHERE id = $1 AND deleted_at IS NULL
 `

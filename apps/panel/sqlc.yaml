@@ -483,3 +483,14 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/fleet/coreinstall/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/fleet/00001_address_inventory.sql
+    queries: internal/fleet/contract/addressinventory/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/contract/addressinventory/sqlcgen

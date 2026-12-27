@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -83,6 +84,11 @@ func auditDetailRules() map[string]predicate {
 	policyFields := object(map[string]predicate{"nodes": nonnegative, "rules": nonnegative})
 	policyRef := object(map[string]predicate{"policyId": textValue(func(s string) bool { _, r := httpjson.ParseUUID("policyId", s); return r == nil }), "policyLabel": textLength(128)})
 	scopesFields := object(map[string]predicate{"scopes": array(32, textLength(64))})
+	expectationVersion := textValue(func(s string) bool {
+		n, err := strconv.ParseInt(s, 10, 64)
+		return err == nil && n >= 0 && strconv.FormatInt(n, 10) == s
+	})
+	expectationVersions := object(map[string]predicate{"versionBefore": expectationVersion, "versionAfter": expectationVersion})
 	return map[string]predicate{
 		"auth.login":     loginFields,
 		"admin.register": nil, "admin.password.change": nil, "admin.2fa.enable": nil, "admin.2fa.disable": nil,
@@ -91,7 +97,9 @@ func auditDetailRules() map[string]predicate {
 		"settings.update": object(map[string]predicate{"changed": array(64, textLength(64))}),
 		"users.bulk":      object(map[string]predicate{"action": choice("extend", "reset-traffic", "revoke", "delete", "enable", "disable"), "requested": nonnegative, "succeeded": nonnegative, "failed": nonnegative, "expireDays?": nonnegative, "userIds": array(500, textValue(bulkID.MatchString))}),
 		"user.delete":     object(map[string]predicate{"erasedAfter": isoStamp}), "user.credentials.reissue": nil,
-		"node.connLog.clear":    object(map[string]predicate{"outcome": array(8, object(map[string]predicate{"source": choice("journal", "syslog"), "state": choice("cleared", "absent", "failed")}))}),
+		"node.connLog.clear":          object(map[string]predicate{"outcome": array(8, object(map[string]predicate{"source": choice("journal", "syslog"), "state": choice("cleared", "absent", "failed")}))}),
+		"node.ipCheck.version":        object(map[string]predicate{"check": choice("e4.country.v1", "e4.gemini.v1", "e4.nat_ip.v1"), "mode": choice("observe"), "version": nonnegative}),
+		"node.addressExpectation.set": expectationVersions, "node.addressExpectation.clear": expectationVersions,
 		"node.sessions.restart": nil, "node.cert.rotate": object(map[string]predicate{"notAfter": isoStamp}),
 		"cascade.create": cascadeFields, "cascade.update": cascadeFields, "cascade.delete": cascadeFields, "cascade.enable": cascadeFields, "cascade.disable": cascadeFields,
 		"nodePolicy.create": policyFields, "nodePolicy.update": policyFields, "nodePolicy.delete": policyFields, "nodePolicy.attach": policyRef, "nodePolicy.detach": policyRef,

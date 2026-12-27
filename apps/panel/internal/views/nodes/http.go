@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/addressinventory"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
@@ -239,5 +241,87 @@ func Register(api huma.API, v *View) {
 			return nil, err
 		}
 		return &exposureOutput{Body: e}, nil
+	})
+}
+
+func RegisterAddressInventory(api huma.API, reader addressInventoryReader, clock kernel.Clock) {
+	huma.Register(api, huma.Operation{
+		OperationID: "getNodeAddressInventory", Method: http.MethodGet, Path: "/api/nodes/{id}/address-inventory",
+		Summary:     "Read the node's most recent address inventory",
+		Description: "Requires an interactive operator session. API tokens cannot read this inventory.",
+		Tags:        []string{"nodes"}, Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound},
+	}, func(ctx context.Context, in *oneInput) (*addressInventoryOutput, error) {
+		id, err := pathID(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		inventory, exists, err := reader.Read(ctx, id, clock.Now())
+		if err != nil {
+			return nil, fmt.Errorf("read node address inventory: %w", err)
+		}
+		if !exists {
+			return nil, httpjson.MissingID("Node", in.ID)
+		}
+		return inventoryOutput(inventory), nil
+	})
+}
+
+func inventoryOutput(inventory addressinventory.Inventory) *addressInventoryOutput {
+	return &addressInventoryOutput{
+		CacheControl: "no-store", Body: inventory, Generation: inventory.Generation,
+		Revision: inventory.Revision, ExpectationVersion: inventory.ExpectationVersion,
+	}
+}
+
+type addressExpectationInput struct {
+	ID        string `path:"id"`
+	AddressID string `path:"addressId"`
+	Body      struct {
+		Generation         string `json:"generation" format:"uuid"`
+		Revision           string `json:"revision" pattern:"^[1-9][0-9]{0,19}$"`
+		ExpectationVersion string `json:"expectationVersion" pattern:"^(0|[1-9][0-9]{0,18})$"`
+		ExpectedIP         string `json:"expectedIp" maxLength:"45" doc:"Canonical public IP, or the empty string to clear."`
+	}
+}
+
+func RegisterAddressExpectation(api huma.API, apply func(context.Context, addressinventory.ExpectationChange) (addressinventory.Inventory, error)) {
+	huma.Register(api, huma.Operation{
+		OperationID: "setNodeAddressExpectation", Method: http.MethodPut,
+		Path: "/api/nodes/{id}/address-inventory/{addressId}/expectation", Tags: []string{"nodes"},
+		Summary:     "Set or clear the expected public IP",
+		Description: "Requires a same-origin interactive administrator session cookie. Copy the generation, revision and expectation version from the inventory response headers.",
+		Errors:      []int{400, 401, 403, 404, 409, 413, 415},
+	}, func(ctx context.Context, in *addressExpectationInput) (*addressInventoryOutput, error) {
+		node, err := pathID(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		address, err := pathID(in.AddressID)
+		if err != nil {
+			return nil, err
+		}
+		generation, err := uuid.Parse(in.Body.Generation)
+		revision, revisionErr := strconv.ParseUint(in.Body.Revision, 10, 64)
+		version, versionErr := strconv.ParseInt(in.Body.ExpectationVersion, 10, 64)
+		if err != nil || generation == uuid.Nil || generation.String() != in.Body.Generation ||
+			revisionErr != nil || revision == 0 || strconv.FormatUint(revision, 10) != in.Body.Revision ||
+			versionErr != nil || version < 0 || strconv.FormatInt(version, 10) != in.Body.ExpectationVersion ||
+			!addressinventory.ValidExpectationIP(in.Body.ExpectedIP) {
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("INVALID_ADDRESS_EXPECTATION", "Expected a canonical public IP or an empty string and valid inventory versions"))
+		}
+		inventory, err := apply(ctx, addressinventory.ExpectationChange{
+			Node: node, Address: address, Generation: generation, Revision: in.Body.Revision, Version: version, IP: in.Body.ExpectedIP,
+		})
+		switch {
+		case errors.Is(err, addressinventory.ErrInvalidExpectationIP):
+			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("INVALID_ADDRESS_EXPECTATION", "Expected a canonical public IP or an empty string"))
+		case errors.Is(err, addressinventory.ErrInventoryChanged):
+			return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("ADDRESS_INVENTORY_CHANGED", "Refresh the address inventory before retrying"))
+		case errors.Is(err, addressinventory.ErrAddressMissing):
+			return nil, httpjson.MissingID("Address", in.AddressID)
+		case err != nil:
+			return nil, fmt.Errorf("update address expectation: %w", err)
+		}
+		return inventoryOutput(inventory), nil
 	})
 }

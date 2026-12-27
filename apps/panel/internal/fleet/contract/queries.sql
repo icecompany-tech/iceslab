@@ -37,6 +37,11 @@ WHERE id = ANY(@ids::uuid[]);
 SELECT id, name, cores, chain_status
 FROM nodes
 WHERE id = ANY(@ids::uuid[]) AND deleted_at IS NULL;
+
+-- name: NodePersonalSourceCapabilities :one
+SELECT cores
+FROM nodes
+WHERE id = @id AND deleted_at IS NULL AND status <> 'disabled';
 -- name: NodeLinkStamps :many
 SELECT id, link_changed_at
 FROM nodes

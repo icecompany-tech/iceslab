@@ -32,14 +32,16 @@ const (
 )
 
 var (
-	ErrAgentUnavailable         = errors.New("node or panel-client identity unavailable")
-	ErrAgentUnsupported         = errors.New("node does not support the user operation")
-	ErrAgentAWGUnsupported      = fmt.Errorf("%w: node has no AWG membership endpoint", ErrAgentUnsupported)
-	ErrAgentLegacyReceipt       = errors.New("node acknowledged membership without confirming the AWG check")
-	ErrAgentUnconfirmed         = errors.New("node did not confirm the user operation")
-	ErrAgentAWGCheckUnavailable = fmt.Errorf("%w: node cannot verify WireGuard state", ErrAgentUnconfirmed)
-	ErrAgentEntryStateConflict  = fmt.Errorf("%w: entry drawing state conflict", ErrAgentUnconfirmed)
-	errInvalidUserCommand       = errors.New("invalid node user command")
+	ErrAgentUnavailable           = errors.New("node or panel-client identity unavailable")
+	ErrAgentUnsupported           = errors.New("node does not support the user operation")
+	ErrAgentAWGUnsupported        = fmt.Errorf("%w: node has no AWG membership endpoint", ErrAgentUnsupported)
+	ErrAgentLegacyReceipt         = errors.New("node acknowledged membership without confirming the AWG check")
+	ErrAgentUnconfirmed           = errors.New("node did not confirm the user operation")
+	ErrAgentAWGCheckUnavailable   = fmt.Errorf("%w: node cannot verify WireGuard state", ErrAgentUnconfirmed)
+	ErrAgentEntryStateConflict    = fmt.Errorf("%w: entry drawing state conflict", ErrAgentUnconfirmed)
+	ErrAgentAWGDevicesUnsupported = fmt.Errorf("%w: node has no AWG devices endpoint", ErrAgentUnsupported)
+	ErrAgentAWGDevicesStale       = fmt.Errorf("%w: AWG device snapshot is stale", ErrAgentUnconfirmed)
+	errInvalidUserCommand         = errors.New("invalid node user command")
 )
 
 // UserTransport sends worker commands to the agent using Fleet's registered address.
@@ -747,11 +749,30 @@ func confirmedFromAgent(body []byte, inbounds []wire.InboundDto) *InboundReceipt
 	return &InboundReceipt{InboundIDs: ids, Token: token}
 }
 
+// MembershipRevisionRequired identifies only the validated ordinary bulk rows
+// that an agent fenced. Never include the roster or agent body in a job error.
+type MembershipRevisionRequired struct {
+	UserIDs []uuid.UUID
+}
+
+func (*MembershipRevisionRequired) Error() string { return "node requires versioned membership" }
+func (*MembershipRevisionRequired) Unwrap() error { return ErrAgentUnconfirmed }
+
 // AddInboundRoster confirms one exact batch. A receipt switches to the
 // bounded agent operation; there is no fallback to the ordinary endpoint.
 func (t *UserTransport) AddInboundRoster(ctx context.Context, node uuid.UUID, users []wire.AddUserRequest, receipt *InboundReceipt) error {
 	if len(users) == 0 || len(users) > 250 {
 		return errInvalidUserCommand
+	}
+	ids := make([]uuid.UUID, len(users))
+	seen := make(map[uuid.UUID]bool, len(users))
+	for i, user := range users {
+		id, err := uuid.Parse(user.UserID)
+		if err != nil || id == uuid.Nil || id.String() != user.UserID || seen[id] {
+			return errInvalidUserCommand
+		}
+		seen[id] = true
+		ids[i] = id
 	}
 	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
 	defer cancel()
@@ -781,16 +802,32 @@ func (t *UserTransport) AddInboundRoster(ctx context.Context, node uuid.UUID, us
 	if err != nil || len(body) == 128<<10 {
 		return ErrAgentUnconfirmed
 	}
-	fields, valid := agentFields(body, false, "results")
+	return checkInboundRoster(body, ids, receipt != nil)
+}
+
+func checkInboundRoster(body []byte, ids []uuid.UUID, bounded bool) error {
+	fields, valid := agentFields(body, true, "results")
 	var results []json.RawMessage
-	if !valid || json.Unmarshal(fields["results"], &results) != nil || len(results) != len(users) {
+	if !valid || json.Unmarshal(fields["results"], &results) != nil || len(results) != len(ids) {
 		return ErrAgentUnconfirmed
 	}
+	var refused []uuid.UUID
 	for i, row := range results {
-		fields, ok := agentFields(row, false, "userId", "ok")
-		if !ok || string(fields["ok"]) != "true" || agentString(fields["userId"]) != users[i].UserID {
+		fields, ok := agentFields(row, true, "userId", "ok")
+		if ok && string(fields["ok"]) == "true" && agentString(fields["userId"]) == ids[i].String() {
+			continue
+		}
+		// A bounded receipt must never authorize an ordinary reconcile.
+		fields, ok = agentFields(row, true, "userId", "ok", "error")
+		if bounded || !ok || string(fields["ok"]) != "false" || agentString(fields["userId"]) != ids[i].String() ||
+			agentString(fields["error"]) != "MEMBERSHIP_REVISION_REQUIRED" {
 			return ErrAgentUnconfirmed
 		}
+		refused = append(refused, ids[i])
+	}
+	// Validate every row before allowing even one retry.
+	if len(refused) != 0 {
+		return &MembershipRevisionRequired{UserIDs: refused}
 	}
 	return nil
 }
@@ -1300,4 +1337,100 @@ func greRefusalCode(status int, operation, code string) bool {
 		}
 	}
 	return false
+}
+
+// ReconcilePersonalSource sends one already-authorized personal source grant
+// over the registered mTLS identity. It deliberately does not use exchange:
+// this route accepts exactly HTTP 200 and never treats 409 as an ACK.
+func (t *UserTransport) ReconcilePersonalSource(ctx context.Context, nodeID uuid.UUID, cmd wire.PersonalSourceCommand) error {
+	if err := cmd.Validate(time.Now().UTC()); err != nil || nodeID == uuid.Nil {
+		return wire.ErrInvalidPersonalSourceCommand
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodPost, wire.PersonalSourcePath, cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		switch resp.StatusCode {
+		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+			return ErrAgentPersonalSourceUnsupported
+		case http.StatusConflict:
+			return ErrAgentPersonalSourceStale
+		default:
+			return ErrAgentUnconfirmed
+		}
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	if ctx.Err() != nil {
+		return fmt.Errorf("reconcile personal source: %w", ctx.Err())
+	}
+	if readErr != nil || len(body) > maxUserAckBytes {
+		return ErrAgentUnconfirmed
+	}
+	if _, ok := agentFields(body, true, "ok", "userId", "revision", "bindingId", "leaseId", "leaseVersion", "expiresAt"); !ok {
+		return ErrAgentUnconfirmed
+	}
+	var ack wire.PersonalSourceACK
+	if json.Unmarshal(body, &ack) != nil || !ack.Matches(cmd) {
+		return ErrAgentUnconfirmed
+	}
+	if err := cmd.Validate(time.Now().UTC()); err != nil {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+// ReconcileAWGDevices sends one complete, already-authorized AWG device
+// snapshot over the registered or render-pinned mTLS identity. The request is
+// marshalled once and sent as RawMessage so the returned digest is over the
+// exact bytes put on the wire.
+func (t *UserTransport) ReconcileAWGDevices(ctx context.Context, nodeID uuid.UUID, cmd wire.AWGDeviceSnapshot) error {
+	if nodeID == uuid.Nil {
+		return wire.ErrInvalidAWGDeviceSnapshot
+	}
+	if err := cmd.Validate(); err != nil {
+		return fmt.Errorf("validate AWG device snapshot: %w", err)
+	}
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		return wire.ErrInvalidAWGDeviceSnapshot
+	}
+	digest := wire.AWGDeviceSnapshotDigest(raw)
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	resp, err := t.requestAgent(ctx, nodeID, http.MethodPost, wire.AWGDevicesPath, json.RawMessage(raw))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		switch resp.StatusCode {
+		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+			return ErrAgentAWGDevicesUnsupported
+		case http.StatusConflict:
+			return ErrAgentAWGDevicesStale
+		default:
+			return ErrAgentUnconfirmed
+		}
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	if ctx.Err() != nil {
+		return fmt.Errorf("reconcile AWG devices: %w", ctx.Err())
+	}
+	if readErr != nil || len(body) > maxUserAckBytes {
+		return ErrAgentUnconfirmed
+	}
+	if _, ok := agentFields(body, true, "ok", "userId", "profileId", "bindingId", "version", "digest"); !ok {
+		return ErrAgentUnconfirmed
+	}
+	var ack wire.AWGDeviceSnapshotACK
+	if json.Unmarshal(body, &ack) != nil || !ack.OK || ack.UserID != cmd.UserID ||
+		ack.ProfileID != cmd.ProfileID || ack.BindingID != cmd.BindingID || ack.Version != cmd.Version ||
+		ack.Digest != digest {
+		return ErrAgentUnconfirmed
+	}
+	return nil
 }

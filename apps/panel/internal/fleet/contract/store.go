@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	wire "github.com/icecompany-tech/iceslab/packages/contract"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -110,6 +111,33 @@ func (s *store) names(ctx context.Context, ids []uuid.UUID, includeDeleted bool)
 		out[r.ID] = r.Name
 	}
 	return out, nil
+}
+
+// SupportsPersonalSource reads the last persisted health inventory. It is
+// deliberately not a transport check: attaching a personal source must not
+// turn an operator write into an agent probe. Missing, false, malformed, or
+// stale-by-shape capability data is unsupported; only an explicit JSON true
+// admits the feature.
+func SupportsPersonalSource(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID) (bool, error) {
+	personal, _, err := SourceCapabilities(ctx, tx, nodeID)
+	return personal, err
+}
+
+// SourceCapabilities reads both flags from the same health report. Older
+// agents can still hold a single personal source but never a shared ticket.
+func SourceCapabilities(ctx context.Context, tx pgx.Tx, nodeID uuid.UUID) (bool, bool, error) {
+	if tx == nil || nodeID == uuid.Nil {
+		return false, false, fmt.Errorf("read %s capability: %w", wire.PersonalSourceCapability, ErrPersonalSourceCapabilityUnknown)
+	}
+	row, err := sqlcgen.New(tx).NodePersonalSourceCapabilities(ctx, nodeID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, nil
+		}
+		return false, false, fmt.Errorf("read %s capability: %w", wire.PersonalSourceCapability, err)
+	}
+	personal := personalSourceCapability(row)
+	return personal, personal && sourceCapability(row, "sharedSourceV1"), nil
 }
 
 func (s *store) facts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Facts, error) {
@@ -335,10 +363,24 @@ func hostCreationFacts(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID) (c
 
 // CheckCore checks the core report when reusing or creating a binding identified by its triple.
 func CheckCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, protocol string, engine *string, awgProtocol *int) error {
+	return checkReportedCore(ctx, tx, id, protocol, engine, awgProtocol, false)
+}
+
+// CheckAWG3DeviceCore requires an installed generation 3 module in addition
+// to the agent capability used by the binding editor.
+func CheckAWG3DeviceCore(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	generation := 3
+	return checkReportedCore(ctx, tx, id, "amneziawg", nil, &generation, true)
+}
+
+func checkReportedCore(ctx context.Context, tx pgx.Tx, id uuid.UUID, protocol string, engine *string, awgProtocol *int, device3 bool) error {
 	q := sqlcgen.New(tx)
 	f, err := hostCreationFacts(ctx, q, id)
 	if err != nil {
 		return err
+	}
+	if device3 && !f.confirmedAWG3() {
+		return refusal("AWG_PROTOCOL_MISMATCH", "The installed AWG generation is not confirmed.", f.name, map[string]any{})
 	}
 	return f.checkCore(protocol, effectiveHostEngine(protocol, engine), awgProtocol, func(engine string) (string, error) {
 		s, e := q.HostCreationCoreRecommendation(ctx, engine)

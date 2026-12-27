@@ -172,3 +172,23 @@ func (f coreFacts) checkRenderable(wanted string) error {
 	}
 	return refusal("PROFILE_DOES_NOT_RUN_ON_NODE", message, f.name, map[string]any{"neededEngine": wanted, "reportedEngines": available, "canWait": canWait})
 }
+
+// The list of generations supported by the agent alone does not identify
+// the running kernel module. Ambiguous reports cannot authorize a device.
+func (f coreFacts) confirmedAWG3() bool {
+	if f.report == nil {
+		return false
+	}
+	found := false
+	for _, row := range f.report.Cores {
+		if row["name"] != "amneziawg" {
+			continue
+		}
+		engine, pinned := row["engine"]
+		if found || (pinned && engine != "amneziawg") || row["installed"] != true || row["awgProtocol"] != float64(3) {
+			return false
+		}
+		found = true
+	}
+	return found
+}

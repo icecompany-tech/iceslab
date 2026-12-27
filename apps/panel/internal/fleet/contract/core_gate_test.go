@@ -203,3 +203,27 @@ func TestHostCreationNodeSerializesEditors(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestAWG3DeviceCoreReport(t *testing.T) {
+	const good = `{"name":"amneziawg","engine":"amneziawg","installed":true,"awgProtocol":3,"awgGenerations":[1,3]}`
+	for _, tc := range []struct {
+		name, rows string
+		want       bool
+	}{
+		{"single", good, true},
+		{"other cores", `{"name":"xray"},` + good, true},
+		{"duplicate", good + "," + good, false},
+		{"contradiction", good + "," + strings.Replace(good, "true", "false", 1), false},
+		{"engine mismatch", strings.Replace(good, `"engine":"amneziawg"`, `"engine":"other"`, 1), false},
+		{"string generation", strings.Replace(good, `:3,`, `:"3",`, 1), false},
+		{"absent module", strings.Replace(good, "true", "false", 1), false},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := readFacts("test", "amneziawg", false, nil, []byte(`{"cores":[`+tc.rows+`]}`), nil)
+			if err != nil || f.confirmedAWG3() != tc.want {
+				t.Fatal("unexpected generation confirmation")
+			}
+		})
+	}
+}
