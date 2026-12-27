@@ -4,7 +4,7 @@ import { listCascades } from '@/lib/old/cascades'
 import { clearConnLog, getConnLog } from '@/lib/old/connLog'
 import { listHosts } from '@/lib/old/hosts'
 import { getPolicyDrawing, listNodePolicies } from '@/lib/old/nodePolicies'
-import { createNode, deleteNode, disableNodeWarp, findNode, getNodeExposure, getNodeSyncStatus, listAllNodes, listRegions, refreshNodeBootstrap, registerNodeWarp, rotateHysteriaTls, rotateNodeCert, updateNode, type BootstrapInfo, type CreateNodeInput, type UpdateNodeInput } from '@/lib/old/nodes'
+import { createNode, deleteNode, disableNodeWarp, findNode, getNodeAddressChecks, getNodeAddressInventory, getNodeExposure, getNodeSyncStatus, listAllNodes, listRegions, putNodeAddressCheck, refreshNodeBootstrap, registerNodeWarp, rotateHysteriaTls, rotateNodeCert, setNodeAddressExpectation, updateNode, type BootstrapInfo, type CreateNodeInput, type NodeAddressCheck, type NodeAddressCheckInput, type NodeAddressCheckSnapshot, type NodeAddressExpectationInput, type NodeAddressInventory, type UpdateNodeInput } from '@/lib/old/nodes'
 import { listBindings, listProfiles, testConnectProfile } from '@/lib/old/profiles'
 import { listRoutePolicies } from '@/lib/old/routePolicies'
 import { listSquads } from '@/lib/old/squads'
@@ -21,6 +21,30 @@ export const useOldSquads = () => useQuery({ queryKey: ['old-squads'], queryFn: 
 
 export function useNode(id: string) {
   return useQuery({ queryKey: ['node', id], queryFn: () => findNode(id), refetchInterval: POLL_MS })
+}
+
+export function useNodeAddressInventory(id: string) {
+  return useQuery({ queryKey: ['node-address-inventory', id], queryFn: () => getNodeAddressInventory(id), retry: false, refetchInterval: POLL_MS })
+}
+
+export function useSetNodeAddressExpectation(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ addressId, input }: { addressId: string; input: NodeAddressExpectationInput }) => setNodeAddressExpectation(id, addressId, input),
+    onSuccess: (inventory: NodeAddressInventory) => client.setQueryData(['node-address-inventory', id], inventory),
+  })
+}
+
+export function useNodeAddressChecks(nodeId: string, addressId: string | null, check: NodeAddressCheck, enabled: boolean) {
+  return useQuery({ queryKey: ['node-address-checks', nodeId, addressId, check], queryFn: () => getNodeAddressChecks(nodeId, addressId!, check), enabled: enabled && addressId !== null, retry: false })
+}
+
+export function usePutNodeAddressCheck(nodeId: string, addressId: string | null, check: NodeAddressCheck) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: NodeAddressCheckInput) => putNodeAddressCheck(nodeId, addressId!, check, input),
+    onSuccess: (snapshot: NodeAddressCheckSnapshot) => client.setQueryData(['node-address-checks', nodeId, addressId, check], snapshot),
+  })
 }
 
 export function useSyncStatus(id: string, enabled: boolean) {

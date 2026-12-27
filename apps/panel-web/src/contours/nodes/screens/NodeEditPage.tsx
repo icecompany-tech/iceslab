@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getInstallCores, installInventoryKey } from '@/lib/domain/nodeCoreInstall'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NodeCountry } from '@/contours/nodes/components/NodeCountry'
+import { AddressInventory } from '@/contours/nodes/components/AddressInventory'
 import { useDraftLeave } from '@/ui/Dialog/useDraftLeave'
 import { NodeRoutes } from '@/contours/nodes/components/NodeRoutes'
 import { NodeCoreInstallation } from '@/contours/nodes/components/NodeCoreInstallation'
@@ -134,6 +135,7 @@ function NodeForm({ node }: { node: Node }) {
       ) : (
         <>
           <SystemStrip node={node} />
+            <AddressInventory key={node.id} nodeId={node.id} />
           <NodeCoreInstallation node={node} />
           {linkDown && <Banner tone="danger" title={words.statusWord[node.status] ?? node.status}>{node.lastStatusMessage ? words.unreachableBody(node.lastStatusMessage) : words.unreachableNoMessage}</Banner>}
           {linkDown && <p className={styles.note}>{words.linkDownBody}</p>}

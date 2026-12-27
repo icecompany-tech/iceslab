@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +37,7 @@ const server = (n: object, over: Record<string, object> = {}) =>
   stubServer({
     'GET /api/nodes/n1': { body: n },
     'GET /api/nodes': { body: { nodes: [n], total: 1 } },
+    'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
     'GET /api/nodes/n1/sync-status': { body: { lastInboundSyncAt: null, configChangedAt: '2026-11-06T00:00:00Z', applied: true, online: true } },
     'GET /api/dashboard/overview': { status: 500, body: {} },
     'GET /api/regions': { body: { regions: [] } },
@@ -43,19 +45,23 @@ const server = (n: object, over: Record<string, object> = {}) =>
     'GET /api/hosts': { body: { hosts: [] } },
     'GET /api/node-policies': { body: { policies: [] } },
     'GET /api/squads': { body: { squads: [] } },
+    'GET /api/nodes/n1/address-inventory': { body: { nodeId: 'n1', status: 'ready', addresses: [] } },
     ...over,
   })
 
-const page = () =>
+const page = (client?: QueryClient) =>
   renderApp(
     <Routes>
       <Route path="/nodes/:id" element={<NodeEditPage />} />
       <Route path="/nodes" element={<div>list</div>} />
     </Routes>,
-    { route: '/nodes/n1' },
+    { route: '/nodes/n1', client },
   )
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('NodeEditPage', () => {
@@ -145,6 +151,201 @@ describe('NodeEditPage', () => {
     await screen.findByText('Не проверено')
     await userEvent.click(screen.getByRole('button', { name: /Ядра/ }))
     expect(screen.getByText(/xray, не подтверждено/)).toBeTruthy()
+  })
+
+  it('renders IP-01 inventory states as diagnostics, not sale permission', async () => {
+    server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: {
+        nodeId: 'n1', status: 'ready', observedAt: '2026-12-26T10:00:00Z', addresses: [
+          { id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '203.0.113.7', expectedIp: '203.0.113.7', state: 'confirmed', reason: '' },
+          { id: 'a2', interface: 'eth0', localIp: '10.0.0.3', prefixLength: 24, up: false, kind: 'tunnel', publicIp: '', expectedIp: '203.0.113.8', state: 'conflict', reason: 'expected_ip_mismatch' },
+        ],
+      } },
+    })
+    page()
+    const section = await screen.findByRole('heading', { name: 'Адреса и NAT' })
+    expect(section).toBeTruthy()
+    await screen.findByText('подтверждён')
+    await screen.findByText('расхождение')
+    await screen.findByText(/внешний адрес не совпал с ожидаемым/)
+    const addressRows = screen.getAllByRole('row')
+    expect(addressRows[1]?.textContent).toContain('хост')
+    expect(addressRows[1]?.textContent).toContain('ID: a1')
+    expect(addressRows[2]?.textContent).toContain('туннель')
+    expect(addressRows[2]?.textContent).toContain('ID: a2')
+    expect(screen.getByText(/Только диагностика/)).toBeTruthy()
+    expect(screen.getAllByText(/неизвестно/).length).toBeGreaterThan(0)
+  })
+
+  it('shows unsupported inventory without implying readiness', async () => {
+    server(node(), { 'GET /api/nodes/n1/address-inventory': { body: { nodeId: 'n1', status: 'unsupported', addresses: [] } } })
+    page()
+    await screen.findByText('агент не поддерживает')
+    await screen.findByText('Снимок не содержит адресов.')
+  })
+
+  it('does not offer expectation editing when the snapshot has no version headers', async () => {
+    server(node(), { 'GET /api/nodes/n1/address-inventory': { body: { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'unverified', reason: '' }] } } })
+    page()
+    await screen.findByRole('heading', { name: 'Адреса и NAT' })
+    expect(screen.queryByRole('textbox', { name: 'Ожидаемый внешний IP' })).toBeNull()
+  })
+
+  it('does not retain address rows or expose editing after a forbidden/offline inventory read', async () => {
+    server(node(), { 'GET /api/nodes/n1/address-inventory': { status: 403, body: { error: 'FORBIDDEN' } } })
+    page()
+    await screen.findByRole('heading', { name: 'Адреса и NAT' })
+    expect(screen.queryByText('10.0.0.2')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Ожидаемый внешний IP' })).toBeNull()
+  })
+
+  it('keeps expectation editing read-only without version headers and sends a frozen version when enabled', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const snapshot = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '203.0.113.7', expectedIp: '', state: 'unverified', reason: 'incomplete_observations' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: snapshot, headers },
+      'PUT /api/nodes/n1/address-inventory/a1/expectation': { body: snapshot, headers },
+    })
+    page()
+    const input = (await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' }))[0]!
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    const row = input.closest('[role="row"]') as HTMLElement | null
+    expect(row).toBeTruthy()
+    await userEvent.click(within(row!).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes()).toContainEqual({ method: 'PUT', path: '/api/nodes/n1/address-inventory/a1/expectation', body: {
+      generation: headers['X-Iceslab-Inventory-Generation'], revision: '7', expectationVersion: '2', expectedIp: '198.51.100.9',
+    } }))
+  })
+
+  it('offers an explicit clear action and never edits for a non-admin session', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const route = { body: { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '203.0.113.7', expectedIp: '203.0.113.7', state: 'confirmed', reason: '' }] }, headers }
+    server(node(), { 'GET /api/auth/me': { body: { id: 'operator', username: 'operator', role: 'viewer' } }, 'GET /api/nodes/n1/address-inventory': route })
+    const readonly = page()
+    await screen.findByRole('heading', { name: 'Адреса и NAT' })
+    expect(screen.queryByRole('textbox', { name: 'Ожидаемый внешний IP' })).toBeNull()
+    readonly.unmount()
+
+    const s = server(node(), { 'GET /api/nodes/n1/address-inventory': route, 'PUT /api/nodes/n1/address-inventory/a1/expectation': { body: route.body, headers } })
+    page()
+    const input = (await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' }))[0]!
+    fireEvent.change(input, { target: { value: '' } })
+    expect(within(input.closest('[role="row"]') as HTMLElement).getByRole('button', { name: 'Сохранить' })).toHaveProperty('disabled', true)
+    fireEvent.change(input, { target: { value: '203.0.113.7' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Очистить' }))
+    expect(input).toHaveProperty('value', '')
+    await userEvent.click(within(input.closest('[role="row"]') as HTMLElement).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes()).toContainEqual({ method: 'PUT', path: '/api/nodes/n1/address-inventory/a1/expectation', body: expect.objectContaining({ expectedIp: '' }) }))
+  })
+
+  it('keeps the draft and refuses a second old-version write after 409 until explicit refresh', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const nextHeaders = { ...headers, 'X-Iceslab-Inventory-Revision': '8', 'X-Iceslab-Expectation-Version': '3' }
+    const first = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '203.0.113.7', expectedIp: '203.0.113.7', state: 'confirmed', reason: '' }] }
+    const refreshed = { ...first, addresses: [{ ...first.addresses[0], expectedIp: '198.51.100.10' }] }
+    let reads = 0
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': () => ({ body: reads++ === 0 ? first : refreshed, headers: reads === 1 ? headers : nextHeaders }),
+      'PUT /api/nodes/n1/address-inventory/a1/expectation': { status: 409, body: { error: 'ADDRESS_INVENTORY_CHANGED', message: 'Refresh the address inventory before retrying' } },
+    })
+    page()
+    const input = await screen.findByRole('textbox', { name: 'Ожидаемый внешний IP' })
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    await userEvent.click(within(input.closest('[role="row"]') as HTMLElement).getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText(/Снимок изменился/)
+    expect(input).toHaveProperty('value', '198.51.100.9')
+    expect(s.writes()).toHaveLength(1)
+    expect(within(input.closest('[role="row"]') as HTMLElement).getByRole('button', { name: 'Сохранить' })).toHaveProperty('disabled', true)
+    await userEvent.click(within(input.closest('[role="row"]') as HTMLElement).getByRole('button', { name: 'Сохранить' }))
+    expect(s.writes()).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить снимок' }))
+    await waitFor(() => expect(input).toHaveProperty('value', '198.51.100.10'))
+    expect(s.writes()).toHaveLength(1)
+  })
+
+  it('offers cancel when a drafted address disappears during a background refetch', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const first = { nodeId: 'n1', status: 'ready', addresses: [
+      { id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+      { id: 'a2', interface: 'eth1', localIp: '10.0.0.3', prefixLength: 24, up: true, kind: 'internal', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+    ] }
+    const second = { ...first, addresses: [first.addresses[1]] }
+    let reads = 0
+    server(node(), { 'GET /api/nodes/n1/address-inventory': () => ({ body: reads++ === 0 ? first : second, headers }) })
+    page(client)
+    const input = (await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' }))[0]!
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    await screen.findByText(/Текущий снимок больше не позволяет/)
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить' }))
+    expect(screen.queryByText(/Текущий снимок больше не позволяет/)).toBeNull()
+    expect(screen.getAllByRole('textbox', { name: 'Ожидаемый внешний IP' })).toHaveLength(1)
+  })
+
+  it('offers cancel when a drafted address becomes excluded during a background refetch', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const first = { nodeId: 'n1', status: 'ready', addresses: [
+      { id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+      { id: 'a2', interface: 'eth1', localIp: '10.0.0.3', prefixLength: 24, up: true, kind: 'internal', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+    ] }
+    const second = { ...first, addresses: [{ ...first.addresses[0], state: 'excluded' as const }, first.addresses[1]] }
+    let reads = 0
+    server(node(), { 'GET /api/nodes/n1/address-inventory': () => ({ body: reads++ === 0 ? first : second, headers }) })
+    page(client)
+    const input = (await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' }))[0]!
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    await screen.findByText(/Текущий снимок больше не позволяет/)
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить' }))
+    expect(screen.queryByText(/Текущий снимок больше не позволяет/)).toBeNull()
+    expect(screen.getAllByRole('textbox', { name: 'Ожидаемый внешний IP' })).toHaveLength(1)
+  })
+
+  it('keeps cancellation available across ready to stale to ready without a PUT', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const ready = { nodeId: 'n1', status: 'ready', addresses: [
+      { id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+      { id: 'a2', interface: 'eth1', localIp: '10.0.0.3', prefixLength: 24, up: true, kind: 'internal', publicIp: '', expectedIp: '', state: 'unverified', reason: '' },
+    ] }
+    const stale = { ...ready, status: 'stale' as const }
+    let reads = 0
+    const s = server(node(), { 'GET /api/nodes/n1/address-inventory': () => {
+      const answer = reads++ === 0 ? { body: ready, headers } : reads === 2 ? { body: stale, headers: {} } : { body: ready, headers }
+      return answer
+    } })
+    page(client)
+    const input = (await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' }))[0]!
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    await screen.findByText(/Текущий снимок больше не позволяет/)
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить' }))
+    expect(screen.queryByText(/Текущий снимок больше не позволяет/)).toBeNull()
+    expect(s.writes()).toHaveLength(0)
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    const inputs = await screen.findAllByRole('textbox', { name: 'Ожидаемый внешний IP' })
+    expect(inputs).toHaveLength(2)
+    fireEvent.change(inputs[1]!, { target: { value: '198.51.100.10' } })
+    expect(s.writes()).toHaveLength(0)
+  })
+
+  it('keeps cancel visible after a forbidden refetch without revealing the old address', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const headers = { 'X-Iceslab-Inventory-Generation': '00000000-0000-0000-0000-000000000001', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const snapshot = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'unverified', reason: '' }] }
+    let reads = 0
+    const s = server(node(), { 'GET /api/nodes/n1/address-inventory': () => reads++ === 0 ? { body: snapshot, headers } : { status: 403, body: { error: 'FORBIDDEN' } } })
+    page(client)
+    const input = await screen.findByRole('textbox', { name: 'Ожидаемый внешний IP' })
+    fireEvent.change(input, { target: { value: '198.51.100.9' } })
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    await screen.findByRole('button', { name: 'Отменить' })
+    expect(screen.queryByText('10.0.0.2')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить' }))
+    expect(screen.queryByRole('textbox', { name: 'Ожидаемый внешний IP' })).toBeNull()
+    expect(s.writes()).toHaveLength(0)
   })
 
   it('an untouched form sends nothing, a change sends only itself', async () => {
@@ -296,5 +497,164 @@ describe('NodeEditPage', () => {
     await screen.findByText(/сохранённый при создании файл, если адрес ноды прежний/)
     expect(screen.queryByRole('button', { name: /Скачать/ })).toBeNull()
     expect(s.writes()).toHaveLength(1)
+  })
+
+  it('opens IP checks lazily for a confirmed address, copies history and saves a new observe version', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '203.0.113.7', expectedIp: '203.0.113.7', state: 'confirmed', reason: '' }] }
+    const history = { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 2, timeoutMs: 3000, ttlSeconds: 600, lastRun: { status: 'pass', observedAt: '2026-11-06T10:00:00Z', expiresAt: '2026-11-07T10:00:00Z', durationMs: 37 } }, { version: 1, timeoutMs: 2000, ttlSeconds: 300 }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: history },
+      'PUT /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { ...history, versions: [{ version: 3, timeoutMs: 3000, ttlSeconds: 600 }, ...history.versions] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await screen.findByText('v2 · 3000 ms · 600 s')
+    await screen.findByText(/последнее наблюдение: успешно, 2026-11-06T10:00:00Z/)
+    await userEvent.click(screen.getByRole('button', { name: 'Скопировать предыдущие параметры' }))
+    expect((screen.getByLabelText('Тайм-аут, мс') as HTMLInputElement).value).toBe('3000')
+    expect((screen.getByLabelText('Срок хранения, сек') as HTMLInputElement).value).toBe('600')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить версию' }))
+    await waitFor(() => expect(s.writes()).toContainEqual({ method: 'PUT', path: '/api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1', body: { expectedVersion: 2, generation: 'g1', revision: '7', expectationVersion: '2', timeoutMs: 3000, ttlSeconds: 600 } }))
+    await screen.findByText('v3 · 3000 ms · 600 s')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить версию' }))
+    await waitFor(() => expect(s.writes().filter((request) => request.path === '/api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1')).toHaveLength(2))
+    expect(s.writes()[1]?.body).toEqual({ expectedVersion: 3, generation: 'g1', revision: '7', expectationVersion: '2', timeoutMs: 3000, ttlSeconds: 600 })
+  })
+
+  it('blocks a stale IP check version until the operator refreshes the snapshot', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 1, timeoutMs: 3000, ttlSeconds: 600 }] } },
+      'PUT /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { status: 409, body: { error: 'IP_CHECK_CHANGED' } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await screen.findByText('v1 · 3000 ms · 600 s')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить версию' }))
+    await screen.findByText(/Версия или адрес изменились/)
+    expect((screen.getByRole('button', { name: 'Сохранить версию' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(s.writes()).toHaveLength(1)
+  })
+
+  it('freezes inventory and history versions when a check is opened and blocks a background change', async () => {
+    const headers1 = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const headers2 = { 'X-Iceslab-Inventory-Generation': 'g2', 'X-Iceslab-Inventory-Revision': '8', 'X-Iceslab-Expectation-Version': '3' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const history = { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 4, timeoutMs: 3000, ttlSeconds: 600 }] }
+    let reads = 0
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': () => { reads += 1; return { body: inventory, headers: reads === 1 ? headers1 : headers2 } },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: history },
+      'PUT /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: history },
+    })
+    page(client)
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await screen.findByText('v4 · 3000 ms · 600 s')
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-inventory', 'n1'] }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Сохранить версию' })).toHaveProperty('disabled', true))
+    expect(s.writes()).toEqual([])
+  })
+
+  it('does not save version zero when the history GET fails', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { status: 500, body: {} },
+      'PUT /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 1, timeoutMs: 3000, ttlSeconds: 600 }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Сохранить версию' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(s.writes()).toEqual([])
+  })
+
+  it('keeps IP-check editing and copy blocked until history GET completes', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { hold: true },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    expect((screen.getByLabelText('Тайм-аут, мс') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Скопировать предыдущие параметры' })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Сохранить версию' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(s.writes()).toEqual([])
+  })
+
+  it('does not copy cached history after a failed refetch or transfer it after a new head arrives', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const first = { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 2, timeoutMs: 3000, ttlSeconds: 600 }] }
+    const next = { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 3, timeoutMs: 4000, ttlSeconds: 600 }] }
+    let reads = 0
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': () => reads++ === 0 ? { body: first } : reads === 2 ? { status: 500, body: {} } : { body: next },
+    })
+    page(client)
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await screen.findByText('v2 · 3000 ms · 600 s')
+    await userEvent.click(screen.getByRole('button', { name: 'Скопировать предыдущие параметры' }))
+    await userEvent.clear(screen.getByLabelText('Тайм-аут, мс'))
+    await userEvent.type(screen.getByLabelText('Тайм-аут, мс'), '7000')
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-checks', 'n1', 'a1', 'e4.nat_ip.v1'] }) })
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Скопировать предыдущие параметры' }) as HTMLButtonElement).disabled).toBe(true))
+    expect((screen.getByLabelText('Тайм-аут, мс') as HTMLInputElement).value).toBe('7000')
+    await userEvent.click(screen.getByRole('button', { name: 'Скопировать предыдущие параметры' }))
+    expect((screen.getByLabelText('Тайм-аут, мс') as HTMLInputElement).value).toBe('7000')
+    await act(async () => { await client.invalidateQueries({ queryKey: ['node-address-checks', 'n1', 'a1', 'e4.nat_ip.v1'] }) })
+    await screen.findByText('v3 · 4000 ms · 600 s')
+    expect((screen.getByLabelText('Тайм-аут, мс') as HTMLInputElement).value).toBe('7000')
+    expect(s.writes()).toEqual([])
+  })
+
+  it('renders an expired passing observation as stale without claiming availability', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 1, timeoutMs: 3000, ttlSeconds: 600, lastRun: { status: 'pass', observedAt: '2020-01-01T00:00:00Z', expiresAt: '2020-01-02T00:00:00Z', durationMs: 37 } }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await screen.findByText(/последнее наблюдение: устарело, 2020-01-01T00:00:00Z/)
+    expect(s.writes()).toEqual([])
+  })
+
+  it('rejects malformed lastRun geometry instead of displaying a result', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 1, timeoutMs: 3000, ttlSeconds: 600, lastRun: { status: 'pass', observedAt: '2026-12-27T10:00:00Z', expiresAt: '2026-12-28T10:00:00Z', durationMs: -1 } }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Сохранить версию' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.queryByText(/последнее наблюдение/)).toBeNull()
+    expect(s.writes()).toEqual([])
+  })
+
+  it('rejects a lastRun status array instead of coercing it to text', async () => {
+    const headers = { 'X-Iceslab-Inventory-Generation': 'g1', 'X-Iceslab-Inventory-Revision': '7', 'X-Iceslab-Expectation-Version': '2' }
+    const inventory = { nodeId: 'n1', status: 'ready', addresses: [{ id: 'a1', interface: 'eth0', localIp: '10.0.0.2', prefixLength: 24, up: true, kind: 'host', publicIp: '', expectedIp: '', state: 'confirmed', reason: '' }] }
+    const s = server(node(), {
+      'GET /api/nodes/n1/address-inventory': { body: inventory, headers },
+      'GET /api/nodes/n1/addresses/a1/checks/e4.nat_ip.v1': { body: { check: 'e4.nat_ip.v1', mode: 'observe', versions: [{ version: 1, timeoutMs: 3000, ttlSeconds: 600, lastRun: { status: ['pass'], observedAt: '2026-12-27T10:00:00Z', expiresAt: '2026-12-28T10:00:00Z', durationMs: 37 } }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'IP-проверки' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Сохранить версию' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.queryByText(/последнее наблюдение/)).toBeNull()
+    expect(s.writes()).toEqual([])
   })
 })

@@ -3,6 +3,7 @@ import type { EngineName, NodeCoreInfo, NodeCores, NodeCoreVersions } from '@ice
 import type { AwgProtocol } from '@/lib/old/awg';
 import type { NodeGeoFact, NodeGeoIntended } from '@/lib/old/geoSets';
 import { api } from '@/lib/old/api';
+import { requestLooseWithHeaders } from '@/lib/net/client';
 
 export type NodeProtocol =
   | 'xray'
@@ -232,6 +233,137 @@ export interface Node {
   coreVersions?: NodeCoreVersions;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AddressInventoryStatus = 'ready' | 'stale' | 'unsupported' | 'unknown'
+export type AddressInventoryState = 'confirmed' | 'unverified' | 'conflict' | 'excluded'
+
+export interface NodeAddressInventory {
+  nodeId: string
+  status: AddressInventoryStatus
+  observedAt?: string
+  generation?: string
+  revision?: string
+  expectationVersion?: string
+  addresses: Array<{
+    id: string
+    interface: string
+    localIp: string
+    prefixLength: number
+    up: boolean
+    kind: 'host' | 'internal' | 'tunnel' | 'container' | 'unknown'
+    publicIp: string
+    expectedIp: string
+    state: AddressInventoryState
+    reason: string
+  }>
+}
+
+export async function getNodeAddressInventory(id: string): Promise<NodeAddressInventory> {
+  const { data, headers } = await requestLooseWithHeaders(`/api/nodes/${encodeURIComponent(id)}/address-inventory`)
+  return {
+    ...(data as NodeAddressInventory),
+    generation: headers.get('X-Iceslab-Inventory-Generation') ?? undefined,
+    revision: headers.get('X-Iceslab-Inventory-Revision') ?? undefined,
+    expectationVersion: headers.get('X-Iceslab-Expectation-Version') ?? undefined,
+  }
+}
+
+export interface NodeAddressExpectationInput {
+  generation: string
+  revision: string
+  expectationVersion: string
+  expectedIp: string
+}
+
+export async function setNodeAddressExpectation(nodeId: string, addressId: string, input: NodeAddressExpectationInput): Promise<NodeAddressInventory> {
+  const origin = typeof window === 'undefined' ? undefined : window.location.origin
+  const { data, headers } = await requestLooseWithHeaders(`/api/nodes/${encodeURIComponent(nodeId)}/address-inventory/${encodeURIComponent(addressId)}/expectation`, {
+    method: 'PUT', body: input, headers: origin ? { Origin: origin } : undefined,
+  })
+  return {
+    ...(data as NodeAddressInventory),
+    generation: headers.get('X-Iceslab-Inventory-Generation') ?? undefined,
+    revision: headers.get('X-Iceslab-Inventory-Revision') ?? undefined,
+    expectationVersion: headers.get('X-Iceslab-Expectation-Version') ?? undefined,
+  }
+}
+
+export const NODE_ADDRESS_CHECKS = ['e4.country.v1', 'e4.nat_ip.v1', 'e4.gemini.v1'] as const
+export type NodeAddressCheck = typeof NODE_ADDRESS_CHECKS[number]
+
+export interface NodeAddressCheckVersion {
+  version: number
+  timeoutMs: number
+  ttlSeconds: number
+  country?: string
+  lastRun?: {
+    status: 'pass' | 'fail' | 'unknown' | 'stale'
+    observedAt: string
+    expiresAt: string
+    durationMs: number
+  }
+}
+
+export interface NodeAddressCheckSnapshot {
+  check: NodeAddressCheck
+  mode: 'observe'
+  versions: NodeAddressCheckVersion[]
+}
+
+export interface NodeAddressCheckInput {
+  expectedVersion: number
+  generation: string
+  revision: string
+  expectationVersion: string
+  timeoutMs: number
+  ttlSeconds: number
+  country?: string
+}
+
+function isAddressCheck(value: unknown): value is NodeAddressCheck {
+  return typeof value === 'string' && (NODE_ADDRESS_CHECKS as readonly string[]).includes(value)
+}
+
+function parseAddressCheck(data: unknown, expectedCheck: NodeAddressCheck): NodeAddressCheckSnapshot {
+  if (!data || typeof data !== 'object') throw new Error('IP_CHECK_BAD_RESPONSE')
+  const record = data as Record<string, unknown>
+  if (record.check !== expectedCheck || record.mode !== 'observe' || !Array.isArray(record.versions)) throw new Error('IP_CHECK_BAD_RESPONSE')
+  const versions = record.versions.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object').map((item) => {
+    if (!Number.isSafeInteger(item.version) || (item.version as number) < 1 || !Number.isSafeInteger(item.timeoutMs) || !Number.isSafeInteger(item.ttlSeconds)) throw new Error('IP_CHECK_BAD_RESPONSE')
+    if (item.country !== undefined && typeof item.country !== 'string') throw new Error('IP_CHECK_BAD_RESPONSE')
+    let lastRun: NodeAddressCheckVersion['lastRun']
+    if (item.lastRun !== undefined) {
+      if (!item.lastRun || typeof item.lastRun !== 'object') throw new Error('IP_CHECK_BAD_RESPONSE')
+      const run = item.lastRun as Record<string, unknown>
+      if (typeof run.status !== 'string' || !(['pass', 'fail', 'unknown', 'stale'] as const).includes(run.status as 'pass' | 'fail' | 'unknown' | 'stale') || typeof run.observedAt !== 'string' || typeof run.expiresAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(run.observedAt) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(run.expiresAt) || Number.isNaN(Date.parse(run.observedAt)) || Number.isNaN(Date.parse(run.expiresAt)) || !Number.isSafeInteger(run.durationMs) || (run.durationMs as number) < 0) throw new Error('IP_CHECK_BAD_RESPONSE')
+      lastRun = { status: run.status as 'pass' | 'fail' | 'unknown' | 'stale', observedAt: run.observedAt, expiresAt: run.expiresAt, durationMs: run.durationMs as number }
+    }
+    return { version: item.version as number, timeoutMs: item.timeoutMs as number, ttlSeconds: item.ttlSeconds as number, ...(item.country === undefined ? {} : { country: item.country }), ...(lastRun === undefined ? {} : { lastRun }) }
+  }).slice(0, 20)
+  if (versions.length !== record.versions.length) throw new Error('IP_CHECK_BAD_RESPONSE')
+  return { check: expectedCheck, mode: 'observe', versions }
+}
+
+function validateAddressCheckInput(check: NodeAddressCheck, input: NodeAddressCheckInput) {
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || !input.generation || !input.revision || !input.expectationVersion || !Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 30000 || !Number.isInteger(input.ttlSeconds) || input.ttlSeconds < 60 || input.ttlSeconds > 86400) throw new Error('INVALID_IP_CHECK')
+  if (check === 'e4.country.v1' && !/^[A-Z]{2}$/.test(input.country ?? '')) throw new Error('INVALID_IP_CHECK')
+}
+
+export async function getNodeAddressChecks(nodeId: string, addressId: string, check: NodeAddressCheck): Promise<NodeAddressCheckSnapshot> {
+  if (!isAddressCheck(check)) throw new Error('INVALID_IP_CHECK')
+  const { data } = await requestLooseWithHeaders(`/api/nodes/${encodeURIComponent(nodeId)}/addresses/${encodeURIComponent(addressId)}/checks/${encodeURIComponent(check)}`)
+  return parseAddressCheck(data, check)
+}
+
+export async function putNodeAddressCheck(nodeId: string, addressId: string, check: NodeAddressCheck, input: NodeAddressCheckInput): Promise<NodeAddressCheckSnapshot> {
+  if (!isAddressCheck(check)) throw new Error('INVALID_IP_CHECK')
+  validateAddressCheckInput(check, input)
+  const origin = typeof window === 'undefined' ? undefined : window.location.origin
+  const { data } = await requestLooseWithHeaders(`/api/nodes/${encodeURIComponent(nodeId)}/addresses/${encodeURIComponent(addressId)}/checks/${encodeURIComponent(check)}`, {
+    method: 'PUT', body: input, headers: origin ? { Origin: origin } : undefined,
+  })
+  return parseAddressCheck(data, check)
 }
 
 /**

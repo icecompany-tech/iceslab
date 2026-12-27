@@ -93,14 +93,18 @@ export async function request<T>(path: string, parse: Parser<T>, options: Send =
 
 /** For the frozen domain layer only (lib/old): the body as it came, nothing when it is empty. */
 export async function requestLoose(path: string, options: Send = {}): Promise<unknown> {
+  return (await requestLooseWithHeaders(path, options)).data
+}
+
+/** The frozen domain layer normally needs only JSON; inventory editing also needs its version headers. */
+export async function requestLooseWithHeaders(path: string, options: Send = {}): Promise<{ data: unknown; headers: Headers }> {
   const res = await send(options, path)
   const text = await res.text()
-  if (text === '') return undefined
+  if (text === '') return { data: undefined, headers: res.headers }
   try {
-    const body: unknown = JSON.parse(text)
-    return body
+    return { data: JSON.parse(text), headers: res.headers }
   } catch {
-    return text
+    return { data: text, headers: res.headers }
   }
 }
 
