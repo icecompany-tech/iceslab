@@ -191,6 +191,65 @@ describe('ProfileFormPage', () => {
     expect('tcpUserTimeout' in config || 'tcpKeepAliveIdle' in config).toBe(false)
   })
 
+  it('T17: a stored XHTTP mismatch blocks a rename until the operator explicitly fixes it', async () => {
+    const stored = { ...xray, config: { ...xray.config, network: 'xhttp', tcpUserTimeout: 15000, tcpKeepAliveIdle: 0 } }
+    const api = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: stored },
+      'POST /api/profiles/p1/test-connect': { body: { results: [] } },
+    })
+    page()
+    const save = await screen.findByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'fixed' } })
+    expect(save.disabled).toBe(true)
+    await screen.findByText(/tcpUserTimeout.*120000/)
+    await userEvent.click(screen.getByRole('button', { name: 'Открыть настройки TCP' }))
+    const timeout = screen.getByLabelText('Таймаут без подтверждения') as HTMLInputElement
+    const idle = screen.getByLabelText('Проверка соединения: первая через') as HTMLInputElement
+    expect(timeout.value).toBe('15000')
+    expect(idle.value).toBe('0')
+    expect(idle.getAttribute('aria-invalid')).toBe('true')
+    expect(api.writes()).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Исправить параметры TCP для XHTTP' }))
+    expect(timeout.value).toBe('120000')
+    expect(idle.value).toBe('120')
+    expect(save.disabled).toBe(false)
+    expect(api.writes()).toEqual([])
+    await userEvent.click(save)
+    await waitFor(() => expect(api.writes()[0]?.method).toBe('PUT'))
+    const config = (api.writes()[0]?.body as { config: object }).config
+    expect(config).toMatchObject({ network: 'xhttp', tcpUserTimeout: 120000, tcpKeepAliveIdle: 120 })
+    expect(config).not.toHaveProperty('tcpKeepAliveInterval')
+  })
+
+  it('T17: English Raw XHTTP rejects an explicit zero on Ctrl+S and accepts the required value', async () => {
+    const api = server({ 'POST /api/profiles': { body: xray } })
+    renderApp(
+      <LocaleProvider locale="en" setLocale={vi.fn()}>
+        <Routes>
+          <Route path="/profiles/new" element={<ProfileFormPage />} />
+          <Route path="/profiles/:id" element={<div>saved</div>} />
+        </Routes>
+      </LocaleProvider>,
+      { route: '/profiles/new?type=vmess&mode=console' },
+    )
+    const area = await screen.findByLabelText('config.json') as HTMLTextAreaElement
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'sample' } })
+    const doc = JSON.parse(area.value)
+    const submit = (tcpKeepAliveInterval: number) => {
+      doc.streamSettings.network = 'xhttp'
+      doc.streamSettings.xhttpSettings = { path: '', host: '', mode: 'auto' }
+      doc.streamSettings.sockopt = { tcpKeepAliveInterval }
+      fireEvent.change(area, { target: { value: JSON.stringify(doc, null, 2) } })
+      fireEvent.keyDown(area, { ctrlKey: true, key: 's', code: 'KeyS' })
+    }
+    submit(0)
+    await screen.findByText(/XHTTP requires tcpKeepAliveInterval.*30/)
+    expect(api.writes()).toEqual([])
+    submit(30)
+    await waitFor(() => expect(api.writes()[0]?.body).toMatchObject({ config: { network: 'xhttp', tcpKeepAliveInterval: 30 } }))
+  })
+
   it('F-34: a typo over a stored timeout is an error at the field and the save stays closed', async () => {
     const stored = { ...xray, config: { ...xray.config, tcpUserTimeout: 15000 } }
     const s = server({ 'GET /api/profiles': { body: { profiles: [stored, awg] } } })

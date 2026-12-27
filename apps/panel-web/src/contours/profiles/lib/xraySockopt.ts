@@ -4,10 +4,11 @@
 // typo is the field's error and closes the save, it never turns into a silent clear (F-34).
 import type { FormValues } from '@/contours/profiles/lib/profileFormValues'
 
+// XHTTP inherits these server values from the agent only when the option is absent.
 export const SOCKOPT_FIELDS = [
-  { field: 'xrayTcpUserTimeout', key: 'tcpUserTimeout', max: 2_147_483_647, unit: 'ms' },
-  { field: 'xrayTcpKeepAliveIdle', key: 'tcpKeepAliveIdle', max: 32_767, unit: 's' },
-  { field: 'xrayTcpKeepAliveInterval', key: 'tcpKeepAliveInterval', max: 32_767, unit: 's' },
+  { field: 'xrayTcpUserTimeout', key: 'tcpUserTimeout', xhttp: 120000, max: 2_147_483_647, unit: 'ms' },
+  { field: 'xrayTcpKeepAliveIdle', key: 'tcpKeepAliveIdle', xhttp: 120, max: 32_767, unit: 's' },
+  { field: 'xrayTcpKeepAliveInterval', key: 'tcpKeepAliveInterval', xhttp: 30, max: 32_767, unit: 's' },
 ] as const
 
 export type SockoptField = (typeof SOCKOPT_FIELDS)[number]['field']
@@ -41,13 +42,20 @@ export function sockoptClears(initial: FormValues, values: FormValues): Record<s
   return out
 }
 
-/** The first field the server would refuse: not a whole number, below 1, above the kernel's or xray's limit. */
-export function sockoptProblem(values: FormValues): SockoptField | undefined {
-  if (!carriesSockopt(values)) return undefined
-  return SOCKOPT_FIELDS.find(({ field, max }) => {
+/** List explicit options that would prevent the agent from publishing this inbound. */
+export function invalidSockopts(values: FormValues) {
+  if (!carriesSockopt(values)) return []
+  return SOCKOPT_FIELDS.filter(({ field, max, xhttp }) => {
     const text = values[field].trim()
-    return text !== '' && (!WHOLE.test(text) || Number(text) < 1 || Number(text) > max)
-  })?.field
+    if (!text) return false
+    if (!WHOLE.test(text)) return true
+    const n = Number(text)
+    return values.xrayNetwork === 'xhttp' ? n !== xhttp : n < 1 || n > max
+  })
+}
+
+export function sockoptProblem(values: FormValues): SockoptField | undefined {
+  return invalidSockopts(values)[0]?.field
 }
 
 /** The stored options a plain subprotocol (SOCKS5, HTTP) keeps and the agent still draws (F-34). */

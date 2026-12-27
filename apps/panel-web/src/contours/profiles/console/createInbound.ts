@@ -114,8 +114,9 @@ export function readInbound(text: string, v: FormValues, duplicate = 'Повто
     }
   }
   const sockopt = pick(stream, 'sockopt')
-  for (const { key, max } of SOCKOPT_FIELDS) {
+  for (const { key, max, xhttp } of SOCKOPT_FIELDS) {
     const n = sockopt[key]
+    if (network === 'xhttp' && n !== undefined && n !== xhttp) throw issue('streamSettings.sockopt.' + key, words.xhttp(key, xhttp))
     if (n !== undefined && (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max)) throw issue('streamSettings.sockopt.' + key, words.check + key)
   }
   Object.assign(next, sockoptFromConfig(sockopt))

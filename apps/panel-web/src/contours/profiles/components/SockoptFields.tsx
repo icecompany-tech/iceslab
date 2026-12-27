@@ -7,8 +7,9 @@ import styles from '@/contours/profiles/components/profiles.module.css'
 import { DICT } from '@/contours/profiles/dict'
 import { useAllBindings, useFleetNames } from '@/contours/profiles/hooks/useProfiles'
 import type { FormValues } from '@/contours/profiles/lib/profileFormValues'
-import { SOCKOPT_FIELDS, sockoptReach, type SockoptField, type SockoptReach } from '@/contours/profiles/lib/xraySockopt'
+import { invalidSockopts, SOCKOPT_FIELDS, sockoptReach, type SockoptField, type SockoptReach } from '@/contours/profiles/lib/xraySockopt'
 import { useDict } from '@/lib/i18n'
+import { Button } from '@/ui/Button/Button'
 import type { Node } from '@/lib/old/nodes'
 
 const xrayReach = (node: Node | undefined): SockoptReach => sockoptReach(node?.cores?.cores.find((c) => c.engine === 'xray' || c.name === 'xray')?.rendersSockopt)
@@ -41,9 +42,8 @@ function NodesReach({ profileId }: { profileId: string | null }) {
 }
 
 /** One row of the frame: the label on the left, the field with its unit inside on the right. */
-function UnitRow({ label, unit, value, error, onChange }: { label: string; unit: string; value: string; error: string | undefined; onChange: (text: string) => void }) {
+function UnitRow({ label, unit, value, placeholder, error, onChange }: { placeholder: string; label: string; unit: string; value: string; error: string | undefined; onChange: (text: string) => void }) {
   const id = useId()
-  const words = useDict(DICT)
   return (
     <div className={styles.unitRow}>
       <label className={styles.unitLabel} htmlFor={id}>
@@ -51,7 +51,7 @@ function UnitRow({ label, unit, value, error, onChange }: { label: string; unit:
       </label>
       <div className={styles.unitCell}>
         <span className={`${styles.unitField} ${error ? styles.unitInvalid : ''}`}>
-          <input id={id} className={styles.unitInput} inputMode="numeric" placeholder={words.tcpAsCore} value={value} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} onChange={(e) => onChange(e.target.value)} />
+          <input id={id} className={styles.unitInput} inputMode="numeric" placeholder={placeholder} value={value} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} onChange={(e) => onChange(e.target.value)} />
           <span className={styles.unit} aria-hidden="true">
             {unit}
           </span>
@@ -68,13 +68,22 @@ function UnitRow({ label, unit, value, error, onChange }: { label: string; unit:
 
 export function SockoptFields({ values, patch, profileId, problem }: { values: FormValues; patch: (next: Partial<FormValues>) => void; profileId: string | null; problem: SockoptField | undefined }) {
   const words = useDict(DICT)
+  const xhttp = values.xrayNetwork === 'xhttp'
+  const invalid = xhttp && problem ? invalidSockopts(values) : []
   const labels: Record<SockoptField, string> = { xrayTcpUserTimeout: words.tcpUserTimeout, xrayTcpKeepAliveIdle: words.tcpKeepAliveIdle, xrayTcpKeepAliveInterval: words.tcpKeepAliveInterval }
   return (
     <div className={styles.unitRows}>
-      {SOCKOPT_FIELDS.map(({ field, max, unit }) => (
-        <UnitRow key={field} label={labels[field]} unit={words.unit[unit]} value={values[field]} error={problem === field ? words.tcpRange(max) : undefined} onChange={(text) => patch({ [field]: text })} />
-      ))}
-      <p className={styles.unitHint}>{words.tcpEmpty}</p>
+      {SOCKOPT_FIELDS.map((option) => {
+        const { field, key, max, unit } = option
+        const error = invalid.includes(option) ? words.tcpXhttpError(key, option.xhttp, words.unit[unit]) : problem === field ? words.tcpRange(max) : undefined
+        return <UnitRow key={field} label={labels[field]} unit={words.unit[unit]} value={values[field]} placeholder={xhttp ? String(option.xhttp) : words.tcpAsCore} error={error} onChange={(text) => patch({ [field]: text })} />
+      })}
+      <p className={styles.unitHint}>{xhttp ? words.tcpXhttpEmpty : words.tcpEmpty}</p>
+      {invalid.length > 0 && (
+        <Button onClick={() => patch(Object.fromEntries(invalid.map(({ field, xhttp }) => [field, String(xhttp)])))}>
+          {words.tcpXhttpFix}
+        </Button>
+      )}
       <NodesReach profileId={profileId} />
     </div>
   )

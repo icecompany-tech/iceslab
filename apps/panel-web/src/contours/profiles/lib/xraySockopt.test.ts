@@ -17,6 +17,28 @@ describe('Bk-170: TCP options of an xray inbound', () => {
     expect('tcpUserTimeout' in config).toBe(false)
   })
 
+  it.each([
+    ['xrayTcpUserTimeout', '120000', '15000'],
+    ['xrayTcpKeepAliveIdle', '120', '30'],
+    ['xrayTcpKeepAliveInterval', '30', '10'],
+  ] as const)('T17: XHTTP accepts inheritance or its exact %s', (field, expected, old) => {
+    const profile = { ...base, xrayNetwork: 'xhttp' as const }
+    for (const value of ['', expected]) expect(formProblems({ ...profile, [field]: value }).tcp).toBeUndefined()
+    for (const value of ['0', old, 'oops']) expect(formProblems({ ...profile, [field]: value }).tcp).toBe(field)
+    for (const xrayNetwork of ['raw', 'grpc', 'ws', 'httpupgrade', 'kcp'] as const) {
+      expect(sockoptProblem({ ...base, xrayNetwork, [field]: old })).toBeUndefined()
+    }
+  })
+
+  it('T17: clearing an old XHTTP value requests inheritance without setting the other options', () => {
+    const profile = stored({ network: 'xhttp', tcpKeepAliveIdle: 30 })
+    const initial = defaults(profile)
+    const sent = updateBody(initial, { ...initial, xrayTcpKeepAliveIdle: '' }, profile).config
+    expect(sent).toMatchObject({ network: 'xhttp', tcpKeepAliveIdle: null })
+    expect(sent).not.toHaveProperty('tcpUserTimeout')
+    expect(sent).not.toHaveProperty('tcpKeepAliveInterval')
+  })
+
   it('a sing-box profile carries none of them', () => {
     expect(sockoptConfig({ ...base, engine: 'singbox', xrayTcpUserTimeout: '15000' })).toEqual({})
   })

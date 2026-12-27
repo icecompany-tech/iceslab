@@ -15,6 +15,7 @@ import { isPlainSubprotocol } from '@/contours/profiles/lib/plainSubprotocol'
 import { profileConfigOf } from '@/contours/profiles/lib/profileConfig'
 import { ENGINE_CHOICE_PROTOCOLS, profileEngineLabel, profileKindKey } from '@/contours/profiles/lib/profileKinds'
 import { randomShortIds, recipeApplyPlan, type Recipe } from '@/contours/profiles/lib/recipes'
+import { SOCKOPT_FIELDS } from '@/contours/profiles/lib/xraySockopt'
 import { singboxXrayPatch } from '@/contours/profiles/lib/xrayTransports'
 import { DICT as RECIPE_DICT } from '@/contours/profiles/recipesDict'
 import { RadioRow } from '@/ui/RadioRow/RadioRow'
@@ -239,6 +240,13 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
       setDraft(currentText())
       setEditorError(null)
     } else if (draft !== null) {
+      // A legacy XHTTP profile may already be invalid. Let the operator return
+      // from its unchanged JSON to the form to repair it.
+      if (xhttpIssue && draft === currentText()) {
+        setEditorError(null)
+        setDraft(null)
+        return
+      }
       const parsed = readDraft()
       if (!parsed) return
       setValues(parsed.values)
@@ -372,9 +380,11 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
     if (completedWrite.current) go()
     else setLeave({ go })
   })
-  // An old row the operator did not touch must not close a rename: its config is not sent.
+  // XHTTP publication requires exact TCP settings even when editing metadata.
+  const xhttpIssue = values.xrayNetwork === 'xhttp' ? SOCKOPT_FIELDS.find(({ field }) => field === problems.tcp) : undefined
   const configTouched = !profile || JSON.stringify(profileConfigOf(values)) !== JSON.stringify(profileConfigOf(initial))
-  const blocked = problems.name !== undefined || (configTouched && Object.keys(problems).length > 0)
+  const blocked = problems.name !== undefined || xhttpIssue !== undefined || (configTouched && Object.keys(problems).length > 0)
+  const submitBlocked = inConsole ? Boolean(problems.name || editorError?.rejectedEdit || (draft === null && xhttpIssue)) : blocked
   const kindKey = profileKindKey(values.protocol, values.engine, values.xraySubprotocol)
   const setEngine = (engine: FormValues['engine']) => {
     const next = { ...values, engine }
@@ -442,7 +452,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
           setEditorError({ line: 1, column: 1, reason: words.invalidCombination })
           return
         }
-        if (!inConsole && blocked) return
+        if (submitBlocked) return
         setRefusal(null)
 
         // New REALITY profiles need valid key material before the first write. A
@@ -597,7 +607,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const formActions = (
     <>
       <Button size={isEdit ? 'sm' : 'md'} onClick={() => guardedLeave(() => void navigate('/profiles'))}>{words.cancel}</Button>
-      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || (inConsole ? Boolean(problems.name || editorError?.rejectedEdit) : blocked)} loading={saving} onClick={submit}>
+      <Button size={isEdit ? 'sm' : 'md'} icon={isEdit ? undefined : <Icon name="plus" />} variant="primary" disabled={locked || !!revisions.preview || !changed || submitBlocked} loading={saving} onClick={submit}>
         {isEdit ? words.save : words.create}
       </Button>
     </>
@@ -626,6 +636,11 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         {(!isEdit || inConsole) && <div className={styles.actions}>{formActions}</div>}
       </header>
       {refusal && <Banner tone="danger">{refusal}</Banner>}
+      {xhttpIssue && draft === null && !expansion.isOpen('advanced') && (
+        <Banner tone="danger" action={<Button onClick={() => expansion.reveal('advanced')}>{words.tcpXhttpOpen}</Button>}>
+          {words.tcpXhttpError(xhttpIssue.key, xhttpIssue.xhttp, words.unit[xhttpIssue.unit])}
+        </Banner>
+      )}
       {restoreSync === 'failed' && <QueryFailedLine retryLabel={words.retry} onRetry={() => void syncRestoredProfile()}>{words.revisionReloadFailed}</QueryFailedLine>}
       <div className={styles.columns} inert={locked}>
         <div className={styles.left}>
