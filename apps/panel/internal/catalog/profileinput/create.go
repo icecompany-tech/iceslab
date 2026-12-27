@@ -69,6 +69,11 @@ func Parse(body []byte) (Create, error) {
 	if !ok {
 		input = absent{}
 	}
+	if obj, ok := input.(map[string]any); ok {
+		if issue := XHTTPIssue(protocol, obj, nil); issue != nil {
+			return Create{}, &ValidationError{[]Issue{issue}}
+		}
+	}
 	cfg := parseConfig(c, protocol, r, input)
 	b := base.(map[string]any)
 	engine := ptr(b["engine"])

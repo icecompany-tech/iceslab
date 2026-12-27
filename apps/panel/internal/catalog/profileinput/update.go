@@ -29,6 +29,11 @@ func ConfigForEdit(protocol string, input any) (map[string]any, error) {
 	if r == nil {
 		return nil, fmt.Errorf("unknown profile protocol")
 	}
+	if obj, ok := input.(map[string]any); ok {
+		if issue := XHTTPIssue(protocol, obj, nil); issue != nil {
+			return nil, &ValidationError{[]Issue{issue}}
+		}
+	}
 	cfg := parseConfig(c, protocol, r, input)
 	// The service parses the config itself and reports config-schema paths
 	// relative to its own root. The VMess/REALITY refinement is a service issue.

@@ -281,8 +281,8 @@ type InboundConfig struct {
 
 	// Bk-170: the listening socket's options, on any transport (streamSettings.
 	// sockopt, read off Xray-core v26.3.27, transport/internet/system_listener.go
-	// and sockopt_linux.go). 0 = not set, not drawn: the core's own behaviour,
-	// which on an inbound is keepalive off and the kernel's TCP_USER_TIMEOUT.
+	// and sockopt_linux.go). Zero leaves the core defaults on transports
+	// other than XHTTP, whose server sockets require fixed values.
 	// TCPUserTimeout is in milliseconds, the two keepalive values in seconds.
 	TCPUserTimeout       int
 	TCPKeepAliveIdle     int
@@ -333,6 +333,21 @@ func (c *InboundConfig) withDefaults() InboundConfig {
 	// xray rejected clients with "client flow is empty" because the server
 	// account had Vision flow set while the client (xhttp transport)
 	// connected without it. Trust the panel-side value as-is.
+
+	// Existing profiles may omit all or some socket options. Keep explicit
+	// values so the final check can refuse conflicts instead of hiding them.
+	if isXHTTP(out.Network) {
+		out.Network = "xhttp"
+		if out.TCPUserTimeout == 0 {
+			out.TCPUserTimeout = xhttpUserTimeout
+		}
+		if out.TCPKeepAliveIdle == 0 {
+			out.TCPKeepAliveIdle = xhttpKeepAliveIdle
+		}
+		if out.TCPKeepAliveInterval == 0 {
+			out.TCPKeepAliveInterval = xhttpKeepAliveInterval
+		}
+	}
 	if out.ApiPort == 0 {
 		out.ApiPort = 8080
 	}
@@ -1109,7 +1124,14 @@ func renderMultiConfigInto(
 	if cascade != nil && len(cascade.Observatory) > 0 {
 		doc["observatory"] = cascade.Observatory
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	blob, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := validateXHTTPSockopt(blob); err != nil {
+		return nil, err
+	}
+	return blob, nil
 }
 
 // userInboundEntry is one user-facing inbound as the full config carries it.
@@ -1329,7 +1351,7 @@ func buildStreamSettings(cfg InboundConfig) map[string]any {
 		}
 		stream["tlsSettings"] = tls
 	}
-	// Bk-170: drawn only when set, so a profile without them renders as before.
+	// XHTTP defaults have already been applied by withDefaults.
 	if sockopt := buildInboundSockopt(cfg); sockopt != nil {
 		stream["sockopt"] = sockopt
 	}

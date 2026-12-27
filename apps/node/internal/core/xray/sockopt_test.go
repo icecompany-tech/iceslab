@@ -16,7 +16,7 @@ import (
 
 /*
 Bk-170: an xray inbound sets tcpUserTimeout, tcpKeepAliveIdle and
-tcpKeepAliveInterval, on any transport. What is not set is not drawn: the core
+tcpKeepAliveInterval. Except on XHTTP, what is not set is not drawn: the core
 then does what it does (Xray-core v26.3.27, transport/internet/system_listener.go:
 keepalive off on an inbound). The live proof is in sockopt_live_test.go.
 */
@@ -66,11 +66,17 @@ func TestSockoptIsDrawnOnEveryTransport(t *testing.T) {
 		t.Run(network, func(t *testing.T) {
 			cfg := withSockopt(validInbound())
 			cfg.Network = network
+			if network == "xhttp" {
+				cfg.TCPUserTimeout, cfg.TCPKeepAliveIdle, cfg.TCPKeepAliveInterval = 120000, 120, 30
+			}
 			got, ok := vlessStream(t, renderToMap(t, cfg))["sockopt"].(map[string]any)
 			if !ok {
 				t.Fatalf("streamSettings.sockopt is missing on %s", network)
 			}
 			want := map[string]float64{"tcpUserTimeout": 15000, "tcpKeepAliveIdle": 30, "tcpKeepAliveInterval": 10}
+			if network == "xhttp" {
+				want = map[string]float64{"tcpUserTimeout": 120000, "tcpKeepAliveIdle": 120, "tcpKeepAliveInterval": 30}
+			}
 			if len(got) != len(want) {
 				t.Fatalf("sockopt = %v, want exactly %v", got, want)
 			}
@@ -278,6 +284,9 @@ func TestTheCoreAcceptsSockoptOnEveryTransport(t *testing.T) {
 	// are TCP ones, which xray does not apply to kcp's UDP socket anyway.
 	for _, network := range []string{"raw", "ws", "xhttp", "httpupgrade", "grpc"} {
 		c := withSockopt(vlessIn())
+		if network == "xhttp" {
+			c = vlessIn() // use the mandatory XHTTP server defaults
+		}
 		c.Security, c.Network, c.ServiceName = "none", network, "svc"
 		inbounds["none over "+network] = c
 	}

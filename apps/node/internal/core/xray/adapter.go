@@ -1363,10 +1363,10 @@ type xrayInboundCfgWire struct {
 	XhttpPaddingBytes                       string `json:"xhttpPaddingBytes,omitempty"`
 	GrpcMultiMode                           bool   `json:"grpcMultiMode,omitempty"`
 	// Bk-170: the inbound's socket options, see InboundConfig. Absent or null
-	// leaves them at 0, which is not drawn.
-	TCPUserTimeout       int `json:"tcpUserTimeout,omitempty"`
-	TCPKeepAliveIdle     int `json:"tcpKeepAliveIdle,omitempty"`
-	TCPKeepAliveInterval int `json:"tcpKeepAliveInterval,omitempty"`
+	// selects the XHTTP server defaults or omits the option on other transports.
+	TCPUserTimeout       *int `json:"tcpUserTimeout,omitempty"`
+	TCPKeepAliveIdle     *int `json:"tcpKeepAliveIdle,omitempty"`
+	TCPKeepAliveInterval *int `json:"tcpKeepAliveInterval,omitempty"`
 	// Slice 24c part 3, controls inbound `protocol` (vless vs trojan) and
 	// `settings.clients` shape. Empty/missing → vless (back-compat).
 	Subprotocol string `json:"subprotocol,omitempty"`
@@ -1453,10 +1453,24 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 		XhttpMode:                               wire.XhttpMode,
 		XhttpPaddingBytes:                       wire.XhttpPaddingBytes,
 		GrpcMultiMode:                           wire.GrpcMultiMode,
-		TCPUserTimeout:                          wire.TCPUserTimeout,
-		TCPKeepAliveIdle:                        wire.TCPKeepAliveIdle,
-		TCPKeepAliveInterval:                    wire.TCPKeepAliveInterval,
 		Warp:                                    wire.Warp,
+	}
+	// Null clears a profile override. An explicit zero must not compare equal
+	// to the inherited default and take the no-op path before the render.
+	for _, option := range []struct {
+		name          string
+		value, target *int
+	}{
+		{"tcpUserTimeout", wire.TCPUserTimeout, &newInbound.TCPUserTimeout},
+		{"tcpKeepAliveIdle", wire.TCPKeepAliveIdle, &newInbound.TCPKeepAliveIdle},
+		{"tcpKeepAliveInterval", wire.TCPKeepAliveInterval, &newInbound.TCPKeepAliveInterval},
+	} {
+		if option.value != nil {
+			if *option.value == 0 && isXHTTP(wire.Network) {
+				return fmt.Errorf("XHTTP streamSettings.sockopt.%s must not be zero", option.name)
+			}
+			*option.target = *option.value
+		}
 	}
 	// Before it is stored: an inbound the render would refuse must not sit in
 	// the map, or every later render of this core fails on it and the inbounds

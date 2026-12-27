@@ -228,6 +228,18 @@ func (w *Writer) checkBindingReuse(ctx context.Context, tx pgx.Tx, q *sqlcgen.Qu
 	if err != nil {
 		return fmt.Errorf("read occupied adapters: %w", err)
 	}
+	// OccupiedAdapters projects MTU only. A reused binding can override
+	// the transport or any of the three XHTTP socket settings.
+	if profile.Protocol == "xray" {
+		row, err := bindingsql.New(tx).BindingByID(ctx, bindingID)
+		if err != nil {
+			return fmt.Errorf("read Xray binding overrides: %w", err)
+		}
+		profile.Config, err = mergeBindingConfig(profile.Config, row.Overrides)
+		if err != nil {
+			return err
+		}
+	}
 	peers := held[:0]
 	for _, occupied := range held {
 		if occupied.BindingID != bindingID {
@@ -571,6 +583,9 @@ func (w *Writer) move(ctx context.Context, tx pgx.Tx, p sqlcgen.HostProfileRow, 
 			}
 		}
 		return nil
+	}
+	if err := CheckXHTTP(p.Protocol, cfg, over); err != nil {
+		return uuid.Nil, nil, err
 	}
 	if !split {
 		if err := singboxGate(); err != nil {

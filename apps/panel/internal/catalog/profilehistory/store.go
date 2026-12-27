@@ -347,6 +347,11 @@ func applyEdit(ctx context.Context, tx pgx.Tx, deps EditDependencies, st editSta
 		c, e := profileinput.ConfigForEdit(old.Protocol, raw)
 		if e != nil {
 			if from != nil {
+				if candidate, ok := raw.(map[string]any); ok {
+					if issue := profileinput.XHTTPIssue(old.Protocol, candidate, nil); issue != nil {
+						return fail(&EditRefusal{409, map[string]any{"error": "PROFILE_REVISION_INCOMPATIBLE", "message": issue["message"], "path": issue["path"]}})
+					}
+				}
 				return fail(reject(409, "PROFILE_REVISION_INCOMPATIBLE", nil))
 			}
 			return fail(e)
@@ -365,6 +370,13 @@ func applyEdit(ctx context.Context, tx pgx.Tx, deps EditDependencies, st editSta
 			return fail(reject(409, "PROFILE_REVISION_PROTECTED", nil))
 		}
 		if e != nil {
+			return fail(e)
+		}
+	}
+	// An omitted option may have been inherited from a different transport.
+	// Never block disabling a legacy profile solely because of its old values.
+	if next.Enabled || changingConfig {
+		if e := hostcreate.CheckXHTTP(old.Protocol, cfg, nil); e != nil {
 			return fail(e)
 		}
 	}
@@ -420,6 +432,11 @@ func applyEdit(ctx context.Context, tx pgx.Tx, deps EditDependencies, st editSta
 		after := hostcreate.EditedAdapter{ID: old.ID, Protocol: old.Protocol, Engine: next.Engine, AWG: next.AwgProtocol, Config: cfg}
 		if n, ok := live[b.NodeID]; ok && (changingConfig || engineMove || !reflect.DeepEqual(old.AwgProtocol, next.AwgProtocol)) {
 			if e = hostcreate.CheckEditedSlot(ctx, tx, b.NodeID, n, b.ID, over, before, after); e != nil {
+				return fail(e)
+			}
+		}
+		if next.Enabled || changingConfig {
+			if e = hostcreate.CheckXHTTP(old.Protocol, cfg, over); e != nil {
 				return fail(e)
 			}
 		}

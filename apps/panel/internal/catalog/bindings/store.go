@@ -17,6 +17,20 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
+func checkXHTTPBinding(protocol string, raw []byte, overrides map[string]any) error {
+	if protocol != "xray" {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return errors.New("invalid stored profile configuration")
+	}
+	if err := hostcreate.CheckXHTTP(protocol, cfg, overrides); err != nil {
+		return fmt.Errorf("validate XHTTP binding: %w", err)
+	}
+	return nil
+}
+
 // DBStore reads the module's tables.
 type DBStore struct{ queries *sqlcgen.Queries }
 
@@ -190,6 +204,9 @@ func (w *CreateWriter) Create(ctx context.Context, in CreateInput) (Binding, err
 		if err := w.deps.CheckNewBinding(ctx, tx, in.NodeID, nodeName, core, in.Port, transport); err != nil {
 			return fmt.Errorf("check binding: %w", err)
 		}
+		if err := checkXHTTPBinding(profile.Protocol, profile.Config, in.Overrides); err != nil {
+			return fmt.Errorf("check binding socket options: %w", err)
+		}
 		mergedConfig, err := mergedProfileConfig(profile.Config, in.Overrides)
 		if err != nil {
 			return err
@@ -342,6 +359,11 @@ func (w *UpdateWriter) Update(ctx context.Context, id uuid.UUID, in UpdateInput)
 			}
 			if !errors.Is(e, pgx.ErrNoRows) {
 				return fmt.Errorf("check binding port: %w", e)
+			}
+		}
+		if in.OverridesSet || in.Enabled == nil || *in.Enabled {
+			if err := checkXHTTPBinding(existing.Protocol, existing.Config, nextOverrides); err != nil {
+				return fmt.Errorf("check binding socket options: %w", err)
 			}
 		}
 		mergedConfig, err := mergedProfileConfig(existing.Config, nextOverrides)

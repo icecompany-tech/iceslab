@@ -11,7 +11,20 @@ import (
 	"github.com/google/uuid"
 	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profileinput"
 )
+
+// CheckXHTTP checks the exact effective socket options before writing a
+// binding or enqueueing a new desired revision.
+func CheckXHTTP(protocol string, cfg, overrides map[string]any) error {
+	if issue := profileinput.XHTTPIssue(protocol, cfg, overrides); issue != nil {
+		return &Refusal{400, map[string]any{
+			"error": "VALIDATION_ERROR", "message": issue["message"],
+			"path": issue["path"], "issues": []profileinput.Issue{issue},
+		}}
+	}
+	return nil
+}
 
 func fieldRefused(c map[string]any) string {
 	if c["subprotocol"] == "socks" || c["subprotocol"] == "http" {
@@ -112,6 +125,9 @@ func catalogGates(node string, id uuid.UUID, p sqlcgen.HostProfileRow, rows []sq
 		return errors.New("invalid stored profile configuration")
 	}
 	if err := CheckSingboxXrayFamily(p.Protocol, p.Engine, p.Config); err != nil {
+		return err
+	}
+	if err := CheckXHTTP(p.Protocol, cfg, nil); err != nil {
 		return err
 	}
 	mine := slot(p.Protocol, p.Engine, p.AwgProtocol)
