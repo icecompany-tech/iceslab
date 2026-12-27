@@ -110,9 +110,9 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	proc, ticket := a.proc, a.sessionTicket
+	proc, ticket, lifetime := a.proc, a.sessionTicket, a.procLifetime
 	a.mu.Unlock()
-	if req.Scope != "all-xray-connections" || req.Engine != "xray" || proc == nil || !proc.Running() ||
+	if req.Scope != "all-xray-connections" || req.Engine != "xray" || proc == nil || lifetime == nil || !proc.Running() ||
 		ticket.value == "" || req.Ticket != ticket.value || ticket.pid != proc.PID() || !time.Now().Before(ticket.until) {
 		return false, nil
 	}
@@ -129,12 +129,26 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 	a.sessionTicket = sessionTicket{}
 	cfg := a.cfg
 	a.mu.Unlock()
-	// Stop/Start uses the existing committed config and subprocess watchdog.
+	// The committed drawing keeps its original lifetime on both an operator
+	// restart and a watchdog restart. A session ticket cannot extend it.
+	if err := context.Cause(lifetime); err != nil {
+		return false, err
+	}
 	if proc.PID() != ticket.pid || !proc.Running() {
 		return false, nil
 	}
 	stopErr := proc.Stop(ctx)
-	if err := proc.Start(context.Background()); err != nil {
+	a.mu.Lock()
+	if a.proc != proc {
+		a.mu.Unlock()
+		return false, nil
+	}
+	err = proc.Start(lifetime)
+	a.mu.Unlock()
+	if err != nil {
+		if ended := context.Cause(lifetime); ended != nil {
+			return false, ended
+		}
 		return false, fmt.Errorf("Xray failed to restart")
 	}
 	if stopErr != nil {
@@ -143,7 +157,11 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 	probe, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for {
-		if _, err := queryOnlineEmails(probe, cfg.RunCmd, cfg.BinaryPath, cfg.Inbound.withDefaults().ApiPort); err == nil {
+		if err := context.Cause(lifetime); err != nil {
+			return false, err
+		}
+		if _, err := queryOnlineEmails(probe, cfg.RunCmd, cfg.BinaryPath, cfg.Inbound.withDefaults().ApiPort); err == nil &&
+			lifetime.Err() == nil && proc.Running() {
 			return true, nil
 		}
 		select {

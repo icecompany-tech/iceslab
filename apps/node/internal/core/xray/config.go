@@ -510,6 +510,8 @@ type xrayClient struct {
 	// comma-joined, so the struct stays comparable. Empty is every inbound,
 	// what a panel that names none means (A-022).
 	Inbounds string `json:"-"`
+	// SourceIPv4 is an explicitly configured local egress IP for one binding.
+	SourceIPv4 string `json:"-"`
 }
 
 // servesOn: the user belongs on this inbound.
@@ -831,6 +833,10 @@ func renderMultiConfigInto(
 	torrentWebhook string,
 	report **dto.PolicyDrawn,
 ) ([]byte, error) {
+	source, err := drawSourceEgress(inboundCfgs, users, cascade, policy)
+	if err != nil {
+		return nil, err
+	}
 	inbounds := make([]any, 0, len(inboundCfgs)+1)
 	seenTags := make(map[string]struct{}, len(inboundCfgs))
 	seenPorts := make(map[int]struct{}, len(inboundCfgs))
@@ -916,6 +922,7 @@ func renderMultiConfigInto(
 		map[string]any{"protocol": "dns", "tag": "dns-out"},
 		map[string]any{"protocol": "blackhole", "tag": "blocked"},
 	}
+	outbounds = append(outbounds, source.outbounds...)
 
 	torrentRule := map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "blocked"}
 	if torrentWebhook != "" {
@@ -929,6 +936,9 @@ func renderMultiConfigInto(
 			"inboundTag":  []string{"api-in"},
 			"outboundTag": "api",
 		},
+	}
+	rules = append(rules, source.dnsBlocks...)
+	rules = append(rules, []any{
 		// DNS hijack protection, route all DNS-protocol traffic to
 		// the dns-out outbound so the upstream resolver can't see the
 		// client's real IP.
@@ -948,7 +958,7 @@ func renderMultiConfigInto(
 			"port":        "25",
 			"outboundTag": "blocked",
 		},
-	}
+	}...)
 
 	// The cascade fragments are two widths of rule in one list, and the policy
 	// goes between them. See cutCascadeRulesAtTheFirstDoor: the narrow ones (the
@@ -985,6 +995,7 @@ func renderMultiConfigInto(
 		return nil, err
 	}
 	rules = append(rules, policyRules...)
+	rules = append(rules, source.routes...)
 
 	// C3: append cascade fragments. Order matters: cascade rules come AFTER the
 	// base block/dns rules so a cascade entry's catch-all (user traffic ->

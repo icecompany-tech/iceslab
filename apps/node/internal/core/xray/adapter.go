@@ -71,9 +71,14 @@ type Adapter struct {
 	// ONLY for fast ops. The slow config-render + subprocess Stop/Start runs
 	// under restartMu, so Healthy()/GetStats (which take mu briefly) never
 	// block behind a multi-second restart. Bug #1.
-	mu      sync.Mutex
-	users   map[string]xrayClient // key: userId
-	started bool                  // set true after first successful regenerateAndRestart
+	mu                sync.Mutex
+	users             map[string]xrayClient  // key: userId
+	started           bool                   // set true after first successful regenerateAndRestart
+	retirementPending bool                   // retry removing listeners after a failed render
+	sourceOnly        map[string]bool        // withdrawn source users cannot reenter ordinary Direct
+	sourceLeases      map[string]sourceLease // keyed by user ID, under mu and restartMu
+	procLifetime      context.Context        // shared by this drawing and its restarts
+	sourceClock       *sourceProcessClock    // only mutated under restartMu and mu
 
 	// versions remembers `xray version` until the binary on disk changes: the
 	// installer replaces xray under a running agent, and a once-per-process
@@ -205,6 +210,10 @@ func (a *Adapter) ApplyPolicy(raw json.RawMessage) error {
 	}
 
 	a.mu.Lock()
+	if len(a.sourceLeases) != 0 && !supportsSourceTopology(a.cascade, parsed.Rules) {
+		a.mu.Unlock()
+		return errSourceTopology
+	}
 	unchanged := policyEqual(a.policy, parsed.Rules)
 	if unchanged {
 		a.mu.Unlock()
@@ -305,6 +314,10 @@ func (a *Adapter) ApplyCascade(fragments json.RawMessage) error {
 	}
 
 	a.mu.Lock()
+	if len(a.sourceLeases) != 0 && (parsed != nil || a.chainHolds) {
+		a.mu.Unlock()
+		return errSourceTopology
+	}
 	// Written on every call: the flag means "in this push", see its declaration.
 	// While the chain holds the cascade, nothing on the inbound is ours to read
 	// either (E47).
@@ -412,14 +425,41 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		keepSet[id] = struct{}{}
 	}
 
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	dropped := make([]string, 0)
+	dropped := make(map[string]struct{})
 	for id := range a.inbounds {
 		if _, ok := keepSet[id]; !ok {
 			delete(a.inbounds, id)
-			dropped = append(dropped, id)
+			dropped[id] = struct{}{}
 		}
 	}
+	if len(dropped) > 0 {
+		// A future listener with the same ID must start without credentials
+		// granted to the retired listener. An exhausted scope means remove.
+		for id, user := range a.users {
+			if user.Inbounds == "" {
+				continue // the legacy unrestricted roster has no binding to retire
+			}
+			scoped := strings.Split(user.Inbounds, ",")
+			kept := scoped[:0]
+			for _, binding := range scoped {
+				if _, retired := dropped[binding]; !retired {
+					kept = append(kept, binding)
+				}
+			}
+			if len(kept) == 0 {
+				delete(a.users, id)
+				delete(a.sourceLeases, id)
+			} else {
+				user.Inbounds = strings.Join(kept, ",")
+				a.users[id] = user
+			}
+		}
+		a.retirementPending = true
+	}
+	retiring := a.retirementPending
 	remaining := len(a.inbounds)
 	// ApplyCascade(nil) deliberately defers clearing the node-level drawing so
 	// an inbound copy arriving later in the same transitional push can win.
@@ -439,19 +479,30 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 	servesNobody := remaining == 0 && !legacyOnly
 	a.mu.Unlock()
 
-	if len(dropped) == 0 && !clearCascade {
+	if !retiring && !clearCascade {
 		return nil
 	}
 	a.logger.Info("xray: inbounds removed by the panel, regenerating",
-		"dropped", dropped, "remaining", remaining, "cascadeRemoved", clearCascade,
+		"dropped", len(dropped), "remaining", remaining, "cascadeRemoved", clearCascade,
 		"fallingBackToInstallTime", legacyOnly, "servesNobody", servesNobody)
-	err := a.regenerateAndRestart(context.Background())
+	ctx := context.Background()
+	err := a.regenerateLocked(ctx)
+	if err == nil && retiring {
+		a.mu.Lock()
+		a.retirementPending = false
+		a.mu.Unlock()
+	}
 	if err != nil && clearCascade {
 		a.mu.Lock()
 		if a.cascade == nil {
 			a.cascade = previousCascade
 		}
 		a.mu.Unlock()
+	}
+	if err != nil && retiring {
+		// A refused render can leave the old listener serving revoked users.
+		// Stop the old process and keep the deletion pending for the next push.
+		return errors.Join(err, a.Stop(ctx))
 	}
 	return err
 }
@@ -594,11 +645,15 @@ func (a *Adapter) Stop(ctx context.Context) error {
 	a.started = false
 	proc := a.proc
 	a.proc = nil
+	a.procLifetime = nil
+	clock := a.sourceClock
+	a.sourceClock = nil
 	ss := a.selfSteal
 	recorder := a.torrentRecorder
 	a.torrentRecorder = nil
 	a.selfSteal = nil
 	a.mu.Unlock()
+	clock.stop()
 
 	if recorder != nil {
 		recorder.close()
@@ -641,12 +696,24 @@ func (a *Adapter) AddUserOn(user core.User, inboundIDs []string) error {
 }
 
 func (a *Adapter) addUser(user core.User, scope string) error {
+	return a.addUserWithSourceRelease(user, scope, false)
+}
+
+func (a *Adapter) addUserWithSourceRelease(user core.User, scope string, released bool) error {
 	if user.XrayUUID == "" {
 		// User has no Xray credentials, nothing to do.
 		return nil
 	}
 	a.mu.Lock()
 	existing, exists := a.users[user.UserID]
+	if released {
+		for id := range strings.SplitSeq(scope, ",") {
+			if _, ok := a.inbounds[id]; !ok {
+				a.mu.Unlock()
+				return errSourceScope
+			}
+		}
+	}
 	// Identity only. `flow` used to be stamped here from a.cfg.Inbound, the
 	// inbound this agent BOOTED with, which on a panel-provisioned node is
 	// empty - so an operator could turn Vision on, watch the inbound apply, and
@@ -659,6 +726,24 @@ func (a *Adapter) addUser(user core.User, scope string) error {
 		Email:    user.UserID,
 		Login:    user.Username,
 		Inbounds: scope,
+	}
+	if existing.SourceIPv4 != "" {
+		if released || scope != existing.Inbounds || desired.ID != existing.ID {
+			a.mu.Unlock()
+			return errSourceScope
+		}
+		// A retry through the ordinary roster cannot erase a personal route.
+		desired.SourceIPv4 = existing.SourceIPv4
+	} else if a.sourceOnly[desired.Email] && !released {
+		a.mu.Unlock()
+		return errSourceScope
+	}
+	if a.sourceCredentialConflictLocked(desired) {
+		a.mu.Unlock()
+		return errSourceIdentity
+	}
+	if released {
+		a.fenceSourceReplayLocked(desired.Email)
 	}
 	if exists && existing == desired {
 		a.mu.Unlock()
@@ -717,6 +802,12 @@ func (a *Adapter) RemoveUser(userID string) error {
 	if !ok {
 		a.mu.Unlock()
 		return nil
+	}
+	if removed.SourceIPv4 != "" {
+		a.mu.Unlock()
+		a.restartMu.Lock()
+		defer a.restartMu.Unlock()
+		return a.withdrawSourceUserLocked(context.Background(), userID)
 	}
 	delete(a.users, userID)
 	dormant := a.dormantLocked()
@@ -860,6 +951,10 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	defer a.restartMu.Unlock()
 
 	a.mu.Lock()
+	if !a.sourceAllowsLiveUserChangeLocked(change) {
+		a.mu.Unlock()
+		return false
+	}
 	clients := sortedClients(a.users)
 	// EVERY inbound this node serves, not just the install-time one. A user
 	// belongs on all of them, and the tags of the running config come from the
@@ -1403,9 +1498,21 @@ type xrayInboundCfgWire struct {
 // keep the parse local here so the adapter owns its protocol's contract,
 // the dispatcher in server.go only routes raw JSON by protocol name.
 func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
+	return a.ApplyIdentifiedInbound("", port, rawCfg)
+}
+
+// ApplyIdentifiedInbound binds the dispatcher scope to the actual Xray
+// listener, while accepting older configs that omit the inner binding ID.
+func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMessage) error {
 	var wire xrayInboundCfgWire
 	if err := json.Unmarshal(rawCfg, &wire); err != nil {
 		return fmt.Errorf("xray ApplyInbound: parse cfg: %w", err)
+	}
+	if id != "" {
+		if wire.InboundID != "" && wire.InboundID != id {
+			return errors.New("xray ApplyInbound: binding identity mismatch")
+		}
+		wire.InboundID = id
 	}
 	// REALITY needs a private key; "none" (plain) and "tls" (own cert) do not.
 	if (wire.Security == "" || wire.Security == "reality") && wire.RealityPrivateKey == "" {
@@ -1500,6 +1607,16 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	// the inbound is not ours to read, and comparing against it would make every
 	// push look like a change and restart the core for nothing.
 	fromNode := a.cascadeFromNode
+	if len(a.sourceLeases) != 0 && !fromNode && wire.Cascade != nil {
+		a.mu.Unlock()
+		return errSourceTopology
+	}
+	for id := range a.sourceLeases {
+		if key == a.users[id].Inbounds && !validSourceInbound(newInbound, key) {
+			a.mu.Unlock()
+			return errSourceTopology
+		}
+	}
 	unchanged := fromNode || cascadeEqual(a.cascade, wire.Cascade)
 	prev, had := a.inbounds[key]
 	prevLegacy, prevCascade := a.cfg.Inbound, a.cascade
@@ -1698,14 +1815,29 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 	return a.regenerateLocked(ctx)
 }
 
-func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
+func (a *Adapter) regenerateLocked(ctx context.Context) error {
+	for {
+		if err := a.regenerateSourceSnapshot(ctx); err != errExpiredSourceDrawing {
+			return err
+		}
+		// At least one lease in the snapshot elapsed while rendering. Rebuild
+		// from the surviving grants instead of failing their caller's change.
+	}
+}
+
+func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// A-232: the policy report of THIS render, kept only once the render is in
 	// force (accepted by xray and applied); a refused one leaves the last.
 	var report *dto.PolicyDrawn
 	var appliedEntry *CascadeFragments
 	var appliedPolicy []dto.NodePolicyRule
 	var router [32]byte
+	var deadline time.Time
 	defer func() {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			retErr = errExpiredSourceDrawing
+			return
+		}
 		if retErr != nil || report == nil {
 			return
 		}
@@ -1718,7 +1850,14 @@ func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 
 	// Snapshot the inputs under a.mu (fast), then do all IO with a.mu free.
 	a.mu.Lock()
+	a.pruneExpiredSourcesLocked(time.Now())
 	clients := sortedClients(a.users)
+	sourceGrants := len(a.sourceLeases) != 0
+	deadline = a.firstSourceDeadlineLocked()
+	if a.chainHolds && sourceGrants {
+		a.mu.Unlock()
+		return &refusedError{errSourceTopology}
+	}
 	inbound := a.cfg.Inbound
 	cascade := a.cascade
 	policy := a.policy
@@ -1741,6 +1880,19 @@ func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 		pushed = append(pushed, a.inbounds[id])
 	}
 	a.mu.Unlock()
+	launched := false
+	var sourceClock *sourceProcessClock
+	if !deadline.IsZero() {
+		// The earliest included lease caps the validator and child. Subprocess
+		// also passes this context to every supervisor retry. Cancellation
+		// kills the Linux process group without either management lock.
+		ctx, sourceClock = newSourceProcessClock(ctx, deadline)
+		defer func() {
+			if !launched {
+				sourceClock.stop()
+			}
+		}()
+	}
 
 	// The install-time inbound is used only while the panel has pushed nothing
 	// identified - and only if it is actually usable. A node installed empty
@@ -1786,13 +1938,33 @@ func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 
 	// Only the routing changed (a policy rule, a cascade's entry rules): handed
 	// to the running core, no restart, open connections keep going (A-134).
-	if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
-		return err
-	} else if live {
+	// adrules clears the old router first. During that window a personal
+	// client could take the default Direct route if the replacement failed.
+	if !sourceGrants {
+		if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
+			return err
+		} else if live {
+			a.mu.Lock()
+			a.markTorrentSourceLocked(pushed, torrentWebhook)
+			a.mu.Unlock()
+			return nil
+		}
+	}
+	var previous *subprocess.Subprocess
+	if !deadline.IsZero() && binPath != "" {
+		// Stop even a backing-off ordinary supervisor before publishing a
+		// personal config. It would otherwise reload this path without a cap.
 		a.mu.Lock()
-		a.markTorrentSourceLocked(pushed, torrentWebhook)
+		previous = a.proc
 		a.mu.Unlock()
-		return nil
+		if previous != nil {
+			if err := previous.Stop(ctx); err != nil {
+				a.logger.Warn("xray stop failed during personal source restart", "err", err)
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return errExpiredSourceDrawing
+		}
 	}
 
 	if cfgPath != "" {
@@ -1820,8 +1992,12 @@ func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 	if len(pushed) == 0 && cascade == nil {
 		a.mu.Lock()
 		old, ss := a.proc, a.selfSteal
+		clock := a.sourceClock
 		a.proc, a.selfSteal, a.started = nil, nil, false
+		a.procLifetime = nil
+		a.sourceClock = nil
 		a.mu.Unlock()
+		clock.stop()
 		if ss != nil {
 			if err := ss.stop(ctx); err != nil {
 				a.logger.Warn("xray self-steal stop failed", "err", err)
@@ -1847,22 +2023,29 @@ func (a *Adapter) regenerateLocked(ctx context.Context) (retErr error) {
 	// stop before new can bind).
 	a.mu.Lock()
 	old := a.proc
+	oldClock := a.sourceClock
 	a.mu.Unlock()
-	if old != nil {
+	if old != nil && old != previous {
 		if err := old.Stop(ctx); err != nil {
 			a.logger.Warn("xray stop failed during restart", "err", err)
 		}
 	}
+	oldClock.stop()
 
 	proc := subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
 	if err := proc.Start(ctx); err != nil {
 		a.mu.Lock()
 		a.proc = nil
+		a.procLifetime = nil
+		a.sourceClock = nil
 		a.mu.Unlock()
 		return fmt.Errorf("start xray: %w", err)
 	}
+	launched = true
 	a.mu.Lock()
 	a.proc = proc
+	a.procLifetime = ctx
+	a.sourceClock = sourceClock
 	a.markTorrentSourceLocked(pushed, torrentWebhook)
 	a.started = true
 	a.geoRunning = geo
