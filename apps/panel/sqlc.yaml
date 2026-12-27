@@ -537,3 +537,20 @@ sql:
         <<: *reads
         omit_unused_structs: true
         out: internal/provisioning/ipchecks/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
+      - internal/platform/schema/migrations/provisioning/00007_awg_deliveries.sql
+      - internal/platform/schema/migrations/provisioning/00008_awg_delivery_checks.sql
+      - internal/platform/schema/migrations/provisioning/00009_awg_owner_issues.sql
+      - internal/platform/schema/migrations/provisioning/00010_awg_pending_revoke.sql
+      - internal/platform/schema/migrations/provisioning/00011_awg_device_psk.sql
+      - internal/platform/schema/migrations/provisioning/00012_awg_owner_version.sql
+    queries: internal/provisioning/awgdevices/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/awgdevices/sqlcgen

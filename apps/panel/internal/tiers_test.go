@@ -66,6 +66,20 @@ func breaks(from, to string) string {
 		return "" // the standard library, a dependency, or a test through its package's door
 	}
 	fromKind, _ := where(from)
+	// The public owner client reuses only transport and offline profile
+	// validation/rendering. It has no access to application wiring or stores.
+	const client = modulePath + "/awgowner"
+	if from == client {
+		switch to {
+		case modulePath + "/internal/platform/mtls", modulePath + "/internal/platform/awgprofile", modulePath + "/internal/delivery/render":
+			return ""
+		default:
+			return "owner client may only import mTLS and local AWG profile code"
+		}
+	}
+	if to == client && fromKind != "tests" {
+		return "the owner client is external to the panel runtime"
+	}
 	lv := levels()
 	switch {
 	case toKind == "cmd":
@@ -142,6 +156,13 @@ func TestTheRulesThemselves(t *testing.T) {
 		{"a command", m + "app", modulePath + "/cmd/iceslab", true},
 		{"a directory outside the map", m + "access/auth", m + "modules/notify", true},
 		{"the standard library", m + "kernel", "time", false},
+		{"owner transport", modulePath + "/awgowner", m + "platform/mtls", false},
+		{"owner profile", modulePath + "/awgowner", m + "platform/awgprofile", false},
+		{"owner export", modulePath + "/awgowner", m + "delivery/render", false},
+		{"owner has no access to stores", modulePath + "/awgowner", m + "provisioning/awgdevices", true},
+		{"owner cannot start the panel", modulePath + "/awgowner", m + "app", true},
+		{"server excludes external client", m + "app", modulePath + "/awgowner", true},
+		{"owner parity", modulePath + "/parity", modulePath + "/awgowner", false},
 	} {
 		if got := breaks(c.from, c.to) != ""; got != c.bad {
 			t.Errorf("%s: %s -> %s: broken = %v, want %v", c.name, c.from, c.to, got, c.bad)

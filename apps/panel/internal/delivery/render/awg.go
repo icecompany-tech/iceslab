@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -115,7 +116,35 @@ type AWGClient struct {
 	Profile                    *AWGProfile
 	Generation3                bool
 	Host, Name, PrivateKey, IP string
+	PSKSHA256                  string
+	PresharedKey               string `json:"-"`
 	Port                       int
+}
+
+func (c AWGClient) presharedKey() ([]byte, bool, error) {
+	if c.PSKSHA256 == "" && c.PresharedKey == "" {
+		return nil, false, nil
+	}
+	if c.PSKSHA256 == "" || c.PresharedKey == "" || len(c.PSKSHA256) != sha256.Size*2 {
+		return nil, false, errAWGMaterial
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(c.PresharedKey)
+	if err != nil || len(raw) != 32 || bytes.Equal(raw, make([]byte, len(raw))) || base64.StdEncoding.EncodeToString(raw) != c.PresharedKey {
+		return nil, false, errAWGMaterial
+	}
+	digest := sha256.Sum256(raw)
+	if fmt.Sprintf("%x", digest) != c.PSKSHA256 {
+		return nil, false, errAWGMaterial
+	}
+	private, err := canonicalAWGPrivateKey(c.PrivateKey)
+	if err != nil {
+		return nil, false, errAWGMaterial
+	}
+	server, err := canonicalAWGPublicKey(c.Profile.ServerPublicKey)
+	if err != nil || bytes.Equal(raw, private.Bytes()) || bytes.Equal(raw, private.PublicKey().Bytes()) || bytes.Equal(private.PublicKey().Bytes(), server) || bytes.Equal(raw, server) {
+		return nil, false, errAWGMaterial
+	}
+	return raw, true, nil
 }
 
 func (c AWGClient) material() (map[string]any, map[string]any, error) {
@@ -124,6 +153,9 @@ func (c AWGClient) material() (map[string]any, map[string]any, error) {
 	if p == nil || err != nil || !ip.Is4() || c.PrivateKey == "" || !singleLine(c.PrivateKey, 512) || !singleLine(p.ServerPublicKey, 512) ||
 		c.Host == "" || !singleLine(c.Host, 1024) || c.Port <= 0 || c.Port > 65535 {
 		return nil, nil, errAWGMaterial
+	}
+	if _, _, err := c.presharedKey(); err != nil {
+		return nil, nil, err
 	}
 	obf, err := awgObject(p.Obfuscation, false)
 	if err != nil {
@@ -143,6 +175,13 @@ func (c AWGClient) material() (map[string]any, map[string]any, error) {
 }
 
 func (c AWGClient) JSONFields() (map[string]any, error) {
+	_, enabled, err := c.presharedKey()
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		return nil, errAWGMaterial
+	}
 	obf, geo, err := c.material()
 	if err != nil {
 		return nil, err
@@ -225,6 +264,10 @@ func (c AWGClient) WGConf() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	psk, enabled, err := c.presharedKey()
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("[Interface]\nPrivateKey = " + c.PrivateKey + "\nAddress = " + c.IP + "/32\n")
 	if mtu != "" {
@@ -233,7 +276,11 @@ func (c AWGClient) WGConf() (string, error) {
 	for _, f := range lines {
 		b.WriteString(f.name + " = " + f.value + "\n")
 	}
-	b.WriteString("\n[Peer]\nPublicKey = " + c.Profile.ServerPublicKey + "\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = " + c.Host + ":" + strconv.Itoa(c.Port) + "\nPersistentKeepalive = 25\n")
+	b.WriteString("\n[Peer]\nPublicKey = " + c.Profile.ServerPublicKey + "\n")
+	if enabled {
+		b.WriteString("PresharedKey = " + base64.StdEncoding.EncodeToString(psk) + "\n")
+	}
+	b.WriteString("AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = " + c.Host + ":" + strconv.Itoa(c.Port) + "\nPersistentKeepalive = 25\n")
 	return b.String(), nil
 }
 
@@ -241,6 +288,13 @@ func (c AWGClient) VPNLink() (string, error) {
 	lines, _, err := c.lines()
 	if err != nil {
 		return "", err
+	}
+	_, enabled, err := c.presharedKey()
+	if err != nil {
+		return "", err
+	}
+	if enabled {
+		return "", errAWGMaterial
 	}
 	cfg, err := c.vpnLastConfig(lines)
 	if err != nil {
