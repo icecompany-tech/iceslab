@@ -112,55 +112,42 @@ func checkOperatorInventory(t *testing.T, routes []panelWebRoute, stand http.Han
 		}
 		delete(seen, key)
 	}
-	// Bulk hosts shipped only in Go. After matching every Fastify route,
-	// require these exact additions and check the native authorization boundary.
-	// TestBulkHostsHTTPStandRegression covers authenticated preview and apply.
-	for path, id := range map[string]string{
-		"/api/hosts/bulk/preview": "previewBulkHosts",
-		"/api/hosts/bulk":         "createBulkHosts",
-	} {
-		key := http.MethodPost + " " + path
-		if got := seen[key]; got != id {
-			t.Errorf("expected Go-only %s with operationId %q, got %q", key, id, got)
-		}
-		delete(seen, key)
-		reply := httptest.NewRecorder()
-		stand.ServeHTTP(reply, httptest.NewRequest(http.MethodPost, path, nil))
-		if reply.Code != http.StatusUnauthorized {
-			t.Errorf("%s without credentials: got %d, want 401", key, reply.Code)
-		}
-	}
-	const inventoryKey = "GET /api/nodes/{}/address-inventory"
-	if got := seen[inventoryKey]; got != "getNodeAddressInventory" {
-		t.Errorf("expected Go-only %s with operationId getNodeAddressInventory, got %q", inventoryKey, got)
-	}
-	delete(seen, inventoryKey)
-	reply := httptest.NewRecorder()
-	stand.ServeHTTP(reply, httptest.NewRequest(http.MethodGet, "/api/nodes/00000000-0000-0000-0000-000000000001/address-inventory", nil))
-	if reply.Code != http.StatusUnauthorized {
-		t.Errorf("%s without credentials: got %d, want 401", inventoryKey, reply.Code)
-	}
-	const expectationKey = "PUT /api/nodes/{}/address-inventory/{}/expectation"
-	if got := seen[expectationKey]; got != "setNodeAddressExpectation" {
-		t.Errorf("expected Go-only %s with operationId setNodeAddressExpectation, got %q", expectationKey, got)
-	}
-	delete(seen, expectationKey)
-	reply = httptest.NewRecorder()
-	stand.ServeHTTP(reply, httptest.NewRequest(http.MethodPut, "/api/nodes/00000000-0000-0000-0000-000000000001/address-inventory/00000000-0000-0000-0000-000000000002/expectation", nil))
-	if reply.Code != http.StatusUnauthorized {
-		t.Errorf("%s without credentials: got %d, want 401", expectationKey, reply.Code)
-	}
+	// These operations shipped only in Go. Pin each method, route shape and
+	// operationId independently of the generated OpenAPI document. Probe the
+	// real native handler before rejecting any remaining unmatched operation.
+	probe := strings.NewReplacer(
+		"{id}", "00000000-0000-0000-0000-000000000001",
+		"{addressId}", "00000000-0000-0000-0000-000000000002",
+		"{reservationId}", "00000000-0000-0000-0000-000000000003",
+		"{check}", "e4.country.v1",
+	)
 	for _, route := range []struct{ method, path, operation string }{
+		{http.MethodPost, "/api/hosts/bulk/preview", "previewBulkHosts"},
+		{http.MethodPost, "/api/hosts/bulk", "createBulkHosts"},
+		{http.MethodGet, "/api/nodes/{id}/address-inventory", "getNodeAddressInventory"},
+		{http.MethodPut, "/api/nodes/{id}/address-inventory/{addressId}/expectation", "setNodeAddressExpectation"},
+		{http.MethodGet, "/api/nodes/{id}/addresses/{addressId}/checks/{check}", "getIPCheckVersions"},
+		{http.MethodPut, "/api/nodes/{id}/addresses/{addressId}/checks/{check}", "putIPCheckVersion"},
 		{http.MethodGet, "/api/product-access", "getProductAccess"},
-		{http.MethodPut, "/api/product-access/products/{}", "putProductAccessProduct"},
-		{http.MethodPut, "/api/product-access/assignments/{}", "putProductAccessAssignment"},
+		{http.MethodPut, "/api/product-access/products/{id}", "putProductAccessProduct"},
+		{http.MethodPut, "/api/product-access/assignments/{id}", "putProductAccessAssignment"},
+		{http.MethodPut, "/api/product-access/assignments/{id}/personal-source", "putProductPersonalSource"},
+		{http.MethodGet, "/api/product-access/products/{id}/shared-pool", "getProductSharedPool"},
+		{http.MethodPut, "/api/product-access/products/{id}/shared-pool", "putProductSharedPool"},
+		{http.MethodPost, "/api/product-access/products/{id}/shared-pool/recovery", "recoverSharedPool"},
+		{http.MethodGet, "/api/product-access/awg-devices/{id}/exit", "getAWGPeerGrant"},
+		{http.MethodPut, "/api/product-access/awg-devices/{id}/exit", "putAWGPeerGrant"},
+		{http.MethodGet, "/api/product-access/awg-devices/{id}/ports/{reservationId}", "getAWGPortReservation"},
+		{http.MethodPut, "/api/product-access/awg-devices/{id}/ports/{reservationId}", "putAWGPortReservation"},
+		{http.MethodGet, "/api/product-access/native-gre-pairs/{id}", "getNativeGREPair"},
+		{http.MethodPut, "/api/product-access/native-gre-pairs/{id}", "putNativeGREPair"},
 	} {
-		key := route.method + " " + route.path
+		key := route.method + " " + param.ReplaceAllString(route.path, "{}")
 		if got := seen[key]; got != route.operation {
 			t.Errorf("expected Go-only %s with operationId %q, got %q", key, route.operation, got)
 		}
 		delete(seen, key)
-		path := strings.ReplaceAll(route.path, "{}", "00000000-0000-0000-0000-000000000001")
+		path := probe.Replace(route.path)
 		reply := httptest.NewRecorder()
 		stand.ServeHTTP(reply, httptest.NewRequest(route.method, path, nil))
 		if reply.Code != http.StatusUnauthorized {
