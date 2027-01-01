@@ -65,3 +65,23 @@ func TestACascadeRuleWithAnEmptyUserListIsLeftOutAndReported(t *testing.T) {
 		t.Fatal("an empty list was drawn as a rule for everyone")
 	}
 }
+
+// A missing member must not turn a scoped rule into a fall-through
+// to the default country. A nil user list retains the legacy behaviour.
+func TestMissingScopedCascadeExitBlocksOnlyItsUsers(t *testing.T) {
+	users := []string{"u-alice"}
+	rule := gatedRule(users)
+	for _, c := range []*CascadeFragments{nil, {}} {
+		rendered := domainRule(renderedRules(t, []dto.NodePolicyRule{rule}, c))
+		if rendered == nil || rendered["outboundTag"] != "blocked" || !reflect.DeepEqual(rendered["user"], []any{"u-alice"}) {
+			t.Fatal("missing scoped exit must block the original domain and user")
+		}
+		_, lost := fitCascadeExits([]dto.NodePolicyRule{rule}, c)
+		if len(lost) != 1 || lost[0].Exit != rule.Action.Exit || lost[0].Direction != 1 {
+			t.Fatal("missing destination was not reported")
+		}
+	}
+	if got := outboundOfDomainRule(renderedRules(t, []dto.NodePolicyRule{rule}, entryFragments())); got != "cascade-link-out-d1-0" {
+		t.Fatal("same direction could not be restored")
+	}
+}
