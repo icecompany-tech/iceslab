@@ -82,12 +82,28 @@ func hyAssets(r sqlcgen.HysteriaReleasesRow) ([]obj, error) {
 func ready(r sqlcgen.HysteriaReleasesRow, a []obj) bool {
 	return len(a) > 0 && textOr(r.Issue, "") != "UPSTREAM_CHANGED" && !slices.ContainsFunc(a, func(v obj) bool { return v["verified"] != true })
 }
+
+// hysteriaLabelConflicts detects collisions between published database rows and
+// built-in labels, which are outside the database's unique index.
+func hysteriaLabelConflicts(rows []sqlcgen.HysteriaReleasesRow) map[string]bool {
+	conflicts := make(map[string]bool)
+	for _, builtin := range static.Manifest["hysteria"].Releases {
+		if slices.ContainsFunc(rows, func(row sqlcgen.HysteriaReleasesRow) bool {
+			return row.Published && row.Label == builtin.Version
+		}) {
+			conflicts[builtin.Version] = true
+		}
+	}
+	return conflicts
+}
+
 func hyChoices(source sqlcgen.HysteriaSourcesRow, releases []sqlcgen.HysteriaReleasesRow) (obj, error) {
+	conflicts := hysteriaLabelConflicts(releases)
 	label := textOr(source.Recommended, static.Manifest["hysteria"].Pinned)
-	selectable := slices.ContainsFunc(static.Manifest["hysteria"].Releases, func(v release) bool { return v.Version == label })
+	selectable := !conflicts[label] && slices.ContainsFunc(static.Manifest["hysteria"].Releases, func(v release) bool { return v.Version == label })
 	out := []obj{}
 	for _, r := range releases {
-		if !r.Published || !allowed("hysteria", r.Version) {
+		if !r.Published || conflicts[r.Label] || !allowed("hysteria", r.Version) {
 			continue
 		}
 		a, e := hyAssets(r)
@@ -107,6 +123,7 @@ func hyChoices(source sqlcgen.HysteriaSourcesRow, releases []sqlcgen.HysteriaRel
 	return obj{"recommended": rec, "releases": out}, nil
 }
 func hyCatalog(s sqlcgen.HysteriaSourcesRow, releases []sqlcgen.HysteriaReleasesRow) (obj, error) {
+	conflicts := hysteriaLabelConflicts(releases)
 	out := []obj{}
 	for _, r := range releases {
 		a, e := hyAssets(r)
@@ -121,6 +138,12 @@ func hyCatalog(s sqlcgen.HysteriaSourcesRow, releases []sqlcgen.HysteriaReleases
 				v["requiresRelink"] = true
 			}
 		}
+		if r.Published && conflicts[r.Label] {
+			v["published"] = false
+			if r.Issue == nil && !missing {
+				v["issue"] = "LABEL_EXISTS"
+			}
+		}
 		out = append(out, v)
 	}
 	for _, r := range static.Manifest["hysteria"].Releases {
@@ -131,7 +154,11 @@ func hyCatalog(s sqlcgen.HysteriaSourcesRow, releases []sqlcgen.HysteriaReleases
 				assets = append(assets, obj{"arch": arch, "file": a.File, "sha256": a.Sha, "verified": true})
 			}
 		}
-		out = append(out, obj{"id": "builtin-" + r.Version, "label": r.Version, "version": r.Version, "origin": "builtin", "tag": r.Tag, "repository": "apernet/hysteria", "published": true, "issue": nil, "revision": 0, "assets": assets})
+		v := obj{"id": "builtin-" + r.Version, "label": r.Version, "version": r.Version, "origin": "builtin", "tag": r.Tag, "repository": "apernet/hysteria", "published": !conflicts[r.Version], "issue": nil, "revision": 0, "assets": assets}
+		if conflicts[r.Version] {
+			v["issue"] = "LABEL_EXISTS"
+		}
+		out = append(out, v)
 	}
 	return obj{"settings": obj{"repository": s.Repository, "enabled": s.Enabled, "prereleases": s.Prereleases, "autoPublish": s.AutoPublish, "intervalHours": s.IntervalHours}, "checkedAt": stamp(s.CheckedAt), "lastError": s.LastError, "recommended": textOr(s.Recommended, static.Manifest["hysteria"].Pinned), "releases": out}, nil
 }
