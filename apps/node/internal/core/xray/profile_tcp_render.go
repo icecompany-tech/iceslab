@@ -22,11 +22,12 @@ type tcpObject map[string]json.RawMessage
 
 func tcpJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
-func validateProfileSOCKS(raw json.RawMessage, tag string) error {
+func validateProfileHandoff(raw json.RawMessage, tag, route string) error {
 	var ob struct {
 		Protocol string
 		Settings struct {
-			Servers []struct {
+			Redirect string
+			Servers  []struct {
 				Address string
 				Port    int
 				Users   []struct{ User, Pass string }
@@ -34,15 +35,43 @@ func validateProfileSOCKS(raw json.RawMessage, tag string) error {
 		}
 	}
 	m := profileSOCKS.FindStringSubmatch(tag)
-	if m == nil || json.Unmarshal(raw, &ob) != nil || ob.Protocol != "socks" || len(ob.Settings.Servers) != 1 {
+	if m == nil || json.Unmarshal(raw, &ob) != nil {
+		return errProfileTCP
+	}
+	dir, _ := strconv.Atoi(m[1])
+	if dir > 255 {
+		return errProfileTCP
+	}
+	ordinary := m[2] == "" && !specialProfileRoute(route)
+	if ordinary && ob.Protocol == "freedom" {
+		host, port, err := net.SplitHostPort(ob.Settings.Redirect)
+		n, portErr := strconv.ParseUint(port, 10, 16)
+		if err == nil && portErr == nil && n != 0 && net.ParseIP(host).IsLoopback() {
+			return nil
+		}
+		return errProfileTCP
+	}
+	if ob.Protocol != "socks" || len(ob.Settings.Servers) != 1 {
 		return errProfileTCP
 	}
 	server := ob.Settings.Servers[0]
-	dir, _ := strconv.Atoi(m[1])
-	if m[2] == "" {
-		m[2] = "0"
+	if server.Address != "127.0.0.1" || server.Port < 1 || server.Port > 65535 ||
+		len(server.Users) != 1 || server.Users[0].User == "" || server.Users[0].Pass == "" {
+		return errProfileTCP
 	}
-	if dir > 255 || server.Address != "127.0.0.1" || server.Port != 26000+dir || len(server.Users) != 1 || server.Users[0].User != "p"+m[2] || server.Users[0].Pass == "" {
+	user := server.Users[0].User
+	// Older ordinary directions had a single named account on an explicit
+	// loopback port. Keep the original outbound behind the revocable relay.
+	// Numbered accounts retain their direction port and profile binding.
+	numbered := len(user) > 1 && user[0] == 'p' && strings.Trim(user[1:], "0123456789") == ""
+	if ordinary && !numbered {
+		return nil
+	}
+	suffix := m[2]
+	if suffix == "" {
+		suffix = "0"
+	}
+	if server.Port != 26000+dir || user != "p"+suffix {
 		return errProfileTCP
 	}
 	return nil
@@ -214,7 +243,7 @@ func (a *Adapter) profileTCPConfig(blob []byte, old profilePaths) (result []byte
 		}
 		hop := hops[rule.OutboundTag]
 		target := hop.address
-		if target == "" || (!native && validateProfileSOCKS(byTag[rule.OutboundTag], rule.OutboundTag) != nil) {
+		if target == "" || (!native && validateProfileHandoff(byTag[rule.OutboundTag], rule.OutboundTag, rule.VlessRoute) != nil) {
 			return nil, nil, errProfileTCP
 		}
 		for _, user := range rule.User {

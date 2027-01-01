@@ -450,3 +450,86 @@ func TestProfileTCPHeldConnections(t *testing.T) {
 	send(clients[1], servers[1], "after")
 	send(servers[1], clients[1], "reply")
 }
+
+func TestProfileTCPCompatibleOrdinaryHandover(t *testing.T) {
+	const tag = "cascade-link-out-chain-d1"
+	draw := func(outbound json.RawMessage, exit, route string) []byte {
+		return tcpJSON(map[string]any{
+			"inbounds":  []any{},
+			"outbounds": []json.RawMessage{outbound},
+			"routing": map[string]any{"rules": []any{map[string]any{
+				"type": "field", "vlessRoute": route, "user": []string{"alice"}, "outboundTag": exit,
+			}}},
+		})
+	}
+	socks := func(exit, addr, user string, port int) json.RawMessage {
+		return tcpJSON(map[string]any{"tag": exit, "protocol": "socks", "settings": map[string]any{"servers": []any{
+			map[string]any{"address": addr, "port": port, "users": []any{map[string]any{"user": user, "pass": "fixture"}}},
+		}}})
+	}
+	freedom := func(exit, redirect string) json.RawMessage {
+		return tcpJSON(map[string]any{"tag": exit, "protocol": "freedom", "settings": map[string]any{"redirect": redirect}})
+	}
+
+	for _, tc := range []struct {
+		name          string
+		before, after json.RawMessage
+	}{
+		{"legacy SOCKS", socks(tag, "127.0.0.1", "fixture", 31443), socks(tag, "127.0.0.1", "fixture", 31444)},
+		{"loopback freedom", freedom(tag, "127.0.0.1:31443"), freedom(tag, "127.0.0.1:31444")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Adapter{}
+			raw := draw(tc.before, tag, "1")
+			before, paths, err := a.profileTCPConfig(raw, nil)
+			defer paths.retireExcept(nil)
+			if err != nil || len(paths) == 0 {
+				t.Fatalf("compatible direction did not retain its scoped transport: %v", err)
+			}
+			stable, replay, err := a.profileTCPConfig(raw, paths)
+			defer replay.retireExcept(paths)
+			if err != nil || !bytes.Equal(stable, before) {
+				t.Fatal("identical handover changed the routing proof")
+			}
+			after, moved, err := a.profileTCPConfig(draw(tc.after, tag, "1"), paths)
+			defer moved.retireExcept(paths)
+			if err != nil || len(moved) == 0 {
+				t.Fatal("could not render changed direction")
+			}
+			for key := range moved {
+				if paths[key] != nil {
+					t.Fatal("changed destination reused the former grant")
+				}
+			}
+			oldHash, oldErr := entryRouterHash(before)
+			newHash, newErr := entryRouterHash(after)
+			if oldErr != nil || newErr != nil || oldHash == newHash {
+				t.Fatal("routing proof did not distinguish the changed destination")
+			}
+			if routing, _, _ := profileChanges(before, after, paths, moved); routing != nil {
+				t.Fatal("changed base outbound appeared to be a routing-only update")
+			}
+		})
+	}
+
+	const special = tag + "-p23"
+	for _, invalid := range []struct {
+		outbound    json.RawMessage
+		exit, route string
+	}{
+		{socks(tag, "192.0.2.8", "fixture", 31443), tag, "1"},
+		{socks(tag, "127.0.0.1", "p0", 31443), tag, "1"},
+		{socks(tag, "127.0.0.1", "p23", 26001), tag, "1"},
+		{socks(special, "127.0.0.1", "p23", 31443), special, "5889"},
+		{socks(special, "127.0.0.1", "fixture", 26001), special, "5889"},
+		{socks(tag, "127.0.0.1", "fixture", 31443), tag, "5889"},
+		{freedom(tag, "192.0.2.8:31443"), tag, "1"},
+		{freedom(special, "127.0.0.1:31443"), special, "5889"},
+	} {
+		a := &Adapter{}
+		if _, paths, err := a.profileTCPConfig(draw(invalid.outbound, invalid.exit, invalid.route), nil); err == nil {
+			paths.retireExcept(nil)
+			t.Error("accepted an invalid or protected direction with an alternate transport")
+		}
+	}
+}
