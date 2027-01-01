@@ -157,7 +157,9 @@ func scheduleClient(pool *pgxpool.Pool, logger *slog.Logger, runtime scheduleRun
 	if _, ok := runtime.(*standScheduleRuntime); ok {
 		periodic = append(periodic, registerAddressInventoryWorker(pool, workers, queues))
 		periodic = append(periodic, registerPersonalSourceWorker(pool, workers, queues))
+		periodic = append(periodic, RegisterDedicatedExpiryWorker(pool, workers, queues))
 		periodic = append(periodic, registerAWGDevicesWorker(pool, workers, queues))
+		periodic = append(periodic, RegisterAWGPortCleanupWorker(pool, workers, queues))
 		periodic = append(periodic, registerNativeGRERecoveryWorker(pool, workers, queues))
 		periodic = append(periodic, registerAWGPeerWorker(pool, workers, queues))
 	}

@@ -43,9 +43,9 @@ func TestCreateOpenAPIRequestBodyDocumentsReleaseRecipeUnion(t *testing.T) {
 func TestCreateHTTPParserAcceptsReleaseAndRecipeOnly(t *testing.T) {
 	nodeID := uuid.New()
 	var seen []BinaryRequest
-	creator := func(_ context.Context, gotNode uuid.UUID, req BinaryRequest, _ kernel.Principal) (BinaryCreateResult, error) {
+	creator := func(_ context.Context, gotNode uuid.UUID, req BinaryRequest, _ kernel.Principal) (Record, error) {
 		seen = append(seen, req)
-		return BinaryCreateResult{ID: uuid.New(), NodeID: gotNode, Engine: req.Engine, Status: "queued"}, nil
+		return Record{NodeID: gotNode, Operation: Operation{ID: uuid.NewString(), Engine: req.Engine, Status: Queued}}, nil
 	}
 	mux := http.NewServeMux()
 	api := humago.New(mux, huma.DefaultConfig("coreinstall-parser", "test"))

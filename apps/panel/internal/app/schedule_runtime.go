@@ -206,35 +206,71 @@ func (r *standScheduleRuntime) Run(ctx context.Context, name string, slot time.T
 	}
 }
 
-// checkNodeDrawings repairs a missed inbound-sync enqueue without creating a
-// new revision. The desired revision is authoritative; the queue operation is
-// committed separately per node so one broken node cannot hide other repairs.
-func expectedCoreVersion(ticket string) string {
-	b, err := base64.RawURLEncoding.DecodeString(ticket)
+// coreInstallOperation binds both acknowledgement paths to the versions in
+// the persisted ticket. An incomplete ticket may report progress but cannot
+// prove a successful installation.
+func coreInstallOperation(op coreinstall.Operation, ticket string) coreinstall.Operation {
+	op.ExpectedVersion, op.ExpectedToolsVersion = coreInstallExpectedVersions(op.Engine, ticket)
+	return op
+}
+
+func coreInstallExpectedVersions(engine, ticket string) (string, string) {
+	raw, err := base64.RawURLEncoding.DecodeString(ticket)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	var v struct {
-		CoreVersions map[string]json.RawMessage `json:"coreVersions"`
-		Recipe       map[string]any             `json:"recipe"`
+	var saved struct {
+		Engine       string
+		CoreVersions map[string]struct{ Version string }
+		Recipe       json.RawMessage
 	}
-	if json.Unmarshal(b, &v) != nil {
-		return ""
+	if json.Unmarshal(raw, &saved) != nil || saved.Engine != engine {
+		return "", ""
 	}
-	for _, k := range []string{"caddy", "moduleTag", "commit"} {
-		if s, ok := v.Recipe[k].(string); ok {
-			return strings.TrimPrefix(s, "v")
+	switch engine {
+	case "naive", "amneziawg", "tproxy-server":
+		if len(saved.CoreVersions) != 0 {
+			return "", ""
 		}
-	}
-	for _, raw := range v.CoreVersions {
-		var x struct {
-			Version string `json:"version"`
+		if _, err := corereleases.ResolveRecipeInstall(engine, saved.Recipe); err != nil {
+			return "", ""
 		}
-		if json.Unmarshal(raw, &x) == nil && x.Version != "" {
-			return strings.TrimPrefix(x.Version, "v")
+		var recipe struct{ Caddy, ModuleTag, ToolsTag, Commit string }
+		if json.Unmarshal(saved.Recipe, &recipe) != nil {
+			return "", ""
 		}
+		switch engine {
+		case "naive":
+			return strings.TrimPrefix(recipe.Caddy, "v"), ""
+		case "amneziawg":
+			if len(recipe.ModuleTag) > 64 || len(recipe.ToolsTag) > 64 ||
+				strings.HasPrefix(recipe.ModuleTag, "v3.1.") != strings.HasPrefix(recipe.ToolsTag, "v3.1.") {
+				return "", ""
+			}
+			return strings.TrimPrefix(recipe.ModuleTag, "v"), strings.TrimPrefix(recipe.ToolsTag, "v")
+		default:
+			return recipe.Commit, ""
+		}
+	case "xray", "singbox", "hysteria", "mieru", "mtproto":
+		if len(saved.Recipe) != 0 || len(saved.CoreVersions) != 1 {
+			return "", ""
+		}
+		component := engine
+		switch engine {
+		case "mieru":
+			component = "mita"
+		case "mtproto":
+			component = "mtg"
+		}
+		release, ok := saved.CoreVersions[component]
+		if !ok {
+			// Existing panel tickets used the engine name as the key.
+			release = saved.CoreVersions[engine]
+		}
+		return strings.TrimLeft(release.Version, "v"), ""
+	default:
+		return "", ""
 	}
-	return ""
 }
 
 func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) error {
@@ -251,7 +287,7 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 		if err != nil {
 			return fmt.Errorf("invalid core installation id: %w", err)
 		}
-		op := coreinstall.Operation{ID: row.ID, Engine: row.Engine, Status: row.Status, Code: row.Code, Accepted: row.Accepted, ExpiresAt: row.ExpiresAt, ExpectedVersion: expectedCoreVersion(row.Ticket)}
+		op := coreInstallOperation(row.Operation, row.Ticket)
 		now := time.Now().UTC()
 		if r.now != nil {
 			now = r.now().UTC()
@@ -291,6 +327,9 @@ func (r *standScheduleRuntime) reconcileCoreInstallations(ctx context.Context) e
 	})
 }
 
+// checkNodeDrawings repairs a missed inbound-sync enqueue without creating a
+// new revision. The desired revision is authoritative; the queue operation is
+// committed separately per node so one broken node cannot hide other repairs.
 func (r *standScheduleRuntime) checkNodeDrawings(ctx context.Context) error {
 	items, err := r.nodes.PollNodes(ctx)
 	if err != nil {

@@ -35,24 +35,30 @@ type createInput struct {
 }
 type createOutput struct{ Body map[string]any }
 type BinaryRequest struct {
-	Engine    string    `json:"engine"`
-	Release   string    `json:"release"`
+	Engine    string          `json:"engine"`
+	Release   string          `json:"release"`
 	Recipe    json.RawMessage `json:"recipe"`
-	RequestID uuid.UUID `json:"requestId"`
-	Confirmed bool      `json:"confirmed"`
+	RequestID uuid.UUID       `json:"requestId"`
+	Confirmed bool            `json:"confirmed"`
 }
 
 // BinaryCreator is the application boundary around the transactional creator.
 // Keeping it as a callback lets the HTTP package remain independent of the
 // Fleet transport and makes malformed/auth tests cheap.
-type BinaryCreator func(context.Context, uuid.UUID, BinaryRequest, kernel.Principal) (BinaryCreateResult, error)
+type BinaryCreator func(context.Context, uuid.UUID, BinaryRequest, kernel.Principal) (Record, error)
 
 func publicOperation(r Record) map[string]any {
-	out := map[string]any{"id": r.ID, "status": r.Status, "confirmedByAgent": r.Accepted, "version": r.CurrentVersion, "toolsVersion": r.CurrentToolsVersion, "code": r.Code, "agentReachable": r.CurrentReachable, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt}
-	var intent map[string]any
+	out := map[string]any{"id": r.ID, "status": r.Status, "confirmedByAgent": r.Accepted, "version": r.CurrentVersion, "toolsVersion": r.CurrentToolsVersion, "code": nullableStringPtr(r.Code), "agentReachable": r.CurrentReachable, "createdAt": r.CreatedAt, "updatedAt": r.UpdatedAt}
+	out["engine"] = r.Engine
+	var intent struct {
+		Release string          `json:"release"`
+		Recipe  json.RawMessage `json:"recipe"`
+	}
 	if json.Unmarshal(r.Intent, &intent) == nil {
-		for k, v := range intent {
-			out[k] = v
+		if intent.Release != "" {
+			out["release"] = intent.Release
+		} else if len(intent.Recipe) != 0 {
+			out["recipe"] = intent.Recipe
 		}
 	}
 	return out
@@ -100,10 +106,20 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 			return nil, httpjson.Refused(http.StatusBadRequest, kernel.Refuse("VALIDATION_ERROR", "engine, release, requestId and confirmed are required"))
 		}
 		p, ok := kernel.ActingPrincipal(ctx)
-		if !ok { return nil, httpjson.Refused(http.StatusUnauthorized, kernel.Refuse("UNAUTHORIZED", "Unauthorized")) }
-		if create == nil { return nil, huma.Error500InternalServerError("Internal server error") }
+		if !ok {
+			return nil, httpjson.Refused(http.StatusUnauthorized, kernel.Refuse("UNAUTHORIZED", "Unauthorized"))
+		}
+		if create == nil {
+			return nil, huma.Error500InternalServerError("Internal server error")
+		}
 		res, err := create(ctx, in.NodeID, req, p)
 		if err != nil {
+			switch {
+			case errors.Is(err, ErrInstallIDConflict):
+				return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("INSTALL_ID_CONFLICT", "Installation request conflicts with an existing request"))
+			case errors.Is(err, ErrInstallBusy):
+				return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("NODE_INSTALL_BUSY", "Another installation is active on this node"))
+			}
 			var refusal *kernel.Refusal
 			if errors.As(err, &refusal) {
 				status := http.StatusConflict
@@ -119,13 +135,7 @@ func RegisterCreate(api huma.API, create BinaryCreator) {
 			}
 			return nil, huma.Error500InternalServerError("Internal server error")
 		}
-		operation := map[string]any{"id": res.ID, "engine": res.Engine, "status": res.Status, "confirmedByAgent": false, "version": nil, "toolsVersion": nil, "code": nil, "agentReachable": nil, "createdAt": res.CreatedAt, "updatedAt": res.UpdatedAt}
-		if req.Release != "" {
-			operation["release"] = req.Release
-		} else {
-			operation["recipe"] = json.RawMessage(req.Recipe)
-		}
-		return &createOutput{Body: map[string]any{"operation": operation}}, nil
+		return &createOutput{Body: map[string]any{"operation": publicOperation(res)}}, nil
 	})
 	path := api.OpenAPI().Paths[op.Path]
 	path.Post = documentCoreInstallWrite(path.Post, binaryRequestBody())

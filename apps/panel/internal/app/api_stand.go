@@ -135,67 +135,86 @@ func newStandRoutes(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, wri
 		registerAddressExpectation(api, p, pool, cfg.PanelOrigin, clock)
 		registerIPChecks(api, p, pool, cfg.PanelOrigin, clock)
 		registerProductAccess(api, p, pool, writers, cfg.PanelOrigin, clock)
+		registerRegionalPool(api, p, pool, hostDependencies{writers: writers}, cfg.PanelOrigin, clock)
 		registerSharedPool(api, p, pool, cfg.PanelOrigin)
-		coreinstall.RegisterReads(operations, coreinstall.NewStore(pool))
 		coreStore := coreinstall.NewStore(pool)
-		coreinstall.RegisterCreate(operations, func(ctx context.Context, nodeID uuid.UUID, req coreinstall.BinaryRequest, principal kernel.Principal) (coreinstall.BinaryCreateResult, error) {
+		coreinstall.RegisterReads(operations, coreStore)
+		coreinstall.RegisterCreate(operations, func(ctx context.Context, nodeID uuid.UUID, req coreinstall.BinaryRequest, principal kernel.Principal) (coreinstall.Record, error) {
+			opID, err := uuid.Parse(principal.AdminID)
+			if err != nil || opID == uuid.Nil {
+				return coreinstall.Record{}, kernel.Refuse("ACTOR_REQUIRED", "operator identity is unavailable")
+			}
+			if nodeID == uuid.Nil {
+				return coreinstall.Record{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
+			}
+			input := coreinstall.BinaryCreateInput{RequestID: req.RequestID, NodeID: nodeID, OperatorID: opID, Engine: req.Engine, Release: req.Release}
+			record, replay, err := coreStore.Replay(ctx, input, req.Recipe)
+			if errors.Is(err, fleet.ErrCoreInstallNodeNotFound) {
+				return coreinstall.Record{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
+			}
+			if err != nil {
+				return coreinstall.Record{}, fmt.Errorf("read existing core installation: %w", err)
+			}
+			if replay {
+				return record, nil
+			}
 			if agent == nil {
-				return coreinstall.BinaryCreateResult{}, errors.New("node transport unavailable")
+				return coreinstall.Record{}, errors.New("node transport unavailable")
 			}
 			health, err := agent.PollHealth(ctx, nodeID)
 			if err != nil {
-				return coreinstall.BinaryCreateResult{}, kernel.Refuse("NODE_UNREACHABLE", "node is unreachable")
+				return coreinstall.Record{}, kernel.Refuse("NODE_UNREACHABLE", "node is unreachable")
 			}
 			if health.Arch == "" {
-				return coreinstall.BinaryCreateResult{}, kernel.Refuse("UNSUPPORTED_ARCH", "node architecture is unknown")
+				return coreinstall.Record{}, kernel.Refuse("UNSUPPORTED_ARCH", "node architecture is unknown")
 			}
 			if (req.Engine == "tproxy-server" && health.Arch != "amd64") || (req.Engine == "naive" && health.Arch == "armv7") {
-				return coreinstall.BinaryCreateResult{}, kernel.Refuse("UNSUPPORTED_ARCH", "engine is not supported on node architecture")
-			}
-			opID, err := uuid.Parse(principal.AdminID)
-			if err != nil {
-				return coreinstall.BinaryCreateResult{}, kernel.Refuse("ACTOR_REQUIRED", "operator identity is unavailable")
+				return coreinstall.Record{}, kernel.Refuse("UNSUPPORTED_ARCH", "engine is not supported on node architecture")
 			}
 			nodes := fleet.NewNodes(pool)
 			node, found, err := nodes.PollNode(ctx, nodeID)
 			if err != nil || !found {
-				return coreinstall.BinaryCreateResult{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
+				return coreinstall.Record{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
 			}
-			input := coreinstall.BinaryCreateInput{RequestID: req.RequestID, NodeID: nodeID, OperatorID: opID, Engine: req.Engine, Release: req.Release, Arch: health.Arch, Address: node.Address, IssuedAt: time.Now().UTC()}
+			input.Arch, input.Address, input.IssuedAt = health.Arch, node.Address, time.Now().UTC()
 			var result coreinstall.BinaryCreateResult
 			if len(req.Recipe) > 0 {
 				if _, e := corereleases.ResolveRecipeInstall(req.Engine, req.Recipe); e != nil {
-					return coreinstall.BinaryCreateResult{}, kernel.Refuse("RECIPE_INVALID", "recipe is invalid")
+					return coreinstall.Record{}, kernel.Refuse("RECIPE_INVALID", "recipe is invalid")
 				}
 				result, err = coreStore.CreateRecipe(ctx, nodes, input, req.Recipe)
 			} else {
 				result, err = coreStore.CreateBinary(ctx, nodes, input, corereleases.New(pool))
 			}
 			if err != nil {
-				return coreinstall.BinaryCreateResult{}, fmt.Errorf("create core installation: %w", err)
+				return coreinstall.Record{}, fmt.Errorf("create core installation: %w", err)
 			}
-			if record, ok, e := coreStore.Get(ctx, nodeID, result.ID); e == nil && ok {
-				result.CreatedAt, result.UpdatedAt = record.CreatedAt, record.UpdatedAt
-			}
-			dispatched, dispatchErr := coreinstall.DispatchBinary(ctx, pool, agent, result)
-			expectedVersion := result.ExpectedVersion
-			if expectedVersion == "" {
-				expectedVersion = expectedCoreVersion(result.Ticket)
-			}
-			operation := coreinstall.Operation{ID: result.ID.String(), Engine: result.Engine, Status: result.Status, ExpiresAt: result.ExpiresAt, ExpectedVersion: expectedVersion}
-			var patch *coreinstall.Patch
-			now := time.Now().UTC()
-			if dispatchErr != nil {
-				patch = coreinstall.DispatchFailure(operation, dispatchErr, now)
-			} else {
-				patch = coreinstall.Reconcile(operation, coreinstall.Node{}, coreinstall.Observation{ID: dispatched.ID, Engine: dispatched.Engine, Status: dispatched.Status, Version: dispatched.Version, ToolsVersion: dispatched.ToolsVersion, Code: dispatched.Code}, false, now)
-			}
-			if patch != nil {
-				if _, applyErr := coreStore.Apply(ctx, result.ID, result.Status, false, patch); applyErr != nil {
-					return coreinstall.BinaryCreateResult{}, fmt.Errorf("record core installation dispatch: %w", applyErr)
+			if !result.Existing {
+				dispatched, dispatchErr := coreinstall.DispatchBinary(ctx, pool, agent, result)
+				operation := coreInstallOperation(coreinstall.Operation{
+					ID: result.ID.String(), Engine: result.Engine, Status: result.Status, ExpiresAt: result.ExpiresAt,
+				}, result.Ticket)
+				var patch *coreinstall.Patch
+				now := time.Now().UTC()
+				if dispatchErr != nil {
+					patch = coreinstall.DispatchFailure(operation, dispatchErr, now)
+				} else {
+					patch = coreinstall.Reconcile(operation, coreinstall.Node{}, coreinstall.Observation{ID: dispatched.ID, Engine: dispatched.Engine, Status: dispatched.Status, Version: dispatched.Version, ToolsVersion: dispatched.ToolsVersion, Code: dispatched.Code}, false, now)
+				}
+				if patch != nil {
+					if _, applyErr := coreStore.Apply(ctx, result.ID, result.Status, false, patch); applyErr != nil {
+						return coreinstall.Record{}, fmt.Errorf("record core installation dispatch: %w", applyErr)
+					}
 				}
 			}
-			return result, nil
+			record, found, err = coreStore.Get(ctx, nodeID, result.ID)
+			if err != nil {
+				return coreinstall.Record{}, fmt.Errorf("read core installation result: %w", err)
+			}
+			if !found {
+				return coreinstall.Record{}, kernel.Refuse("NODE_NOT_FOUND", "node not found")
+			}
+			return record, nil
 		})
 		corereleases.RegisterRecipeSelections(operations, pool)
 		registerGeoWrites(operations, authenticatedRoutes(api, p.Auth, nil), pool, writers)
@@ -234,7 +253,7 @@ func newStandRoutes(p Parts, pool *pgxpool.Pool, agent *fleet.UserTransport, wri
 		audit.Register(authenticatedGroup(api, p.Auth, nil, auditLogSession), audit.NewStore(pool))
 		registerUserWrites(operations, writers.UserWriter, []string{cfg.PanelOrigin})
 		users.RegisterLifecycle(operations, writers.UserWriter)
-		squads.RegisterWrites(operations, writers.squads)
+		squads.RegisterWrites(originCheckedField(operations, []string{cfg.PanelOrigin}, "policyIds", "exitAcl"), writers.squads)
 		bindings.RegisterHostReorder(operations, bindings.NewHostOrder(pool))
 		bindings.RegisterCreate(operations, bindings.NewCreateWriter(pool, hostDependencies{writers: writers}))
 		bindings.RegisterUpdate(operations, bindings.NewUpdateWriter(pool, hostDependencies{writers: writers}))

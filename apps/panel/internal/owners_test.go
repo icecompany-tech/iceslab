@@ -128,7 +128,7 @@ func ownerOf(table, column string) string {
 	if strings.HasPrefix(table, "panel.awg_port_") {
 		return "provisioning"
 	}
-	if table == "panel.entry_roster_epochs" || table == "panel.awg_devices" || table == "panel.awg_deliveries" || table == "panel.awg_owner_issues" || table == "panel.awg_owner_epochs" {
+	if table == "panel.entry_roster_epochs" || table == "panel.inbound_retirements" || table == "panel.awg_devices" || table == "panel.awg_deliveries" || table == "panel.awg_owner_issues" || table == "panel.awg_owner_epochs" || table == "panel.awg_binding_modes" || table == "panel.awg_node_protocols" {
 		return "provisioning"
 	}
 	if table == "nodes" {
