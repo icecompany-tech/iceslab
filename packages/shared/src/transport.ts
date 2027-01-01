@@ -1145,7 +1145,10 @@ export type NodePolicyAction =
    * everyone; a rule nobody may take is left out by the panel, and the node
    * does not draw an empty one either.
    */
-  | { kind: 'cascade'; exit: string; users?: string[] };
+  | { kind: 'cascade'; exit: string; users?: string[] }
+  /** Internal fallback when a gated direction cannot be drawn. Deny only
+   * these users. Older agents must reject the unknown action. */
+  | { kind: 'block-users'; users: [string, ...string[]] };
 
 export interface ApplyInboundsRequest {
   inbounds: InboundDto[];

@@ -159,6 +159,9 @@ const (
 	PolicyActionBlock   = "block"
 	PolicyActionWarp    = "warp"
 	PolicyActionCascade = "cascade"
+	// Internal denial for a known audience when its requested route
+	// cannot be drawn. Older cores must refuse this unknown action.
+	PolicyActionBlockUsers = "block-users"
 )
 
 // NodePolicyAction is the TypeScript discriminated union flattened: `kind`
@@ -173,7 +176,8 @@ type NodePolicyAction struct {
 	// fails the core's own validation, which is louder than a rule that never
 	// fires.
 	Exit string `json:"exit,omitempty"`
-	// Cascade only (A-277): at an xray entry, the users the door of that
+	// Block-users requires a nonempty list of canonical user IDs and no exit.
+	// Cascade (A-277): at an xray entry, the users the door of that
 	// direction lets through, by the panel's entry gate; drawn as the rule's
 	// `user`. Absent: everybody, as before. Never drawn empty: an empty `user`
 	// in xray matches everyone, so such a rule is left out (NotDrawn).
