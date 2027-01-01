@@ -30,6 +30,11 @@ func (p *sharedTransaction) preview(failedID string, requests []Request) (Shared
 }
 
 func (p *sharedTransaction) previewWithLoss(failedID, lostID string, requests []Request) (SharedPreview, error) {
+	// A dedicated claim is temporary and independent of the measured health.
+	// The legacy path has neither inventory evidence nor a claim lock.
+	if source, ok := sharedCandidateByID(p.state.Candidates, failedID); ok && source.DedicatedConflict && lostID != failedID {
+		return SharedPreview{}, ErrConflict
+	}
 	if err := p.checkRights(requests); err != nil {
 		return SharedPreview{}, err
 	}
@@ -46,10 +51,12 @@ func (p *sharedTransaction) previewWithLoss(failedID, lostID string, requests []
 		return SharedPreview{}, err
 	}
 	result := SharedPreview{PoolID: p.pool, FailedID: failedID, LostID: lostID, Revision: p.state.Revision, Moves: plan.Moves()}
+	lost, _ := sharedCandidateByID(p.state.Candidates, lostID)
 	encoded, err := json.Marshal(struct {
-		Plan   SharedPreview
-		Grants []string
-	}{result, plan.grants})
+		Plan              SharedPreview
+		Grants            []string
+		DedicatedConflict bool `json:",omitempty"`
+	}{result, plan.grants, lost.DedicatedConflict})
 	if err != nil {
 		return SharedPreview{}, fmt.Errorf("encode shared preview: %w", err)
 	}
@@ -159,6 +166,22 @@ func (s *Store) commitRecoveryBatch(ctx context.Context, preview SharedPreview, 
 			if lossErr != nil || lostID != preview.LostID {
 				return ErrConflict
 			}
+			observed, err := time.Parse(time.RFC3339Nano, inventory.ObservedAt)
+			if err != nil {
+				return ErrConflict
+			}
+			p.inventoryDeadline = observed.Add(addressinventory.MaxAge)
+			// The provider may release the claim without changing this pool's
+			// revision. Hold the evidence through the final inventory check.
+			if lost, _ := sharedCandidateByID(p.state.Candidates, lostID); lost.DedicatedConflict {
+				claims, err := p.q.LockDedicatedSharedConflict(ctx, lost.PublicIP)
+				if err != nil {
+					return fmt.Errorf("lock dedicated address claim: %w", err)
+				}
+				if len(claims) == 0 {
+					return ErrConflict
+				}
+			}
 		}
 		current, err := p.previewWithLoss(preview.FailedID, lostID, requests)
 		if err != nil {
@@ -222,7 +245,7 @@ func sharedLostCandidate(candidates []Candidate, failedID string, inventory addr
 		return "", ErrUnconfirmed
 	}
 	observed, err := time.Parse(time.RFC3339Nano, inventory.ObservedAt)
-	if err != nil || observed.After(now) || now.Sub(observed) > addressinventory.MaxAge {
+	if err != nil || observed.After(now) || now.Sub(observed) >= addressinventory.MaxAge {
 		return "", ErrUnconfirmed
 	}
 	found := false
@@ -234,10 +257,11 @@ func sharedLostCandidate(candidates []Candidate, failedID string, inventory addr
 			return "", ErrConflict
 		}
 		found = true
-		// A live address is never treated as lost. Do not accept an
-		// unconfirmed or mismatching IP as evidence that it is safe to
-		// replace: the node still reports the address as present.
-		if address.Up {
+		// A live interface alone cannot prove a loss. Only an independent
+		// store claim on this exact confirmed host can block its shared use.
+		if address.Up && (!candidate.DedicatedConflict || candidate.Healthy || !candidate.Confirmed ||
+			candidate.State != AddressConfirmed || address.Kind != "host" || address.State != "confirmed" ||
+			candidate.PublicIP == "" || address.PublicIP != candidate.PublicIP) {
 			return "", ErrConflict
 		}
 	}

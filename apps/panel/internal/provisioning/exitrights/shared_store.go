@@ -23,13 +23,14 @@ type SharedState struct {
 }
 
 type sharedTransaction struct {
-	pool          string
-	db            sqlcgen.DBTX
-	q             *sqlcgen.Queries
-	state         SharedState
-	allocator     *Allocator
-	authorize     func(Request) error
-	batchInterval time.Duration
+	pool              string
+	db                sqlcgen.DBTX
+	q                 *sqlcgen.Queries
+	state             SharedState
+	allocator         *Allocator
+	authorize         func(Request) error
+	batchInterval     time.Duration
+	inventoryDeadline time.Time
 }
 
 // Every mutation locks the pool before reading its catalog and assignments.
@@ -96,6 +97,17 @@ func (s *Store) withSharedPool(ctx context.Context, pool string, configure bool,
 		}
 		p.state.NextBatchAt = at.UTC()
 	}
+	// A hook, claim lock or ticket rotation can consume the remainder of
+	// the observation's TTL. This fence applies even without an HTTP guard.
+	if !p.inventoryDeadline.IsZero() {
+		now, err := p.q.SharedClock(ctx)
+		if err != nil {
+			return SharedState{}, fmt.Errorf("check shared inventory deadline: %w", err)
+		}
+		if !now.Before(p.inventoryDeadline) {
+			return SharedState{}, ErrConflict
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return SharedState{}, fmt.Errorf("commit shared pool: %w", err)
 	}
@@ -118,7 +130,8 @@ func (p *sharedTransaction) load(ctx context.Context) error {
 	for _, row := range candidates {
 		c := Candidate{ID: row.CandidateID, PoolID: p.pool, NodeID: row.NodeID, GroupID: row.GroupID, PublicIP: row.PublicIp,
 			Scope: ScopeShared, Weight: int(row.Weight), Capacity: int(row.Capacity), SoftLimit: int(row.SoftLimit),
-			Confirmed: row.Confirmed, Healthy: row.Healthy, State: AddressUnverified}
+			Confirmed: row.Confirmed, Healthy: row.Healthy && !row.DedicatedConflict, State: AddressUnverified,
+			DedicatedConflict: row.DedicatedConflict}
 		if c.Confirmed {
 			c.State = AddressConfirmed
 		}
@@ -199,7 +212,7 @@ func (s *Store) ConfigureSharedPool(ctx context.Context, pool string, expected i
 			return ErrConflict
 		}
 		for _, c := range candidates {
-			if c.Scope != ScopeShared || c.NodeID == "" || c.OwnerID != "" || c.PoolID != pool || c.Weight > math.MaxInt32 {
+			if c.Scope != ScopeShared || c.NodeID == "" || c.OwnerID != "" || c.PoolID != pool || c.DedicatedConflict || c.Weight > math.MaxInt32 {
 				return ErrInvalidRequest
 			}
 			if !c.Confirmed || c.State != AddressConfirmed {
@@ -233,15 +246,30 @@ func (s *Store) ConfigureSharedPool(ctx context.Context, pool string, expected i
 }
 
 func (p *sharedTransaction) replaceCatalog(ctx context.Context, a *Allocator) error {
-	if err := p.q.ClearSharedAssignments(ctx, p.pool); err != nil {
-		return fmt.Errorf("clear shared slots: %w", err)
+	// A catalog edit must not issue a new slot, even to the same user.
+	// Occupied addresses may now be isolated by a dedicated claim.
+	if !slices.Equal(p.state.Assignments, a.sortedAssignments()) {
+		return ErrConflict
 	}
-	if err := p.q.ClearSharedCandidates(ctx, p.pool); err != nil {
-		return fmt.Errorf("clear shared catalog: %w", err)
+	if err := p.q.ClearUnusedSharedCandidates(ctx, p.pool); err != nil {
+		return fmt.Errorf("clear unused shared catalog: %w", err)
 	}
 	for _, c := range a.candidates {
 		if c.Capacity > math.MaxInt32 || c.SoftLimit <= 0 {
 			return ErrInvalidRequest
+		}
+		if a.loads[c.ID] > 0 {
+			n, err := p.q.UpdateOccupiedSharedCandidate(ctx, sqlcgen.UpdateOccupiedSharedCandidateParams{
+				PoolID: p.pool, CandidateID: c.ID, NodeID: c.NodeID, PublicIp: c.PublicIP, GroupID: c.GroupID,
+				Weight: int32(c.Weight), Capacity: int32(c.Capacity), SoftLimit: int32(c.SoftLimit), Healthy: c.Healthy, Confirmed: c.Confirmed,
+			})
+			if err != nil {
+				return fmt.Errorf("update occupied shared candidate: %w", err)
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+			continue
 		}
 		n, err := p.q.InsertSharedCandidate(ctx, sqlcgen.InsertSharedCandidateParams{
 			PoolID: p.pool, CandidateID: c.ID, NodeID: c.NodeID, PublicIp: c.PublicIP, GroupID: c.GroupID,
@@ -257,12 +285,15 @@ func (p *sharedTransaction) replaceCatalog(ctx context.Context, a *Allocator) er
 			return ErrLeaseConflict
 		}
 	}
-	return p.putRows(ctx, a.sortedAssignments())
+	return nil
 }
 
 func (p *sharedTransaction) putRows(ctx context.Context, rows []Assignment) error {
 	for _, row := range rows {
 		err := p.q.PutSharedAssignment(ctx, sqlcgen.PutSharedAssignmentParams{PoolID: p.pool, UserID: row.UserID, SquadID: row.SquadID, Product: row.Product, CandidateID: row.CandidateID})
+		if isUniqueViolation(err) || isReservationConflict(err) {
+			return ErrConflict
+		}
 		if err != nil {
 			return fmt.Errorf("write shared slot: %w", err)
 		}
@@ -330,11 +361,18 @@ func (s *Store) RevokeShared(ctx context.Context, pool string, expected int64, r
 		if err := p.allocator.RevokeSharedAssignments(revoked, requests); err != nil {
 			return err
 		}
-		if err := p.q.ClearSharedAssignments(ctx, pool); err != nil {
-			return fmt.Errorf("clear revoked shared slots: %w", err)
+		// A neighbour can be isolated by an observed NAT collision. Do
+		// not reinsert its slot or make it block an unrelated revocation.
+		ids := make([]string, len(revoked))
+		for i, row := range revoked {
+			ids[i] = row.UserID
 		}
-		if err := p.putRows(ctx, p.allocator.sortedAssignments()); err != nil {
-			return err
+		n, err := p.q.DeleteRevokedSharedAssignments(ctx, sqlcgen.DeleteRevokedSharedAssignmentsParams{PoolID: pool, UserIds: ids})
+		if err != nil {
+			return fmt.Errorf("delete revoked shared slots: %w", err)
+		}
+		if n != int64(len(ids)) {
+			return ErrConflict
 		}
 		return p.advance(ctx, 0)
 	})
