@@ -117,7 +117,7 @@ jobs:
         with:
           version: 10.33.2
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # ⚠ From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
@@ -214,7 +214,7 @@ jobs:
         with:
           version: 10.33.2
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # ⚠ From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
@@ -554,7 +554,7 @@ jobs:
         with:
           version: 10.33.2
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # ⚠ From .nvmrc, never a literal. The workflow and the backend image
           # drifted apart once (22.x against 22.22) and the image crash-looped on
@@ -1109,7 +1109,7 @@ jobs:
       # the report stays redacted: this repository is public.
       - name: Upload findings
         if: always() && hashFiles('gitleaks.sarif') != ''
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks
@@ -1147,7 +1147,7 @@ jobs:
         with:
           go-version: '1.27.3'
           cache-dependency-path: apps/node/go.sum
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # The linter itself, pinned: `latest` changed the rule set under a
           # commit that changed nothing. Dependabot moves the action above, not
