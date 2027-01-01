@@ -171,6 +171,14 @@ func rejectAlteredProofs(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 				t.Fatal(err)
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
+			// The database now rejects a change of dedicated scope or IP.
+			// Defer just that constraint until rollback so this independent
+			// read-side test still encounters the altered record.
+			if tc.name == "scope" || tc.name == "private_ip_on_both_sides" {
+				if _, err := tx.Exec(ctx, "SET CONSTRAINTS panel.iceslab_exit_claim DEFERRED"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			tag, err := tx.Exec(ctx, tc.sql, id)
 			if err != nil || tag.RowsAffected() == 0 {
 				t.Fatalf("alter proof: %v, %v", tag, err)
