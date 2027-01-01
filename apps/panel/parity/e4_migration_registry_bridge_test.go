@@ -61,6 +61,22 @@ func t2714LiveRegistry(t *testing.T, f productAccessOperator, x productAccessFix
 	waitE4BridgeMarker(t, filepath.Join(root, "connected"))
 	waitE4BridgeMarker(t, identityMarker)
 	t275AwaitSubscription(t, f, b.Token, t2714HWID, empty)
+	t2717AssertRegistryAbort(t, f, assignment, rows)
+	if got := readE4PersonalReceipt(t, f, x); got != receipt {
+		t.Fatal("registry abort changed the personal receipt")
+	}
+	t2714AssertAccounts(t, f, rows, "active")
+	t27AwaitFreshSubscription(t, f)
+	afterAbortA := t275Subscription(t, f, a.Token, t2714HWID, "Happ/2.0")
+	if afterAbortA.status != http.StatusOK || afterAbortA.body != raw {
+		t.Fatal("registry abort changed A's subscription RAW")
+	}
+	afterAbortB := t275Subscription(t, f, b.Token, t2714HWID, "Happ/2.0")
+	if afterAbortB.status != http.StatusOK || afterAbortB.body != "" {
+		t.Fatal("registry abort unexpectedly published B's subscription RAW")
+	}
+	writeE4BridgeMarker(t, filepath.Join(root, "migration.aborted"))
+	waitE4BridgeMarker(t, filepath.Join(root, "migration.abort.checked"))
 
 	path := "/api/product-access/assignments/" + assignment.String() + "/personal-source"
 	status, body := f.request(t, true, http.MethodPut, path, map[string]any{"action": "revoke", "expectedVersion": 2}, f.origin)

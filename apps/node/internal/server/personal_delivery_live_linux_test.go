@@ -370,7 +370,7 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 	dir.wait(t, "setup", 50*time.Second)
 	signals := []string{"ready", "client.uri", "connected", "revoked", "done", "agent.sock"}
 	if migration {
-		signals = append(signals, "migration.identity.checked")
+		signals = append(signals, "migration.identity.checked", "migration.aborted", "migration.abort.checked")
 	}
 	if os.Getenv("ICESLAB_E4_AWG_AB") == "1" {
 		signals = append(signals, "pause.uri", "pause.connected", "paused", "paused.checked")
@@ -526,10 +526,12 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 		grant.LocalIP != profile.localIP || grant.ExpiresAt <= time.Now().UnixMilli() {
 		t.Fatal("issued profile has no matching live personal delivery")
 	}
+	var migrationLease *activePersonalSource
 	if migrationOwner != "" {
-		lease := s.personalSource.current(migrationOwner)
-		if lease == nil || lease.user.UserID != migrationOwner || lease.user.XrayUUID != profile.user.XrayUUID ||
-			lease.revision != grant.Revision {
+		migrationLease = s.personalSource.current(migrationOwner)
+		if migrationLease == nil || migrationLease.user.UserID != migrationOwner ||
+			migrationLease.user.XrayUUID != profile.user.XrayUUID || migrationLease.revision != grant.Revision ||
+			migrationLease.deadline.UnixMilli() != grant.ExpiresAt {
 			t.Fatal("active grant does not match the migration owner and issued VLESS credential")
 		}
 	}
@@ -577,7 +579,8 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 	if _, err := os.Lstat(filepath.Join(string(dir), "revoked")); !os.IsNotExist(err) {
 		t.Fatal("premature revocation signal")
 	}
-	stream.Store(openBridgeStream(t, client, bridgePersonalIP))
+	held := openBridgeStreamWithContinuity(t, client, bridgePersonalIP, migrationOwner != "")
+	stream.Store(held)
 	if migrationOwner != "" {
 		dir.signal(t, "migration.identity.checked")
 	}
@@ -585,6 +588,21 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 		dir.signal(t, "pause.connected")
 	} else {
 		dir.signal(t, "connected")
+	}
+	if migrationOwner != "" {
+		dir.wait(t, "migration.aborted", min(55*time.Second, time.Until(migrationLease.deadline)))
+		requireOriginalGrant := func() {
+			if last.Load() != grant || s.personalSource.current(migrationOwner) != migrationLease ||
+				held.probing.Load() || !time.Now().Before(migrationLease.deadline) {
+				t.Fatal("aborted migration changed or expired the original grant")
+			}
+		}
+		requireOriginalGrant()
+		held.CheckContinuity(t)
+		allow(client, bridgePersonalIP, "fresh personal connection after aborted migration")
+		allow(ordinary, ordinaryIP, "ordinary after aborted migration")
+		requireOriginalGrant()
+		dir.signal(t, "migration.abort.checked")
 	}
 	live := func() {
 		if !ready() || !a.Healthy() {
@@ -598,6 +616,34 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 	deny := func() {
 		live()
 		before := hits.Load()
+		if migrationOwner != "" {
+			var connected atomic.Bool
+			trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+				if !info.Reused {
+					connected.Store(true)
+				}
+			}}
+			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodGet, target.URL, nil)
+			if err != nil {
+				t.Fatal("cannot prepare revoked migration profile probe")
+			}
+			res, probeErr := client.Do(req)
+			if res != nil {
+				if res.Body.Close() != nil {
+					t.Error("cannot close unexpected migration probe response")
+				}
+				t.Fatal("revoked migration profile received an HTTP response")
+			}
+			if hits.Load() != before {
+				t.Fatal("revoked migration profile reached the HTTP marker")
+			}
+			live()
+			allow(ordinary, ordinaryIP, "ordinary after revoked migration probe")
+			if !u2Denied(probeErr, connected.Load(), hits.Load() == before+1) {
+				t.Fatal("revoked migration profile did not prove rejection on the live VLESS binding")
+			}
+			return
+		}
 		res, err := client.Get(target.URL)
 		if err == nil {
 			_ = res.Body.Close()

@@ -19,7 +19,7 @@ import (
 
 type bridgeStream struct {
 	ctx            context.Context
-	probe          chan struct{}
+	probe          chan byte
 	pulses         chan byte
 	upstreamClosed chan time.Time
 	clientClosed   chan bridgeStreamEnd
@@ -36,13 +36,22 @@ type bridgeStreamEnd struct {
 // Xray client. Only the peer, not an HTTP timeout, can end a successful probe.
 func openBridgeStream(t *testing.T, client *http.Client, source string) *bridgeStream {
 	t.Helper()
+	return openBridgeStreamWithContinuity(t, client, source, false)
+}
+
+func openBridgeStreamWithContinuity(t *testing.T, client *http.Client, source string, continuity bool) *bridgeStream {
+	t.Helper()
 	ip, err := netip.ParseAddr(source)
 	if client == nil || err != nil || !ip.Is4() || ip.String() != source {
 		t.Fatal("invalid bridge stream fixture")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
+	pulses := []byte{'a', 'b'}
+	if continuity {
+		pulses = []byte{'a', 'r', 'b'}
+	}
 	b := &bridgeStream{
-		ctx: ctx, probe: make(chan struct{}, 1), pulses: make(chan byte, 2),
+		ctx: ctx, probe: make(chan byte, 1), pulses: make(chan byte, len(pulses)),
 		upstreamClosed: make(chan time.Time, 1), clientClosed: make(chan bridgeStreamEnd, 1),
 	}
 	var accepted atomic.Bool
@@ -57,15 +66,22 @@ func openBridgeStream(t *testing.T, client *http.Client, source string) *bridgeS
 			_, err := io.WriteString(w, pulse)
 			return err == nil && http.NewResponseController(w).Flush() == nil
 		}
-		if send("a") {
-			select {
-			case <-b.probe:
-				send("b")
-			case <-r.Context().Done():
-			case <-ctx.Done():
+		if send(string(pulses[0])) {
+		probeLoop:
+			for _, pulse := range pulses[1:] {
+				select {
+				case requested := <-b.probe:
+					if requested != pulse || !send(string(pulse)) {
+						break probeLoop
+					}
+				case <-r.Context().Done():
+					break probeLoop
+				case <-ctx.Done():
+					break probeLoop
+				}
 			}
 		}
-		// Keep the response unfinished even after the second pulse.
+		// Keep the response unfinished after every probe.
 		select {
 		case <-r.Context().Done():
 			if ctx.Err() == nil {
@@ -116,7 +132,7 @@ func openBridgeStream(t *testing.T, client *http.Client, source string) *bridgeS
 			return
 		}
 		var buf [1]byte
-		for _, pulse := range []byte{'a', 'b'} {
+		for _, pulse := range pulses {
 			if _, err := io.ReadFull(res.Body, buf[:]); err != nil || buf[0] != pulse {
 				report(false)
 				return
@@ -146,6 +162,28 @@ func (b *bridgeStream) waitPulse(want byte) bool {
 	return false
 }
 
+// CheckContinuity exercises an earlier pulse without recording a withdrawal witness.
+func (b *bridgeStream) CheckContinuity(t *testing.T) {
+	t.Helper()
+	if b == nil || b.probing.Load() {
+		t.Fatal("missing bridge stream or withdrawal already started")
+	}
+	b.probe <- 'r'
+	if !b.waitPulse('r') {
+		t.Fatal("bridge stream did not survive the aborted migration")
+	}
+	select {
+	case <-b.upstreamClosed:
+	case <-b.clientClosed:
+	case <-b.ctx.Done():
+	default:
+		if !b.probing.Load() {
+			return
+		}
+	}
+	t.Fatal("bridge stream closed or withdrawal started during migration continuity check")
+}
+
 // BeforeWithdrawal challenges the same response from the HTTP handler just
 // before RemoveUser. This hook must never terminate the handler with Fatal.
 func (b *bridgeStream) BeforeWithdrawal(t *testing.T) {
@@ -154,7 +192,7 @@ func (b *bridgeStream) BeforeWithdrawal(t *testing.T) {
 		t.Error("missing or repeated bridge stream withdrawal probe")
 		return
 	}
-	b.probe <- struct{}{}
+	b.probe <- 'b'
 	if !b.waitPulse('b') {
 		t.Error("bridge stream was not live before withdrawal")
 		return

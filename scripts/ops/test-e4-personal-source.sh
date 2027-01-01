@@ -351,7 +351,7 @@ if [[ "$mode" != handoff ]]; then
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
     done
   elif [[ "$mode" = migration-registry ]]; then
-    for marker in ready client.uri connected migration.checked migration.owner migration.foreign migration.identity.checked revoked done; do
+    for marker in ready client.uri connected migration.checked migration.owner migration.foreign migration.identity.checked migration.aborted migration.abort.checked revoked done; do
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
     done
     test ! -L "$bridge/migration.owner" || fail_test 'migration-owner-symlink' 1 "$node_test" "$tmp/node.log"
