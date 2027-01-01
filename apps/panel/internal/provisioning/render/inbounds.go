@@ -99,7 +99,53 @@ func (r *Renderer) Request(ctx context.Context, node uuid.UUID) (*contract.Apply
 	if dns := bytes.TrimSpace(facts.DNS); len(dns) > 0 && string(dns) != "null" {
 		req.Dns = json.RawMessage(dns)
 	}
+	if req.Chain != nil && req.Chain.UserCore != nil && req.Chain.UserCore.Engine == "xray" {
+		u := req.Chain.UserCore
+		if u.Fragments, err = baseProfileRules(u.Fragments); err != nil {
+			return nil, err
+		}
+	}
 	return req, nil
+}
+
+// Full sync prepares geometry only. Scoped profile doors require
+// a revision-bound reconcile, never a subsequent unguarded addUsers.
+func baseProfileRules(raw json.RawMessage) (json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil, fmt.Errorf("invalid handover fragments")
+	}
+	if len(obj["routingRules"]) == 0 {
+		return raw, nil
+	}
+	var rules []json.RawMessage
+	if json.Unmarshal(obj["routingRules"], &rules) != nil {
+		return nil, fmt.Errorf("invalid handover rules")
+	}
+	var kept []json.RawMessage
+	for _, b := range rules {
+		var r struct{ OutboundTag string }
+		if json.Unmarshal(b, &r) != nil {
+			return nil, fmt.Errorf("invalid handover rule")
+		}
+		if strings.HasPrefix(r.OutboundTag, "cascade-link-out-chain-d") && strings.Contains(r.OutboundTag, "-p") {
+			continue
+		}
+		kept = append(kept, b)
+	}
+	if len(kept) == len(rules) {
+		return raw, nil
+	}
+	var trap struct{ OutboundTag, VlessRoute string }
+	if len(kept) == 0 || json.Unmarshal(kept[len(kept)-1], &trap) != nil || trap.OutboundTag != "blocked" || trap.VlessRoute == "" {
+		return nil, fmt.Errorf("missing handover trap")
+	}
+	b, e := json.Marshal(kept)
+	if e != nil {
+		return nil, e
+	}
+	obj["routingRules"] = b
+	return json.Marshal(obj)
 }
 
 // object is a JSON object as the old push spreads it: anything else is {}.

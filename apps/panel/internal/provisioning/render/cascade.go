@@ -13,6 +13,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/chainconfig"
 	routing "github.com/icecompany-tech/iceslab/apps/panel/internal/routing/contract"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
+	wirecontract "github.com/icecompany-tech/iceslab/packages/contract"
 )
 
 // chainOnlyEntry is entryReachesCascadeOnlyThroughChain: users of such an entry
@@ -60,6 +61,18 @@ func (r *Renderer) xrayTopology(ctx context.Context, node uuid.UUID, t *topo, pa
 	}
 	for _, p := range t.policies {
 		out.Policies = append(out.Policies, cascadeconfig.Policy{Ordinal: p.Ordinal, DirectDomains: p.DirectDomains, BlockDomains: p.BlockDomains})
+	}
+	if password != nil && slices.ContainsFunc(out.Policies, func(p cascadeconfig.Policy) bool { return len(p.BlockDomains) > 0 }) {
+		rules, err := r.chain.Topology.EnabledRulesOf(ctx, node)
+		if err != nil {
+			return cascadeconfig.Topology{}, fmt.Errorf("handover node policy: %w", err)
+		}
+		for _, rule := range rules {
+			if rule.ActionKind == wirecontract.PolicyActionDirect || rule.ActionKind == wirecontract.PolicyActionWarp {
+				out.HandoverBypass = true
+				break
+			}
+		}
 	}
 	return out, nil
 }

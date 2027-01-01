@@ -27,7 +27,8 @@ const (
 	NobodyMayTake       NotDrawnReason = "nobody-may-take"
 )
 
-// RuleNotDrawn is a rule left out and why.
+// RuleNotDrawn identifies a requested action that could not be drawn.
+// An unavailable direction may still have a denial for its entry users.
 type RuleNotDrawn struct {
 	RuleID uuid.UUID      `json:"ruleId"`
 	Reason NotDrawnReason `json:"reason"`
@@ -107,21 +108,28 @@ func (r *Renderer) Explain(ctx context.Context, node uuid.UUID, drawing cascadec
 		if err != nil {
 			return out, fmt.Errorf("legs: %w", err)
 		}
-		if legs != 1 {
-			out.NotDrawn = append(out.NotDrawn, RuleNotDrawn{rule.ID, DirectionNotDialled})
-			continue
-		}
 		exit, ok := cascadeconfig.PolicyOutTag(int(*rule.DirectionTag), drawing)
-		if !ok {
-			out.NotDrawn = append(out.NotDrawn, RuleNotDrawn{rule.ID, NoCascadeDrawing})
-			continue
-		}
 		gate, asked := gates[*rule.DirectionCascadeID]
 		if !asked {
 			if gate, err = r.chain.Gates.EntryGate(ctx, node, *rule.DirectionCascadeID); err != nil {
 				return out, fmt.Errorf("entry gate: %w", err)
 			}
 			gates[*rule.DirectionCascadeID] = gate
+		}
+		if legs != 1 || !ok {
+			reason := DirectionNotDialled
+			if legs == 1 {
+				reason = NoCascadeDrawing
+			}
+			out.NotDrawn = append(out.NotDrawn, RuleNotDrawn{rule.ID, reason})
+			// A later, broader rule must not take traffic intended for
+			// this direction. Never infer an audience from a missing gate.
+			if gate.Kind == subscribers.GateByPeople {
+				if users := usersForDirection(gate.AllowedTagsOf, int(*rule.DirectionTag)); len(users) > 0 {
+					rules = append(rules, contract.NodePolicyRule{Match: match, Action: contract.NodePolicyAction{Kind: contract.PolicyActionBlockUsers, Users: users}})
+				}
+			}
+			continue
 		}
 		if gate.Kind == subscribers.GateUngated {
 			out.Ungated = append(out.Ungated, rule.ID)

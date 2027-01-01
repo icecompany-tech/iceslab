@@ -699,7 +699,12 @@ func (r *Renderer) chainFor(ctx context.Context, node uuid.UUID, facts fleet.Ren
 			if t.entryOrdinal != nil {
 				o = *t.entryOrdinal
 			}
-			out.UserCore = &contract.ChainUserCore{Engine: "hysteria", Socks: &contract.ChainUserCoreSocks{Port: 26000, Username: fmt.Sprintf("p%d", o), Password: secret}}
+			// Ordinary entries prepend Auto. GRE admits only its single bound direction.
+			if len(out.Socks) == 0 || (in.GRE && (len(out.Socks) != 1 || out.Socks[0].Tag <= 0)) ||
+				(!in.GRE && out.Socks[0].Tag != 0) {
+				return nil, fmt.Errorf("chain: missing or ambiguous Hysteria SOCKS listener")
+			}
+			out.UserCore = &contract.ChainUserCore{Engine: "hysteria", Socks: &contract.ChainUserCoreSocks{Port: out.Socks[0].Port, Username: fmt.Sprintf("p%d", o), Password: secret}}
 		default:
 			fragments, err := r.xrayUserCore(ctx, node, t, secret)
 			if err != nil {
