@@ -191,7 +191,23 @@ def exercise(root, binaries, base, start, token, live, operator=None):
                   realityPublicKey=keys['publicKey'])
     profile = create('profiles', dict(name='qa-xray', protocol='xray', config=config))
     host = create('hosts', dict(profileId=profile['id'], nodeId=str(nid), port=port, remark='qa-host'))
-    group = create('squads', dict(name='qa-group', profileIds=[profile['id']], hostIds=[host['id']]))
+    addon_profile = None
+    addon_host = None
+    if sys.argv[4] == 'addon':
+        addon_keys = create('profiles/generate-keypair?protocol=xray')
+        addon_config = dict(config)
+        addon_config.update(realityPrivateKey=addon_keys['privateKey'],
+                            realityPublicKey=addon_keys['publicKey'],
+                            realityShortIds=[secrets.token_hex(4)])
+        addon_profile = create('profiles', dict(name='qa-xray-addon', protocol='xray', config=addon_config))
+        addon_host = create('hosts', dict(profileId=addon_profile['id'], nodeId=str(nid), port=24445,
+                                          remark='qa-addon-host'))
+    profile_ids = [profile['id']]
+    host_ids = [host['id']]
+    if addon_profile is not None and addon_host is not None:
+        profile_ids.append(addon_profile['id'])
+        host_ids.append(addon_host['id'])
+    group = create('squads', dict(name='qa-group', profileIds=profile_ids, hostIds=host_ids))
     def synced():
         status = sql(f"""SELECT status='online',desired_revision,applied_revision,
                                last_inbound_sync_error IS NOT NULL FROM nodes WHERE id='{nid}'""")
@@ -253,6 +269,12 @@ def exercise(root, binaries, base, start, token, live, operator=None):
         runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-acl.py')))
         runner['exercise_acl'](live, issue, sql, nid, call, token, group['id'], profile['id'], until,
                                require, operator)
+        return
+
+    if sys.argv[4] == 'addon':
+        runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-addon.py')))
+        runner['exercise_addon'](live, issue, sql, nid, call, token, group['id'], profile['id'],
+                                 addon_profile['id'], until, require, operator)
         return
 
     uid, path, raw, first = issue('owner-one')
@@ -384,7 +406,7 @@ def runtime(root, binaries, migrations, version, children):
             require(result.returncode > 0 and b'registration refused (HTTP 403)' in result.stdout + result.stderr,
                     'second admin not refused')
     require(sql('SELECT username FROM admin_users') == 'qa-admin', 'owner count')
-    if sys.argv[4] == 'acl':
+    if sys.argv[4] in ('acl', 'addon'):
         code, data, set_cookie = call(3181, '/api/auth/login',
                                       dict(username='qa-admin', password=password), 'POST',
                                       return_set_cookie=True)
@@ -393,7 +415,7 @@ def runtime(root, binaries, migrations, version, children):
     require(code == 200, 'login ' + str(code))
     print('PASS I1 single owner, second registration refused, authenticated login')
     operator = None
-    if sys.argv[4] == 'acl':
+    if sys.argv[4] in ('acl', 'addon'):
         cookies = SimpleCookie()
         try:
             cookies.load(set_cookie or '')
@@ -421,7 +443,7 @@ def runtime(root, binaries, migrations, version, children):
     if sys.argv[4] != 'synthetic':
         helper = runpy.run_path(str(Path(__file__).with_name('test-go-first-xray.py')))
         live = helper['Live'](root, binaries, base, start, alive, until, require,
-                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl'), os.environ['initial_net'])
+                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl', 'addon'), os.environ['initial_net'])
     try:
         exercise(root, binaries, base, start, json.loads(data)['token'], live, operator)
     finally:
@@ -431,13 +453,15 @@ def runtime(root, binaries, migrations, version, children):
 
 
 def main():
-    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage', 'acl'), 'mode')
+    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage', 'acl', 'addon'), 'mode')
     require(os.geteuid() != 0 and os.environ['PGHOST'] == LOCAL and os.environ['PGPORT'].isdigit()
             and os.readlink('/proc/self/ns/net') != os.environ['initial_net']
             and [n for _, n in socket.if_nameindex()] == ['lo'], 'namespace')
     ports = [6379, 3181, 3100, 3443, 20000]
     if sys.argv[4] != 'synthetic':
         ports.extend([24443, *range(25080, 25089)])
+    if sys.argv[4] == 'addon':
+        ports.append(24445)
     if sys.argv[4] == 'sockopt':
         ports.extend(range(25110, 25116))
     require(all(closed(port) for port in ports), 'ports occupied')
@@ -456,7 +480,7 @@ def main():
             require(children['memberships'].returncode == 0 and log.count(b'=== RUN   TestMembershipOverlapWorker') == 1
                     and sum(line.startswith(b'--- PASS: TestMembershipOverlapWorker ') for line in log) == 1
                     and log[-1:] == [b'PASS'], 'overlap worker exit')
-        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl'):
+        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl', 'addon'):
             log = (Path(folder) / 'node.log').read_bytes().splitlines()
             require(children['node'].returncode == 0 and log.count(b'=== RUN   TestFirstInstallXrayAgent') == 1
                     and sum(line.startswith(b'--- PASS: TestFirstInstallXrayAgent ') for line in log) == 1

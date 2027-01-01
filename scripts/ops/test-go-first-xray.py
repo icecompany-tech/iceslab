@@ -106,14 +106,15 @@ class Live:
         self.node = self.start('node', command, env)
         self.until(lambda: self.alive() and listening(LOCAL, 20000), 'mTLS node', 8)
 
-    def client(self, label, raw, port):
+    def client(self, label, raw, port, *, expected_port=24443):
+        self.require(expected_port in (24443, 24445), 'RAW expected port')
         link = urlsplit(raw.decode().strip())
         params = parse_qs(link.query, strict_parsing=True, keep_blank_values=True)
         self.require(set(params) == {'type', 'security', 'encryption', 'flow', 'sni', 'pbk', 'sid', 'fp'}
                      and all(len(v) == 1 and v[0] for v in params.values()), 'RAW client fields')
         q = {k: v[0] for k, v in params.items()}
         self.require(q['sni'] == 'origin.invalid' and q['encryption'] == 'none'
-                     and q['fp'] == 'chrome' and link.hostname == LOCAL and link.port == 24443,
+                     and q['fp'] == 'chrome' and link.hostname == LOCAL and link.port == expected_port,
                      'RAW endpoint')
         user = dict(id=link.username, encryption=q['encryption'], flow=q['flow'])
         tls = dict(serverName=q['sni'], publicKey=q['pbk'], shortId=q['sid'], fingerprint=q['fp'])
@@ -142,6 +143,9 @@ class Live:
 
     def roster(self, expected):
         self.require(sorted(self.current_ids()) == sorted(expected), 'server roster')
+        return self.xray_pid()
+
+    def xray_pid(self):
         children = set()
         for task in Path(f'/proc/{self.node.pid}/task').glob('*/children'):
             try:
@@ -153,7 +157,7 @@ class Live:
         self.require(len(children) == 1, 'server Xray PID')
         return children.pop()
 
-    def exchange(self, port, *, keep=False, existing=None):
+    def exchange(self, port, *, keep=False, existing=None, diagnostics=True):
         client = remote = None
         try:
             if existing:
@@ -166,6 +170,8 @@ class Live:
                 try:
                     remote, peer = self.observer.accept()
                 except TimeoutError:
+                    if not diagnostics:
+                        raise RuntimeError('observer timeout') from None
                     for label in ('node', 'client-a', 'client-b', 'origin'):
                         data = (self.root / (label + '.log')).read_bytes().lower()
                         keys = ('invalid', 'real cert', 'dialing', 'rejected', 'refused', 'accepted',
