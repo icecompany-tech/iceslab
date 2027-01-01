@@ -44,7 +44,6 @@ func (d *profileDatagrams) openDestination(t *testing.T, tag, marker, host strin
 }
 
 func (h *heldAssociation) check(t *testing.T, closed bool) {
-	t.Helper()
 	key := uuid.NewString()
 	var frame []byte
 	if h.peer == "" {

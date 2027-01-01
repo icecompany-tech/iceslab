@@ -97,7 +97,6 @@ func (o noAdsQueueObserver) pause(t *testing.T, f productAccessOperator) func() 
 // Use River for every change to the live entry. Only the unrelated product
 // binding and two exit agents have synthetic receipts in this fixture.
 func checkNoAdsQueue(t *testing.T, f productAccessOperator, x productAccessFixture, exits []uuid.UUID, dir string, issued map[string]string, route uuid.UUID, edit func([]uuid.UUID), setACL func(bool), read func(bool) (*wire.EntryDrawing, map[string]string)) {
-	t.Helper()
 	root := validateE4BridgeDir(t, dir)
 	files, err := os.ReadDir(root)
 	resolved, e := filepath.EvalSymlinks(root)

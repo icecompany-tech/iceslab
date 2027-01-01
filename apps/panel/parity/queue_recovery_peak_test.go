@@ -139,7 +139,6 @@ func (p peakStage) count() int { return p.rate * p.seconds }
 // Arrivals are scheduled independently of response time. Missing slots count
 // as failures and latency includes dispatch lag (no coordinated omission).
 func (p peakStage) report(t *testing.T, samples []peakSample) {
-	t.Helper()
 	var lag time.Duration
 	var failed, first int
 	latency := make([]time.Duration, len(samples))
@@ -156,14 +155,21 @@ func (p peakStage) report(t *testing.T, samples []peakSample) {
 	slices.Sort(latency)
 	pct := func(p int) time.Duration { return latency[(len(latency)*p+99)/100-1] }
 	fmt.Printf("L1 %s %d %d p50_us=%d p95_us=%d p99_us=%d max_us=%d dispatch_us=%d errors=%d\n", p.name, p.rate, p.count(), pct(50).Microseconds(), pct(95).Microseconds(), pct(99).Microseconds(), pct(100).Microseconds(), lag.Microseconds(), failed)
-	if failed != 0 || pct(99) >= time.Second || lag >= time.Second {
-		t.Errorf("peak %s errors=%d first=%d p99_ms=%d dispatch_ms=%d", p.name, failed, first, pct(99).Milliseconds(), lag.Milliseconds())
+	// The isolated runner only forwards source locations. Keep the three
+	// failure conditions on separate lines so each is distinguishable.
+	if failed != 0 {
+		t.Errorf("peak %s errors=%d first=%d", p.name, failed, first)
+	}
+	if pct(99) >= time.Second {
+		t.Errorf("peak %s p99_ms=%d", p.name, pct(99).Milliseconds())
+	}
+	if lag >= time.Second {
+		t.Errorf("peak %s dispatch_ms=%d", p.name, lag.Milliseconds())
 	}
 }
 
 // This is a short isolated functional rehearsal, not the distributed B2 load test.
 func checkQueueRecoveryAfterPeak(t *testing.T, f productAccessOperator, x productAccessFixture, issued map[string]string, revoke func()) {
-	t.Helper()
 	readers := [2]peakReader{
 		{base: issued["A0002"], optional: issued["A1702"]},
 		{base: issued["B0001"]},
