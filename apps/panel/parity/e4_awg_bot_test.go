@@ -48,7 +48,8 @@ func (s ownerSimulator) approve(t *testing.T, p ownerProcess, v awgdevices.Devic
 	start := time.Now()
 	result, err := p.bot.Confirm(s.f.ctx, account, prompt.CallbackData())
 	if err != nil || result.Action != action || result.OperationID != prompt.OperationID || result.DeviceID != v.DeviceID {
-		t.Fatalf("owner adapter action %s failed conflict=%t unavailable=%t response=%t unknown=%t", action, errors.Is(err, awgowner.ErrConflict), errors.Is(err, awgowner.ErrUnavailable), errors.Is(err, awgowner.ErrResponse), errors.Is(err, awgowner.ErrOutcomeUnknown))
+		now := time.Now()
+		t.Fatalf("owner adapter action %s failed conflict=%t unavailable=%t response=%t unknown=%t approval=%t age_s=%d wall_ms=%d elapsed_ms=%d", action, errors.Is(err, awgowner.ErrConflict), errors.Is(err, awgowner.ErrUnavailable), errors.Is(err, awgowner.ErrResponse), errors.Is(err, awgowner.ErrOutcomeUnknown), errors.Is(err, awgowner.ErrApproval), now.Unix()-(prompt.ExpiresAt.Unix()-60), now.UnixMilli()-start.UnixMilli(), now.Sub(start).Milliseconds())
 	}
 	if _, err := p.bot.Confirm(s.f.ctx, account, prompt.CallbackData()); !errors.Is(err, awgowner.ErrApproval) {
 		t.Fatal("repeated bot confirmation accepted")

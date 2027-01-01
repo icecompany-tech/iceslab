@@ -89,8 +89,8 @@ func (s ownerSimulator) assertDevice(t *testing.T, device awgdevices.Device, rev
 	}
 	var ok bool
 	err := s.f.pool.QueryRow(s.f.ctx, `SELECT EXISTS(SELECT 1 FROM panel.awg_devices
- WHERE device_id=$1 AND owner_id=$2 AND profile_id=$3 AND revision=$4 AND revoked=$5 AND public_key=$6 AND peer_ip=$7::inet)`,
-		device.DeviceID, s.ownerID, s.endpoint.ProfileID, revision, revoked, device.PublicKey, device.PeerIP.String()).Scan(&ok)
+ WHERE device_id=$1 AND owner_id=$2 AND profile_id=$3 AND revision=$4 AND revoked=$5 AND public_key=$6 AND peer_ip=$7::inet AND psk_sha256=$8)`,
+		device.DeviceID, s.ownerID, s.endpoint.ProfileID, revision, revoked, device.PublicKey, device.PeerIP.String(), device.PSKSHA256).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("unexpected durable device state")
 	}
@@ -113,24 +113,14 @@ func (s ownerSimulator) postWithdrawal(t *testing.T, p ownerProcess, v awgdevice
 	return start
 }
 
-// Match the delivery itself, not the next job ID. A tick can finish
-// without any work between reading a receipt and committing a revoke.
+// A periodic sweep with no matching ACK cannot satisfy this wait.
 func (s ownerSimulator) removalJob(t *testing.T, ctx context.Context, revision, after int64) int64 {
 	t.Helper()
-	var job, count, failures int64
-	err := s.f.pool.QueryRow(ctx, `SELECT COALESCE(max(j.id) FILTER(WHERE d.revision IS NOT NULL),0),
-               count(d.revision),count(*) FILTER(WHERE j.state IN ('discarded','cancelled','retryable'))
-        FROM panel_scheduler.river_job j
-        LEFT JOIN panel.awg_deliveries d ON j.state='completed'
-        AND d.binding_id=$2 AND d.owner_id=$3 AND d.revision=$4
-        AND d.phase IN ('active','withdrawn')
-        AND d.touched_at BETWEEN j.attempted_at AND j.finalized_at
-        WHERE j.kind='awg_devices_reconcile' AND j.id>$1`,
-		after, s.endpoint.Target.BindingID, s.ownerID, revision).Scan(&job, &count, &failures)
-	if err != nil || count > 1 || failures != 0 {
-		t.Fatal("invalid or failed scheduler job")
+	m, err := s.matchAWGJob(ctx, s.f.pool, revision, after)
+	if err != nil || m.invalid() {
+		t.Fatalf("invalid or failed scheduler job query=%t timeout=%t duplicate=%t failed=%t", err != nil, ctx.Err() != nil, m.receipts > 1, m.failures != 0)
 	}
-	return job
+	return m.id
 }
 
 // The startup budget is shorter than the 20s periodic interval.
@@ -179,6 +169,7 @@ func (s ownerSimulator) verifyScheduledRemoval(t *testing.T, p ownerProcess, a, 
 	}
 	s.assertDevice(t, a, false)
 	s.assertDevice(t, b, false)
+	s.watchAWGJobReceipts()
 	start := s.postWithdrawal(t, p, a)
 	pending := s.receipt(t)
 	if pending.revision != revision || pending.phase != "active" || pending.digest != before.digest || !slices.Equal(pending.confirmed, before.confirmed) {
@@ -198,6 +189,7 @@ func (s ownerSimulator) verifyScheduledRemoval(t *testing.T, p ownerProcess, a, 
 		}
 		check("service-empty")
 		warm := time.Since(next)
+		s.checkAWGJobIdentity(t, final.revision, job, lastJob)
 		elapsed, err := json.Marshal([]int64{cold.Milliseconds(), warm.Milliseconds()})
 		if err != nil || cold <= 0 || warm <= 0 {
 			t.Fatal("invalid withdrawal timings")

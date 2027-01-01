@@ -230,7 +230,7 @@ func (s ownerSimulator) revokeOnly(t *testing.T, v awgdevices.Device) {
 	body := s.request(v)
 	body["expectedRevision"] = v.Revision
 	s.rejectOutsideWindow(t, "revoke", body)
-	for key, value := range map[string]any{"telegramId": syntheticTelegram + 1, "expectedRevision": v.Revision + 1, "publicKey": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32))} {
+	for key, value := range map[string]any{"telegramId": s.telegram + 1, "expectedRevision": v.Revision + 1, "publicKey": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32))} {
 		old := body[key]
 		body[key] = value
 		s.post(t, "revoke", body, s.pki.panel, 409, 0)
@@ -337,9 +337,9 @@ func (s ownerSimulator) reserve(t *testing.T, user uuid.UUID, expected string) (
 	s.post(t, "reserve", req, s.pki.panel, 400, 0)
 	delete(req, "ip")
 	s.rejectOutsideWindow(t, "reserve", req)
-	req["telegramId"] = syntheticTelegram + 1
+	req["telegramId"] = s.telegram + 1
 	s.post(t, "reserve", req, s.pki.panel, 409, 0)
-	req["telegramId"] = syntheticTelegram
+	req["telegramId"] = s.telegram
 	s.call(t, s.request(v), s.pki.panel, 409, 0)
 	check := func(body []byte) {
 		if strings.TrimSpace(string(body)) != "{\"revision\":1}" {

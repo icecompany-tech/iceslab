@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -58,11 +59,30 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 			writeE4BridgeFile(t, filepath.Join(root, name), value)
 		}
 		generation := os.Getenv("ICESLAB_E4_AWG_GENERATION")
-		if generation != "" && generation != "1" && generation != "3" && generation != "dual" {
+		if generation != "" && generation != "1" && generation != "3" && generation != "dual" && generation != "dual-lease" && generation != "lease" {
 			t.Fatal("invalid AWG generation")
 		}
-		v3 := generation == "3"
-		dual := generation == "dual"
+		lease3 := os.Getenv("ICESLAB_E4_AWG3_TUNNEL") == "1"
+		if lease3 && (generation != "lease" || os.Getenv("ICESLAB_E4_AWG_TUNNEL") != "1") {
+			t.Fatal("AWG 3.1 lease requires the tunnel pair")
+		}
+		portExit := uuid.New()
+		var exitPin [32]byte
+		if generation == "1" || generation == "3" || generation == "" {
+			writeE4BridgeFile(t, filepath.Join(root, "port.exit"), portExit.String())
+			var extra []x509.ExtKeyUsage
+			if os.Getenv("ICESLAB_E4_PORT_SCHEDULED") == "1" {
+				extra = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+				f.lookupCLI = &portLookupLifecycle{}
+				defer servePortLookup(t, f, pki, portExit)()
+			}
+			exitCert := greR2IssueCertificate(t, &pki.ca, x509.ExtKeyUsageServerAuth, extra...)
+			exitPin = sha256.Sum256(exitCert.cert.Raw)
+			writeE4BridgeFile(t, filepath.Join(root, "port.pem"), base64.StdEncoding.EncodeToString([]byte(exitCert.certPEM)))
+			writeE4BridgeFile(t, filepath.Join(root, "port.priv"), base64.StdEncoding.EncodeToString([]byte(exitCert.keyPEM)))
+		}
+		v3 := generation == "3" || lease3
+		dual := generation == "dual" || generation == "dual-lease"
 		var profile3, binding3 uuid.UUID
 		if dual {
 			profile3, binding3 = uuid.New(), uuid.New()
@@ -72,42 +92,36 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 		var geometry []byte
 		var protection string
 		if v3 || dual {
-			var key [32]byte
-			rand.Read(key[:])
-			protection = base64.StdEncoding.EncodeToString(key[:])
-			geometry, err = json.Marshal(map[string]any{
-				"mtu": 1376, "jc": 6, "jmin": 48, "jmax": 96, "s1": 24, "s2": 40, "s3": 18, "s4": 20,
-				"h1": "111-121", "h2": "222", "h3": "333", "h4": "444",
-				"i1": "<r 64>", "i2": "", "i3": "", "i4": "", "i5": "",
-				"headerProtectionKey": protection, "contentPaddingAddition": "1-32", "rekeyAfterTime": "100-140", "rekeyTimeout": "5-8", "rejectAfterTime": "210-250", "keepaliveTimeout": "10-17", "maxHandshakeAttempts": "12-18", "randomTrailers": true,
-			})
-			if err != nil {
-				t.Fatal("encode generation settings")
-			}
+			geometry, protection = e4AccountGeometry(t)
 			writeE4BridgeFile(t, filepath.Join(root, "geometry.json"), string(geometry))
 		}
 		writeE4BridgeMarker(t, filepath.Join(root, "setup"))
 		waitE4BridgeMarker(t, filepath.Join(root, "ready"))
-		serverKey, cfg := seedAWGInput(t, f, x, root, "server", profile, binding, 51820, "10.66.66.0/24", v3, geometry)
+		subnet := "10.66.66.0/24"
+		if generation == "lease" && os.Getenv("ICESLAB_E4_AWG_AB") != "1" {
+			subnet = "10.77.0.0/24"
+		}
+		serverKey, cfg := seedAWGInput(t, f, x, root, "server", profile, binding, 51820, subnet, v3, geometry)
 		f.exec(`UPDATE users SET enabled_protocols='["amneziawg"]'::jsonb WHERE id=$1`, x.userA)
 		transport := fleet.NewUserTransport(fleet.NewNodes(f.pool))
 		defer transport.CloseIdleConnections()
 		store := awgdevices.NewStore(f.pool)
 		agent := &observedAWGAgent{transport: transport}
-		reserve := func(ip string) (awgdevices.Device, string) {
+		reserveWithCommitment := func(ip, commitment string) (awgdevices.Device, string) {
 			key, err := ecdh.X25519().GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal("create synthetic client")
 			}
 			v, err := store.Reserve(f.ctx, awgdevices.Reservation{
 				Identity:  awgdevices.Identity{DeviceID: uuid.New(), OwnerID: x.userA, ProfileID: profile},
-				PublicKey: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), PeerIP: netip.MustParseAddr(ip),
+				PublicKey: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), PeerIP: netip.MustParseAddr(ip), PSKSHA256: commitment,
 			})
 			if err != nil {
 				t.Fatal("reserve synthetic client")
 			}
 			return v, base64.StdEncoding.EncodeToString(key.Bytes())
 		}
+		reserve := func(ip string) (awgdevices.Device, string) { return reserveWithCommitment(ip, "") }
 		f.exec("UPDATE users SET telegram_id=$1 WHERE id=$2", syntheticTelegram, x.userA)
 		owner := newOwnerSimulator(t, f, agent, target, profile, x.userA, syntheticTelegram)
 		owner.endpoint.Generation3 = v3
@@ -136,11 +150,82 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 			}
 		}
 
+		if generation == "lease" {
+			checkLeaseEnrollmentCLI(t, f, target, profile, v3)
+			if os.Getenv("ICESLAB_E4_AWG_TUNNEL") == "1" {
+				owner.endpoint.Host = netip.MustParseAddr("192.0.2.1")
+			}
+			if os.Getenv("ICESLAB_E4_AWG_AB") == "1" {
+				checkABOwners(t, x, root, serverKey, owner, pki, check)
+				return
+			}
+			a, ka := reserve("10.77.0.11")
+			var raw [32]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				t.Fatal("generate synthetic device key")
+			}
+			b, kb := reserveWithCommitment("10.77.0.12", fmt.Sprintf("%x", sha256.Sum256(raw[:])))
+			protected := owner
+			protected.localPSK = base64.StdEncoding.EncodeToString(raw[:])
+			writeE4BridgeFile(t, filepath.Join(root, fmt.Sprintf("psk-%x", sha256.Sum256([]byte(b.PublicKey)))), protected.localPSK)
+			refused(a.Identity, 0)
+			f.exec("INSERT INTO group_profiles(group_id,profile_id) VALUES($1,$2)", x.group, profile)
+			first := issue(a, ka)
+			installed := protected.routerExport(t, b, kb, serverKey, protection, 51820, nil)
+			second := installed.Config
+			if first == "" || strings.Contains(first, "PresharedKey") || strings.Count(second, "PresharedKey = ") != 1 ||
+				!strings.Contains(second, "\nPresharedKey = "+protected.localPSK+"\n") || agent.acks != 2 {
+				t.Fatal("independent exports missing")
+			}
+			if os.Getenv("ICESLAB_E4_AWG_TUNNEL") == "1" {
+				// Only the private disposable bridge receives these freshly
+				// generated client configurations. Never use owner data.
+				writeTunnelProfiles(t, root, map[string]string{"a.conf": first, "b.conf": second})
+			}
+			if os.Getenv("ICESLAB_E4_AWG_ENDPOINT") == "1" {
+				protected.checkEndpointRefresh(t, root, a, b, kb, serverKey, protection, installed, check)
+				return
+			}
+			owner.checkLeasedScheduler(t, root, a, b, check, leaseTestLink{relay: relay, pki: pki})
+			return
+		}
 		if dual {
 			key3, _ := seedAWGInput(t, f, x, root, "server3", profile3, binding3, 51821, "10.77.77.0/24", true, geometry)
 			second := newOwnerSimulator(t, f, agent, awgdevices.Target{NodeID: x.node, BindingID: binding3}, profile3, x.userA, syntheticTelegram)
 			second.endpoint.Generation3 = true
-			checkDualAWG(t, x, owner, second, serverKey, key3, protection, check)
+			if generation == "dual-lease" {
+				checkSiblingLeaseProbe(t, f, target, profile, binding3, profile3, transport)
+				checkLeaseEnrollmentCLI(t, f, target, profile, false)
+				// A v2 writer must not permanently capture the unverified sibling.
+				_, err := f.pool.Exec(f.ctx, "INSERT INTO panel.awg_binding_modes(binding_id,node_id,profile_id,leased) VALUES($1,$2,$3,false)", binding3, x.node, profile3)
+				var pg *pgconn.PgError
+				if !errors.As(err, &pg) || pg.Code != "55000" {
+					t.Fatal("unverified sibling accepted legacy mode")
+				}
+				// An authorized owner must still get no agent command or
+				// profile before this particular binding has passed its probe.
+				f.exec("INSERT INTO group_profiles(group_id,profile_id) VALUES($1,$2)", x.group, profile3)
+				k, err := ecdh.X25519().GenerateKey(rand.Reader)
+				if err != nil {
+					t.Fatal("generate pending device key")
+				}
+				pending := awgdevices.Reservation{
+					Identity:  awgdevices.Identity{OwnerID: x.userA, ProfileID: profile3, DeviceID: uuid.New()},
+					PublicKey: base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()), PeerIP: netip.MustParseAddr("10.77.77.99"),
+				}
+				second.post(t, "reserve", second.request(awgdevices.Device{Reservation: pending, Revision: 1}), second.pki.panel, 409, 0)
+				existing, err := store.Reserve(f.ctx, pending)
+				if err != nil {
+					t.Fatal("seed existing reservation")
+				}
+				second.call(t, second.request(existing), second.pki.panel, 409, 0)
+				if got, err := store.ConfirmDevice(f.ctx, agent, second.endpoint.Target, existing.Identity); !errors.Is(err, awgdevices.ErrConflict) || got != (awgdevices.Device{}) || agent.calls != 0 {
+					t.Fatal("unverified second binding reached delivery")
+				}
+				f.exec("DELETE FROM group_profiles WHERE group_id=$1 AND profile_id=$2", x.group, profile3)
+				checkLeaseEnrollmentCLI(t, f, second.endpoint.Target, profile3, true)
+			}
+			checkDualAWG(t, x, pki, owner, second, serverKey, key3, protection, check)
 			return
 		}
 		a, ka := reserve("10.66.66.2")
@@ -168,6 +253,12 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 		invalidEndpoint.endpoint.Host = netip.MustParseAddr("255.255.255.255")
 		invalidEndpoint.call(t, owner.request(a), owner.pki.panel, 403, 0)
 		invalidEndpoint.post(t, "reserve", owner.request(a), owner.pki.panel, 403, 0)
+		if os.Getenv("ICESLAB_E4_PORT_ROUTER") == "1" {
+			if generation != "1" || os.Getenv("ICESLAB_E4_PORT_BRIDGE") == "" {
+				t.Fatal("router bridge scope")
+			}
+			owner.endpoint.Host = netip.MustParseAddr("192.0.2.1")
+		}
 		installed := owner.routerExport(t, a, ka, serverKey, protection, 51820, nil)
 		first := installed.Config
 		// Simulate a change to the advertised address, keeping the same
@@ -234,7 +325,21 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 			t.Fatal("client credentials crossed devices")
 		}
 		check("both", a, b)
-		duringReduction, afterReduction := exerciseAWGPeerRoutes(t, f, x, target, a, b, agent.last.Version)
+		if os.Getenv("ICESLAB_E4_PORT_ROUTER") == "1" {
+			dir := validateE4BridgeDir(t, os.Getenv("ICESLAB_E4_PORT_BRIDGE"))
+			waitE4BridgeMarker(t, filepath.Join(dir, "lab-ready"))
+			srv, err := os.ReadFile(filepath.Join(root, "router.node"))
+			if err != nil || len(srv) == 0 || len(srv) > 16384 {
+				t.Fatal("missing router server configuration")
+			}
+			writeTunnelProfiles(t, dir, map[string]string{"router.server": string(srv), "router.client": first, "router.neighbor": second})
+			writeE4BridgeMarker(t, filepath.Join(dir, "profiles.ready"))
+			waitE4BridgeMarker(t, filepath.Join(dir, "tunnel.live"))
+			if os.Getenv("ICESLAB_E4_PORT_SCHEDULED") == "1" {
+				checkPortRoster(t, root, "ports-ready")
+			}
+		}
+		duringReduction, afterReduction := exerciseAWGPeerRoutes(t, f, x, target, a, b, agent.last.Version, portExit, exitPin, pki)
 		if err := transport.ReconcileAWGDevices(f.ctx, x.node, old); !errors.Is(err, fleet.ErrAgentAWGDevicesStale) {
 			t.Fatal("late set accepted or stale response missing")
 		}
@@ -250,7 +355,12 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 		}
 		refused(b.Identity, 2)
 		check("preserved", b)
-		afterReduction(agent.last.Version)
+		reduced := owner.receipt(t)
+		if reduced.phase != "active" || !reduced.idle || reduced.revision != agent.last.Version || len(reduced.digest) != 64 ||
+			len(reduced.confirmed) != 1 || reduced.confirmed[0] != b.DeviceID {
+			t.Fatal("reduced roster was not committed")
+		}
+		afterReduction(reduced.revision)
 		refused(a.Identity, 0)
 		if issue(b, kb) != second {
 			t.Fatal("surviving profile changed")
@@ -424,7 +534,15 @@ func TestE4AWGDeliveryPostgres(t *testing.T) {
 			t.Fatal("operator relink did not withdraw active peer")
 		}
 		check("unlinked-empty")
+		var checkRetries func()
+		if os.Getenv("ICESLAB_E4_PORT_ROUTER") == "1" {
+			checkRetries = observePortRetries(t, f)
+		}
 		owner.processLifecycle(t, serverKey, protection, check)
+		if checkRetries != nil {
+			checkRetries()
+			writeE4BridgeMarker(t, filepath.Join(os.Getenv("ICESLAB_E4_PORT_BRIDGE"), "periodic.checked"))
+		}
 	})
 }
 
@@ -435,6 +553,7 @@ type observedAWGAgent struct {
 	acks      int
 	emptyAcks int
 	last      wire.AWGDeviceSnapshot
+	lastLease wire.AWGDeviceLease
 	after     func() error
 }
 
@@ -454,6 +573,23 @@ func (a *observedAWGAgent) ReconcileAWGDevices(ctx context.Context, id uuid.UUID
 		return hook()
 	}
 	return nil
+}
+
+func e4AccountGeometry(t *testing.T) ([]byte, string) {
+	t.Helper()
+	var key [32]byte
+	rand.Read(key[:])
+	protection := base64.StdEncoding.EncodeToString(key[:])
+	geometry, err := json.Marshal(map[string]any{
+		"mtu": 1376, "jc": 6, "jmin": 48, "jmax": 96, "s1": 24, "s2": 40, "s3": 18, "s4": 20,
+		"h1": "111-121", "h2": "222", "h3": "333", "h4": "444",
+		"i1": "<r 64>", "i2": "", "i3": "", "i4": "", "i5": "",
+		"headerProtectionKey": protection, "contentPaddingAddition": "1-32", "rekeyAfterTime": "100-140", "rekeyTimeout": "5-8", "rejectAfterTime": "210-250", "keepaliveTimeout": "10-17", "maxHandshakeAttempts": "12-18", "randomTrailers": true,
+	})
+	if err != nil {
+		t.Fatal("encode generation settings")
+	}
+	return geometry, protection
 }
 
 func seedAWGInput(t *testing.T, f productAccessOperator, x productAccessFixture, root, name string, profile, binding uuid.UUID, port int, subnet string, v3 bool, geometry []byte) (string, string) {
@@ -528,16 +664,39 @@ func (owner ownerSimulator) renderIssued(t *testing.T, v awgdevices.Device, secr
 	return profile
 }
 
+func writeTunnelProfiles(t *testing.T, root string, profiles map[string]string) {
+	t.Helper()
+	for name, profile := range profiles {
+		file, err := os.OpenFile(filepath.Join(root, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal("create private tunnel export")
+		}
+		_, err = file.WriteString(profile)
+		if file.Close() != nil || err != nil {
+			t.Fatal("write private tunnel export")
+		}
+	}
+}
+
 // The same account has two independent grants on one node. A valid
 // withdrawal for one interface must leave the other device untouched.
-func checkDualAWG(t *testing.T, x productAccessFixture, one, three ownerSimulator, key1, key3, protection string, check func(string, ...awgdevices.Device)) {
-	t.Helper()
+func checkDualAWG(t *testing.T, x productAccessFixture, pki greR2PKI, one, three ownerSimulator, key1, key3, protection string, check func(string, ...awgdevices.Device)) {
+	// Keep the exact failed step available to the redacted log verifier.
 	f, agent := one.f, one.agent
+	timed := os.Getenv("ICESLAB_E4_AWG_GENERATION") == "dual-lease"
 	if key1 == key3 || one.endpoint.Target.NodeID != three.endpoint.Target.NodeID || agent != three.agent {
 		t.Fatal("expected distinct keys on one shared node")
 	}
 	grant := func(s ownerSimulator) {
 		f.exec("INSERT INTO group_profiles(group_id,profile_id) VALUES($1,$2)", x.group, s.endpoint.ProfileID)
+	}
+	dualTunnel := os.Getenv("ICESLAB_E4_AWG_DUAL_TUNNEL") == "1"
+	if dualTunnel {
+		if !timed || os.Getenv("ICESLAB_E4_AWG_TUNNEL") != "1" {
+			t.Fatal("require dual lease tunnel")
+		}
+		one.endpoint.Host = netip.MustParseAddr("192.0.2.1")
+		three.endpoint.Host = one.endpoint.Host
 	}
 	grant(one)
 	a, ka := one.reserve(t, x.userA, "10.66.66.2")
@@ -556,9 +715,11 @@ func checkDualAWG(t *testing.T, x productAccessFixture, one, three ownerSimulato
 		var rev int64
 		var ok bool
 		err := f.pool.QueryRow(f.ctx, `SELECT revision,
+           leased=$7 AND (NOT leased OR (lease_pending_until=0 AND lease_attempt>0 AND
+             CASE WHEN $5 THEN lease_expires_at>extract(epoch FROM clock_timestamp()) ELSE lease_expires_at=0 END)) AND
            CASE WHEN $5 THEN phase='active' AND confirmed_devices=ARRAY[$6::uuid] AND length(binding_digest)=64
            ELSE phase='withdrawn' AND cardinality(confirmed_devices)=0 END
-           FROM panel.awg_deliveries WHERE owner_id=$1 AND node_id=$2 AND binding_id=$3 AND profile_id=$4`, x.userA, x.node, s.endpoint.Target.BindingID, s.endpoint.ProfileID, active, v.DeviceID).Scan(&rev, &ok)
+           FROM panel.awg_deliveries WHERE owner_id=$1 AND node_id=$2 AND binding_id=$3 AND profile_id=$4`, x.userA, x.node, s.endpoint.Target.BindingID, s.endpoint.ProfileID, active, v.DeviceID, timed).Scan(&rev, &ok)
 		if err != nil || !ok || rev < 1 {
 			t.Fatal("incorrect AWG delivery state")
 		}
@@ -569,7 +730,13 @@ func checkDualAWG(t *testing.T, x productAccessFixture, one, three ownerSimulato
 	three.call(t, three.request(a), three.pki.panel, 409, 0)
 	for _, pair := range [][2]ownerSimulator{{one, three}, {three, one}} {
 		crossed := wire.AWGDeviceSnapshot{UserID: x.userA.String(), ProfileID: pair[0].endpoint.ProfileID.String(), BindingID: pair[1].endpoint.Target.BindingID.String(), Version: 100, Devices: []wire.AWGDevice{}}
-		if err := agent.transport.ReconcileAWGDevices(f.ctx, x.node, crossed); !errors.Is(err, fleet.ErrAgentUnconfirmed) || errors.Is(err, fleet.ErrAgentAWGDevicesStale) {
+		var err error
+		if timed {
+			err = agent.transport.ReconcileAWGDeviceLease(f.ctx, x.node, wire.AWGDeviceLease{Snapshot: crossed})
+		} else {
+			err = agent.transport.ReconcileAWGDevices(f.ctx, x.node, crossed)
+		}
+		if !errors.Is(err, fleet.ErrAgentUnconfirmed) || errors.Is(err, fleet.ErrAgentAWGDevicesStale) {
 			t.Fatal("crossed AWG profile and binding were not refused")
 		}
 	}
@@ -582,8 +749,29 @@ func checkDualAWG(t *testing.T, x productAccessFixture, one, three ownerSimulato
 			t.Fatal("unexpected scope for single-input removal")
 		}
 	}
+	var afterWithdrawal func(awgdevices.Device)
+	if timed {
+		f.login(t)
+		c, kc := one.reserve(t, x.userA, "10.66.66.3")
+		confC := one.exportDevice(t, c, kc, key1, "", 51820)
+		if c.DeviceID == a.DeviceID || c.DeviceID == b.DeviceID || c.PublicKey == a.PublicKey || c.PublicKey == b.PublicKey ||
+			strings.Contains(confC, ka) || strings.Contains(confC, kb) || strings.Contains(conf1, kc) || strings.Contains(conf3, kc) {
+			t.Fatal("third AWG client identity crossed inputs")
+		}
+		if dualTunnel {
+			writeTunnelProfiles(t, os.Getenv("ICESLAB_E4_AWG_BRIDGE_DIR"), map[string]string{"a.conf": conf1, "b.conf": conf3, "c.conf": confC})
+		}
+		afterWithdrawal = exerciseMultiAWG(t, f, x, pki, one, three, a, b, c, check)
+		if revision(one, a, true) != initial1+2 || revision(three, b, true) != initial3 {
+			t.Fatal("unexpected revision after first-input reduction")
+		}
+	}
 	withdraw(one, a)
-	check("dual-v3", b)
+	if timed {
+		afterWithdrawal(a)
+	} else {
+		check("dual-v3", b)
+	}
 	if revision(one, a, false) <= initial1 || revision(three, b, true) != initial3 {
 		t.Fatal("withdrawal affected the wrong delivery revision")
 	}
@@ -595,6 +783,9 @@ func checkDualAWG(t *testing.T, x productAccessFixture, one, three ownerSimulato
 		t.Fatal("surviving client profile changed")
 	}
 	withdraw(three, b)
+	if timed {
+		afterWithdrawal(b)
+	}
 	check("empty")
 	revision(one, a, false)
 	revision(three, b, false)
