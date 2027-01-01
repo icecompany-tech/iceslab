@@ -71,24 +71,31 @@ func Enroll(in io.Reader) error {
 }
 
 func (s *service) save(rec record) error {
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(filepath.Join(s.dir, rec.ID+".json"), data, 0600); err != nil {
+	if err := s.writeJournalRecord(rec); err != nil {
 		return err
 	}
 	s.jobs[rec.ID] = rec
 	return nil
 }
 
-func (s *service) prune(now time.Time) error {
-	for id, rec := range s.jobs {
+func (s *service) writeJournalRecord(rec record) error {
+	if !rec.valid() {
+		return errInvalidJournalRecord
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(s.dir, rec.ID+".json"), data, 0600)
+}
+
+func (s *service) prune(jobs map[string]record, now time.Time) error {
+	for id, rec := range jobs {
 		if rec.Status != "running" && rec.At.Before(now.Add(-24*time.Hour)) {
 			if err := os.Remove(filepath.Join(s.dir, id+".json")); err != nil {
 				return err
 			}
-			delete(s.jobs, id)
+			delete(jobs, id)
 		}
 	}
 	return nil
@@ -99,6 +106,8 @@ func (s *service) recover() error {
 	if err != nil {
 		return err
 	}
+	jobs := make(map[string]record)
+	var interrupted []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -108,28 +117,36 @@ func (s *service) recover() error {
 		if !UUID.MatchString(id) {
 			return errors.New("invalid installation journal")
 		}
-		b, err := fileBytes(filepath.Join(s.dir, name), 8192)
+		rec, err := readJournalRecord(filepath.Join(s.dir, name), id)
 		if err != nil {
 			return err
 		}
-		var rec record
-		if strict(b, &rec) != nil || rec.ID != id || !digestRE.MatchString(rec.Digest) {
-			return errors.New("invalid installation record")
-		}
+		jobs[id] = rec
 		if rec.Status == "running" || rec.Status == "queued" {
-			// The script may have committed a package transaction before a
-			// machine restart. Never execute it again without a new operator action.
-			rec.Status = "interrupted"
-			rec.Code = "INSTALL_INTERRUPTED"
-			rec.At = time.Now().UTC()
-			if err := s.save(rec); err != nil {
-				return err
-			}
-		} else {
-			s.jobs[id] = rec
+			interrupted = append(interrupted, id)
 		}
 	}
-	return s.prune(time.Now())
+
+	// Validate the entire journal before changing any record, pruning it,
+	// or making it visible through GET.
+	now := time.Now().UTC()
+	for _, id := range interrupted {
+		rec := jobs[id]
+		// The script may have committed a package transaction before a
+		// machine restart. Never execute it again without a new operator action.
+		rec.Status = "interrupted"
+		rec.Code = "INSTALL_INTERRUPTED"
+		rec.At = now
+		if err := s.writeJournalRecord(rec); err != nil {
+			return err
+		}
+		jobs[id] = rec
+	}
+	if err := s.prune(jobs, now); err != nil {
+		return err
+	}
+	s.jobs = jobs
+	return nil
 }
 
 func sendResult(w http.ResponseWriter, rec record) {
@@ -227,7 +244,7 @@ func (s *service) submit(w http.ResponseWriter, r *http.Request, key string) {
 	if sel.Recipe == nil {
 		assetURL = t.CoreVersions[engines[t.Engine].Name].Assets[t.Arch].URL
 	}
-	if err := s.prune(now); err != nil || len(s.jobs) >= maxRecords {
+	if err := s.prune(s.jobs, now); err != nil || len(s.jobs) >= maxRecords {
 		failure(w, 503, "INSTALLER_UNAVAILABLE")
 		return
 	}
