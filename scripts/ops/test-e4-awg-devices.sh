@@ -158,7 +158,7 @@ go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/
 dropdb iceslab_awg_devices_test
 createdb iceslab_awg_devices_test
 export ICESLAB_AWG_DEVICES_TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:?}/iceslab_awg_devices_test?sslmode=disable"
-go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/internal/provisioning/awgdevices \
+go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/parity \
   -run '^TestAWGReissueCredentialsFencesPreviousKeyPostgres$' >"$logs/reissue.jsonl"
 dropdb iceslab_awg_devices_test
 createdb iceslab_awg_devices_test
@@ -203,7 +203,7 @@ fi
 verify "$work/panel.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGDevicesPostgres TestAWGOwnerAssertionWindow
 verify "$work/reconcile.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGReconcilePostgres
 verify "$work/lease.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGDeviceLeasePostgres
-verify "$work/reissue.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGReissueCredentialsFencesPreviousKeyPostgres
+verify "$work/reissue.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/parity" TestAWGReissueCredentialsFencesPreviousKeyPostgres
 verify "$work/version.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGOwnerVersionPostgres
 verify "$work/peer-route.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGPeerRoutePostgres
 verify "$work/pair.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights TestPairedExitLeasePostgres

@@ -1,4 +1,4 @@
-package awgdevices_test
+package parity_test
 
 import (
 	"context"
@@ -6,13 +6,16 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
@@ -35,17 +38,17 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 
-	pool, dsn := openAWGReconcilePostgres(t, ctx)
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS("../../../db/migrations"), slog.New(slog.DiscardHandler)); err != nil {
+	pool, dsn := openAWGReissuePostgres(t, ctx)
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("bootstrap fresh AWG stand: %v", err)
 	}
-	fx := seedAWGReconcileFixture(t, ctx, pool)
+	fx := seedAWGReissueFixture(t, ctx, pool)
 
-	oldBytes := reconcileKey(201)
+	oldBytes := awgReissueKey(201)
 	oldKey := base64.StdEncoding.EncodeToString(oldBytes[:])
-	rollbackBytes := reconcileKey(203)
+	rollbackBytes := awgReissueKey(203)
 	rollbackKey := base64.StdEncoding.EncodeToString(rollbackBytes[:])
-	execAWGFixture(t, ctx, pool, `UPDATE users
+	execAWGReissueFixture(t, ctx, pool, `UPDATE users
 		SET amneziawg_private_key='fixture-private', amneziawg_public_key=$2
 		WHERE id=$1`, fx.userA, oldKey)
 	rollbackAWGKeyRotation(t, ctx, pool, fx.userA, oldKey, rollbackKey)
@@ -97,7 +100,7 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 		t.Fatal("conflicting reservation changed B's AWG snapshot")
 	}
 
-	freshBytes := reconcileKey(202)
+	freshBytes := awgReissueKey(202)
 	fresh := stale
 	fresh.PublicKey = base64.StdEncoding.EncodeToString(freshBytes[:])
 	rollbackAWGKeyRotation(t, ctx, pool, fx.userB, "", fresh.PublicKey)
@@ -125,9 +128,9 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 	}
 
 	untouchedID := uuid.New()
-	untouchedBytes := reconcileKey(204)
+	untouchedBytes := awgReissueKey(204)
 	untouchedKey := base64.StdEncoding.EncodeToString(untouchedBytes[:])
-	execAWGFixture(t, ctx, pool, `INSERT INTO users(id,short_id,username,subscription_token,status,enabled_protocols,
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO users(id,short_id,username,subscription_token,status,enabled_protocols,
 		hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at)
 		VALUES($1,$2,'awg-reissue-c','fixture-c','active','["amneziawg"]',
 		'fixture','fixture-private',$3,'fixture',$1,now())`, untouchedID, untouchedID.String()[:8], untouchedKey)
@@ -145,7 +148,7 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 		PeerIP:    netip.MustParseAddr("10.66.66.5"),
 	})
 
-	execAWGFixture(t, ctx, pool, `UPDATE users SET amneziawg_public_key='legacy-key' WHERE id=$1`, fx.userA)
+	execAWGReissueFixture(t, ctx, pool, `UPDATE users SET amneziawg_public_key='legacy-key' WHERE id=$1`, fx.userA)
 	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id=$1`, fx.userA); err != nil {
 		t.Fatalf("hard delete user with legacy AWG key: %v", err)
 	}
@@ -158,9 +161,9 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 	}
 
 	guardID := uuid.New()
-	guardBytes := reconcileKey(205)
+	guardBytes := awgReissueKey(205)
 	guardKey := base64.StdEncoding.EncodeToString(guardBytes[:])
-	execAWGFixture(t, ctx, pool, `INSERT INTO users(id,short_id,username,subscription_token,status,enabled_protocols,
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO users(id,short_id,username,subscription_token,status,enabled_protocols,
 		hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at)
 		VALUES($1,$2,'awg-reissue-guard','fixture-guard','active','["amneziawg"]',
 		'fixture','fixture-private',$3,'fixture',$1,now())`, guardID, guardID.String()[:8], guardKey)
@@ -168,7 +171,7 @@ func TestAWGReissueCredentialsFencesPreviousKeyPostgres(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM panel.awg_retired_account_keys`).Scan(&retiredBefore); err != nil {
 		t.Fatalf("count retired AWG keys before trigger guard checks: %v", err)
 	}
-	guardRotationBytes := reconcileKey(206)
+	guardRotationBytes := awgReissueKey(206)
 	assertAWGUserTriggerLoss(t, ctx, pool, store, "iceslab_guard_awg_retired_account_key",
 		func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE users SET amneziawg_public_key=$2 WHERE id=$1`, guardID, base64.StdEncoding.EncodeToString(guardRotationBytes[:]))
@@ -373,7 +376,7 @@ func disableAWGTrigger(ctx context.Context, tx pgx.Tx, trigger string) error {
 }
 
 func awgTestKey(n byte) string {
-	key := reconcileKey(n)
+	key := awgReissueKey(n)
 	return base64.StdEncoding.EncodeToString(key[:])
 }
 
@@ -400,4 +403,77 @@ func rollbackAWGKeyRotation(t *testing.T, ctx context.Context, pool interface {
 	if current != expected {
 		t.Fatal("rolled-back AWG key rotation changed the committed key")
 	}
+}
+
+const awgReissueTestDatabase = "iceslab_awg_devices_test"
+
+type awgReissueFixture struct {
+	userA, userB, profile uuid.UUID
+}
+
+func seedAWGReissueFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) awgReissueFixture {
+	t.Helper()
+	fx := awgReissueFixture{userA: uuid.New(), userB: uuid.New(), profile: uuid.New()}
+	node, binding := uuid.New(), uuid.New()
+	serverKey := awgTestKey(200)
+	cfg := `{"serverPublicKey":"` + serverKey + `","subnet":"10.66.66.0/24","obfuscation":{"jc":4,"jmin":40,"jmax":70,"s1":72,"s2":56,"s3":32,"s4":16,"h1":100,"h2":200,"h3":300,"h4":400}}`
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO users(id,short_id,username,subscription_token,status,enabled_protocols,
+		hysteria_password,amneziawg_private_key,amneziawg_public_key,naive_password,xray_uuid,updated_at)
+		VALUES($1,$2,$3,$4,'active','["amneziawg"]','fixture','','','fixture',$1,now()),
+		      ($5,$6,$7,$8,'active','["amneziawg"]','fixture','','','fixture',$5,now())`,
+		fx.userA, fx.userA.String()[:8], "awg-reissue-a", "fixture-a", fx.userB, fx.userB.String()[:8], "awg-reissue-b", "fixture-b")
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO nodes(id,name,address,status,heartbeat_secret,last_inbound_sync_at,updated_at)
+		VALUES($1,'awg-reissue-node','192.0.2.14','online','fixture',now(),now())`, node)
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO profiles(id,name,protocol,config) VALUES($1,'AWG1','amneziawg',$2::jsonb)`, fx.profile, cfg)
+	execAWGReissueFixture(t, ctx, pool, `INSERT INTO profile_node_bindings(id,profile_id,node_id,port,transport)
+		VALUES($1,$2,$3,51820,'udp')`, binding, fx.profile, node)
+	return fx
+}
+
+func awgReissueKey(n byte) [32]byte {
+	var key [32]byte
+	key[0], key[1], key[2], key[31] = 2, n, 42, 23
+	return key
+}
+
+func execAWGReissueFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, query, args...); err != nil {
+		t.Fatalf("AWG fixture SQL: %v", err)
+	}
+}
+
+func openAWGReissuePostgres(t *testing.T, ctx context.Context) (*pgxpool.Pool, string) {
+	t.Helper()
+	dsn := os.Getenv("ICESLAB_AWG_DEVICES_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a fresh dedicated loopback PostgreSQL 16 database")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
+		u.Path != "/"+awgReissueTestDatabase || u.RawQuery != "sslmode=disable" || u.Fragment != "" {
+		t.Fatal("requires the dedicated loopback AWG database with sslmode=disable")
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil || config.ConnConfig.Host != "127.0.0.1" || config.ConnConfig.Database != awgReissueTestDatabase || len(config.ConnConfig.Fallbacks) != 0 {
+		t.Fatal("invalid AWG reissue database configuration")
+	}
+	config.MaxConns = 8
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal("open AWG reissue database")
+	}
+	t.Cleanup(pool.Close)
+	var fresh bool
+	err = pool.QueryRow(ctx, `SELECT current_database()=$1
+		AND inet_server_addr()='127.0.0.1'::inet
+		AND current_setting('server_version_num')::int BETWEEN 160000 AND 169999
+		AND to_regclass('public.users') IS NULL
+		AND to_regnamespace('panel') IS NULL
+		AND to_regnamespace('panel_scheduler') IS NULL
+		AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace)`, awgReissueTestDatabase).Scan(&fresh)
+	if err != nil || !fresh {
+		t.Fatal("refusing an unexpected or non-fresh AWG reissue database")
+	}
+	return pool, dsn
 }
