@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import styles from '@/contours/profiles/components/profiles.module.css'
 import { getNodeAddressInventory } from '@/lib/old/nodes'
-import { getSharedProductPool, isProductAccessConflict, isProductAccessUuid, recoverSharedProductPool, updateProductAccessPersonalSource, updateSharedProductPool, type ProductAccessAssignment, type ProductAccessPersonalSourceInput, type SharedPoolCandidate, type SharedPoolRecoveryInput, type SharedPoolRecoveryResult, type SharedPoolSnapshot, type SharedPoolWriteInput } from '@/lib/old/productAccess'
+import { getSharedProductPoolAvailability, isProductAccessConflict, isProductAccessUuid, recoverSharedProductPool, updateProductAccessPersonalSource, updateSharedProductPool, type ProductAccessAssignment, type ProductAccessPersonalSourceInput, type SharedPoolCandidate, type SharedPoolRecoveryInput, type SharedPoolRecoveryResult, type SharedPoolSnapshot, type SharedPoolWriteInput } from '@/lib/old/productAccess'
 import { useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { Button } from '@/ui/Button/Button'
@@ -40,9 +40,19 @@ type RecoveryPreview = {
   assignmentFingerprint: string
   rightsFingerprint: string
   candidateFingerprint: string
+  addressFingerprint: string
 }
 
 const fingerprint = (values: string[]) => values.slice().sort().join('|')
+
+function recoveryAddressFingerprint(result: SharedPoolRecoveryResult, addresses: readonly { id: string; kind?: string; up?: boolean; state?: string; publicIp?: string }[]): string {
+  const ids = [...new Set(result.moves.flatMap((move) => [move.fromAddressId, move.toAddressId]).map((id) => id.toLowerCase()))]
+  const byId = new Map(addresses.map((address) => [address.id.toLowerCase(), address]))
+  return fingerprint(ids.map((id) => {
+    const address = byId.get(id)
+    return `${id}:${address?.kind ?? ''}:${address?.up === true ? 'up' : address?.up === false ? 'down' : ''}:${address?.state ?? ''}:${address?.publicIp ?? ''}`
+  }))
+}
 
 const parsePositive = (value: string, max: number): number | null => {
   if (!/^\d+$/.test(value)) return null
@@ -66,7 +76,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
   const { locale } = useLocale()
   const queryClient = useQueryClient()
   const t = (ru: string, en: string) => locale === 'ru' ? ru : en
-  const pool = useQuery({ queryKey: ['shared-product-pool', productId], queryFn: () => getSharedProductPool(productId), retry: false })
+  const pool = useQuery({ queryKey: ['shared-product-pool', productId], queryFn: () => getSharedProductPoolAvailability(productId), retry: false })
   const effectiveNodeId = pool.data?.nodeId || nodeId || ''
   const inventory = useQuery({ queryKey: ['node-address-inventory', effectiveNodeId], queryFn: () => getNodeAddressInventory(effectiveNodeId), retry: false, enabled: effectiveNodeId !== '' })
   const [draftState, setDraftState] = useState<Draft | null>(null)
@@ -105,7 +115,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
   const assignmentsByAddress = useMemo(() => new Set((pool.data?.assignments ?? []).map((assignment) => assignment.addressId.toLowerCase())), [pool.data?.assignments])
   const assignmentFingerprint = useMemo(() => fingerprint((pool.data?.assignments ?? []).map((assignment) => `${assignment.userId.toLowerCase()}:${assignment.squadId.toLowerCase()}:${assignment.addressId.toLowerCase()}`)), [pool.data?.assignments])
   const rightsFingerprint = useMemo(() => fingerprint(productAssignments.map((grant) => `${grant.id.toLowerCase()}:${grant.version}:${grant.productId.toLowerCase()}:${grant.userId?.toLowerCase() ?? ''}:${grant.denied}:${grant.revoked}:${grant.sharedSource ?? ''}:${grant.leaseVerified ?? ''}`)), [productAssignments])
-  const candidateFingerprint = useMemo(() => fingerprint((pool.data?.candidates ?? []).map((candidate) => `${candidate.addressId.toLowerCase()}:${candidate.assigned}:${candidate.healthy}:${candidate.confirmed}`)), [pool.data?.candidates])
+  const candidateFingerprint = useMemo(() => fingerprint((pool.data?.candidates ?? []).map((candidate) => `${candidate.addressId.toLowerCase()}:${candidate.assigned}:${candidate.healthy}:${candidate.confirmed}:${candidate.dedicatedConflict ?? ''}`)), [pool.data?.candidates])
   const ordinaryGrantsByUser = useMemo(() => {
     const byUser = new Map<string, ProductAccessAssignment[]>()
     for (const grant of productAssignments) {
@@ -141,7 +151,8 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
     return pool.data.candidates.filter((candidate) => {
       if (candidate.assigned <= 0) return false
       const address = currentAddressById.get(candidate.addressId.toLowerCase())
-      return address === undefined || address.up === false
+      if (address === undefined || address.up === false) return true
+      return candidate.dedicatedConflict === true && candidate.healthy === false && candidate.confirmed && address.up === true && address.kind === 'host' && address.state === 'confirmed'
     })
   }, [currentAddressById, inventory.data?.status, pool.data])
   const isSafeRecoveryResult = (failedAddressId: string, result: SharedPoolRecoveryResult) => {
@@ -153,7 +164,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
       const targetAddress = currentAddressById.get(move.toAddressId.toLowerCase())
       const assignment = pool.data?.assignments.find((item) => item.userId.toLowerCase() === userKey && item.addressId.toLowerCase() === failedAddressId.toLowerCase())
       const activeGrant = productAssignments.length === 0 || productAssignments.some((grant) => grant.productId.toLowerCase() === productId.toLowerCase() && grant.userId?.toLowerCase() === userKey && !grant.denied && !grant.revoked && (grant.leaseVerified === undefined || grant.sharedSource === true))
-      if (seenUsers.has(userKey) || move.fromAddressId.toLowerCase() !== failedAddressId.toLowerCase() || !assignment || !target || !target.healthy || !target.confirmed || !targetAddress || targetAddress.state !== 'confirmed' || move.toAddressId.toLowerCase() === failedAddressId.toLowerCase() || !activeGrant) return false
+      if (seenUsers.has(userKey) || move.fromAddressId.toLowerCase() !== failedAddressId.toLowerCase() || !assignment || !target || !target.healthy || target.dedicatedConflict === true || !target.confirmed || !targetAddress || targetAddress.state !== 'confirmed' || move.toAddressId.toLowerCase() === failedAddressId.toLowerCase() || !activeGrant) return false
       seenUsers.add(userKey)
       return true
     })
@@ -163,7 +174,6 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
     retry: false,
     onMutate: () => setNotice(null),
     onSuccess: (result) => {
-      queryClient.setQueryData(['shared-product-pool', productId], result)
       setNotice(t(`Операция принята (ревизия ${result.revision}). Маршрут и подписка остались прежними.`, `Operation accepted (revision ${result.revision}). Traffic and subscriptions were not switched.`))
       setPending(null)
       setDraftState(null)
@@ -203,7 +213,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
           setNotice(t('Предпросмотр отклонён: назначение, адрес или право изменились; обновите данные.', 'Preview rejected: assignment, address, or access changed; refresh the data.'))
           return
         }
-        setRecoveryPreview({ input, result, assignmentFingerprint, rightsFingerprint, candidateFingerprint })
+        setRecoveryPreview({ input, result, assignmentFingerprint, rightsFingerprint, candidateFingerprint, addressFingerprint: recoveryAddressFingerprint(result, currentAddresses) })
         setNotice(null)
       } else {
         setRecoveryPreview(null)
@@ -290,6 +300,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
         && preview.assignmentFingerprint === assignmentFingerprint
         && preview.rightsFingerprint === rightsFingerprint
         && preview.candidateFingerprint === candidateFingerprint
+        && preview.addressFingerprint === recoveryAddressFingerprint(preview.result, currentAddresses)
         && isSafeRecoveryResult(pending.input.failedAddressId, preview.result)
       if (!valid) {
         setPending(null)
@@ -360,6 +371,7 @@ export default function SharedPoolPanel({ productId, nodeId, productAssignments 
               <input type="checkbox" checked={Boolean(draft.selected[candidate.addressId])} disabled={candidate.assigned > 0 || !candidate.confirmed || stale || write.isPending} onChange={event => updateDraft({ ...draft, selected: { ...draft.selected, [candidate.addressId]: event.target.checked } })} />
               <code>{candidate.addressId}</code>
               <span>{candidate.assigned > 0 ? t(`Занято ${candidate.assigned} из ${candidate.hardLimit}`, `${candidate.assigned} of ${candidate.hardLimit} assigned`) : candidate.confirmed ? t('Подтверждён', 'Confirmed') : t('Не подтверждён', 'Unconfirmed')}</span>
+              {candidate.dedicatedConflict === true && <span role="note">{t('Конфликт с арендой VPS. Этот адрес не выдаётся; выберите здоровый резерв.', 'VPS lease conflict. This address is not issued; choose a healthy reserve.')}</span>}
             </label>
             <div className={styles.productAccessGrid}>
               <label>

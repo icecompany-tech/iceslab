@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import styles from '@/contours/profiles/components/profiles.module.css'
-import { canEditProductAccessAssignment, clearProductAccessProduct, getProductAccess, isProductAccessConflict, isProductAccessUuid, updateProductAccessAssignment, updateProductAccessPersonalSource, updateProductAccessProduct, type ProductAccessAssignment, type ProductAccessProduct, type ProductAccessPersonalSourceInput, type UpdateProductAccessAssignmentInput } from '@/lib/old/productAccess'
+import { canEditProductAccessAssignment, clearProductAccessProduct, getProductAccessAvailability, isProductAccessConflict, isProductAccessUuid, updateProductAccessAssignment, updateProductAccessPersonalSource, updateProductAccessProduct, type ProductAccessAssignment, type ProductAccessProduct, type ProductAccessPersonalSourceInput, type UpdateProductAccessAssignmentInput } from '@/lib/old/productAccess'
 import { listCascades } from '@/lib/old/cascades'
 import { useSession } from '@/lib/auth/session'
 import { useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import SharedPoolPanel from '@/contours/profiles/components/SharedPoolPanel'
+import DedicatedAssignmentPanel from '@/contours/profiles/components/DedicatedAssignmentPanel'
 import { Button } from '@/ui/Button/Button'
 import { Dialog } from '@/ui/Dialog/Dialog'
 import { Confirm } from '@/ui/Dialog/Confirm'
@@ -44,7 +45,7 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
   const queryClient = useQueryClient()
   const admin = session.data?.role === 'admin'
   const t = (ru: string, en: string) => locale === 'ru' ? ru : en
-  const access = useQuery({ queryKey: ['product-access'], queryFn: getProductAccess, enabled: admin, retry: false })
+  const access = useQuery({ queryKey: ['product-access'], queryFn: getProductAccessAvailability, enabled: admin, retry: false })
   const cascades = useQuery({ queryKey: ['product-access-cascades'], queryFn: listCascades, enabled: admin, retry: false })
   const [productId, setProductId] = useState('')
   const [productVersion, setProductVersion] = useState('0')
@@ -67,6 +68,8 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
   const bindingsHeading = useRef<HTMLHeadingElement | null>(null)
   const poolTrigger = useRef<HTMLButtonElement | null>(null)
   const [sharedPoolProduct, setSharedPoolProduct] = useState<ProductAccessProduct | null>(null)
+  const [dedicatedAssignment, setDedicatedAssignment] = useState<ProductAccessAssignment | null>(null)
+  const [dedicatedRefreshLocks, setDedicatedRefreshLocks] = useState<Set<string>>(() => new Set())
   const activeCascadeEntryNodes = useMemo(() => {
     const nodes = new Set<string>()
     for (const cascade of cascades.data?.cascades ?? []) {
@@ -236,7 +239,7 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
   }
   const refresh = async () => {
     const result = await access.refetch()
-    if (result.isSuccess) { setStale(false); setQueued(null); productMutation.reset(); assignmentMutation.reset(); personalMutation.reset() }
+    if (result.isSuccess) { setStale(false); setQueued(null); setDedicatedRefreshLocks(new Set()); productMutation.reset(); assignmentMutation.reset(); personalMutation.reset() }
     if (result.isSuccess) setCascadeRefusal(false)
     if (result.isSuccess) {
       setProductId(''); setProductVersion('0'); setBindingText('')
@@ -247,11 +250,11 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
 
   return <Dialog title={t('Доступ продуктов', 'Product access')} closeLabel={t('Закрыть', 'Close')} onClose={onClose} size="window"
     footer={<Button onClick={onClose}>{t('Закрыть', 'Close')}</Button>}>
-    {!admin ? <p>{t('Требуется роль администратора.', 'Administrator role required.')}</p> : access.isPending ? <QueryLoading label={t('Загружаем доступ продуктов', 'Loading product access')} /> : access.isError ? <QueryFailedLine retryLabel={t('Повторить', 'Retry')} onRetry={() => void access.refetch()}>{failureText(access.error, locale)}</QueryFailedLine> : <>
+    {!admin ? <p>{t('Требуется роль администратора.', 'Administrator role required.')}</p> : access.isPending ? <QueryLoading label={t('Загружаем доступ продуктов', 'Loading product access')} /> : access.isError ? <QueryFailedLine retryLabel={t('Повторить', 'Retry')} onRetry={() => void refresh()}>{failureText(access.error, locale)}</QueryFailedLine> : <>
       <p className={styles.productAccessHint}>{t('Только прямые Xray-входы. Изменения требуют обновлённых читателей подписок.', 'Direct Xray entries only. Changes require updated subscription readers.')}</p>
       {!cascadeReady && <div role="alert" className={styles.productAccessWarning}>{cascades.isError ? t('Список каскадов недоступен: добавление и замена входов заблокированы.', 'Cascade list is unavailable: adding or replacing entries is blocked.') : t('Проверяем активные каскады: добавление и замена входов пока заблокированы.', 'Checking active cascades: adding or replacing entries is temporarily blocked.')}</div>}
       {cascadeRefusal && <div role="alert" className={styles.productAccessWarning}>{t('Каскады изменились: запись не отправлена. Выберите входы заново и подтвердите ещё раз.', 'Cascades changed: nothing was sent. Select the entries again and confirm once more.')}</div>}
-      {personalSourceRefusal && <div role="alert" className={styles.productAccessWarning}>{t('Подключение не отправлено: нужен существующий обычный user grant, корректный UUID аренды и положительная версия.', 'Nothing was sent: an existing ordinary user grant, a valid lease UUID, and a positive lease version are required.')}</div>}
+      {personalSourceRefusal && <div role="alert" className={styles.productAccessWarning}>{t('Подключение не отправлено: нужно существующее обычное назначение пользователя, корректный UUID аренды и положительная версия.', 'Nothing was sent: an existing ordinary user assignment, a valid lease UUID, and a positive lease version are required.')}</div>}
       {stale && <div role="alert" className={styles.productAccessWarning}>{t('Снимок устарел. Запись заблокирована до явного обновления.', 'The snapshot is stale. Writes are blocked until an explicit refresh.')} <Button onClick={() => void refresh()}>{t('Обновить', 'Refresh')}</Button></div>}
       {error && !stale && <div role="alert" className={styles.productAccessWarning}>{failureText(error, locale)}</div>}
       {queued && <p role="status" className={styles.productAccessQueued}>{t(`Операция поставлена в очередь (версия ${queued}).`, `Operation queued (version ${queued}).`)}</p>}
@@ -297,7 +300,12 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
         <h3>{t('Назначения', 'Assignments')}</h3>
         <div className={styles.productAccessList}>
           {assignments.map((assignment) => <div className={styles.productAccessRow} key={assignment.id}>
-            {assignment.leaseVerified !== undefined ? <>
+            {assignment.dedicatedSource === true ? <>
+              <strong>{t('Выделенная бронь', 'Dedicated reservation')}</strong>
+              <code>{assignment.id}</code><span>{t(`Пользователь ${assignment.userId ?? '—'} · продукт ${assignment.productId}`, `User ${assignment.userId ?? '—'} · product ${assignment.productId}`)}</span>
+              <span>{assignment.revoked ? t('Отозвано навсегда. Только чтение.', 'Revoked permanently. Read only.') : t('Состояние брони проверяется отдельной кнопкой.', 'Reservation state is checked by an explicit action.')}</span>
+              {!assignment.revoked && <Button disabled={writeBlocked} onClick={() => setDedicatedAssignment(assignment)}>{t('Выделенный VPS', 'Dedicated VPS')}</Button>}
+            </> : assignment.leaseVerified !== undefined ? <>
               <strong>{t('Персональное назначение', 'Personal assignment')}</strong>
               <span>{assignment.revoked
                 ? t('Отозвано навсегда.', 'Revoked permanently.')
@@ -309,7 +317,7 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
               <span className={styles.productAccessPrivateNote}>{t('Срок не передан API; доступность не предполагается. В обычное назначение перевести нельзя.', 'Expiry is not provided by the API; availability is not inferred. It cannot be converted to an ordinary assignment.')}</span>
               <Button disabled={writeBlocked || assignment.revoked} onClick={() => askPersonalRevoke(assignment)}>{assignment.revoked ? t('Только чтение', 'Read only') : t('Отозвать персональный выход', 'Revoke personal source')}</Button>
             </> : <>
-              <code>{assignment.id}</code><span>{assignment.userId ? `user ${assignment.userId}` : `squad ${assignment.squadId}`} · {assignment.revoked ? t('отозвано навсегда', 'revoked permanently') : assignment.denied ? t('запрещено', 'denied') : t('разрешено в панели', 'allowed in panel')}</span><Button disabled={writeBlocked || !canEditProductAccessAssignment(assignment)} onClick={() => chooseAssignment(assignment)}>{t('Выбрать', 'Select')}</Button>
+              <code>{assignment.id}</code><span>{assignment.userId ? `user ${assignment.userId}` : `squad ${assignment.squadId}`} · {assignment.revoked ? t('отозвано навсегда', 'revoked permanently') : assignment.denied ? t('запрещено', 'denied') : t('разрешено в панели', 'allowed in panel')}</span><Button disabled={writeBlocked || !canEditProductAccessAssignment(assignment)} onClick={() => chooseAssignment(assignment)}>{t('Выбрать', 'Select')}</Button>{assignment.userId && !assignment.squadId && assignment.leaseVerified === undefined && assignment.sharedSource !== true && !assignment.denied && !assignment.revoked && <Button disabled={writeBlocked} onClick={() => setDedicatedAssignment(assignment)}>{t('Выделенный VPS', 'Dedicated VPS')}</Button>}
             </>}
           </div>)}
         </div>
@@ -331,6 +339,19 @@ export default function ProductAccessDialog({ directBindings, onClose }: Props) 
         </div>
         <div className={styles.productAccessActions}><Button disabled={writeBlocked || !selectedAssignment || selectedAssignment.leaseVerified !== undefined || selectedAssignment.revoked || selectedAssignment.denied || !selectedAssignment.userId || (parseVersion(assignmentVersion) ?? 0) <= 0 || !isProductAccessUuid(leaseId) || (parseVersion(leaseVersion) ?? 0) <= 0} onClick={askPersonalAttach}>{t('Подключить персональный выход', 'Attach personal source')}</Button></div>
       </section>
+      {dedicatedAssignment && (() => {
+        const liveAssignment = assignments.find((item) => item.id.toLowerCase() === dedicatedAssignment.id.toLowerCase())
+        if (!liveAssignment) return null
+        const liveProductVersion = products.find((product) => product.id.toLowerCase() === liveAssignment.productId.toLowerCase())?.version ?? null
+        return <DedicatedAssignmentPanel key={`${liveAssignment.id}:${liveAssignment.version}:${liveAssignment.dedicatedSource === true ? 'dedicated' : 'ordinary'}:${liveProductVersion ?? 'none'}`} assignment={liveAssignment} productVersion={liveProductVersion} refreshLocked={dedicatedRefreshLocks.has(liveAssignment.id.toLowerCase())} onConflict={(id) => setDedicatedRefreshLocks((current) => new Set(current).add(id.toLowerCase()))} onMutationSuccess={async () => {
+          const result = await access.refetch()
+          if (result.isSuccess) setDedicatedRefreshLocks(new Set())
+        }} onConflictRefresh={async () => {
+          const result = await access.refetch()
+          if (result.isSuccess) setDedicatedRefreshLocks(new Set())
+          return result.isSuccess
+        }} onClose={() => setDedicatedAssignment(null)} />
+      })()}
       {sharedPoolProduct && (() => {
         const binding = directBindings.find((item) => item.id.toLowerCase() === sharedPoolProduct.bindingIds[0]?.toLowerCase())
         return <SharedPoolPanel key={sharedPoolProduct.id} productId={sharedPoolProduct.id} nodeId={binding?.nodeId} productAssignments={assignments.filter((assignment) => assignment.productId === sharedPoolProduct.id)} onClose={() => {

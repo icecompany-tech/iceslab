@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import userEvent from '@testing-library/user-event'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import ProductAccessDialog from '@/contours/profiles/components/ProductAccessDialog'
@@ -13,7 +13,7 @@ const assignmentId = '33333333-3333-4333-8333-333333333333'
 const base = {
   'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
   'GET /api/cascades': { body: { cascades: [] } },
-  'GET /api/product-access': { body: { products: [{ id: productId, version: 1, bindingIds: [] }], assignments: [{ id: assignmentId, version: 4, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false, leaseVerified: false }, { id: '55555555-5555-4555-8555-555555555555', version: 5, productId, squadId: '66666666-6666-4666-8666-666666666666', denied: false, revoked: false, leaseVerified: true }, { id: '77777777-7777-4777-8777-777777777777', version: 6, productId, userId: '88888888-8888-4888-8888-888888888888', denied: false, revoked: true }] } },
+  'GET /api/product-access/availability': { body: { products: [{ id: productId, version: 1, bindingIds: [] }], assignments: [{ id: assignmentId, version: 4, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false, leaseVerified: false }, { id: '55555555-5555-4555-8555-555555555555', version: 5, productId, squadId: '66666666-6666-4666-8666-666666666666', denied: false, revoked: false, leaseVerified: true }, { id: '77777777-7777-4777-8777-777777777777', version: 6, productId, userId: '88888888-8888-4888-8888-888888888888', denied: false, revoked: true }] } },
 }
 
 describe('ProductAccessDialog', () => {
@@ -32,6 +32,74 @@ describe('ProductAccessDialog', () => {
     expect(screen.getByRole('status').textContent).toContain('поставлена в очередь')
     expect(server.writes()).toHaveLength(1)
     expect(server.writes()[0]!.body).toEqual({ expectedVersion: 1, bindingIds: [bindingId] })
+  })
+
+  it('opens dedicatedSource as a state-only reservation and never exposes personal revoke', async () => {
+    const server = stubServer({
+      'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
+      'GET /api/cascades': { body: { cascades: [] } },
+      'GET /api/product-access/availability': { body: { products: [{ id: productId, version: 1, bindingIds: [] }], assignments: [{ id: assignmentId, version: 7, productId, userId: '44444444-4444-4444-8444-444444444444', leaseVerified: false, dedicatedSource: true, denied: false, revoked: false }] } },
+      [`GET /api/product-access/assignments/${assignmentId}/dedicated-node`]: { body: { version: 7, status: 'active', leaseVersion: 12 } },
+    })
+    renderApp(<ProductAccessDialog directBindings={[]} onClose={() => undefined} />)
+    await screen.findByText('Выделенная бронь')
+    await userEvent.click(screen.getByRole('button', { name: 'Выделенный VPS' }))
+    expect(screen.queryByRole('button', { name: 'Отозвать персональный выход' })).toBeNull()
+    expect(server.sent.some((request) => request.path.includes('/dedicated-node'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Проверить состояние' }))
+    await screen.findByText(/версия аренды 12/)
+    expect(server.sent.filter((request) => request.path.includes('/dedicated-node'))).toHaveLength(1)
+    expect(server.sent.some((request) => request.path.includes('/dedicated-nodes/'))).toBe(false)
+  })
+
+  it('keeps two dedicated reservation rows distinguishable by full assignment, user, and product IDs', async () => {
+    const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const firstUser = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const secondUser = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const server = stubServer({
+      'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
+      'GET /api/cascades': { body: { cascades: [] } },
+      'GET /api/product-access/availability': { body: { products: [{ id: productId, version: 1, bindingIds: [] }], assignments: [
+        { id: first, version: 1, productId, userId: firstUser, leaseVerified: false, dedicatedSource: true, denied: false, revoked: false },
+        { id: second, version: 2, productId, userId: secondUser, leaseVerified: false, dedicatedSource: true, denied: false, revoked: false },
+      ] } },
+    })
+    renderApp(<ProductAccessDialog directBindings={[]} onClose={() => undefined} />)
+    await screen.findByText(first)
+    expect(screen.getByText(first).parentElement?.textContent).toContain(firstUser)
+    expect(screen.getByText(first).parentElement?.textContent).toContain(productId)
+    expect(screen.getByText(second).parentElement?.textContent).toContain(secondUser)
+    expect(screen.getByText(second).parentElement?.textContent).toContain(productId)
+    expect(server.writes()).toHaveLength(0)
+  })
+
+  it('keeps a dedicated stale lock when its panel is closed and reopened', async () => {
+    const server = stubServer({
+      'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
+      'GET /api/cascades': { body: { cascades: [] } },
+      'GET /api/product-access/availability': { body: { products: [{ id: productId, version: 1, bindingIds: [] }], assignments: [{ id: assignmentId, version: 7, productId, userId: '44444444-4444-4444-8444-444444444444', leaseVerified: false, dedicatedSource: true, denied: false, revoked: false }] } },
+      [`GET /api/product-access/assignments/${assignmentId}/dedicated-node`]: { body: { version: 7, status: 'active', leaseVersion: 12 } },
+      [`PUT /api/product-access/assignments/${assignmentId}/dedicated-node`]: { status: 409, body: { error: 'DEDICATED_ASSIGNMENT_CHANGED' } },
+    })
+    renderApp(<ProductAccessDialog directBindings={[]} onClose={() => undefined} />)
+    await screen.findByText('Выделенная бронь')
+    await userEvent.click(screen.getByRole('button', { name: 'Выделенный VPS' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Проверить состояние' }))
+    await screen.findByText(/версия аренды 12/)
+    await userEvent.click(screen.getByRole('button', { name: 'Отозвать бронь' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+    await screen.findByText(/Состояние изменилось|state changed/i)
+    const reservationPanel = screen.getByRole('region', { name: 'Выделенный VPS' })
+    expect(reservationPanel.textContent).toContain(assignmentId)
+    expect(reservationPanel.textContent).toContain('44444444-4444-4444-8444-444444444444')
+    expect(reservationPanel.textContent).toContain(productId)
+    await userEvent.click(within(reservationPanel).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('region', { name: 'Выделенный VPS' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Выделенный VPS' }))
+    await screen.findByRole('button', { name: 'Обновить доступ продуктов' })
+    expect((screen.getByRole('button', { name: 'Проверить состояние' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(server.writes()).toHaveLength(1)
   })
 
   it('creates local UUID drafts and adds only a loaded direct binding', async () => {
@@ -194,7 +262,7 @@ describe('ProductAccessDialog', () => {
     const leaseId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
     const server = stubServer({
       ...base,
-      'GET /api/product-access': { body: { products: [], assignments: [{ id: ordinaryId, version: 2, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false }] } },
+      'GET /api/product-access/availability': { body: { products: [], assignments: [{ id: ordinaryId, version: 2, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false }] } },
       [`PUT /api/product-access/assignments/${ordinaryId}/personal-source`]: { body: { version: 3, status: 'queued' } },
     })
     renderApp(<ProductAccessDialog directBindings={[]} onClose={() => undefined} />)
@@ -227,7 +295,7 @@ describe('ProductAccessDialog', () => {
     const ordinaryId = '99999999-9999-4999-8999-999999999999'
     stubServer({
       ...base,
-      'GET /api/product-access': { body: { products: [], assignments: [{ id: ordinaryId, version: 2, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false }] } },
+      'GET /api/product-access/availability': { body: { products: [], assignments: [{ id: ordinaryId, version: 2, productId, userId: '44444444-4444-4444-8444-444444444444', denied: false, revoked: false }] } },
     })
     renderApp(<ProductAccessDialog directBindings={[]} onClose={() => undefined} />)
     await screen.findByText('Привязки продукта')

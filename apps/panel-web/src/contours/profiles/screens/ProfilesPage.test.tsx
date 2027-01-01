@@ -37,27 +37,27 @@ describe('ProfilesPage', () => {
   it('opens product access only from the explicit admin action', async () => {
     const s = server({
       'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
-      'GET /api/product-access': { body: { products: [], assignments: [] } },
+      'GET /api/product-access/availability': { body: { products: [], assignments: [] } },
     })
     renderApp(<ProfilesPage />, { route: '/profiles' })
     await screen.findByText('vless-1')
-    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(0)
+    expect(s.sent.filter((request) => request.path === '/api/product-access/availability')).toHaveLength(0)
     await userEvent.click(screen.getByRole('button', { name: 'Доступ продуктов' }))
     await screen.findByText('Привязки продукта')
-    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(1)
+    expect(s.sent.filter((request) => request.path === '/api/product-access/availability')).toHaveLength(1)
   })
 
   it('opens product access for an admin even when no direct binding is loaded', async () => {
     const s = server({
       'GET /api/auth/me': { body: { id: 'admin', username: 'admin', role: 'admin' } },
       'GET /api/bindings': { body: { bindings: [] } },
-      'GET /api/product-access': { body: { products: [], assignments: [] } },
+      'GET /api/product-access/availability': { body: { products: [], assignments: [] } },
     })
     renderApp(<ProfilesPage />, { route: '/profiles' })
     await screen.findByText('vless-1')
     await userEvent.click(screen.getByRole('button', { name: 'Доступ продуктов' }))
     await screen.findByText('Привязки продукта')
-    expect(s.sent.filter((request) => request.path === '/api/product-access')).toHaveLength(1)
+    expect(s.sent.filter((request) => request.path === '/api/product-access/availability')).toHaveLength(1)
   })
 
   it('загрузка', () => {
