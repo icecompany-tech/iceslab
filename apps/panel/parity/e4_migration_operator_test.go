@@ -255,6 +255,7 @@ func TestE4MigrationOperatorPostgres(t *testing.T) {
 		t27AssertRawBinding(t, rawA, beforeA.XrayUUID, 443)
 		rawB := awaitRawSubscription(t, f, payloadB["subscriptionToken"].(string), func(raw string) bool { return !rawHasVLESSPort(raw, "443") })
 		t27AssertEmptyRaw(t, rawB)
+		t271AssertMigrationAbort(t, f, productID, assignmentID, userA, userB, payloadA["subscriptionToken"].(string), payloadB["subscriptionToken"].(string))
 
 		status, body = f.request(t, true, http.MethodPut, "/api/product-access/assignments/"+assignmentID.String(), map[string]any{
 			"expectedVersion": 1,
@@ -274,7 +275,7 @@ func TestE4MigrationOperatorPostgres(t *testing.T) {
 		afterRevokeB := awaitRawSubscription(t, f, payloadB["subscriptionToken"].(string), func(raw string) bool { return strings.TrimSpace(raw) == "" })
 		t27AssertEmptyRaw(t, afterRevokeB)
 		t27AssertNarrowGroup(t, f, group, userA, userB, profileA, profileB)
-	t27AssertMembershipRemove(t, f, userA, node)
+		t27AssertMembershipRemove(t, f, userA, node)
 
 		afterB := t27ReadUserState(t, f, userB)
 		afterBAPI := t27PublicUser(t, f, userB)

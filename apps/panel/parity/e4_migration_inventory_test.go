@@ -136,10 +136,19 @@ func t278CheckInventory(t *testing.T, f productAccessOperator, x productAccessFi
 
 func t278AssertFreshEmpty(t *testing.T, f productAccessOperator, tokenB string) {
 	t.Helper()
+	t27AwaitFreshSubscription(t, f)
+	status, raw := rawSubscription(t, f, tokenB)
+	if status != http.StatusOK || strings.TrimSpace(raw) != "" {
+		t.Fatal("fresh subscription did not return an empty B snapshot")
+	}
+}
+
+func t27AwaitFreshSubscription(t *testing.T, f productAccessOperator) {
+	t.Helper()
 	if !f.sub.RequireProductAccess {
 		t.Fatal("migration freshness barrier requires product-aware subscription")
 	}
-	freshAfterInventory := time.Now().UTC()
+	after := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(f.ctx, 55*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -166,7 +175,7 @@ func t278AssertFreshEmpty(t *testing.T, f productAccessOperator, tokenB string) 
 			now := time.Now().UTC()
 			// Two 25s snapshot holds require a 55s bound.
 			fresh = resp.StatusCode == http.StatusOK && decodeErr == nil && live.Status == "ok" &&
-				live.Snapshot != "" && live.Alarm == "" && checkedErr == nil && checkedAt.After(freshAfterInventory) &&
+				live.Snapshot != "" && live.Alarm == "" && checkedErr == nil && checkedAt.After(after) &&
 				expiresErr == nil && !checkedAt.After(now) && expiresAt.After(now)
 		}
 		if fresh {
@@ -175,12 +184,8 @@ func t278AssertFreshEmpty(t *testing.T, f productAccessOperator, tokenB string) 
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			t.Fatal("subscription snapshot did not become fresh after inventory review")
+			t.Fatal("subscription snapshot did not become fresh after the database check")
 		}
-	}
-	status, raw := rawSubscription(t, f, tokenB)
-	if status != http.StatusOK || strings.TrimSpace(raw) != "" {
-		t.Fatal("fresh subscription did not return an empty B snapshot")
 	}
 }
 
