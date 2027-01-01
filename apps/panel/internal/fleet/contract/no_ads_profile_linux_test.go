@@ -247,8 +247,11 @@ func profileProbes(t *testing.T, ctx context.Context, ids map[string]string, pas
 		}
 		in, out, rules = datagrams.routes(in, out, rules)
 	}
+	listenerEndpoints := make([]string, 0, 7)
 	for _, direction := range []string{"1", "2"} {
-		in = append(in, obj{"tag": direction, "protocol": "socks", "listen": "127.0.0.1", "port": "2600" + direction, "settings": obj{"auth": "password", "udp": datagrams != nil, "accounts": []obj{{"user": "p0", "pass": password}, {"user": "p23", "pass": password}}}})
+		socksPort := "2600" + direction
+		listenerEndpoints = append(listenerEndpoints, net.JoinHostPort("127.0.0.1", socksPort))
+		in = append(in, obj{"tag": direction, "protocol": "socks", "listen": "127.0.0.1", "port": socksPort, "settings": obj{"auth": "password", "udp": datagrams != nil, "accounts": []obj{{"user": "p0", "pass": password}, {"user": "p23", "pass": password}}}})
 		for _, account := range []string{"p0", "p23"} {
 			marker := direction + "-" + account
 			out = append(out, obj{"tag": marker, "protocol": "freedom", "settings": obj{"redirect": listener(marker, false)}})
@@ -265,6 +268,7 @@ func profileProbes(t *testing.T, ctx context.Context, ids map[string]string, pas
 		rules = append(rules, obj{"type": "field", "inboundTag": []string{tag}, "outboundTag": "out-" + tag})
 		proxy := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 		clients[tag] = &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(&proxy), DisableKeepAlives: true}}
+		listenerEndpoints = append(listenerEndpoints, proxy.Host)
 	}
 	path := filepath.Join(t.TempDir(), "clients.json")
 	config, err := json.Marshal(obj{"inbounds": in, "outbounds": out, "routing": obj{"rules": rules}})
@@ -296,17 +300,8 @@ func profileProbes(t *testing.T, ctx context.Context, ids map[string]string, pas
 		}
 		_ = c.Close()
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for {
-		c, err := net.DialTimeout("tcp4", "127.0.0.1:12504", 100*time.Millisecond)
-		if err == nil {
-			_ = c.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("profile clients not ready")
-		}
-		time.Sleep(25 * time.Millisecond)
+	if err := waitProfileTCPListeners(listenerEndpoints, time.Now().Add(4*time.Second)); err != nil {
+		t.Fatal("profile clients not ready")
 	}
 	return func(tag, domain, want string) {
 			t.Helper()
@@ -358,4 +353,58 @@ func profileProbes(t *testing.T, ctx context.Context, ids map[string]string, pas
 			stream.forbid = func(key string) { mu.Lock(); defer mu.Unlock(); denied[key] = "" }
 			return stream
 		}
+}
+
+func waitProfileTCPListeners(endpoints []string, deadline time.Time) error {
+	for _, endpoint := range endpoints {
+		for {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return fmt.Errorf("listener readiness deadline")
+			}
+			conn, err := net.DialTimeout("tcp4", endpoint, min(100*time.Millisecond, remaining))
+			if err == nil {
+				if closeErr := conn.Close(); closeErr != nil {
+					return fmt.Errorf("listener readiness close")
+				}
+				break
+			}
+			remaining = time.Until(deadline)
+			if remaining <= 0 {
+				return fmt.Errorf("listener readiness deadline")
+			}
+			time.Sleep(min(25*time.Millisecond, remaining))
+		}
+	}
+	return nil
+}
+
+func TestWaitProfileTCPListeners(t *testing.T) {
+	early, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal("early listener")
+	}
+	defer func() { _ = early.Close() }()
+	last, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal("last listener")
+	}
+	defer func() { _ = last.Close() }()
+	endpoints := []string{early.Addr().String(), last.Addr().String()}
+	if err := waitProfileTCPListeners(endpoints, time.Now().Add(time.Second)); err != nil {
+		t.Fatal("listeners should become ready")
+	}
+	if err := early.Close(); err != nil {
+		t.Fatal("close early listener")
+	}
+	if err := waitProfileTCPListeners(endpoints, time.Now().Add(100*time.Millisecond)); err == nil {
+		t.Fatal("missing early listener was accepted")
+	}
+	conn, err := net.DialTimeout("tcp4", last.Addr().String(), 100*time.Millisecond)
+	if err != nil {
+		t.Fatal("last listener should remain ready")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal("close last readiness connection")
+	}
 }
