@@ -200,6 +200,17 @@ describe('SquadFormPage, gates B2', () => {
     expect((screen.getAllByText('недоступен в каталоге')).length).toBeGreaterThan(0)
   })
 
+  it('не проверено: a missing dependent catalog leaves selected entries unconfirmed and read-only', async () => {
+    server({ 'GET /api/profiles': { status: 500, body: {} } })
+    page()
+    expect((await screen.findAllByText(/Каталог профилей, нод или каскадов не загрузился/)).length).toBeGreaterThan(0)
+    const selected = screen.getByRole('checkbox', { name: 'h1' }) as HTMLInputElement
+    expect(selected.checked).toBe(true)
+    expect(selected.disabled).toBe(true)
+    expect(screen.getAllByText('недоступен в каталоге').length).toBeGreaterThan(0)
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('keeps a previously selected hidden host visible and removable after a healthy catalog load', async () => {
     const s = server({
       'GET /api/squads': { body: { squads: [squad({ memberCount: 0, hostIds: ['hidden'], profileIds: ['p1'] })] } },
