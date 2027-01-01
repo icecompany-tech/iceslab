@@ -76,6 +76,10 @@ func (a *Adapter) UserAccessMatches(user core.User, ids []string) bool {
 func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly bool) (bool, error) {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.reconcilePeerLocked(user, ids, recover, checkOnly)
+}
+
+func (a *Adapter) reconcilePeerLocked(user core.User, ids []string, recover, checkOnly bool) (bool, error) {
 	a.mu.Lock()
 	in := a.cfg.Inbound
 	on := a.inboundID != "" && slices.Contains(ids, a.inboundID)
@@ -94,10 +98,14 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 		if in.Interface == V3Interface {
 			raw = user.AmneziaWGAllowedIP3
 		}
-		if _, versioned := a.multiVersions[user.UserID]; versioned {
+		if _, versioned := a.multiVersions[user.UserID]; versioned || a.requiresDeviceLease() {
 			invalid = ErrMultiDeviceConflict
 		} else {
 			desired, invalid = allocatedPeer(in, user.AmneziaWGPublicKey, raw)
+		}
+		if invalid == nil && a.peerRetirementConflictLocked(user.UserID, desired) {
+			a.mu.Unlock()
+			return on, errPeerRetirementUnconfirmed
 		}
 		if invalid == nil {
 			invalid = peerConflict(a.allPeersLocked(), user.UserID, desired)
@@ -106,6 +114,35 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 			invalid = errors.New("WireGuard binding is not confirmed")
 		}
 	}
+	current, had := a.peers[user.UserID]
+	wanted := on && invalid == nil
+	changedPeer := had != wanted || wanted && current != desired
+	retiring, pending := a.peerRetirements[user.UserID]
+	var baseline [][]Peer
+	if len(a.peerRetirements) != 0 {
+		baseline = append(baseline, a.sortedConfiguredPeersLocked())
+	}
+	if pending && (checkOnly || !retiring.valid(in, a.inboundID) || a.cfg.AwgBin == "" || a.cfg.AwgQuickBin == "") {
+		a.mu.Unlock()
+		return on, errPeerRetirementUnconfirmed
+	}
+	if pending && changedPeer {
+		// Do not overwrite an unresolved retirement with evidence from a
+		// later grant. Close the earlier transition on this binding first.
+		peers := a.sortedConfiguredPeersLocked()
+		a.mu.Unlock()
+		if err := a.saveState(); err != nil {
+			return on, err
+		}
+		if err := a.writeConfigOnly(in, peers); err != nil {
+			return on, err
+		}
+		if err := a.finishPeerRetirement(in, user.UserID, retiring, peers); err != nil {
+			return on, err
+		}
+		a.mu.Lock()
+		pending = false
+	}
 	multiRemoved := false
 	if !on && a.cfg.MultiDevice && user.UserID != "" {
 		if checkOnly && (!a.multiBlocked[user.UserID] || a.removalPending[user.UserID] || len(a.multiPeers[user.UserID]) != 0) {
@@ -113,15 +150,20 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 			return false, errors.New("WireGuard device withdrawal is unconfirmed")
 		}
 		if !checkOnly {
+			if a.deviceLeaseBinding != "" {
+				a.mu.Unlock()
+				if err := a.closeDeviceOwner(user.UserID); err != nil {
+					return false, err
+				}
+				a.mu.Lock()
+			}
 			multiRemoved = a.blockDevicesLocked(user.UserID) || a.removalPending[user.UserID]
 			if multiRemoved {
 				a.removalPending[user.UserID] = true
 			}
 		}
 	}
-	current, had := a.peers[user.UserID]
-	wanted := on && invalid == nil
-	changed := had != wanted || wanted && current != desired || multiRemoved
+	changed := changedPeer || multiRemoved
 	if checkOnly && (invalid != nil || changed) {
 		a.mu.Unlock()
 		return on, errors.New("WireGuard peer scope changed")
@@ -131,6 +173,15 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 		// Keep its ownership evidence until the operator rotates the keys.
 		a.mu.Unlock()
 		return on, errors.New("WireGuard peer key has multiple owners")
+	}
+	if changedPeer && had && (!wanted || current.PublicKey != desired.PublicKey) {
+		retiring = peerRetirement{BindingID: a.inboundID, Old: current, Prior: a.sortedConfiguredPeersLocked()}
+		if !retiring.valid(in, a.inboundID) {
+			a.mu.Unlock()
+			return on, errPeerRetirementUnconfirmed
+		}
+		a.peerRetirements[user.UserID] = retiring
+		pending = true
 	}
 	if changed {
 		if wanted {
@@ -144,7 +195,33 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 
 	iface := in.withDefaults().Interface
 	managed := a.cfg.AwgBin != "" && a.cfg.AwgQuickBin != ""
-	if !checkOnly && (changed || recover) {
+	finishRetirement := func() error {
+		if !pending {
+			return nil
+		}
+		return a.finishPeerRetirement(in, user.UserID, retiring, peers)
+	}
+	if !pending && !changed && wanted && managed && len(a.peerRetirements) != 0 {
+		// Another owner's failed transition does not invalidate this grant
+		// if an exact known table still contains the unchanged peer.
+		var alternatives [][]Peer
+		for _, table := range a.retirementPeerTables(in) {
+			if slices.ContainsFunc(table, func(p Peer) bool {
+				return p.PublicKey == desired.PublicKey && p.AllowedIP == desired.AllowedIP
+			}) {
+				alternatives = append(alternatives, table)
+			}
+		}
+		return on, a.verifyPeerDeviceBound(in, peers, true, false, alternatives...)
+	}
+	if !checkOnly && (changed || recover || pending) {
+		if pending {
+			// The desired roster and the old key must survive a crash before
+			// either the launch config or the live peer table is touched.
+			if err := a.saveState(); err != nil {
+				return on, err
+			}
+		}
 		// Persist even a down interface's revocation for its next bring-up.
 		if !wanted && changed {
 			if err := a.writeWithdrawalConfig(in, peers); err != nil {
@@ -153,14 +230,18 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 			if err := a.saveState(); err != nil {
 				return on, err
 			}
+		} else if pending {
+			if err := a.writeConfigOnly(in, peers); err != nil {
+				return on, err
+			}
 		} else if err := a.writeConfigSnapshot(in, peers); err != nil {
 			return on, err
 		}
 		if managed {
 			// A peer-only failure must not bounce all the other subscribers.
-			if err := a.syncconf(context.Background(), iface); err != nil {
+			if err := a.syncconf(context.Background(), iface, baseline...); err != nil {
 				if wanted || !peerInterfaceAbsent(iface) {
-					return on, errors.New("WireGuard peer synchronization failed")
+					return on, errors.Join(errors.New("WireGuard peer synchronization failed"), finishRetirement())
 				}
 			} else {
 				a.interfaceChanged()
@@ -168,11 +249,16 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 		}
 	}
 	if managed {
-		if err := a.verifyPeerDevice(in, peers, wanted); err != nil {
-			return on, errors.Join(err, invalid)
+		if err := a.verifyPeerDeviceBound(in, peers, wanted || pending, !wanted); err != nil {
+			return on, errors.Join(err, invalid, finishRetirement())
 		}
 	} else if wanted || !peerInterfaceAbsent(iface) {
 		return on, errors.New("WireGuard management tools unavailable")
+	}
+	if pending {
+		if err := a.clearPeerRetirements(user.UserID); err != nil {
+			return on, err
+		}
 	}
 	if multiRemoved {
 		return on, a.confirmRemoval(user.UserID)
@@ -181,6 +267,10 @@ func (a *Adapter) reconcilePeer(user core.User, ids []string, recover, checkOnly
 }
 
 func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool) error {
+	return a.verifyPeerDeviceBound(in, peers, granted, !granted)
+}
+
+func (a *Adapter) verifyPeerDeviceBound(in InboundConfig, peers []Peer, requireBinding, allowAbsent bool, alternatives ...[]Peer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	iface := in.withDefaults().Interface
@@ -191,7 +281,14 @@ func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool)
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	if granted {
+	rows, err := read("allowed-ips")
+	if err != nil {
+		if allowAbsent && peerInterfaceAbsent(iface) {
+			return nil
+		}
+		return err
+	}
+	if requireBinding {
 		key, err := base64.StdEncoding.DecodeString(in.PrivateKey)
 		if err != nil {
 			return errors.New("invalid WireGuard interface key")
@@ -209,14 +306,7 @@ func (a *Adapter) verifyPeerDevice(in InboundConfig, peers []Peer, granted bool)
 			return errors.New("WireGuard interface port does not match the binding")
 		}
 	}
-	rows, err := read("allowed-ips")
-	if err != nil {
-		if !granted && peerInterfaceAbsent(iface) {
-			return nil
-		}
-		return err
-	}
-	if !peerTableMatches(rows, peers) {
+	if !peerTableMatches(rows, peers) && !slices.ContainsFunc(alternatives, func(table []Peer) bool { return peerTableMatches(rows, table) }) {
 		return errors.New("WireGuard peer table does not match the requested scope")
 	}
 	return nil

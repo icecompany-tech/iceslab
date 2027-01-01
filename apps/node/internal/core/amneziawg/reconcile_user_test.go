@@ -18,12 +18,14 @@ import (
 // The simulated interface state changes only on a successful syncconf. This
 // keeps the kernel table independent of the config file and the adapter cache.
 type peerDevice struct {
-	table     map[string]string
-	fail      bool
-	ignore    bool
-	publicKey string
-	port      int
-	writes    int
+	table         map[string]string
+	fail          bool
+	ignore        bool
+	publicKey     string
+	port          int
+	writes        int
+	removals      int
+	ignoreRemoval bool
 }
 
 func attachPeerDevice(t *testing.T, a *Adapter) *peerDevice {
@@ -37,6 +39,15 @@ func attachPeerDevice(t *testing.T, a *Adapter) *peerDevice {
 	a.cfg.AwgBin, a.cfg.AwgQuickBin = "fixture-awg", "fixture-quick"
 	a.cfg.runCmd = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		switch args[0] {
+		case "set":
+			if len(args) != 5 || args[1] != a.cfg.Inbound.Interface || args[2] != "peer" || args[4] != "remove" {
+				t.Fatal("unexpected targeted peer command")
+			}
+			d.removals++
+			if !d.ignoreRemoval {
+				delete(d.table, args[3])
+			}
+			return nil, nil
 		case "strip":
 			return os.ReadFile(args[1])
 		case "syncconf":
@@ -155,12 +166,14 @@ func TestReconcileActualWireGuardTablesAndGenerationScope(t *testing.T) {
 	}
 	require(true, alice, []string{"third"}, true)
 	third.ignore = true
+	third.ignoreRemoval = true
 	require(false, alice, nil, false)
 	if third.table[testWGPubKeyA] != "10.67.67.2/32" || a.UserAccessMatches(alice, nil) {
 		t.Fatal("reported removal before kernel applied it")
 	}
 	neighbor()
 	third.ignore = false
+	third.ignoreRemoval = false
 	require(true, alice, nil, true)
 	if !a.UserAccessMatches(alice, nil) || len(third.table) != 1 {
 		t.Fatal("retry did not remove peer")
@@ -189,6 +202,130 @@ func TestReconcileActualWireGuardTablesAndGenerationScope(t *testing.T) {
 	u.AmneziaWGAllowedIP3 = ""
 	require(false, u, []string{"third"}, false)
 	neighbor()
+}
+
+// The test driver reports success on awg3 without installing the new key.
+// A correct on-disk config alone cannot acknowledge the rotation.
+func TestAWGAccountRotationNeedsBothReadbacks(t *testing.T) {
+	a, _ := twoInterfaceAdapter(t)
+	if a.ApplyInbound(51820, inboundJSON(t, "first", 1, nil)) != nil ||
+		a.ApplyInbound(51830, inboundJSON(t, "third", 3, fixtureWire(t))) != nil {
+		t.Fatal("prepare both generations")
+	}
+	first, third := attachPeerDevice(t, a), attachPeerDevice(t, a.v3)
+	both := []string{"first", "third"}
+	old := core.User{UserID: "a", AmneziaWGPublicKey: testWGPubKeyA, AmneziaWGAllowedIP: "10.66.66.2", AmneziaWGAllowedIP3: "10.67.67.2"}
+	neighbor := core.User{UserID: "b", AmneziaWGPublicKey: testWGPubKeyB, AmneziaWGAllowedIP: "10.66.66.3", AmneziaWGAllowedIP3: "10.67.67.3"}
+	next := old
+	next.AmneziaWGPublicKey = testWGPubKeyC
+	check := func(firstKey, thirdKey string) {
+		t.Helper()
+		if len(first.table) != 2 || len(third.table) != 2 ||
+			first.table[firstKey] != old.AmneziaWGAllowedIP+"/32" || third.table[thirdKey] != old.AmneziaWGAllowedIP3+"/32" ||
+			first.table[testWGPubKeyB] != neighbor.AmneziaWGAllowedIP+"/32" || third.table[testWGPubKeyB] != neighbor.AmneziaWGAllowedIP3+"/32" {
+			t.Fatal("wrong account keys, peer addresses or neighbor membership")
+		}
+	}
+	if a.SetUserAccess(neighbor, both, false) != nil || a.SetUserAccess(old, both, false) != nil || !a.UserAccessMatches(old, both) {
+		t.Fatal("initial pair")
+	}
+	check(testWGPubKeyA, testWGPubKeyA)
+	third.ignore = true
+	if a.SetUserAccess(next, both, false) == nil || a.UserAccessMatches(next, both) || a.UserAccessMatches(old, both) {
+		t.Fatal("partial rotation acknowledged")
+	}
+	if first.removals != 0 || third.removals != 1 || len(first.table) != 2 || first.table[testWGPubKeyC] != "10.66.66.2/32" ||
+		len(third.table) != 1 || first.table[testWGPubKeyB] != "10.66.66.3/32" || third.table[testWGPubKeyB] != "10.67.67.3/32" {
+		t.Fatal("previous key survived partial rotation or neighbor changed")
+	}
+	for _, path := range []string{a.cfg.ConfigPath, a.v3.cfg.ConfigPath} {
+		conf, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(conf), testWGPubKeyA) || !strings.Contains(string(conf), testWGPubKeyC) ||
+			!strings.Contains(string(conf), testWGPubKeyB) {
+			t.Fatal("missing current configuration during partial delivery")
+		}
+	}
+	third.ignore = false
+	if a.SetUserAccess(next, both, true) != nil || !a.UserAccessMatches(next, both) ||
+		a.UserAccessMatches(old, both) || !a.UserAccessMatches(neighbor, both) {
+		t.Fatal("rotation recovery")
+	}
+	check(testWGPubKeyC, testWGPubKeyC)
+	w1, w3 := first.writes, third.writes
+	if a.SetUserAccess(next, both, false) != nil || first.writes != w1 || third.writes != w3 {
+		t.Fatal("confirmed rotation replay rewrote peers")
+	}
+	check(testWGPubKeyC, testWGPubKeyC)
+}
+
+func TestAWGAccountRetiredKeyRequiresExactPriorState(t *testing.T) {
+	for _, mode := range []string{"no-change", "server", "port", "other-peer", "other-address", "shared-address", "withdrawal", "ignored-removal", "failed-sync", "read-only"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _ := twoInterfaceAdapter(t)
+			if a.ApplyInbound(51820, inboundJSON(t, "first", 1, nil)) != nil {
+				t.Fatal("prepare first")
+			}
+			// Model just this managed interface. Its sibling is not configured.
+			a.v3 = nil
+			device := attachPeerDevice(t, a)
+			ids := []string{"first"}
+			old := core.User{UserID: "a", AmneziaWGPublicKey: testWGPubKeyA, AmneziaWGAllowedIP: "10.66.66.2"}
+			other := core.User{UserID: "b", AmneziaWGPublicKey: testWGPubKeyB, AmneziaWGAllowedIP: "10.66.66.3"}
+			if a.SetUserAccess(old, ids, false) != nil || a.SetUserAccess(other, ids, false) != nil {
+				t.Fatal("initial state")
+			}
+			next := old
+			next.AmneziaWGPublicKey = testWGPubKeyC
+			device.ignore = true
+			wantRemoval := 0
+			switch mode {
+			case "no-change":
+				next = old
+				device.table[testWGPubKeyA] = "10.66.66.6/32"
+			case "server":
+				device.publicKey = "wrong"
+			case "port":
+				device.port++
+			case "other-peer":
+				device.table[testWGPubKeyB] = "10.66.66.4/32"
+			case "other-address":
+				device.table[testWGPubKeyA] = "10.66.66.5/32"
+			case "shared-address":
+				// A legacy collision is ambiguous even when the live table matches.
+				peer := a.peers[other.UserID]
+				peer.AllowedIP = device.table[testWGPubKeyA]
+				a.peers[other.UserID] = peer
+				device.table[testWGPubKeyB] = peer.AllowedIP
+				next.AmneziaWGAllowedIP = "10.66.66.4"
+			case "withdrawal":
+				ids = nil
+				wantRemoval = 1
+			case "ignored-removal":
+				device.ignoreRemoval = true
+				wantRemoval = 1
+			case "failed-sync":
+				device.fail = true
+				wantRemoval = 1
+			case "read-only":
+				if a.UserAccessMatches(next, ids) || device.removals != 0 || len(device.table) != 2 {
+					t.Fatal("read-only operation touched peers")
+				}
+				return
+			}
+			preserved := device.table[testWGPubKeyB]
+			err := a.SetUserAccess(next, ids, false)
+			if err == nil || device.removals != wantRemoval || device.table[testWGPubKeyB] != preserved {
+				t.Fatal("wrong refusal or peer selection")
+			}
+			_, stillLive := device.table[testWGPubKeyA]
+			if stillLive != (wantRemoval == 0 || device.ignoreRemoval) {
+				t.Fatal("wrong old peer state")
+			}
+			if mode == "ignored-removal" && !strings.Contains(err.Error(), "retirement unconfirmed") {
+				t.Fatal("silent failure of retirement")
+			}
+		})
+	}
 }
 
 func TestFailedAWGSubnetChangeKeepsServingBinding(t *testing.T) {
