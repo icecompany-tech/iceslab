@@ -28,14 +28,19 @@ case $# in
         test_name=TestE4MigrationResetPostgres
         final_message='PASS T27 migration reset PostgreSQL'
         ;;
+      --hwid-restore)
+        mode=hwid_restore
+        test_name=TestE4MigrationHWIDRestorePostgres
+        final_message='PASS T27 migration HWID restore PostgreSQL'
+        ;;
       *)
-        printf '%s\n' 'FAIL expected --usage, --hwid, --reset or no arguments' >&2
+        printf '%s\n' 'FAIL expected --usage, --hwid, --reset, --hwid-restore or no arguments' >&2
         exit 2
         ;;
     esac
     ;;
   *)
-    printf '%s\n' 'FAIL expected one optional mode: --usage, --hwid or --reset' >&2
+    printf '%s\n' 'FAIL expected one optional mode: --usage, --hwid, --reset or --hwid-restore' >&2
     exit 2
     ;;
 esac
@@ -121,7 +126,7 @@ env -i PATH="$PATH" HOME="$tmp/home" TMPDIR="$tmp" \
   GOENV=off GOWORK="$root/go.work" GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GONOPROXY=none GOPRIVATE=none GOVCS='*:off' \
   ICESLAB_T27_PARENT_NET="$parent_net" ICESLAB_T27_PARENT_UID="$parent_uid" \
   unshare --net --map-current-user --keep-caps --mount --propagation private --pid --fork --kill-child --mount-proc \
-  /bin/bash -euo pipefail -s -- "$root" "$test_bin" "$report" "$tmp/pg" "$pg_log" "$pg_error" "$test_name" <<'INNER'
+  /bin/bash -euo pipefail -s -- "$root" "$test_bin" "$report" "$tmp/pg" "$pg_log" "$pg_error" "$test_name" "$mode" <<'INNER'
 root=$1
 test_bin=$2
 report=$3
@@ -129,7 +134,8 @@ pg_socket_dir=$4
 pg_log=$5
 pg_error=$6
 test_name=$7
-export root test_bin report pg_error test_name
+mode=$8
+export root test_bin report pg_error test_name mode
 parent_net=${ICESLAB_T27_PARENT_NET:?}
 parent_uid=${ICESLAB_T27_PARENT_UID:?}
 active_net=$(readlink /proc/self/ns/net)
@@ -156,6 +162,23 @@ setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
   /bin/bash -euo pipefail <<'RUN' >"$pg_log" 2>&1 || status=$?
 export PGHOST=127.0.0.1 PGSSLMODE=disable PGUSER="$(id -un)"
 [[ $(id -u) != 0 && -n $PGUSER ]] || { printf '%s\n' 'PG_USER_INVALID' >"$pg_error"; exit 1; }
+if [[ "$mode" == hwid_restore ]]; then
+  export ICESLAB_T27_HWID_RESTORE=1
+  : "${ICESLAB_T27_PARENT_NET:?}"
+  : "${mode:?}"
+  command -v pg_dump >/dev/null || { printf '%s\n' 'PG_DUMP_MISSING' >"$pg_error"; exit 1; }
+  command -v pg_restore >/dev/null || { printf '%s\n' 'PG_RESTORE_MISSING' >"$pg_error"; exit 1; }
+  if ! createdb iceslab_t27_before; then
+    printf '%s\n' 'PG_CREATE_BEFORE_FAILED' >"$pg_error"
+    exit 1
+  fi
+  if ! createdb iceslab_t27_after; then
+    printf '%s\n' 'PG_CREATE_AFTER_FAILED' >"$pg_error"
+    exit 1
+  fi
+else
+  unset ICESLAB_T27_HWID_RESTORE
+fi
 if ! createdb iceslab_product_access_test; then
   printf '%s\n' 'PG_CREATE_DB_FAILED' >"$pg_error"
   exit 1
