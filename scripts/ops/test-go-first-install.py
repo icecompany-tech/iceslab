@@ -1,6 +1,7 @@
 """Exercise the installed API binary in a fresh loopback-only PG16 cluster."""
 from concurrent.futures import ThreadPoolExecutor
 import http.client
+from http.cookies import CookieError, SimpleCookie
 import json
 import os
 from pathlib import Path
@@ -57,7 +58,8 @@ def stop(child):
             child.wait(timeout=3)
 
 
-def call(port, path, payload=None, method='GET', token=None, *, lose_reply=False):
+def call(port, path, payload=None, method='GET', token=None, *, lose_reply=False,
+         return_set_cookie=False):
     headers = {'Content-Type': 'application/json'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
@@ -79,6 +81,8 @@ def call(port, path, payload=None, method='GET', token=None, *, lose_reply=False
                     and response.getheader('Subscription-Userinfo'), 'RAW headers')
             # scripts/nginx/subscription-local.inc sets no-store at the external edge.
             # The separate Compose test checks that header through nginx.
+        if return_set_cookie:
+            return response.status, data, response.getheader('Set-Cookie')
         return response.status, data
     finally:
         conn.close()
@@ -161,7 +165,7 @@ def migrate(binary, migrations, env):
         require(sql('SELECT count(*) FROM admin_users') == '0', 'admin before setup')
     print('PASS I1 recovery and repeat', len(files), 'public migrations, 7 private module histories')
 
-def exercise(root, binaries, base, start, token, live):
+def exercise(root, binaries, base, start, token, live, operator=None):
     def create(path, payload=None):
         code, data = call(3181, '/api/' + path, payload, 'POST', token)
         require(code in (200, 201), 'create ' + path + ' HTTP ' + str(code))
@@ -243,6 +247,12 @@ def exercise(root, binaries, base, start, token, live):
     if sys.argv[4] == 'migration':
         runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-migration.py')))
         runner['exercise_migration'](live, sql, nid, call, token, group['id'], receipt, until, require)
+        return
+
+    if sys.argv[4] == 'acl':
+        runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-acl.py')))
+        runner['exercise_acl'](live, issue, sql, nid, call, token, group['id'], profile['id'], until,
+                               require, operator)
         return
 
     uid, path, raw, first = issue('owner-one')
@@ -374,16 +384,46 @@ def runtime(root, binaries, migrations, version, children):
             require(result.returncode > 0 and b'registration refused (HTTP 403)' in result.stdout + result.stderr,
                     'second admin not refused')
     require(sql('SELECT username FROM admin_users') == 'qa-admin', 'owner count')
-    code, data = call(3181, '/api/auth/login', dict(username='qa-admin', password=password), 'POST')
+    if sys.argv[4] == 'acl':
+        code, data, set_cookie = call(3181, '/api/auth/login',
+                                      dict(username='qa-admin', password=password), 'POST',
+                                      return_set_cookie=True)
+    else:
+        code, data = call(3181, '/api/auth/login', dict(username='qa-admin', password=password), 'POST')
     require(code == 200, 'login ' + str(code))
     print('PASS I1 single owner, second registration refused, authenticated login')
+    operator = None
+    if sys.argv[4] == 'acl':
+        cookies = SimpleCookie()
+        try:
+            cookies.load(set_cookie or '')
+        except (CookieError, TypeError, ValueError):
+            require(False, 'operator session cookie')
+        require(len(cookies) == 1, 'operator session cookie')
+        cookie_name, morsel = next(iter(cookies.items()))
+        require(cookie_name == 'iceslab_auth' and morsel.value, 'operator session cookie')
+        cookie_header = f'{cookie_name}={morsel.value}'
+
+        def operator(method, path, payload=None):
+            parsed = urlsplit(path)
+            require(parsed.scheme == '' and parsed.netloc == '' and
+                    (path == '/api/product-access' or path.startswith('/api/product-access/')),
+                    'operator relative path')
+            headers = {'Content-Type': 'application/json', 'Cookie': cookie_header, 'Origin': public}
+            conn = http.client.HTTPConnection(LOCAL, 3181, timeout=5)
+            try:
+                conn.request(method, path, None if payload is None else json.dumps(payload), headers)
+                response = conn.getresponse()
+                return response.status, response.read()
+            finally:
+                conn.close()
     live = None
     if sys.argv[4] != 'synthetic':
         helper = runpy.run_path(str(Path(__file__).with_name('test-go-first-xray.py')))
         live = helper['Live'](root, binaries, base, start, alive, until, require,
-                              sys.argv[4] in ('xray', 'migration', 'usage'), os.environ['initial_net'])
+                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl'), os.environ['initial_net'])
     try:
-        exercise(root, binaries, base, start, json.loads(data)['token'], live)
+        exercise(root, binaries, base, start, json.loads(data)['token'], live, operator)
     finally:
         if live:
             live.close()
@@ -391,7 +431,7 @@ def runtime(root, binaries, migrations, version, children):
 
 
 def main():
-    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage'), 'mode')
+    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage', 'acl'), 'mode')
     require(os.geteuid() != 0 and os.environ['PGHOST'] == LOCAL and os.environ['PGPORT'].isdigit()
             and os.readlink('/proc/self/ns/net') != os.environ['initial_net']
             and [n for _, n in socket.if_nameindex()] == ['lo'], 'namespace')
@@ -416,7 +456,7 @@ def main():
             require(children['memberships'].returncode == 0 and log.count(b'=== RUN   TestMembershipOverlapWorker') == 1
                     and sum(line.startswith(b'--- PASS: TestMembershipOverlapWorker ') for line in log) == 1
                     and log[-1:] == [b'PASS'], 'overlap worker exit')
-        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage'):
+        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl'):
             log = (Path(folder) / 'node.log').read_bytes().splitlines()
             require(children['node'].returncode == 0 and log.count(b'=== RUN   TestFirstInstallXrayAgent') == 1
                     and sum(line.startswith(b'--- PASS: TestFirstInstallXrayAgent ') for line in log) == 1

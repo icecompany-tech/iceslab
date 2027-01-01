@@ -11,7 +11,8 @@ case "$#:${1-}" in
     1:--xray-overlap) mode=overlap ;;
     1:--xray-migration) mode=migration ;;
     1:--xray-migration-usage) mode=usage ;;
-    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration|--xray-migration-usage]" >&2; exit 2 ;;
+    1:--xray-acl) mode=acl ;;
+    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration|--xray-migration-usage|--xray-acl]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 export GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS='' GOVCS='*:off'
@@ -63,7 +64,7 @@ Path(argv[2]).write_bytes(core)
 PY
     chmod 700 "$tmp/xray"
 fi
-if [[ $mode == xray || $mode == sockopt || $mode == migration || $mode == usage ]]; then
+if [[ $mode == xray || $mode == sockopt || $mode == migration || $mode == usage || $mode == acl ]]; then
     GOWORK=off go -C apps/node test -c -buildvcs=false -mod=readonly -o "$tmp/agent" ./cmd/synth-agent
 else
     GOWORK=off go -C apps/node build -buildvcs=false -mod=readonly -o "$tmp/agent" "$target"
