@@ -4,33 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/netip"
 
 	"github.com/google/uuid"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/awgports/sqlcgen"
-	"github.com/jackc/pgx/v5"
 )
 
 type Application struct {
 	Publication
 	Intent, Leaf [32]byte
-}
-
-// ReadApplication never reconstructs missing evidence. Revoke and release
-// deliberately make the installation undiscoverable here.
-func ReadApplication(ctx context.Context, tx pgx.Tx, device, id uuid.UUID) (Application, error) {
-	if tx == nil || device == uuid.Nil || id == uuid.Nil {
-		return Application{}, ErrChanged
-	}
-	row, err := sqlcgen.New(tx).ReadAWGPortApplication(ctx, sqlcgen.ReadAWGPortApplicationParams{ID: id, Device: device})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Application{}, ErrChanged
-	}
-	if err != nil {
-		return Application{}, err
-	}
-	return decodeApplication(row.Proof, id, device, row.Installation, row.Generation, row.RouteDigest, row.Intent, row.LeafSha256)
 }
 
 func decodeApplication(data []byte, id, device, installation, generation uuid.UUID, routeDigest string, intent, leaf []byte) (Application, error) {
@@ -46,22 +28,6 @@ func decodeApplication(data []byte, id, device, installation, generation uuid.UU
 		return Application{}, ErrChanged
 	}
 	return a, nil
-}
-
-// CheckAuthority requires the caller's device access locks. Run in separate
-// transactions before any observation and again before publishing it.
-func (a Application) CheckAuthority(ctx context.Context, tx pgx.Tx, authorize Authority) error {
-	if tx == nil || authorize == nil {
-		return ErrChanged
-	}
-	proof, err := checkPortAuthority(ctx, tx, sqlcgen.New(tx), a.Request, a.Proof.LinkID, a.Proof.PairID, authorize)
-	if err != nil {
-		return err
-	}
-	if proof != a.Proof || !hasPreparationTime(proof) {
-		return ErrChanged
-	}
-	return nil
 }
 
 // Each endpoint receives a distinct challenge. The trusted probe returns
@@ -98,17 +64,17 @@ func (a Application) Observe(ctx context.Context, probe Observer) (Observation, 
 	}
 	nonce, e := uuid.NewRandom()
 	if e != nil {
-		return Observation{}, e
+		return Observation{}, fmt.Errorf("create AWG observation nonce: %w", e)
 	}
 	c := PortChallenge{Installation: a.Installation, Device: r.DeviceID, Reservation: r.ID, Nonce: nonce, Transport: r.Transport}
 	for port := r.First; port <= r.Last; port++ {
 		in, e := uuid.NewRandom()
 		if e != nil {
-			return Observation{}, e
+			return Observation{}, fmt.Errorf("create AWG peer challenge: %w", e)
 		}
 		out, e := uuid.NewRandom()
 		if e != nil {
-			return Observation{}, e
+			return Observation{}, fmt.Errorf("create AWG observer challenge: %w", e)
 		}
 		c.Ports = append(c.Ports, PortPair{netip.AddrPortFrom(p.PublicIP, uint16(port)), netip.AddrPortFrom(p.PeerIP, uint16(r.PeerFirst+port-r.First)), in, out})
 	}
@@ -116,7 +82,7 @@ func (a Application) Observe(ctx context.Context, probe Observer) (Observation, 
 	request.Ports = append([]PortPair(nil), c.Ports...)
 	results, e := probe(ctx, request)
 	if e != nil {
-		return Observation{}, e
+		return Observation{}, fmt.Errorf("observe AWG port: %w", e)
 	}
 	if len(results) != len(c.Ports) || ctx.Err() != nil || !hasPreparationTime(p) {
 		return Observation{}, ErrChanged
@@ -136,33 +102,7 @@ func (a Application) Observe(ctx context.Context, probe Observer) (Observation, 
 		Results     []PortObservation
 	}{a, c, results})
 	if err != nil {
-		return Observation{}, err
+		return Observation{}, fmt.Errorf("encode AWG port observation: %w", err)
 	}
 	return Observation{a, nonce, sha256.Sum256(b)}, nil
-}
-
-// Confirm holds the authority locks through the final compare-and-set. The
-// caller must also verify the exact pinned exit in this transaction.
-func (a Application) Confirm(ctx context.Context, tx pgx.Tx, o Observation, authorize Authority) error {
-	if o.application != a || o.digest == [32]byte{} || o.nonce == uuid.Nil || ctx.Err() != nil {
-		return ErrChanged
-	}
-	if err := a.CheckAuthority(ctx, tx, authorize); err != nil {
-		return err
-	}
-	saved, err := a.saved()
-	if err != nil {
-		return err
-	}
-	v, err := sqlcgen.New(tx).ConfirmAWGPortActivation(ctx, sqlcgen.ConfirmAWGPortActivationParams{Nonce: o.nonce, Transcript: o.digest[:], ID: a.Request.ID, Device: a.Request.DeviceID, Node: a.Proof.ExitNodeID, Saved: saved, Installation: a.Installation, Generation: a.Generation, RouteDigest: a.RouteDigest, IntentHash: a.Intent[:], LeafHash: a.Leaf[:]})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrChanged
-	}
-	if err != nil {
-		return err
-	}
-	if v != 3 || !hasPreparationTime(a.Proof) || ctx.Err() != nil {
-		return ErrChanged
-	}
-	return nil
 }
