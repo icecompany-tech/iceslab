@@ -60,12 +60,14 @@ func TestNativeGRERecoveryWorkerKeepsFailuresAndAdvances(t *testing.T) {
 	if err := w.Work(t.Context(), job); !errors.Is(err, retry) || errors.Is(err, nativegre.ErrLinkBusy) {
 		t.Fatalf("failed and busy results: %v", err)
 	}
-	if err := w.Work(t.Context(), job); err != nil {
-		t.Fatal(err)
+	store.issue[fifth.LinkID] = nativegre.ErrLinkBusy
+	var scan nativeGRERecoveryScan
+	if err := w.recoverPage(t.Context(), &scan); err != nil || scan != (nativeGRERecoveryScan{Candidates: 1, Busy: 1}) {
+		t.Fatalf("busy page: %+v, %v", scan, err)
 	}
 	delete(store.issue, first.LinkID)
-	if err := w.Work(t.Context(), job); err != nil {
-		t.Fatal(err)
+	if err := w.recoverPage(t.Context(), &scan); err != nil || scan != (nativeGRERecoveryScan{Candidates: 1}) {
+		t.Fatalf("next page: %+v, %v", scan, err)
 	}
 	if got := store.after; !slices.Equal(got, []nativegre.RecoveryCandidate{{}, fourth, {}}) {
 		t.Fatalf("fairness cursor: %+v", got)

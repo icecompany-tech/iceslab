@@ -52,7 +52,22 @@ func registerNativeGRERecoveryWorker(pool *pgxpool.Pool, workers *river.Workers,
 		}, &river.PeriodicJobOpts{ID: nativeGRERecoveryQueue, RunOnStart: true})
 }
 
+// Counts describe the scan only. The journal and both agent receipts
+// remain authoritative for the outcome of an individual withdrawal.
+type nativeGRERecoveryScan struct {
+	Candidates int `json:"candidates"`
+	Busy       int `json:"busy"`
+}
+
 func (w *nativeGRERecoveryWorker) Work(ctx context.Context, _ *river.Job[nativeGRERecoveryArgs]) error {
+	var scan nativeGRERecoveryScan
+	if err := w.recoverPage(ctx, &scan); err != nil {
+		return err
+	}
+	return river.RecordOutput(ctx, scan)
+}
+
+func (w *nativeGRERecoveryWorker) recoverPage(ctx context.Context, scan *nativeGRERecoveryScan) error {
 	ctx, cancel := context.WithTimeout(ctx, nativeGRERecoveryBudget)
 	defer cancel()
 	listCtx, stopList := context.WithTimeout(ctx, time.Second)
@@ -61,6 +76,7 @@ func (w *nativeGRERecoveryWorker) Work(ctx context.Context, _ *river.Job[nativeG
 	if err != nil {
 		return fmt.Errorf("list native GRE recovery work: %w", err)
 	}
+	*scan = nativeGRERecoveryScan{Candidates: len(page)}
 	var failures []error
 	for ordinal, candidate := range page {
 		if err := ctx.Err(); err != nil {
@@ -70,7 +86,9 @@ func (w *nativeGRERecoveryWorker) Work(ctx context.Context, _ *river.Job[nativeG
 		err := w.store.RecoverLink(linkCtx, candidate.LinkID, w.now)
 		stopLink()
 		w.cursor = candidate
-		if err != nil && !errors.Is(err, nativegre.ErrLinkBusy) {
+		if errors.Is(err, nativegre.ErrLinkBusy) {
+			scan.Busy++
+		} else if err != nil {
 			failures = append(failures, fmt.Errorf("native GRE recovery candidate %d: %w", ordinal+1, err))
 		}
 	}
