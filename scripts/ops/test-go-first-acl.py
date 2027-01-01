@@ -68,19 +68,15 @@ def exercise_acl(live, issue, sql, nid, call, token, group_id, profile_id, until
     require(status == 403 and json.loads(body).get('error') == 'ADMIN_SESSION_REQUIRED',
             'ACL accepted a bearer without an operator cookie')
     require(sql('SELECT count(*) FROM panel.product_access_products') == '0', 'ACL unauthorized write')
-    put(product_path, catalog)
-    put(assignments + grant, dict(group_right, expectedVersion=0))
-    baseline = dict(group_right, id=grant, version=1)
-    policy([baseline])
 
     initial = watermark()
     a, a_path, first, key_a = issue('acl-first')
     b, b_path, second, key_b = issue('acl-control')
     require(a != b and a_path != b_path and key_a != key_b, 'ACL duplicate identity')
     rev = ack(a, 'add', initial, 0)
-    ack(b, 'add', initial, 0)
+    control_rev = ack(b, 'add', initial, 0)
 
-    def accounts(blocked, *, removed=False):
+    def accounts(blocked, *, removed=False, unassigned=False):
         for uid, credential in ((a, key_a), (b, key_b)):
             member = 'f' if removed and uid == a else 't'
             require(sql(f"""SELECT u.xray_uuid, EXISTS(SELECT FROM group_members gm
@@ -90,21 +86,60 @@ def exercise_acl(live, issue, sql, nid, call, token, group_id, profile_id, until
             status, body = call(3181, '/api/users/' + str(uid) + '/endpoints', token=token)
             require(status == 200, 'ACL endpoints HTTP ' + str(status))
             ports = [row['port'] for row in json.loads(body)['endpoints']]
-            require(ports == ([] if blocked and uid == a else [24443]), 'ACL endpoint scope')
+            require(ports == ([] if unassigned or (blocked and uid == a) else [24443]), 'ACL endpoint scope')
 
-    def profiles(old, wanted):
+    def profiles(old, wanted, *, old_control=second, control=second):
         def observed():
             status, raw = call(3100, a_path)
             require(status == 200 and raw in (old, wanted), 'ACL unexpected A profile')
-            require(call(3100, b_path) == (200, second), 'ACL changed B profile')
-            return raw == wanted
+            code, other = call(3100, b_path)
+            require(code == 200 and other in (old_control, control),
+                    'ACL unexpected B profile')
+            return raw == wanted and other == control
 
         until(observed, 'ACL subscription convergence', 10)
+
+    def reject_connection(port):
+        with socket.create_connection(('127.0.0.1', port), 5) as client:
+            client.settimeout(3)
+            try:
+                client.sendall(secrets.token_bytes(48))
+                require(client.recv(1) == b'', 'ACL denied stream returned data')
+            except ConnectionResetError:
+                pass
+        require(not select.select([live.observer], [], [], 0.4)[0], 'ACL revoked route reached observer')
 
     accounts(False)
     profiles(first, first)
     live.before(first, second)
-    print('PASS I1 ACL squad grant, two acknowledged memberships and live RAW clients')
+    live.retained(25081, finish=True)
+    live.retained(25082, finish=True)
+
+    # Keep both members and the binding fixed. A managed product without
+    # an assignment must also block new connections with the old profiles.
+    before = watermark()
+    put(product_path, catalog)
+    rev = ack(a, 'remove', before, rev)
+    control_rev = ack(b, 'remove', before, control_rev)
+    policy([])
+    accounts(False, unassigned=True)
+    profiles(first, b'', control=b'')
+    require(live.roster([]) == live.pid, 'ACL unassigned roster')
+    reject_connection(25081)
+    reject_connection(25082)
+
+    before = watermark()
+    put(assignments + grant, dict(group_right, expectedVersion=0))
+    rev = ack(a, 'add', before, rev)
+    ack(b, 'add', before, control_rev)
+    baseline = dict(group_right, id=grant, version=1)
+    policy([baseline])
+    accounts(False)
+    profiles(b'', first, old_control=b'')
+    require(live.roster([str(key_a), str(key_b)]) == live.pid, 'ACL squad grant roster')
+    live.exchange(25081, keep=True)
+    live.exchange(25082, keep=True)
+    print('PASS I1 ACL unassigned product refused both clients, squad grant restored both')
 
     before = watermark()
     personal = dict(userId=str(a), productId=product, denied=True, revoked=False)
@@ -119,14 +154,7 @@ def exercise_acl(live, issue, sql, nid, call, token, group_id, profile_id, until
 
     def refused():
         live.retained(25082)
-        with socket.create_connection(('127.0.0.1', 25081), 5) as client:
-            client.settimeout(3)
-            try:
-                client.sendall(secrets.token_bytes(48))
-                require(client.recv(1) == b'', 'ACL denied stream returned data')
-            except ConnectionResetError:
-                pass
-        require(not select.select([live.observer], [], [], 0.4)[0], 'ACL revoked route reached observer')
+        reject_connection(25081)
         live.exchange(25082)
         require(live.roster([str(key_b)]) == live.pid, 'ACL changed roster during refusal')
 
@@ -138,9 +166,11 @@ def exercise_acl(live, issue, sql, nid, call, token, group_id, profile_id, until
     withdrawn = dict(personal, denied=False, revoked=True)
 
     def membership_jobs():
-        return sql(f"""SELECT id FROM panel.river_job
+        return json.loads(sql(f"""SELECT coalesce(json_agg(json_build_array(
+            j.id::text, j.xmin::text, encode(sha256(convert_to(to_jsonb(j)::text,'UTF8')),'hex'))
+            ORDER BY j.id),'[]') FROM panel.river_job j
             WHERE kind IN ('membership_reconcile', 'membership_node')
-            AND args->>'userId' IN ('{a}','{b}') ORDER BY id""")
+            AND args->>'userId' IN ('{a}','{b}')"""))
 
     jobs = membership_jobs()
     code, data = operator('PUT', assignments + denial, dict(withdrawn, expectedVersion=0))
@@ -149,7 +179,7 @@ def exercise_acl(live, issue, sql, nid, call, token, group_id, profile_id, until
     policy([baseline, dict(personal, id=denial, version=1)])
     profiles(b'', b'')
     refused()
-    require(jobs and membership_jobs() == jobs, 'ACL stale change queued a membership')
+    require(jobs and membership_jobs() == jobs, 'ACL stale write changed membership jobs')
     before = watermark()
     put(assignments + denial, dict(withdrawn, expectedVersion=1))
     restored = ack(a, 'add', before, removed)
