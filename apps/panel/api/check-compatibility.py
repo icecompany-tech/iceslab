@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 INITIAL = "ef5f23b849965b56d3dedc5ffdc37a1adc4cc096"
 FILES = ("openapi.json", "operator-openapi.json", "subscription-v1-openapi.json")
 A2_OPERATOR_BASELINE_SHA256 = "34cc6be3752875fa675e05890039bd0dcc439b43cb67e4877670e6a06e87c867"
+A2_OPERATOR_CHECKED_REVISION = "62e0eb5f68a56cce936d76479242579ca89c7c89"
 A2_OPERATOR_REQUEST = ("/api/api-tokens", "post", "requestBody", "content", "application/json", "schema")
 
 
@@ -137,7 +138,7 @@ def verify_detector(tool, directory):
 
 def verify_a2_normalizer():
     baseline = git("show", INITIAL + ":apps/panel/api/operator-openapi.json")
-    candidate = (ROOT / "apps/panel/api/operator-openapi.json").read_bytes()
+    candidate = git("show", A2_OPERATOR_CHECKED_REVISION + ":apps/panel/api/operator-openapi.json")
     normalized = normalize_a2_operator_baseline("operator-openapi.json", INITIAL, baseline, candidate)
     original = json.loads(baseline)
     checked = json.loads(normalized)
@@ -147,6 +148,15 @@ def verify_a2_normalizer():
     original_schema["required"] = ["name", "scopes"]
     if original != checked:
         raise SystemExit("A2 normalizer changed more than the reviewed required field")
+
+    ordinary = json.loads(candidate)
+    ordinary_schema = _operator_token_schema(ordinary)
+    ordinary_schema["properties"]["scopes"]["maxItems"] += 1
+    ordinary_bytes = json.dumps(ordinary).encode("utf-8")
+    if normalize_a2_operator_baseline(
+        "operator-openapi.json", A2_OPERATOR_CHECKED_REVISION, candidate, ordinary_bytes
+    ) != candidate:
+        raise SystemExit("A2 normalizer blocked an ordinary scopes schema extension")
 
     def must_reject(mutator, message):
         probe = json.loads(candidate)
