@@ -3,9 +3,7 @@ package journal
 import (
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"sync"
 	"time"
 
@@ -78,15 +76,6 @@ func (h *History) Transfers() (writing, uncertain int) {
 
 // Abort also runs on a handler panic. A completed transfer cannot be reused.
 func (tx *Transfer) Abort() { tx.once.Do(func() { tx.finish(false) }) }
-
-func (tx *Transfer) WriteFile(w http.ResponseWriter, body string) {
-	tx.once.Do(func() {
-		complete := false
-		defer func() { tx.finish(complete) }()
-		n, err := io.WriteString(w, body)
-		complete = err == nil && n == len(body) && http.NewResponseController(w).Flush() == nil
-	})
-}
 
 func (tx *Transfer) finish(complete bool) {
 	h := tx.history

@@ -2,14 +2,12 @@ package journal
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -128,7 +126,7 @@ func (h *History) restore() error {
 			// Backward compatibility for a previously queued, numbered batch.
 			return errHistory
 		}
-		if e.Sequence < 1 || e.Sequence >= math.MaxInt64 || h.q.count > 0 && (b.Stream != h.q.stream || e.Sequence != h.q.next+1) {
+		if e.Sequence < 1 || e.Sequence == math.MaxInt64 || h.q.count > 0 && (b.Stream != h.q.stream || e.Sequence != h.q.next+1) {
 			return errHistory
 		}
 		h.files[e.Sequence] = name
@@ -201,10 +199,6 @@ func (h *History) Stats() (pending int, refused uint64, failed bool) {
 	h.q.mu.Lock()
 	defer h.q.mu.Unlock()
 	return h.q.count, h.refused, h.failed
-}
-
-func (h *History) Run(ctx context.Context, client *http.Client, endpoint string) error {
-	return h.q.run(ctx, client, endpoint, h.confirm)
 }
 
 func (h *History) confirm(seq int64) error {

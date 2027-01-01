@@ -19,7 +19,9 @@ func lockHistory(path string) (*os.Root, *os.File, error) {
 	}
 	dir, err := root.Open(".")
 	if err != nil {
-		root.Close()
+		if closeErr := root.Close(); closeErr != nil {
+			return nil, nil, errHistory
+		}
 		return nil, nil, errHistory
 	}
 	info, err := dir.Stat()
@@ -27,8 +29,11 @@ func lockHistory(path string) (*os.Root, *os.File, error) {
 		syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil && dir.Sync() == nil {
 		return root, dir, nil
 	}
-	dir.Close()
-	root.Close()
+	dirErr := dir.Close()
+	rootErr := root.Close()
+	if dirErr != nil || rootErr != nil {
+		return nil, nil, errHistory
+	}
 	return nil, nil, errHistory
 }
 

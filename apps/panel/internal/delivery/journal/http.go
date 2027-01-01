@@ -53,6 +53,19 @@ func NewHandler(pool *pgxpool.Pool, enroll EnrollFunc) http.Handler {
 	return receiver(store{pool: pool, enroll: enroll}.accept)
 }
 
+func (h *History) Run(ctx context.Context, client *http.Client, endpoint string) error {
+	return h.q.run(ctx, client, endpoint, h.confirm)
+}
+
+func (tx *Transfer) WriteFile(w http.ResponseWriter, body string) {
+	tx.once.Do(func() {
+		complete := false
+		defer func() { tx.finish(complete) }()
+		n, err := io.WriteString(w, body)
+		complete = err == nil && n == len(body) && http.NewResponseController(w).Flush() == nil
+	})
+}
+
 func (receive receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != Path {
 		http.NotFound(w, r)
