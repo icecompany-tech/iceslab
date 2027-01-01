@@ -42,6 +42,7 @@ interface Send {
   body?: unknown
   params?: Record<string, string | number | boolean | undefined>
   timeoutMs?: number
+  cache?: 'no-store'
   headers?: Record<string, string>
 }
 
@@ -55,7 +56,7 @@ function urlOf(path: string, params: Send['params']): string {
   return text ? `${path}?${text}` : path
 }
 
-async function send({ method = 'GET', body, params, timeoutMs, headers: extraHeaders }: Send, path: string): Promise<Response> {
+async function send({ method = 'GET', body, params, timeoutMs, cache, headers: extraHeaders }: Send, path: string): Promise<Response> {
   let res: Response
   try {
     const headers = new Headers(extraHeaders)
@@ -63,6 +64,7 @@ async function send({ method = 'GET', body, params, timeoutMs, headers: extraHea
     res = await fetch(urlOf(path, params), {
       method,
       credentials: 'same-origin',
+      ...(cache ? { cache } : {}),
       // A file upload sets its own boundary; negotiated response headers remain safe.
       headers: headers.has('Content-Type') || [...headers.keys()].length > 0 ? headers : undefined,
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),

@@ -25,9 +25,12 @@ export async function listApiTokens(): Promise<{ tokens: ApiToken[] }> {
 
 export async function createApiToken(input: {
   name: string;
-  scopes?: string[];
+  scopes: string[];
   operations?: string[] | null;
 }): Promise<CreatedApiToken> {
+  if (!Array.isArray(input.scopes) || input.scopes.length === 0 || input.scopes.some((scope) => typeof scope !== 'string' || scope.trim() === '')) {
+    throw new Error('API token creation requires at least one explicit scope')
+  }
   const { data } = await api.post<CreatedApiToken>('/api/api-tokens', input);
   return data;
 }

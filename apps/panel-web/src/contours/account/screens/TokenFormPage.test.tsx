@@ -51,7 +51,7 @@ describe('TokenFormPage', () => {
     expect(check('Ноды · Запись').indeterminate).toBe(true)
     await userEvent.click(issue())
     await waitFor(() => expect(api.writes()[0]?.body).toEqual({
-      name: 'nodes', scopes: ['users:read', 'users:write', 'sub:read', 'squads:read', 'nodes:read', 'nodes:write'],
+      name: 'nodes', scopes: ['nodes:read', 'nodes:write'],
       operations: [list, detail, edit],
     }))
   })
@@ -71,6 +71,20 @@ describe('TokenFormPage', () => {
     await userEvent.click(screen.getByRole('button',{name:'Сохранить'}))
     await screen.findByText('saved')
     expect(api.writes()).toEqual([{method:'PUT',path:'/api/api-tokens/demo',body:{expectedRevision:5,operations:[catalog[0]]}}])
+  })
+  it('переименование старого токена не меняет его права', async () => {
+    const existing = {id:'rename', name:'old-name', scopes:['users:read'], operations:null, revision:7, createdAt:'2026-01-01T00:00:00Z', lastUsedAt:null}
+    const api = stubServer({
+      'GET /api/api-tokens/rename': { body: existing },
+      'GET /api/api-tokens/operations': { body: { editable: true, monitoring: [], operations: [] } },
+      'PUT /api/api-tokens/rename': { body: { ...existing, name: 'new-name', revision: 8 } },
+    })
+    renderApp(<Routes><Route path="/account/tokens/:id" element={<TokenFormPage />} /><Route path="/account" element={<div>saved</div>} /></Routes>, { route: '/account/tokens/rename' })
+    const name = await screen.findByLabelText(/Имя/)
+    fireEvent.change(name, { target: { value: 'new-name' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await screen.findByText('saved')
+    expect(api.writes()).toEqual([{ method: 'PUT', path: '/api/api-tokens/rename', body: { expectedRevision: 7, name: 'new-name' } }])
   })
   it('при конфликте версии хранит имя в черновике и блокирует повтор до явного перечитывания', async () => {
     const existing = {id:'demo',name:'qa',scopes:[],operations:null,revision:3,createdAt:'2026-01-01T00:00:00Z',lastUsedAt:null}
@@ -100,6 +114,7 @@ describe('TokenFormPage', () => {
     stubServer({ 'POST /api/api-tokens': { status: 400, body: { error: 'VALIDATION_ERROR', message: 'bad name' } } })
     page()
     fireEvent.change(screen.getByLabelText(/Имя/), { target: { value: 'bot' } })
+    await userEvent.click(screen.getByRole('radio', { name: /Для бота/ }))
     await userEvent.click(issue())
     await screen.findByText(/bad name/)
     expect((screen.getByLabelText(/Имя/) as HTMLInputElement).value).toBe('bot')
@@ -110,7 +125,6 @@ describe('TokenFormPage', () => {
     page()
     fireEvent.change(screen.getByLabelText(/Имя/), { target: { value: 'bot' } })
     await userEvent.click(screen.getByRole('radio', { name: /Вручную/ }))
-    for (const scope of ['Юзеры: Чтение', 'Юзеры: Запись', 'Ссылки подписки юзера: Чтение', 'Сквады: Чтение']) await userEvent.click(screen.getByRole('checkbox', { name: scope }))
     await screen.findByText(/токен без прав не выпускается/)
     expect(issue().disabled).toBe(true)
     expect(s.writes()).toEqual([])
@@ -133,10 +147,19 @@ describe('TokenFormPage', () => {
     await waitFor(() => expect(s.writes()).toEqual([{ method: 'POST', path: '/api/api-tokens', body: { name: 'root', scopes: ['*'] } }]))
   })
 
+  it('A2: a new token requires an explicit permission choice before issue', () => {
+    stubServer({})
+    page()
+    fireEvent.change(screen.getByLabelText(/Имя/), { target: { value: 'bot' } })
+    expect(issue().disabled).toBe(true)
+    expect(screen.getByText(/выберите.*набор прав/i)).toBeTruthy()
+  })
+
   it('the default set goes as named scopes, the token shows once in a window', async () => {
     const s = stubServer({ 'POST /api/api-tokens': { body: issued } })
     page()
     fireEvent.change(screen.getByLabelText(/Имя/), { target: { value: 'bot' } })
+    await userEvent.click(screen.getByRole('radio', { name: /Для бота/ }))
     await userEvent.click(issue())
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toMatch(/icp_secret/)
@@ -154,6 +177,6 @@ describe('TokenFormPage', () => {
     for (const scope of ['Юзеры: Запись', 'Ссылки подписки юзера: Чтение', 'Сквады: Чтение']) await userEvent.click(screen.getByRole('checkbox', { name: scope }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Ноды: Запись' }))
     await userEvent.click(issue())
-    await waitFor(() => expect(s.writes()[0]?.body).toEqual({ name: 'ci', scopes: ['users:read', 'nodes:write'] }))
+    await waitFor(() => expect(s.writes()[0]?.body).toEqual({ name: 'ci', scopes: ['users:write', 'sub:read', 'squads:read', 'nodes:write'] }))
   })
 })

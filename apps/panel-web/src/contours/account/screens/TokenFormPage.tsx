@@ -61,12 +61,14 @@ function TokenEditor({original}:{original?:ApiToken}) {
   const [scopeFilter, setScopeFilter] = useState('')
   const [onlySelected, setOnlySelected] = useState(false)
   const [name, setName] = useState(original?.name ?? '')
-  const [set, setSet] = useState<TokenSet>(initialSet(original))
-  const [picked, setPicked] = useState<readonly string[]>(original?.scopes ?? BOT_SCOPES)
+  // A new token must not inherit a permission set implicitly.  Existing tokens
+  // keep their historical permissions when they are opened for a rename/edit.
+  const [set, setSet] = useState<TokenSet | null>(original ? initialSet(original) : null)
+  const [picked, setPicked] = useState<readonly string[]>(original?.scopes ?? [])
   const [failure, setFailure] = useState<string | null>(null)
   const [issued, setIssued] = useState<string | null>(null)
-  const scopes = scopesOf({ set, picked })
-  const body = tokenBody({ name, set, picked })
+  const scopes = set ? scopesOf({ set, picked }) : []
+  const body = set ? tokenBody({ name, set, picked }) : null
   const catalog = operations.data?.operations
   const enabled = catalog?.filter(op => scopes.includes(FULL) || scopes.includes(op.scope) || (scopes.includes('monitor:read') && operations.data?.monitoring.includes(op.id))).map(op => op.id) ?? []
   const selectedCount = restricted?.length ?? enabled.length
@@ -148,6 +150,7 @@ function TokenEditor({original}:{original?:ApiToken}) {
           </section>
           <section className={styles.panel}>
             <h2 className={styles.panelTitle}>{words.setTitle}</h2>
+            {!set && <p className={styles.amber}>{words.setChoiceRequired}</p>}
             <RadioRow name="set" title={words.setBot} description={words.setBotHint} checked={set === 'bot'} onSelect={() => preset('bot')} />
             {Boolean(operations.data?.monitoring.length) && <RadioRow name="set" title={words.setMonitor} description={words.setMonitorHint} checked={set === 'monitor'} onSelect={() => preset('monitor')} />}
             <RadioRow name="set" title={words.setFull} description={words.setFullHint} checked={set === 'full'} onSelect={() => preset('full')} />
