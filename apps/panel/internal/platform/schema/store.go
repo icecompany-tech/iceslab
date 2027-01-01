@@ -30,6 +30,12 @@ var platformMigrations embed.FS
 //go:embed migrations/memberships/00001_entry_roster_epochs.sql
 var entryRosterMigration string
 
+//go:embed migrations/memberships/00002_inbound_retirements.sql
+var inboundRetirementMigration string
+
+//go:embed migrations/memberships/00003_near_limits_receipts.sql
+var nearLimitsReceiptMigration string
+
 //go:embed migrations/metering/*.sql
 var meteringMigrations embed.FS
 
@@ -108,8 +114,20 @@ func Up(ctx context.Context, databaseURL string) error {
 	if _, err := db.ExecContext(ctx, "SELECT panel.install_awg_owner_hook()"); err != nil {
 		return fmt.Errorf("install AWG account history: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_awg_retired_account_key_hook()"); err != nil {
+		return fmt.Errorf("install retired AWG account key guard: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, "SELECT panel.install_awg_port_hooks()"); err != nil {
 		return fmt.Errorf("install AWG port guards: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_dedicated_cascade_hooks()"); err != nil {
+		return fmt.Errorf("install dedicated node cascade guards: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_dedicated_address_hooks()"); err != nil {
+		return fmt.Errorf("install dedicated address guards: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, "SELECT panel.install_dedicated_binding_hooks()"); err != nil {
+		return fmt.Errorf("install dedicated binding guards: %w", err)
 	}
 	return nil
 }
@@ -359,6 +377,12 @@ func UpMemberships(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger)
 	}
 	if _, err = conn.Exec(ctx, entryRosterMigration); err != nil {
 		return fmt.Errorf("create entry roster checkpoints: %w", err)
+	}
+	if _, err = conn.Exec(ctx, inboundRetirementMigration); err != nil {
+		return fmt.Errorf("create inbound retirement receipts: %w", err)
+	}
+	if _, err = conn.Exec(ctx, nearLimitsReceiptMigration); err != nil {
+		return fmt.Errorf("create near-limits receipts: %w", err)
 	}
 	return nil
 }
