@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -74,6 +75,71 @@ func ResetTraffic(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time
 		return 0, fmt.Errorf("clear user traffic usage: %w", err)
 	}
 	return previous, nil
+}
+
+// ImportUsage transfers exact counters for a staged subscriber before first
+// admission, with no local traffic evidence. The caller must use Read
+// Committed so the check after the locks sees an earlier collector's commit.
+// Match reset's lock order: subscriber before usage. When combining this with
+// subscriber edits, take their membership lock first. Connection metadata is
+// outside the transfer.
+func ImportUsage(ctx context.Context, tx pgx.Tx, in UsageTransfer) (bool, error) {
+	if tx == nil || !in.valid(time.Now()) {
+		return false, ErrUsageConflict
+	}
+
+	q := sqlcgen.New(tx)
+	_, err := q.LockMigrationUsageUser(ctx, sqlcgen.LockMigrationUsageUserParams{
+		UserID: in.UserID, SourceID: in.SourceID, LimitBytes: in.LimitBytes, Strategy: in.Strategy,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrUsageConflict
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock migration usage subscriber: %w", err)
+	}
+
+	row, err := q.LockMigrationUsage(ctx, in.UserID)
+	absent := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !absent {
+		return false, fmt.Errorf("lock migration usage: %w", err)
+	}
+	blocked, err := q.MigrationUsageHasLocalTraffic(ctx, in.UserID)
+	if err != nil {
+		return false, fmt.Errorf("check local traffic before usage import: %w", err)
+	}
+	if blocked {
+		return false, ErrUsageConflict
+	}
+	var current MigrationUsage
+	if !absent {
+		current = MigrationUsage{UsedBytes: row.UsedTrafficBytes, LifetimeBytes: row.LifetimeTrafficBytes, LastResetAt: row.LastTrafficResetAt}
+	}
+	if current.equal(in.After) {
+		return false, nil
+	}
+	if !current.equal(in.Before) {
+		return false, ErrUsageConflict
+	}
+
+	after := in.After
+	var affected int64
+	if absent {
+		affected, err = q.InsertMigrationUsage(ctx, sqlcgen.InsertMigrationUsageParams{
+			UserID: in.UserID, UsedBytes: after.UsedBytes, LifetimeBytes: after.LifetimeBytes, LastResetAt: after.LastResetAt,
+		})
+	} else {
+		affected, err = q.UpdateMigrationUsage(ctx, sqlcgen.UpdateMigrationUsageParams{
+			UserID: in.UserID, UsedBytes: after.UsedBytes, LifetimeBytes: after.LifetimeBytes, LastResetAt: after.LastResetAt,
+		})
+	}
+	if err != nil {
+		return false, fmt.Errorf("write migration usage: %w", err)
+	}
+	if affected != 1 {
+		return false, ErrUsageConflict
+	}
+	return true, nil
 }
 
 // PruneMinuteTraffic applies the scheduled retention window to node_minute_traffic.

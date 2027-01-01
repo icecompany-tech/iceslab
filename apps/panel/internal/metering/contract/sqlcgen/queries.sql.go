@@ -48,6 +48,80 @@ func (q *Queries) ForgetErasedUserSnapshots(ctx context.Context, ids []uuid.UUID
 	return err
 }
 
+const insertMigrationUsage = `-- name: InsertMigrationUsage :execrows
+INSERT INTO user_traffic (user_id, used_traffic_bytes, lifetime_traffic_bytes, last_traffic_reset_at)
+VALUES ($1::uuid, $2::bigint, $3::bigint, $4::timestamptz)
+ON CONFLICT (user_id) DO NOTHING
+`
+
+type InsertMigrationUsageParams struct {
+	UserID        uuid.UUID
+	UsedBytes     int64
+	LifetimeBytes int64
+	LastResetAt   *time.Time
+}
+
+func (q *Queries) InsertMigrationUsage(ctx context.Context, arg InsertMigrationUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMigrationUsage,
+		arg.UserID,
+		arg.UsedBytes,
+		arg.LifetimeBytes,
+		arg.LastResetAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockMigrationUsage = `-- name: LockMigrationUsage :one
+SELECT used_traffic_bytes, lifetime_traffic_bytes, last_traffic_reset_at
+FROM user_traffic WHERE user_id = $1::uuid
+FOR NO KEY UPDATE
+`
+
+type LockMigrationUsageRow struct {
+	UsedTrafficBytes     int64
+	LifetimeTrafficBytes int64
+	LastTrafficResetAt   *time.Time
+}
+
+func (q *Queries) LockMigrationUsage(ctx context.Context, userID uuid.UUID) (LockMigrationUsageRow, error) {
+	row := q.db.QueryRow(ctx, lockMigrationUsage, userID)
+	var i LockMigrationUsageRow
+	err := row.Scan(&i.UsedTrafficBytes, &i.LifetimeTrafficBytes, &i.LastTrafficResetAt)
+	return i, err
+}
+
+const lockMigrationUsageUser = `-- name: LockMigrationUsageUser :one
+SELECT id FROM users
+WHERE id = $1::uuid
+  AND source_id = $2::text
+  AND status = 'disabled' AND deleted_at IS NULL
+  AND traffic_limit_bytes IS NOT DISTINCT FROM $3::bigint
+  AND traffic_limit_strategy = $4::text
+FOR UPDATE
+`
+
+type LockMigrationUsageUserParams struct {
+	UserID     uuid.UUID
+	SourceID   string
+	LimitBytes *int64
+	Strategy   string
+}
+
+func (q *Queries) LockMigrationUsageUser(ctx context.Context, arg LockMigrationUsageUserParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockMigrationUsageUser,
+		arg.UserID,
+		arg.SourceID,
+		arg.LimitBytes,
+		arg.Strategy,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockTrafficUsedBytes = `-- name: LockTrafficUsedBytes :one
 SELECT used_traffic_bytes
 FROM user_traffic
@@ -60,6 +134,33 @@ func (q *Queries) LockTrafficUsedBytes(ctx context.Context, userID uuid.UUID) (i
 	var used_traffic_bytes int64
 	err := row.Scan(&used_traffic_bytes)
 	return used_traffic_bytes, err
+}
+
+const migrationUsageHasLocalTraffic = `-- name: MigrationUsageHasLocalTraffic :one
+SELECT (
+    current_setting('transaction_isolation') <> 'read committed'
+    OR EXISTS (
+        SELECT FROM user_traffic
+        WHERE user_id = $1::uuid
+          AND (online_at IS NOT NULL OR first_connected_at IS NOT NULL OR last_connected_node_id IS NOT NULL)
+    )
+    OR EXISTS (
+        SELECT FROM node_user_usage_history WHERE user_id = $1::uuid
+    )
+    OR EXISTS (
+        SELECT FROM node_user_traffic_snapshot
+        WHERE user_id = $1::uuid AND (cum_in > 0 OR cum_out > 0)
+    )
+)::boolean AS blocked
+`
+
+// Read after locking the subscriber and traffic rows. A fresh statement
+// snapshot sees a poll that committed while the subscriber lock was pending.
+func (q *Queries) MigrationUsageHasLocalTraffic(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, migrationUsageHasLocalTraffic, userID)
+	var blocked bool
+	err := row.Scan(&blocked)
+	return blocked, err
 }
 
 const pruneMinuteTraffic = `-- name: PruneMinuteTraffic :execrows
@@ -141,6 +242,34 @@ func (q *Queries) TrafficOf(ctx context.Context, userIds []uuid.UUID) ([]Traffic
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateMigrationUsage = `-- name: UpdateMigrationUsage :execrows
+UPDATE user_traffic
+SET used_traffic_bytes = $1::bigint,
+    lifetime_traffic_bytes = $2::bigint,
+    last_traffic_reset_at = $3::timestamptz
+WHERE user_id = $4::uuid
+`
+
+type UpdateMigrationUsageParams struct {
+	UsedBytes     int64
+	LifetimeBytes int64
+	LastResetAt   *time.Time
+	UserID        uuid.UUID
+}
+
+func (q *Queries) UpdateMigrationUsage(ctx context.Context, arg UpdateMigrationUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMigrationUsage,
+		arg.UsedBytes,
+		arg.LifetimeBytes,
+		arg.LastResetAt,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const usageDays = `-- name: UsageDays :many
