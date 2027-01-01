@@ -1,6 +1,6 @@
 # GHCR-only override for docker-compose.go.yml.
-# scripts/ops/go-images.sh must create all four image variables from one
-# verified commit before this file is used. The base file remains local-build.
+# Use backend, frontend and sub digests verified against the same commit.
+# The node image belongs on a separate host. The base file supports local builds.
 x-ghcr-backend: &ghcr-backend "${GO_PANEL_IMAGE:?run go-images.sh first}"
 x-ghcr-web: &ghcr-web "${GO_WEB_IMAGE:?run go-images.sh first}"
 x-ghcr-sub: &ghcr-sub "${GO_SUB_IMAGE:?run go-images.sh first}"
