@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/alerts/webhooks/sqlcgen"
 )
 
 // nearLimitsDelivery is a durable, recipient-bound daily operator digest.
@@ -24,7 +25,7 @@ type nearLimitsWorker struct {
 	river.WorkerDefaults[nearLimitsDelivery]
 	chatID string
 	chat   telegramSender
-	pool   *pgxpool.Pool
+	pool   sqlcgen.DBTX
 }
 
 type telegramSender interface {

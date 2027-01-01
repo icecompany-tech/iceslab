@@ -480,6 +480,18 @@ sql:
         out: internal/views/queues/sqlcgen
 
   - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/memberships/00001_entry_roster_epochs.sql
+      - internal/platform/schema/migrations/memberships/00003_near_limits_receipts.sql
+    queries: internal/alerts/webhooks/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/alerts/webhooks/sqlcgen
+
+  - engine: postgresql
     schema: db/public.sql
     queries: internal/fleet/coreinstall/queries.sql
     gen:

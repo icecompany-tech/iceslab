@@ -114,6 +114,9 @@ func ownerOf(table, column string) string {
 	if table == "panel.subscription_journal_streams" {
 		return "delivery"
 	}
+	if table == "panel.near_limits_receipts" {
+		return "alerts"
+	}
 	switch table {
 	case "panel.traffic_reset_windows", "panel.traffic_calendar_reset_times",
 		"panel.orphan_reconcile_receipts", "panel.cutover_reconcile_receipts":
@@ -272,6 +275,9 @@ func TestTheRegistryCheckItself(t *testing.T) {
 		{"copy into another's", "delivery", `COPY users (id, username) FROM STDIN;`, true},
 		{"copy into own", "delivery", `COPY subscription_request_history FROM STDIN;`, false},
 		{"copy out of another's is a read", "delivery", `COPY users TO STDOUT;`, false},
+		{"alerts receipt", "alerts", `INSERT INTO panel.near_limits_receipts (recipient, day, job_id, attempt, state) VALUES ($1, $2, $3, $4, $5);`, false},
+		{"another context alerts receipt", "delivery", `INSERT INTO panel.near_limits_receipts (recipient, day, job_id, attempt, state) VALUES ($1, $2, $3, $4, $5);`, true},
+		{"unknown receipt lookalike", "alerts", `INSERT INTO panel.near_limits_receipts_shadow (recipient) VALUES ($1);`, true},
 	} {
 		if got := len(wrongWrites(c.ctx, c.sql)) > 0; got != c.bad {
 			t.Errorf("%s: broken = %v, want %v (%v)", c.name, got, c.bad, wrongWrites(c.ctx, c.sql))
