@@ -20,8 +20,7 @@ func documentTokenWrite(op *huma.Operation, create bool) *huma.Operation {
 	}
 	body := &huma.Schema{Type: "object", Properties: fields}
 	if create {
-		body.Required = []string{"name"}
-		body.DependentRequired = map[string][]string{"operations": {"scopes"}}
+		body.Required = []string{"name", "scopes"}
 	} else {
 		fields["expectedRevision"] = &huma.Schema{Type: "integer", Minimum: new(1.0)}
 		body.Required = []string{"expectedRevision"}

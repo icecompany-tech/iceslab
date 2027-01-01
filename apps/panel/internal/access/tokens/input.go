@@ -144,8 +144,12 @@ func readEdit(ctx context.Context, create bool) (edit, *httpjson.Answer) {
 	data.operations = f.stringList("operations")
 	_, data.setOperations = obj["operations"]
 	if create {
-		if _, set := obj["scopes"]; !set && data.setOperations && !f.invalidType {
-			f.custom([]any{}, "Choose scopes for an operation selection")
+		if _, set := obj["scopes"]; !set {
+			if data.setOperations && !f.invalidType {
+				f.custom([]any{}, "Choose scopes for an operation selection")
+			} else {
+				f.wrong("array", []any{"scopes"}, httpjson.AbsentBody{})
+			}
 		}
 	} else {
 		rev, exists := obj["expectedRevision"]

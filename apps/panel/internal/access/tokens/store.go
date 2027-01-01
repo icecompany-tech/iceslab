@@ -188,8 +188,11 @@ type Created struct {
 }
 
 func (s *Store) create(ctx context.Context, admin uuid.UUID, input edit) (Created, *httpjson.Answer, error) {
-	if input.scopes == nil {
-		input.scopes = []string{}
+	// Empty scopes are reserved for already-issued legacy grants.
+	if len(input.scopes) == 0 {
+		var fields tokenFields
+		fields.length("array", []any{"scopes"}, 0, 1, 32)
+		return Created{}, httpjson.Refused(400, fields.Refusal()), nil
 	}
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
