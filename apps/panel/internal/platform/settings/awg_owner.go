@@ -4,8 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
-	"path/filepath"
-	"runtime"
+
 	"strings"
 
 	"github.com/google/uuid"
@@ -21,7 +20,7 @@ type AWGOwner struct {
 	ClientSHA256                                         [32]byte
 	NodeID, ProfileID, BindingID                         uuid.UUID
 	Host                                                 netip.Addr
-	Generation3                                          bool
+	Generation3, RequireLease                            bool
 }
 
 // AWGOwnerFromEnv requires explicit owner-service settings and uses the stand
@@ -41,33 +40,18 @@ func AWGOwnerFromEnv(lookup func(string) (string, bool)) (AWGOwner, error) {
 		}
 		return value
 	}
-	cfg := AWGOwner{DatabaseURL: db, Listen: get("LISTEN")}
-	addr, err := netip.ParseAddrPort(cfg.Listen)
-	if err != nil || addr.String() != cfg.Listen || addr.Port() == 0 ||
-		!addr.Addr().IsLoopback() || addr.Addr().Zone() != "" || addr.Addr().Is4In6() {
-		return AWGOwner{}, awgOwnerSettingError("LISTEN", "must be a canonical loopback IP and nonzero port")
-	}
-
-	paths := []struct {
-		key string
-		dst *string
-	}{
-		{"CERT_FILE", &cfg.CertFile},
-		{"KEY_FILE", &cfg.KeyFile},
-		{"CLIENT_CA_FILE", &cfg.ClientCAFile},
-	}
-	for i, path := range paths {
-		value := get(path.key)
-		if !filepath.IsAbs(value) || filepath.Clean(value) != value || strings.ContainsRune(value, 0) {
-			return AWGOwner{}, awgOwnerSettingError(path.key, "must be an absolute clean path")
+	cfg := AWGOwner{DatabaseURL: db}
+	if v, set := lookup(awgOwnerEnvPrefix + "REQUIRE_LEASE"); set {
+		if v != "1" {
+			return AWGOwner{}, awgOwnerSettingError("REQUIRE_LEASE", "must be 1 when set")
 		}
-		for _, prior := range paths[:i] {
-			if value == *prior.dst || (runtime.GOOS == "windows" && strings.EqualFold(value, *prior.dst)) {
-				return AWGOwner{}, awgOwnerSettingError(path.key, "must be distinct from the other TLS paths")
-			}
-		}
-		*path.dst = value
+		cfg.RequireLease = true
 	}
+	listener, err := readPrivateAWG(get, awgOwnerSettingError)
+	if err != nil {
+		return AWGOwner{}, err
+	}
+	cfg.Listen, cfg.CertFile, cfg.KeyFile, cfg.ClientCAFile = listener.Listen, listener.CertFile, listener.KeyFile, listener.ClientCAFile
 
 	pin := get("CLIENT_SHA256")
 	if len(pin) != hex.EncodedLen(len(cfg.ClientSHA256)) || pin != strings.ToLower(pin) {

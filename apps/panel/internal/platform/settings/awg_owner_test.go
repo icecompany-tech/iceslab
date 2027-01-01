@@ -33,6 +33,14 @@ func awgOwnerTestEnv(t *testing.T) map[string]string {
 }
 
 func TestAWGOwnerFromEnv(t *testing.T) {
+	values := awgOwnerTestEnv(t)
+	for _, v := range []string{"", "0", "true", "1 ", "1"} {
+		values[awgEnv+"REQUIRE_LEASE"] = v
+		got, err := settings.AWGOwnerFromEnv(env(values))
+		if (err == nil) != (v == "1") || got.RequireLease != (v == "1") {
+			t.Fatal("invalid explicit lease policy")
+		}
+	}
 	for _, tc := range []struct {
 		name, listen, generation string
 		three                    bool
