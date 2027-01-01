@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 die() { printf 'iceslab: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
-    --help|-h) echo 'usage: [ICESLAB_RELEASE=vX.Y.Z] GO_PROJECT=iceslab-go bash scripts/iceslab.sh deploy-go [--cache|--no-cache]'; exit 0 ;;
+    --help|-h) echo 'usage: [GO_IMAGE_SOURCE=ghcr|build] [ICESLAB_RELEASE=vX.Y.Z] GO_PROJECT=iceslab-go bash scripts/iceslab.sh deploy-go [--cache|--no-cache]'; exit 0 ;;
     --no-cache) build=(--no-cache); shift ;;
     --cache) build=(); shift ;;
     '') build=() ;;
@@ -15,11 +15,13 @@ project=${GO_PROJECT:-iceslab-go}
 [[ $project =~ ^iceslab-go(-[a-z0-9]+)*$ ]] || die 'invalid project'
 go_cutover_guard=${GO_LEGACY_CUTOVER_GUARD:-}
 install_root=${GO_INSTALL_ROOT:-}
+requested_image_source=${GO_IMAGE_SOURCE-}
+[[ ! -v GO_IMAGE_SOURCE || $requested_image_source == ghcr || $requested_image_source == build ]] || die 'invalid GO_IMAGE_SOURCE'
 for key in ${!GO_@} ${!COMPOSE_@}; do unset "$key"; done
 ops=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 base=${install_root:-/opt/$project}
 [[ "$base" = /* && "$base" != / && "$base" != *$'\n'* ]] || die 'invalid Go installation root'
-[[ ! -L $base && ! -L $base/src && -f $base/installed && -f $base/go.env ]] || die 'no completed Go installation'
+[[ ! -L $base && ! -L $base/src && -f $base/installed && -f $base/go.env && ! -L $base/go.env ]] || die 'no completed Go installation'
 source "$ops/go-route.sh"
 legacy_root=$(go_route_inventory_root) || die 'ICESLAB_DIR and ICESLAB_LEGACY_DIR must name the same legacy root'
 cutover_lock=$(go_route_lock_path)
@@ -59,7 +61,73 @@ extra=()
 for f in storage.yml edge.yml; do
     if [[ -f $f ]]; then extra+=(-f "$base/$f"); fi
 done
-dc() { docker compose -p "$project" --env-file go.env -f src/docker-compose.go.yml "${extra[@]}" "$@"; }
+edge_expected=0
+if [[ -f edge.yml ]]; then edge_expected=1; fi
+postgres_data_dir=/var/lib/postgresql/data
+# Read only deploy-owned settings. Dotenv aliases must not hide or duplicate pins.
+image_env() {
+    awk -v operation="$2" '
+    {
+        key = $0
+        sub(/^[[:space:]]*(export[[:space:]]+)?/, "", key)
+        sub(/[[:space:]=:].*$/, "", key)
+        owned = key ~ /^GO_(IMAGE_(SOURCE|SHA)|(PANEL|WEB|SUB)_IMAGE)$/
+        if (operation == "keep") {
+            if (!owned) print
+            next
+        }
+        if (!owned || (operation == "mode" && key != "GO_IMAGE_SOURCE") ||
+            (operation == "refs" && key == "GO_IMAGE_SOURCE")) next
+        if (seen[key]++ || index($0, key "=") != 1) invalid = 1
+        value[key] = substr($0, length(key) + 2)
+        sub(/\r$/, "", value[key])
+    }
+    END {
+        if (invalid) exit 1
+        if (operation == "mode") {
+            mode = ("GO_IMAGE_SOURCE" in value) ? value["GO_IMAGE_SOURCE"] : "build"
+            if (mode != "build" && mode != "ghcr") exit 1
+            print mode
+        }
+        if (operation == "refs") {
+            print value["GO_IMAGE_SHA"], value["GO_PANEL_IMAGE"], value["GO_WEB_IMAGE"], value["GO_SUB_IMAGE"]
+        }
+    }' "$1"
+}
+
+panel_refs() {
+    local fields sha panel web sub
+    fields=$(image_env "$1" refs) || return 1
+    read -r sha panel web sub <<<"$fields"
+    [[ $fields == "$sha $panel $web $sub" && $sha == "$2" && $sha =~ ^[0-9a-f]{40}$ &&
+        $panel =~ ^ghcr\.io/icecompany-tech/iceslab-backend@sha256:[0-9a-f]{64}$ &&
+        $web =~ ^ghcr\.io/icecompany-tech/iceslab-frontend@sha256:[0-9a-f]{64}$ &&
+        $sub =~ ^ghcr\.io/icecompany-tech/iceslab-sub@sha256:[0-9a-f]{64}$ ]] || return 1
+    printf '%s %s %s\n' "$panel" "$web" "$sub"
+}
+
+installed_image_source=$(image_env go.env mode) || die 'invalid saved GO_IMAGE_SOURCE'
+image_source=${requested_image_source:-$installed_image_source}
+active_image_source=$installed_image_source
+ghcr_exec() {
+    local key
+    local -a clean_env=("PATH=$PATH" "HOME=${HOME:-}")
+    for key in DOCKER_CONFIG DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH; do
+        if [[ -n ${!key:-} ]]; then clean_env+=("$key=${!key}"); fi
+    done
+    env -i "${clean_env[@]}" "$@"
+}
+compose_for() {
+    local source=$1 checkout=$2 env_file=$3
+    shift 3
+    local -a command=(docker compose -p "$project" --env-file "$env_file" -f "$checkout/docker-compose.go.yml")
+    if [[ $source == ghcr ]]; then
+        ghcr_exec "${command[@]}" -f "$checkout/docker-compose.go-ghcr.yml" "${extra[@]}" "$@"
+    else
+        "${command[@]}" "${extra[@]}" "$@"
+    fi
+}
+dc() { compose_for "$active_image_source" src go.env "$@"; }
 write_installed_value() {
     local value=$1 tmp
     tmp=$(mktemp "$base/.installed.XXXXXXXX") || return 1
@@ -128,31 +196,208 @@ for f in storage.yml edge.yml Caddyfile; do
     if [[ -f $f ]]; then cp "$f" "$saved/"; fi
 done
 # The staging checkout includes its own git metadata. Only public files use 022.
-(umask 022; git clone --quiet --depth=1 --single-branch --branch "$release" "$repo" "$saved/next")
-[[ $(git -C "$saved/next" rev-parse HEAD) == "$target" ]] || die 'branch moved during build preparation'
-sed -E '/^GO_(PANEL|WEB|SUB)_IMAGE=/d' go.env >"$saved/next.env"
-printf '\nGO_PANEL_IMAGE=iceslab-backend:%s\nGO_WEB_IMAGE=iceslab-frontend:%s\nGO_SUB_IMAGE=iceslab-sub:%s\n' \
-    "$tag" "$tag" "$tag" >>"$saved/next.env"
-stage() { docker compose -p "$project" --env-file "$saved/next.env" -f "$saved/next/docker-compose.go.yml" "${extra[@]}" "$@"; }
-stage config --format json | python3 -c '
-import json, sys
-services = json.load(sys.stdin)["services"]
-tag = sys.argv[1]
-panel, web, sub = ("iceslab-" + role + ":" + tag for role in ("backend", "frontend", "sub"))
-if (
-    any(services[role]["image"] != panel for role in ("api", "migrate", "scheduler", "geo", "memberships", "notifications"))
-    or services["frontend"]["image"] != web or services["sub"]["image"] != sub
-    or services["sub"]["command"] != ["sub"]
-    or (services["sub"].get("build") or {}).get("target") != "sub"
-):
-    sys.exit("candidate has an invalid backend, frontend or subscription image layout")
-' "$tag" || die 'cannot resolve candidate images'
+if [[ $image_source == ghcr ]]; then
+    (umask 022
+     git clone --quiet --filter=blob:none --depth=1 --no-checkout --single-branch --branch "$release" "$repo" "$saved/next"
+     # Keep these paths in sync with the sparse checkout in install-go.sh.
+     printf '%s\n' /docker-compose.go.yml /docker-compose.go-ghcr.yml /scripts/ /apps/panel/Dockerfile |
+         git -C "$saved/next" sparse-checkout set --no-cone --stdin
+     git -C "$saved/next" checkout --quiet)
+else
+    (umask 022; git clone --quiet --depth=1 --single-branch --branch "$release" "$repo" "$saved/next")
+fi
+
+verify_ghcr_checkout() {
+    local checkout=$1 dirty legacy file
+    dirty=$(git -C "$checkout" status --porcelain) || return 1
+    legacy=$(git -C "$checkout" ls-tree --name-only "$target" -- apps/panel-backend apps/panel-frontend .env.production) || return 1
+    [[ -z $dirty && -z $legacy && ! -L "$checkout/scripts" && ! -L "$checkout/scripts/ops" &&
+        ! -L "$checkout/apps" && ! -L "$checkout/apps/panel" &&
+        $(git -C "$checkout" rev-parse HEAD) == "$target" ]] || return 1
+    for file in docker-compose.go.yml docker-compose.go-ghcr.yml apps/panel/Dockerfile \
+        scripts/iceslab.sh scripts/ops/{deploy-go.sh,go-route.sh,go-workers.sh,go-images.sh,go-recover.py,enable-go-recovery.sh}; do
+        [[ -f "$checkout/$file" && ! -L "$checkout/$file" ]] || return 1
+    done
+}
+
+[[ $(git -C "$saved/next" rev-parse HEAD) == "$target" ]] || die 'branch moved during image preparation'
+if [[ $image_source == ghcr ]]; then
+    verify_ghcr_checkout "$saved/next" || die 'GHCR checkout is dirty, incomplete or contains legacy files'
+fi
 version=$release
 if [[ $release == blackhole ]]; then
     version=${target:0:7}
 else
     [[ -z $(git -C "$saved/next" branch --show-current) && $(git -C "$saved/next" rev-parse --verify "$ref^{commit}") == "$target" ]] || die 'release checkout mismatch'
 fi
+
+# Both the fetch and the repeat verifier run the helper from the pinned candidate.
+candidate_image_tool() {
+    local checkout=$1 file=scripts/ops/go-images.sh expected actual
+    shift
+    [[ ! -L "$checkout/scripts" && ! -L "$checkout/scripts/ops" &&
+        -f "$checkout/$file" && ! -L "$checkout/$file" ]] || return 1
+    expected=$(git -C "$checkout" rev-parse --verify "$target:$file") || return 1
+    actual=$(git -C "$checkout" hash-object --no-filters -- "$file") || return 1
+    [[ $actual == "$expected" ]] || return 1
+    ghcr_exec bash "$checkout/$file" "$@"
+}
+
+checked_panel_ids() {
+    local checkout=$1 sha=$2 env_file=$3 ids backend frontend sub
+    local digest='sha256:[0-9a-f]{64}'
+    ids=$(candidate_image_tool "$checkout" verify-panel "$sha" "$env_file" && printf '.') || return 1
+    [[ $ids == *$'\n.' ]] || return 1
+    ids=${ids%$'\n.'}
+    [[ $ids =~ ^$digest\ $digest\ $digest$ ]] || return 1
+    read -r backend frontend sub <<<"$ids"
+    [[ $backend != "$frontend" && $backend != "$sub" && $frontend != "$sub" ]] || return 1
+    printf '%s\n' "$ids"
+}
+
+container_image_matches() {
+    local service=$1 id=$2 images=$3 backend frontend sub expected
+    read -r backend frontend sub <<<"$images"
+    case "$service" in
+        api|migrate|scheduler|geo|memberships|notifications) expected=$backend ;;
+        frontend) expected=$frontend ;;
+        sub) expected=$sub ;;
+        *) return 0 ;;
+    esac
+    [[ $(ghcr_exec docker inspect -f '{{.Image}}' "$id") == "$expected" ]]
+}
+
+capture_old_storage() {
+    local pg_id redis_id data_dir format='{"mounts":{{json .Mounts}},"configured":{{json .HostConfig.Mounts}}}'
+    pg_id=$(dc ps -q --status running postgres) || return 1
+    redis_id=$(dc ps -q --status running redis) || return 1
+    [[ $pg_id == "${old_running_ids[postgres]}" && $redis_id == "${old_running_ids[redis]}" ]] || return 1
+    postgres_mounts=$(ghcr_exec docker inspect -f "$format" "$pg_id") || return 1
+    redis_mounts=$(ghcr_exec docker inspect -f "$format" "$redis_id") || return 1
+    # A different PGDATA can initialize an empty cluster on the correct volume.
+    data_dir=$(dc exec -T postgres sh -ec '
+        unset PGHOSTADDR PGSERVICE PGOPTIONS
+        exec psql -X -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5432 \
+            -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SHOW data_directory"
+    ') || return 1
+    [[ $data_dir == "$postgres_data_dir" ]]
+}
+
+panel_layout() {
+    local -a parser=(python3)
+    if [[ $1 == ghcr ]]; then parser=(ghcr_exec python3 -I); fi
+    "${parser[@]}" -c '
+import json, sys
+mode, panel, web, sub, port, edge, postgres, redis, pgdata = sys.argv[1:]
+config = json.load(sys.stdin)
+services = config["services"]
+expected = dict.fromkeys(("api", "migrate", "scheduler", "geo", "memberships", "notifications"), panel)
+expected.update(frontend=web, sub=sub)
+if any(services.get(role, {}).get("image") != ref for role, ref in expected.items()):
+    sys.exit("invalid backend, frontend or subscription image layout")
+if services["sub"].get("command") != ["sub"]:
+    sys.exit("invalid subscription command")
+if mode == "build":
+    if (services["sub"].get("build") or {}).get("target") != "sub":
+        sys.exit("invalid subscription build target")
+else:
+    infra = {"postgres": "postgres:16-alpine", "redis": "redis:7-alpine"}
+    if edge == "1":
+        infra["edge"] = "caddy:2-alpine"
+    if set(services) != set(expected) | set(infra):
+        sys.exit("unexpected GHCR Compose service inventory")
+    for role, image in (expected | infra).items():
+        service = services[role]
+        if service.get("image") != image or service.get("build") is not None or service.get("provider") is not None:
+            sys.exit("unexpected GHCR Compose image, build or provider")
+        if role != "edge" and service.get("pull_policy") != "never":
+            sys.exit("unexpected pull policy in GHCR Compose")
+    postgres_service = services["postgres"]
+    environment = postgres_service.get("environment") or {}
+    if (not isinstance(environment, dict) or environment.get("PGDATA", pgdata) != pgdata
+            or postgres_service.get("entrypoint") is not None or postgres_service.get("command") is not None):
+        sys.exit("GHCR Compose changes the PostgreSQL data directory or startup")
+    ports = services["api"].get("ports", [])
+    if (len(ports) != 1 or ports[0].get("host_ip") != "127.0.0.1"
+            or str(ports[0].get("published")) != port or ports[0].get("target") != 80
+            or ports[0].get("protocol", "tcp") != "tcp"):
+        sys.exit("invalid GHCR API publication")
+
+    def data_mount(mounts, key, target):
+        exact = [mount for mount in mounts if mount.get(key) == target]
+        if len(exact) != 1 or any(mount.get(key, "").startswith(target + "/") for mount in mounts):
+            return {}
+        return exact[0]
+
+    for role, target, inspected in (("postgres", pgdata, postgres), ("redis", "/data", redis)):
+        before = json.loads(inspected)
+        current = data_mount(before["mounts"], "Destination", target)
+        planned = data_mount(services[role].get("volumes", []), "target", target)
+        kind = planned.get("type")
+        source = planned.get("source", "")
+        configured = before.get("configured") or []
+        old_subpath = any(m.get("Target") == target and (m.get("VolumeOptions") or {}).get("Subpath")
+                         for m in configured)
+        if kind == "volume":
+            name = config.get("volumes", {}).get(source, {}).get("name")
+            matches = bool(name) and current.get("Name") == name
+            matches = matches and not (planned.get("volume") or {}).get("subpath") and not old_subpath
+        elif kind == "bind":
+            matches = source.startswith("/") and current.get("Source") == source
+        else:
+            matches = False
+        if not matches or current.get("Type") != kind or current.get("RW") is not True or planned.get("read_only"):
+            sys.exit("GHCR Compose changes the " + role + " data mount")
+' "$@" "$port" "$edge_expected" "${postgres_mounts:-}" "${redis_mounts:-}" "$postgres_data_dir"
+}
+
+verify_previous_ghcr() {
+    local refs ids service mode
+    mode=$(image_env "$base/go.env" mode) || return 1
+    refs=$(panel_refs "$base/go.env" "$old") || return 1
+    ids=$(checked_panel_ids "$saved/next" "$old" "$base/go.env") || return 1
+    [[ $mode == ghcr && $refs == "$previous_panel_refs" && $ids == "$previous_panel_ids" ]] || return 1
+    for service in "${old_running_services[@]}"; do
+        container_image_matches "$service" "${old_running_ids[$service]}" "$ids" || return 1
+    done
+    dc config --format json | panel_layout ghcr "$old_panel" "$old_web" "$old_sub"
+}
+
+previous_panel_refs=''
+previous_panel_ids=''
+if [[ $image_source == ghcr || $installed_image_source == ghcr ]]; then
+    capture_old_storage || die 'cannot verify current database mounts or PostgreSQL data directory'
+fi
+if [[ $installed_image_source == ghcr ]]; then
+    [[ $(image_env "$saved/go.env" mode) == ghcr ]] || die 'saved GHCR mode changed'
+    previous_panel_refs=$(panel_refs "$saved/go.env" "$old") || die 'installed GHCR refs do not match the installed revision'
+    previous_panel_ids=$(checked_panel_ids "$saved/next" "$old" "$saved/go.env") || die 'installed GHCR images are unavailable or unverified'
+    read -r old_panel old_web old_sub <<<"$previous_panel_refs"
+    verify_previous_ghcr || die 'installed GHCR refs, images or Compose containers do not match'
+fi
+
+panel_ref=iceslab-backend:$tag
+web_ref=iceslab-frontend:$tag
+sub_ref=iceslab-sub:$tag
+if [[ $image_source == ghcr ]]; then
+    pins="$saved/panel-images.env"
+    candidate_image_tool "$saved/next" pull-panel "$target" "$pins" || die 'cannot pull verified GHCR panel images'
+    [[ -f $pins && ! -L $pins ]] || die 'missing verified GHCR image file'
+    refs=$(panel_refs "$pins" "$target") || die 'invalid candidate GHCR refs'
+    read -r panel_ref web_ref sub_ref <<<"$refs"
+    mapfile -t pin_lines <"$pins"
+    [[ ${#pin_lines[@]} == 4 && ${pin_lines[0]} == "GO_PANEL_IMAGE=$panel_ref" &&
+        ${pin_lines[1]} == "GO_WEB_IMAGE=$web_ref" && ${pin_lines[2]} == "GO_SUB_IMAGE=$sub_ref" &&
+        ${pin_lines[3]} == "GO_IMAGE_SHA=$target" ]] || die 'invalid candidate GHCR image file'
+fi
+image_env "$saved/go.env" keep >"$saved/next.env"
+{
+    printf '\nGO_PANEL_IMAGE=%s\nGO_WEB_IMAGE=%s\nGO_SUB_IMAGE=%s\n' "$panel_ref" "$web_ref" "$sub_ref"
+    if [[ $image_source == ghcr ]]; then printf 'GO_IMAGE_SHA=%s\n' "$target"; fi
+    printf 'GO_IMAGE_SOURCE=%s\n' "$image_source"
+} >>"$saved/next.env"
+stage() { compose_for "$image_source" "$saved/next" "$saved/next.env" "$@"; }
+stage config --format json | panel_layout "$image_source" "$panel_ref" "$web_ref" "$sub_ref" || die 'cannot resolve candidate images'
 legacy_queue_preflight() {
     local checkout=$1 gate=$2 file expected actual
     [[ ! -L "$checkout/scripts" && ! -L "$checkout/scripts/ops" ]] || return 1
@@ -167,19 +412,28 @@ legacy_queue_preflight() {
 if [[ -n "$cutover_gate" ]]; then
     legacy_queue_preflight "$saved/next" "$cutover_gate" || die 'legacy queue preflight failed before stopping Go services'
 fi
-go_build_overlay migrate "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
-go_build_overlay sub "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" sub
-go_build_overlay frontend "$target" | stage -f - build "${build[@]}" frontend
+if [[ $image_source == build ]]; then
+    go_build_overlay migrate "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
+    go_build_overlay sub "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" sub
+    go_build_overlay frontend "$target" | stage -f - build "${build[@]}" frontend
+fi
 
 candidate_images() {
-    local backend frontend sub
+    local checkout=$1 env_file=$2 backend frontend sub refs mode
+    if [[ $image_source == ghcr ]]; then
+        mode=$(image_env "$env_file" mode) || return 1
+        refs=$(panel_refs "$env_file" "$target") || return 1
+        [[ $mode == ghcr && $refs == "$panel_ref $web_ref $sub_ref" ]] || return 1
+        checked_panel_ids "$checkout" "$target" "$env_file"
+        return
+    fi
     backend=$(go_local_image_id "iceslab-backend:$tag" migrate "$target") || die 'candidate backend image does not match target revision and role'
     frontend=$(go_local_image_id "iceslab-frontend:$tag" frontend "$target") || die 'candidate frontend image does not match target revision and role'
     sub=$(go_local_image_id "iceslab-sub:$tag" sub "$target") || die 'candidate subscription image does not match target revision and role'
     [[ $backend != "$frontend" && $backend != "$sub" && $frontend != "$sub" ]] || die 'candidate images share an ID'
     printf '%s\n' "$backend" "$frontend" "$sub"
 }
-built_images=$(candidate_images) || die 'candidate image verification failed'
+candidate_ids=$(candidate_images "$saved/next" "$saved/next.env") || die 'candidate image verification failed'
 
 declare -a recovery_start_ids=()
 declare -a recovery_started_ids=()
@@ -210,6 +464,9 @@ recovery_preflight() {
         [[ $working_dir == "$base/src" ]] || return 1
         compose_service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || return 1
         [[ $compose_service == "$service" ]] || return 1
+        if [[ $installed_image_source == ghcr ]]; then
+            container_image_matches "$service" "$id" "$previous_panel_ids" || return 1
+        fi
         state=$(docker inspect -f '{{.State.Status}}' "$id" 2>/dev/null) || return 1
         case $state in
             running)
@@ -518,7 +775,17 @@ EOF
     fi
     exit "$rc"
 }
-[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before stopping current services'
+if [[ $image_source == ghcr || $installed_image_source == ghcr ]]; then
+    capture_old_storage || die 'current database mounts or PostgreSQL data directory changed before stop'
+fi
+if [[ $installed_image_source == ghcr ]]; then
+    verify_previous_ghcr || die 'installed GHCR refs, images or containers changed before stop'
+fi
+if [[ $image_source == ghcr ]]; then
+    stage config --format json | panel_layout ghcr "$panel_ref" "$web_ref" "$sub_ref" ||
+        die 'candidate GHCR Compose or current storage changed before stop'
+fi
+[[ $(candidate_images "$saved/next" "$saved/next.env") == "$candidate_ids" ]] || die 'candidate images changed before stopping current services'
 installed_pending="iceslab-update-pending:$project:$(date -u +%Y%m%dT%H%M%SZ)"
 migration_phase=before-first-stop
 trap pre_migration_failure EXIT
@@ -561,20 +828,25 @@ dc exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --
 dc exec -T postgres pg_restore -l <"$saved/postgres.dump" >/dev/null
 dc exec -T redis sh -ec 'p=$(mktemp); trap "rm -f -- $p" EXIT; redis-cli --rdb "$p" >/dev/null; redis-check-rdb "$p" >/dev/null; cat "$p"' >"$saved/redis.rdb"
 [[ -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]] || die 'empty database backup'
-[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before switching checkout'
+[[ $(candidate_images "$saved/next" "$saved/next.env") == "$candidate_ids" ]] || die 'candidate images changed before switching checkout'
 migration_phase=attempted
 trap rollback EXIT
 dc down --timeout 30
 mv -T src "$saved/src"
 mv -T "$saved/next" src
 mv -T "$saved/next.env" go.env
+active_image_source=$image_source
 [[ $(git -C src rev-parse HEAD) == "$target" ]] || die 'staged checkout SHA changed before writer start'
 if [[ -n "$cutover_gate" ]]; then
     legacy_source_sha=$(go_route_git_sha "$legacy_root") || die 'legacy source SHA is not verifiable before Go writer start'
     legacy_writers_stopped "$legacy_root" || die 'legacy writers or migrate became active before Go writer start'
     go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$target" || die 'legacy-to-Go gate changed before Go writer start'
 fi
-[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before writer start'
+[[ $(candidate_images "$base/src" "$base/go.env") == "$candidate_ids" ]] || die 'candidate images changed before writer start'
+if [[ $image_source == ghcr ]]; then
+    verify_ghcr_checkout "$base/src" || die 'GHCR checkout changed before writer start'
+    dc config --format json | panel_layout ghcr "$panel_ref" "$web_ref" "$sub_ref" || die 'active GHCR Compose references changed before writer start'
+fi
 if [[ -n "$cutover_gate" ]]; then
     cutover_ready() {
         go_cutover_gate_valid "$@" &&
@@ -584,7 +856,18 @@ if [[ -n "$cutover_gate" ]]; then
 fi
 dc up -d --no-build --pull never --wait --wait-timeout 120 postgres redis
 mark_worker_launch || die 'cannot read worker launch time'
+if [[ $image_source == ghcr ]]; then
+    dc config --format json | panel_layout ghcr "$panel_ref" "$web_ref" "$sub_ref" || die 'active GHCR Compose references changed before activation'
+    [[ $(candidate_images "$base/src" "$base/go.env") == "$candidate_ids" ]] || die 'GHCR image IDs changed before activation'
+fi
 dc up -d --no-build --pull never --wait --wait-timeout 180
+if [[ $image_source == ghcr ]]; then
+    for service in migrate api sub frontend memberships scheduler geo notifications; do
+        id=$(dc ps -a -q "$service") || die "cannot inventory activated GHCR service: $service"
+        [[ $id =~ ^[a-f0-9]+$ ]] && container_image_matches "$service" "$id" "$candidate_ids" ||
+            die "activated GHCR service has an unexpected image ID: $service"
+    done
+fi
 health || die 'new API failed health check'
 workers_ready || die 'new Go workers did not pass process and River freshness checks'
 

@@ -21,13 +21,38 @@ printf 'git|%s\n' "$*" >>"$MOCK_GIT_LOG"
 if [[ ${1:-} == clone ]]; then
   [[ ${MOCK_SCENARIO:-} != clone-fail ]] || exit 37
   target=${@: -1}
-  mkdir -p "$target/scripts/ops"
+  mkdir -p "$target/scripts/ops" "$target/apps/panel"
   touch "$target/.mock-target" "$target/scripts/ops/go-queue-preflight."{py,lua}
+  mkdir -p "$target/scripts"
+  for file in scripts/iceslab.sh scripts/ops/deploy-go.sh scripts/ops/go-route.sh scripts/ops/go-workers.sh scripts/ops/go-recover.py scripts/ops/enable-go-recovery.sh; do
+    if [[ -n ${MOCK_GO_REPO_ROOT:-} && -f $MOCK_GO_REPO_ROOT/$file ]]; then
+      mkdir -p "$target/$(dirname -- "$file")"
+      cp "$MOCK_GO_REPO_ROOT/$file" "$target/$file"
+      chmod 700 "$target/$file"
+    else
+      touch "$target/$file"
+    fi
+  done
+  if [[ -n ${MOCK_GO_COMPOSE_SOURCE:-} && -f $MOCK_GO_COMPOSE_SOURCE ]]; then cp "$MOCK_GO_COMPOSE_SOURCE" "$target/docker-compose.go.yml"; else touch "$target/docker-compose.go.yml"; fi
+  if [[ -n ${MOCK_GO_GHCR_SOURCE:-} && -f $MOCK_GO_GHCR_SOURCE ]]; then cp "$MOCK_GO_GHCR_SOURCE" "$target/docker-compose.go-ghcr.yml"; else touch "$target/docker-compose.go-ghcr.yml"; fi
+  if [[ -n ${MOCK_GO_DOCKERFILE_SOURCE:-} && -f $MOCK_GO_DOCKERFILE_SOURCE ]]; then cp "$MOCK_GO_DOCKERFILE_SOURCE" "$target/apps/panel/Dockerfile"; else touch "$target/apps/panel/Dockerfile"; fi
+  if [[ -n ${MOCK_GO_IMAGES_SOURCE:-} && -f $MOCK_GO_IMAGES_SOURCE ]]; then
+    cp "$MOCK_GO_IMAGES_SOURCE" "$target/scripts/ops/go-images.sh"
+    chmod 700 "$target/scripts/ops/go-images.sh"
+  fi
   exit 0
 fi
 [[ ${1:-} == -C ]] || exit 2
 root=$2; shift 2
 case "${1:-}" in
+  sparse-checkout)
+    [[ ${2:-} == set && ${3:-} == --no-cone && ${4:-} == --stdin ]] || exit 2
+    paths=$(cat)
+    [[ $paths == *'/docker-compose.go.yml'* && $paths == *'/docker-compose.go-ghcr.yml'* && $paths == *'/scripts/'* && $paths == *'/apps/panel/Dockerfile'* ]] || exit 2
+    printf 'git|sparse-checkout|%s\n' "$root" >>"$MOCK_GIT_LOG"
+    ;;
+  checkout) printf 'git|checkout|%s\n' "$root" >>"$MOCK_GIT_LOG" ;;
+  ls-tree) printf '%s\n' "${MOCK_LS_TREE:-}" ;;
   remote) printf '%s\n' 'https://github.com/icecompany-tech/iceslab.git' ;;
   branch) printf '%s\n' blackhole ;;
   status|fetch|merge-base) ;;
@@ -40,7 +65,7 @@ case "${1:-}" in
     fi
     ;;
   rev-parse)
-    if [[ "${3:-}" == "$MOCK_TARGET_SHA":scripts/ops/go-queue-preflight.* ]]; then
+    if [[ "${3:-}" == "$MOCK_TARGET_SHA":scripts/ops/go-queue-preflight.* || "${3:-}" == "$MOCK_TARGET_SHA":scripts/ops/go-images.sh ]]; then
       [[ -f "$root/.mock-target" && "${2:-}" == --verify ]] || exit 2
       printf '%040d\n' 1
     elif [[ ${MOCK_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
@@ -100,7 +125,7 @@ chmod 700 "$mock_bin/curl"
 cat >"$mock_bin/python3" <<'MOCK_PYTHON'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-if [[ ${1:-} == -I ]]; then
+if [[ ${1:-} == -I && ${2:-} != -c ]]; then
   [[ -f "$2" && "$3" == "$ICESLAB_DIR" && -f "$4" ]]
   case $2 in
     "$MOCK_GO_BASE"/rollback/*/next/scripts/ops/go-queue-preflight.py)
@@ -115,7 +140,7 @@ if [[ ${1:-} == -I ]]; then
   esac
 fi
 # Use the production parsers, including the subscription drain check.
-[[ ${1:-} == -c ]] || exit 2
+[[ ${1:-} == -c || ( ${1:-} == -I && ${2:-} == -c ) ]] || exit 2
 exec /usr/bin/python3 "$@"
 MOCK_PYTHON
 chmod 700 "$mock_bin/python3"
@@ -123,21 +148,73 @@ chmod 700 "$mock_bin/python3"
 cat >"$mock_bin/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+state_file=$(dirname -- "$0")/ghcr-state
+if [[ ! -v MOCK_ACTIONS ]]; then source "$state_file"; fi
 log() { printf '%s\n' "$*" >>"$MOCK_ACTIONS"; }
-if [[ ${1:-} == image && ${2:-} == inspect ]]; then
-  [[ ${3:-} == --format && ${4:-} == '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' ]]
-  rev=$MOCK_TARGET_SHA
-  case $5 in
-    iceslab-backend:*) service=migrate; id=1 ;;
-    iceslab-frontend:*) service=frontend; id=2 ;;
-    iceslab-sub:*) service=sub; id=3 ;;
+if [[ ${1:-} == pull ]]; then
+  ref=${2:-}
+  log "docker|pull|$*"
+  case "$ref" in
+    *iceslab-backend:sha-*) role=panel; id=1 ;;
+    *iceslab-frontend:sha-*) role=web; id=2 ;;
+    *iceslab-sub:sha-*) role=sub; id=3 ;;
     *) exit 2 ;;
   esac
-  if [[ $service == frontend ]]; then
-    if [[ $MOCK_SCENARIO == mixed-ui ]]; then rev="${rev:0:39}4"; fi
-    if [[ $MOCK_SCENARIO == changed-ui && -f "$MOCK_FIRST_STOP_DONE" ]]; then id=8; fi
+  [[ ${MOCK_SCENARIO:-} != ghcr-pull-fail ]] || exit 43
+  printf '%s|%s|%s\n' "$role" "$id" "$MOCK_TARGET_SHA" >>"$MOCK_GHCR_DIGESTS"
+  exit 0
+fi
+if [[ ${1:-} == image && ${2:-} == inspect ]]; then
+  if [[ ${3:-} == --format ]]; then
+    format=${4:-}; ref=${5:-}
+  else
+    ref=${3:-}; format=${5:-}
   fi
-  printf 'sha256:%064d %s %s\n' "$id" "$rev" "$service"
+  role=''
+  case "$ref" in
+    *iceslab-backend*) role=panel; id=1 ;;
+    *iceslab-frontend*) role=web; id=2 ;;
+    *iceslab-sub*) role=sub; id=3 ;;
+    *) exit 2 ;;
+  esac
+  if [[ $ref == *@sha256:* ]]; then
+    id=${ref: -1}
+  fi
+  case "$format" in
+    '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}')
+      rev=$MOCK_TARGET_SHA; service=migrate
+      [[ $role != web ]] || service=frontend
+      [[ $role != sub ]] || service=sub
+      if [[ $service == frontend ]]; then
+        [[ ${MOCK_SCENARIO:-} != mixed-ui ]] || rev="${rev:0:39}4"
+        [[ ${MOCK_SCENARIO:-} != changed-ui || ! -f "$MOCK_FIRST_STOP_DONE" ]] || id=8
+      fi
+      printf 'sha256:%064d %s %s\n' "$id" "$rev" "$service" ;;
+    '{{range .RepoDigests}}{{println .}}{{end}}')
+      image=iceslab-backend
+      [[ $role != web ]] || image=iceslab-frontend
+      [[ $role != sub ]] || image=iceslab-sub
+      printf 'ghcr.io/icecompany-tech/%s@sha256:%064d\n' "$image" "$id" ;;
+    '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+      if [[ ${MOCK_SCENARIO:-} == ghcr-wrong-revision ]]; then
+        printf '%s\n' "$MOCK_SOURCE_SHA"
+      elif [[ $ref == *@sha256:* ]]; then
+        revision=$(awk -F'|' -v id="$id" '$2 == id { value = $3 } END { print value }' "$MOCK_GHCR_DIGESTS")
+        printf '%s\n' "${revision:-$MOCK_SOURCE_SHA}"
+      else
+        printf '%s\n' "$MOCK_TARGET_SHA"
+      fi ;;
+    '{{json .Config.Cmd}}')
+      case $role in
+        panel) echo '["api"]' ;;
+        sub) echo '["sub"]' ;;
+        web) echo '["nginx","-g","daemon off;"]' ;;
+      esac ;;
+    '{{json .Config.Entrypoint}}')
+      if [[ $role == web ]]; then echo '["/docker-entrypoint.sh"]'; else echo '["iceslab"]'; fi ;;
+    '{{.Id}}') printf 'sha256:%064d\n' "$id" ;;
+    *) exit 2 ;;
+  esac
   exit 0
 fi
 id_for() {
@@ -150,6 +227,7 @@ service_for_id() {
     1) printf '%s\n' api;; 2) printf '%s\n' sub;; 3) printf '%s\n' frontend;;
     4) printf '%s\n' postgres;; 5) printf '%s\n' redis;; 6) printf '%s\n' memberships;;
     7) printf '%s\n' scheduler;; 8) printf '%s\n' geo;; 9) printf '%s\n' notifications;;
+    0) printf '%s\n' migrate;;
     *) return 1;;
   esac
 }
@@ -204,6 +282,51 @@ if [[ ${1:-} == inspect ]]; then
   if [[ $template == *'project.working_dir'* ]]; then printf '%s\n' "$MOCK_GO_BASE/src"; exit 0; fi
   if [[ $template == *'com.docker.compose.project"'* ]]; then printf '%s\n' "$MOCK_GO_PROJECT"; exit 0; fi
   if [[ $template == *'com.docker.compose.service'* ]]; then service_for_id "$id"; exit; fi
+  if [[ $template == '{{.Image}}' ]]; then
+    service=$(service_for_id "$id") || exit 46
+    if [[ $MOCK_INSTALLED_GHCR == 1 && $id == 111* ]]; then
+      case "$service" in
+        frontend) image_id=8 ;;
+        sub) image_id=7 ;;
+        *) image_id=9 ;;
+      esac
+    else
+      case "$service" in
+        frontend) role=web ;;
+        sub) role=sub ;;
+        *) role=panel ;;
+      esac
+      image_id=$(awk -F'|' -v role="$role" '$1 == role { value = $2 } END { print value }' "$MOCK_GHCR_DIGESTS")
+      [[ -n $image_id ]] || image_id=1
+    fi
+    printf 'sha256:%064d\n' "$image_id"
+    exit 0
+  fi
+  if [[ $template == '{{json .Config.Cmd}}' ]]; then
+    [[ $(service_for_id "$id") == sub ]] && printf '["sub"]\n' || printf '["worker"]\n'
+    exit 0
+  fi
+  if [[ $template == '{{json .Config.Entrypoint}}' ]]; then
+    printf '["/iceslab"]\n'
+    exit 0
+  fi
+  if [[ $template == *'.Mounts'* ]]; then
+    service=$(service_for_id "$id") || exit 46
+    if [[ $template == *configured* ]]; then
+      case "$service" in
+        postgres) printf '{"mounts":[{"Type":"volume","Name":"%s_pgdata","Destination":"/var/lib/postgresql/data","RW":true}],"configured":[]}\n' "$MOCK_GO_PROJECT" ;;
+        redis) printf '{"mounts":[{"Type":"volume","Name":"%s_redisdata","Destination":"/data","RW":true}],"configured":[]}\n' "$MOCK_GO_PROJECT" ;;
+        *) printf '{"mounts":[],"configured":[]}\n' ;;
+      esac
+    else
+      case "$service" in
+        postgres) printf '[{"Name":"%s_pgdata"}]\n' "$MOCK_GO_PROJECT" ;;
+        redis) printf '[{"Name":"%s_redisdata"}]\n' "$MOCK_GO_PROJECT" ;;
+        *) printf '[]\n' ;;
+      esac
+    fi
+    exit 0
+  fi
   if [[ $template == *'RestartCount'* && $template == *'join .Config.Cmd'* ]]; then
     printf 'true 0 worker %s\n' "$(service_for_id "$id")"
     exit 0
@@ -247,10 +370,19 @@ case "$op" in
       for ((i=1; i<$#; i++)); do
         if [[ ${!i} == --env-file ]]; then j=$((i + 1)); env_file=${!j}; break; fi
       done
-      [[ "$env_file" == */next.env && -f "$env_file" ]]
+      [[ ( "$env_file" == */next.env || "$env_file" == go.env || "$env_file" == */go.env ) && -f "$env_file" ]]
       panel=$(sed -n 's/^GO_PANEL_IMAGE=//p' "$env_file")
       web=$(sed -n 's/^GO_WEB_IMAGE=//p' "$env_file")
       sub=$(sed -n 's/^GO_SUB_IMAGE=//p' "$env_file")
+      source=$(sed -n 's/^GO_IMAGE_SOURCE=//p' "$env_file")
+      if [[ $source == ghcr || $panel == ghcr.io/* ]]; then
+        pg_project=$MOCK_GO_PROJECT
+        pgdata=/var/lib/postgresql/data
+        if [[ "$*" == *storage.yml* && $MOCK_SCENARIO == ghcr-directory-drift ]]; then pgdata+=/next; fi
+        if [[ "$*" == *storage.yml* && $MOCK_SCENARIO == ghcr-storage-drift ]]; then pg_project=other; fi
+        printf '{"services":{"migrate":{"image":"%s","pull_policy":"never"},"api":{"image":"%s","ports":[{"host_ip":"127.0.0.1","published":3181,"target":80,"protocol":"tcp"}],"pull_policy":"never"},"frontend":{"image":"%s","pull_policy":"never"},"sub":{"image":"%s","command":["sub"],"pull_policy":"never"},"geo":{"image":"%s","pull_policy":"never"},"scheduler":{"image":"%s","pull_policy":"never"},"memberships":{"image":"%s","pull_policy":"never"},"notifications":{"image":"%s","pull_policy":"never"},"postgres":{"image":"postgres:16-alpine","environment":{"PGDATA":"%s"},"volumes":[{"type":"volume","source":"pgdata","target":"/var/lib/postgresql/data"}],"pull_policy":"never"},"redis":{"image":"redis:7-alpine","volumes":[{"type":"volume","source":"redisdata","target":"/data"}],"pull_policy":"never"}},"volumes":{"pgdata":{"name":"%s_pgdata"},"redisdata":{"name":"%s_redisdata"}}}\n' "$panel" "$panel" "$web" "$sub" "$panel" "$panel" "$panel" "$panel" "$pgdata" "$pg_project" "$MOCK_GO_PROJECT"
+        exit 0
+      fi
       [[ ${MOCK_SCENARIO:-} != sub-image-drift ]] || sub=$panel
       worker=$panel
       [[ $MOCK_SCENARIO != worker-image-drift ]] || worker=$web
@@ -290,6 +422,7 @@ assert json.load(sys.stdin) == {"services": {name: {"build": {"labels": {
     elif [[ ${MOCK_SCENARIO:-} == writers-stopped ]]; then :
     elif [[ ${MOCK_SCENARIO:-} == ambiguous-inventory && $service == api ]]; then printf 'one\ntwo\n'
     elif [[ ${MOCK_SCENARIO:-} == missing-worker && $service == scheduler ]]; then :
+    elif [[ $service == migrate && "$*" == *" ps -a -q migrate" ]]; then id_for migrate new
     elif [[ $service == migrate ]]; then :
     else
       if [[ ${MOCK_SCENARIO:-} == recovery-late-inventory && "$*" == *' api sub frontend postgres redis memberships scheduler geo notifications' ]]; then
@@ -320,6 +453,10 @@ assert json.load(sys.stdin) == {"services": {name: {"build": {"labels": {
     ;;
   exec)
     command_line="$*"
+    if [[ $command_line == *'SHOW data_directory'* ]]; then
+      echo /var/lib/postgresql/data
+      exit 0
+    fi
     if [[ $command_line == *'sub wget'* ]]; then
       case $MOCK_SCENARIO in
         fetch-*)
@@ -405,6 +542,7 @@ setup_case() {
   } >"$base/go.env"
   cp "$base/go.env" "$case_root/old.env"
   : >"$case_root/actions"; : >"$case_root/git.log"; : >"$case_root/health.count"; : >"$case_root/river-queries"; printf '%s\n' old >"$case_root/state"
+  : >"$case_root/ghcr-digests"
   {
     printf '%s\n' 'api|1111111111111111' 'sub|1111111111111112' 'frontend|1111111111111113'
     printf '%s\n' 'postgres|1111111111111114' 'redis|1111111111111115' 'memberships|1111111111111116'
@@ -415,6 +553,17 @@ setup_case() {
   unset GO_LEGACY_CUTOVER_GUARD MOCK_LEGACY_ROOT MOCK_LEGACY_CHECK_COUNT MOCK_LEGACY_SHA_COUNT MOCK_LATE_LEGACY_SHA
   unset MOCK_QUEUE_EARLY_STATUS MOCK_QUEUE_LATE_STATUS
   export MOCK_GO_BASE="$base" MOCK_SOURCE_SHA=$source_sha MOCK_TARGET_SHA=$target_sha MOCK_SCENARIO=$1 PATH="$mock_bin:$PATH"
+  export MOCK_GHCR_DIGESTS="$case_root/ghcr-digests" MOCK_INSTALLED_GHCR=0
+  export MOCK_GO_REPO_ROOT="$SCRIPT_DIR/../.." MOCK_GO_IMAGES_SOURCE="$SCRIPT_DIR/go-images.sh" MOCK_GO_COMPOSE_SOURCE="$SCRIPT_DIR/../../docker-compose.go.yml" MOCK_GO_GHCR_SOURCE="$SCRIPT_DIR/../../docker-compose.go-ghcr.yml" MOCK_GO_DOCKERFILE_SOURCE="$SCRIPT_DIR/../../apps/panel/Dockerfile" MOCK_LS_TREE=''
+  write_mock_state
+}
+write_mock_state() {
+  {
+    for name in MOCK_ACTIONS MOCK_GIT_LOG MOCK_HEALTH_COUNT MOCK_RIVER_QUERIES MOCK_DB_READY_COUNT MOCK_INVENTORY_CHECK_COUNT MOCK_RECOVERY_MIGRATE_CHECK_COUNT MOCK_FIRST_STOP_DONE MOCK_STATE MOCK_REPLACED MOCK_INVENTORY_LOSS MOCK_START_SIDE_EFFECT MOCK_RUNNING_IDS MOCK_GO_PROJECT MOCK_GO_BASE MOCK_SOURCE_SHA MOCK_TARGET_SHA MOCK_SCENARIO MOCK_GHCR_DIGESTS MOCK_INSTALLED_GHCR MOCK_GO_REPO_ROOT MOCK_GO_IMAGES_SOURCE MOCK_GO_COMPOSE_SOURCE MOCK_GO_GHCR_SOURCE MOCK_GO_DOCKERFILE_SOURCE MOCK_LS_TREE; do
+      printf '%s=%q\n' "$name" "${!name:-}"
+    done
+  } >"$mock_bin/ghcr-state"
+  chmod 600 "$mock_bin/ghcr-state"
 }
 run_deploy() {
   set +e
@@ -865,6 +1014,90 @@ setup_case ambiguous-inventory; run_deploy; assert_status 1 ambiguous-inventory
 setup_case missing-worker; run_deploy; assert_status 1 missing-worker
 [[ "$(<"$case_root/output")" == *'ambiguous or missing running service inventory: scheduler'* && ! -e "$base/rollback" ]]
 assert_no_action 'compose|stop|'; assert_no_action 'compose|start|'; assert_no_action 'docker|start|'
+
+# GHCR is exercised through the real deploy-go.sh.  The mock git checkout
+# carries the production go-images helper and both Compose files; no model-only
+# shortcut is allowed to satisfy these cases.
+prepare_checkout_files() {
+  mkdir -p "$base/src/apps/panel" "$base/src/apps/panel-backend/node_modules" "$base/src/apps/panel-frontend/dist"
+  touch "$base/src/docker-compose.go.yml" "$base/src/apps/panel/Dockerfile"
+  export ICESLAB_DIR="$base/src"
+}
+prepare_saved_ghcr() {
+  cat >"$base/go.env" <<EOF
+GO_HTTP_PORT=3181
+GO_IMAGE_SOURCE=ghcr
+GO_IMAGE_SHA=$source_sha
+GO_PANEL_IMAGE=ghcr.io/icecompany-tech/iceslab-backend@sha256:$(printf '%064d' 9)
+GO_WEB_IMAGE=ghcr.io/icecompany-tech/iceslab-frontend@sha256:$(printf '%064d' 8)
+GO_SUB_IMAGE=ghcr.io/icecompany-tech/iceslab-sub@sha256:$(printf '%064d' 7)
+EOF
+  export MOCK_INSTALLED_GHCR=1
+  write_mock_state
+}
+assert_candidate_ghcr_env() {
+  local env_file=$1
+  grep -Fxq "GO_IMAGE_SHA=$target_sha" "$env_file"
+  grep -Fxq 'GO_IMAGE_SOURCE=ghcr' "$env_file"
+  grep -Eq '^GO_PANEL_IMAGE=ghcr.io/icecompany-tech/iceslab-backend@sha256:[0-9a-f]{64}$' "$env_file"
+  grep -Eq '^GO_WEB_IMAGE=ghcr.io/icecompany-tech/iceslab-frontend@sha256:[0-9a-f]{64}$' "$env_file"
+  grep -Eq '^GO_SUB_IMAGE=ghcr.io/icecompany-tech/iceslab-sub@sha256:[0-9a-f]{64}$' "$env_file"
+  # An unrelated legacy setting is preserved, but the installer never pulls a node.
+  if grep -q 'docker|pull|.*iceslab-node' "$MOCK_ACTIONS"; then return 1; fi
+}
+
+setup_case ghcr-explicit
+prepare_checkout_files
+export GO_IMAGE_SOURCE=ghcr MOCK_INSTALLED_GHCR=0
+write_mock_state
+run_deploy; assert_status 0 ghcr-explicit
+assert_candidate_ghcr_env "$base/go.env"
+[[ $(grep -c '^docker|pull|' "$MOCK_ACTIONS") == 3 ]]
+assert_no_action 'compose|build|'
+has_action_text 'compose|config|' 'docker-compose.go-ghcr.yml'
+[[ $(action_line 'docker|pull|' '') -lt $(action_line 'compose|stop|' '') ]]
+
+setup_case ghcr-saved
+prepare_checkout_files
+prepare_saved_ghcr
+unset GO_IMAGE_SOURCE
+run_deploy; assert_status 0 ghcr-saved
+assert_candidate_ghcr_env "$base/go.env"
+[[ $(grep -c '^docker|pull|' "$MOCK_ACTIONS") == 3 ]]
+assert_no_action 'compose|build|'
+has_action_text 'compose|config|' 'docker-compose.go-ghcr.yml'
+[[ $(action_line 'docker|pull|' '') -lt $(action_line 'compose|stop|' '') ]]
+
+setup_case ghcr-wrong-revision
+prepare_checkout_files
+prepare_saved_ghcr
+run_deploy; assert_status 1 ghcr-wrong-revision
+[[ $(grep -c '^docker|pull|' "$MOCK_ACTIONS") == 3 ]]
+assert_no_action 'compose|stop|'; assert_no_action 'docker|stop|'; assert_no_action 'compose|build|'
+
+setup_case ghcr-pull-fail
+prepare_checkout_files
+prepare_saved_ghcr
+run_deploy; assert_status 1 ghcr-pull-fail
+[[ $(grep -c '^docker|pull|' "$MOCK_ACTIONS") == 1 ]]
+assert_no_action 'compose|stop|'; assert_no_action 'docker|stop|'; assert_no_action 'compose|build|'
+
+setup_case ghcr-storage-drift
+prepare_checkout_files
+prepare_saved_ghcr
+printf '%s\n' 'unexpected-storage-substitution' >"$base/storage.yml"
+run_deploy; assert_status 1 ghcr-storage-drift
+grep -Fq 'GHCR Compose changes the postgres data mount' "$case_root/output"
+assert_no_action 'compose|stop|'; assert_no_action 'docker|stop|'; assert_no_action 'compose|build|'
+
+setup_case ghcr-directory-drift
+prepare_checkout_files
+prepare_saved_ghcr
+echo 'services: {postgres: {environment: {PGDATA: /var/lib/postgresql/data/next}}}' >"$base/storage.yml"
+run_deploy; assert_status 1 ghcr-directory-drift
+grep -Fq 'GHCR Compose changes the PostgreSQL data directory' "$case_root/output"
+printf 'PASS I3 GHCR upgrade preserves panel images and storage\n'
+assert_no_action 'compose|stop|'; assert_no_action 'docker|stop|'; assert_no_action 'compose|build|'
 
 writer_root="$tmp/writers"; go_writer_root="$writer_root/go"; legacy_writer_root="$writer_root/legacy"
 mkdir -p "$go_writer_root/src" "$legacy_writer_root/apps/panel-backend"
