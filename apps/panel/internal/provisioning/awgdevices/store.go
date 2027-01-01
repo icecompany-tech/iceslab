@@ -67,7 +67,7 @@ func ResolvePeerTarget(ctx context.Context, tx pgx.Tx, id Identity) (PeerRef, er
 	if err != nil {
 		return PeerRef{}, err
 	}
-	if _, err := checkPeerReceipt(ctx, tx, ref); err != nil {
+	if _, err := checkPeerReceipt(ctx, tx, ref, time.Time{}); err != nil {
 		return PeerRef{}, err
 	}
 	return ref, nil
@@ -112,6 +112,12 @@ func ResolveConfirmedPeer(ctx context.Context, tx pgx.Tx, ref PeerRef) (netip.Ad
 // from that observation. The selected device itself must still be authorized,
 // previously confirmed, unrevoked and unchanged even while the set shrinks.
 func CheckPeerContinuity(ctx context.Context, tx pgx.Tx, ref PeerRef) (netip.Addr, error) {
+	return CheckPeerContinuityUntil(ctx, tx, ref, time.Time{})
+}
+
+// CheckPeerContinuityUntil also bounds an existing or proposed route by the
+// confirmed device lease. A stale deadline cannot keep a prior policy alive.
+func CheckPeerContinuityUntil(ctx context.Context, tx pgx.Tx, ref PeerRef, until time.Time) (netip.Addr, error) {
 	if tx == nil || !ref.valid() || ref.NodeID == uuid.Nil || ref.BindingID == uuid.Nil ||
 		ref.DeviceRevision <= 0 || ref.DeliveryRevision <= 0 {
 		return netip.Addr{}, ErrInvalid
@@ -124,10 +130,10 @@ func CheckPeerContinuity(ctx context.Context, tx pgx.Tx, ref PeerRef) (netip.Add
 	if current.Target != ref.Target || current.DeviceRevision != ref.DeviceRevision || current.DeliveryRevision < ref.DeliveryRevision {
 		return netip.Addr{}, ErrDeliveryChanged
 	}
-	return checkPeerReceipt(ctx, tx, ref)
+	return checkPeerReceipt(ctx, tx, ref, until)
 }
 
-func checkPeerReceipt(ctx context.Context, tx pgx.Tx, ref PeerRef) (netip.Addr, error) {
+func checkPeerReceipt(ctx context.Context, tx pgx.Tx, ref PeerRef, until time.Time) (netip.Addr, error) {
 	receipt, err := sqlcgen.New(tx).ReadAWGDelivery(ctx, sqlcgen.ReadAWGDeliveryParams{
 		BindingID: ref.BindingID, OwnerID: ref.OwnerID,
 	})
@@ -150,6 +156,11 @@ func checkPeerReceipt(ctx context.Context, tx pgx.Tx, ref PeerRef) (netip.Addr, 
 	var state deliveryState
 	if err := state.load(ctx, tx, ref.Target, ref.Identity, false, receipt.ConfirmedDevices); err != nil {
 		return netip.Addr{}, err
+	}
+	if receipt.Leased != state.leased || receipt.Leased && (receipt.LeaseExpiresAt <= time.Now().Unix() ||
+		!until.IsZero() && until.After(time.Unix(receipt.LeaseExpiresAt, 0)) ||
+		state.accountEnd != nil && receipt.LeaseExpiresAt > state.accountEnd.Unix()) {
+		return netip.Addr{}, ErrDeliveryChanged
 	}
 	if state.selected.Identity != ref.Identity || state.selected.Revision != ref.DeviceRevision ||
 		state.digest != receipt.BindingDigest {
@@ -471,7 +482,7 @@ func requestedDevices(ctx context.Context, q *sqlcgen.Queries, target Target, id
 	if row.Phase == "withdrawn" {
 		return ids, "", nil
 	}
-	if row.Phase != "active" || len(row.ConfirmedDevices) == 0 || row.BindingDigest == "" {
+	if row.Phase != "active" || row.Leased && row.LeaseExpiresAt <= time.Now().Unix() || len(row.ConfirmedDevices) == 0 || row.BindingDigest == "" {
 		return nil, "", ErrDeliveryChanged
 	}
 	// A new owner must first see a confirmed withdrawal of the old roster.
@@ -485,7 +496,7 @@ func requestedDevices(ctx context.Context, q *sqlcgen.Queries, target Target, id
 	return append(ids, row.ConfirmedDevices...), row.BindingDigest, nil
 }
 
-func (s *Store) deliveryState(ctx context.Context, target Target, id Identity, prior int64, allowed []uuid.UUID, proof *OwnerIssue) (deliveryState, error) {
+func (s *Store) deliveryState(ctx context.Context, target Target, id Identity, prior int64, allowed []uuid.UUID, proof *OwnerIssue, capAt int64) (deliveryState, error) {
 	var state deliveryState
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead}
 	if prior < 0 {
@@ -515,12 +526,15 @@ func (s *Store) deliveryState(ctx context.Context, target Target, id Identity, p
 		}
 		switch {
 		case prior == 0:
-			state.revision, err = q.BeginAWGDelivery(ctx, sqlcgen.BeginAWGDeliveryParams{ApplyingDevice: id.DeviceID, BindingID: target.BindingID, NodeID: target.NodeID, OwnerID: id.OwnerID, ProfileID: id.ProfileID})
+			state.revision, err = q.BeginAWGDelivery(ctx, sqlcgen.BeginAWGDeliveryParams{Leased: state.leased, ApplyingDevice: id.DeviceID, BindingID: target.BindingID, NodeID: target.NodeID, OwnerID: id.OwnerID, ProfileID: id.ProfileID})
 		case prior > 0:
 			state.revision, err = q.RefreshAWGDelivery(ctx, sqlcgen.RefreshAWGDeliveryParams{BindingID: target.BindingID, OwnerID: id.OwnerID, Revision: prior})
 		}
 		if err != nil {
 			return fmt.Errorf("reserve AWG delivery revision: %w", err)
+		}
+		if prior >= 0 {
+			return state.stageLease(ctx, q, target, id, 0, 0, capAt)
 		}
 		return nil
 	})
@@ -531,8 +545,8 @@ func (s *Store) deliveryState(ctx context.Context, target Target, id Identity, p
 }
 
 // Keep database-specific no-row handling outside the reconciliation policy.
-func (s *Store) claimDue(ctx context.Context) (sqlcgen.PanelAwgDelivery, bool, error) {
-	row, err := sqlcgen.New(s.pool).ClaimDueAWGDelivery(ctx)
+func (s *Store) claimDue(ctx context.Context, live bool) (sqlcgen.PanelAwgDelivery, bool, error) {
+	row, err := sqlcgen.New(s.pool).ClaimDueAWGDelivery(ctx, live)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sqlcgen.PanelAwgDelivery{}, false, nil
 	}
@@ -543,12 +557,23 @@ func (s *Store) claimDue(ctx context.Context) (sqlcgen.PanelAwgDelivery, bool, e
 }
 
 func (state *deliveryState) loadBinding(ctx context.Context, tx pgx.Tx, target Target, id Identity) error {
-	if err := access.CheckAWGDeviceAccess(ctx, tx, id.OwnerID, id.ProfileID, target.BindingID, target.NodeID); err != nil {
+	end, err := access.CheckAWGDeviceAccessDeadline(ctx, tx, id.OwnerID, id.ProfileID, target.BindingID, target.NodeID)
+	if err != nil {
 		return fmt.Errorf("authorize AWG device: %w", err)
+	}
+	state.accountEnd = end
+	state.leased, err = leaseMode(ctx, sqlcgen.New(tx), target, id.ProfileID)
+	if err != nil {
+		return fmt.Errorf("read AWG delivery protocol: %w", err)
 	}
 	bindings, err := catalog.NewPushed(tx).Bindings(ctx, target.NodeID)
 	if err != nil {
 		return fmt.Errorf("read target AWG binding: %w", err)
+	}
+	if state.leased {
+		if _, err := leaseInputs(bindings); err != nil {
+			return err
+		}
 	}
 	for _, b := range bindings {
 		if b.ID == target.BindingID && b.ProfileID == id.ProfileID && b.Protocol == "amneziawg" {
@@ -559,6 +584,10 @@ func (state *deliveryState) loadBinding(ctx context.Context, tx pgx.Tx, target T
 	if state.binding.ID == uuid.Nil {
 		return ErrInvalid
 	}
+	return state.loadBindingGeometry(ctx, tx, target)
+}
+
+func (state *deliveryState) loadBindingGeometry(ctx context.Context, tx pgx.Tx, target Target) error {
 	if state.binding.AwgProtocol != nil && *state.binding.AwgProtocol == 3 {
 		if state.binding.Engine != nil && *state.binding.Engine != "amneziawg" {
 			return ErrInvalid
@@ -656,7 +685,7 @@ func (s *Store) tryAcceptDelivery(ctx context.Context, target Target, id Identit
 		if err := q.MarkAWGWriter(ctx); err != nil {
 			return fmt.Errorf("declare AWG receipt writer: %w", err)
 		}
-		if err := finishDelivery(ctx, q, target.BindingID, id.OwnerID, sent.revision, "applying", allowed, sent.digest); err != nil {
+		if err := finishDelivery(ctx, q, target.BindingID, id.OwnerID, sent.revision, "applying", allowed, sent.digest, sent.lease); err != nil {
 			return err
 		}
 		locked, err := q.LockAWGReceiptDevices(ctx, sqlcgen.LockAWGReceiptDevicesParams{OwnerID: id.OwnerID, ProfileID: id.ProfileID, DeviceIds: allowed})
@@ -676,6 +705,9 @@ func (s *Store) tryAcceptDelivery(ctx context.Context, target Target, id Identit
 			if err := sent.proof.checkIssue(ctx, tx, &after); err != nil {
 				return err
 			}
+		}
+		if sent.leased != after.leased || sent.leased && !sent.lease.validAt(after.accountEnd) {
+			return ErrInvalid
 		}
 		if !sent.matches(after) {
 			return ErrDeliveryChanged
@@ -825,26 +857,6 @@ func allocateOwnerPeer(ctx context.Context, tx pgx.Tx, p addressPool, target Tar
 
 // Claim the revision and mark only this transaction as aware of owner versions and PSKs. Never
 // hold a transaction across the subsequent mTLS reconciliation.
-func (s *Store) claimReduction(ctx context.Context, row sqlcgen.PanelAwgDelivery) (int64, error) {
-	var revision int64
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		q := sqlcgen.New(tx)
-		if err := q.MarkAWGWriter(ctx); err != nil {
-			return fmt.Errorf("declare AWG reduction writer: %w", err)
-		}
-		var err error
-		revision, err = q.BeginAWGReduction(ctx, sqlcgen.BeginAWGReductionParams{BindingID: row.BindingID, OwnerID: row.OwnerID, Revision: row.Revision})
-		if err != nil {
-			return fmt.Errorf("reserve AWG reduction revision: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, fmt.Errorf("commit AWG reduction revision: %w", err)
-	}
-	return revision, nil
-}
-
 // ResolveDeviceTarget derives identity and entry from the confirmed roster.
 // The operator supplies neither owner nor profile.
 func ResolveDeviceTarget(ctx context.Context, tx pgx.Tx, device uuid.UUID) (PeerRef, error) {

@@ -32,6 +32,35 @@ func (q *Queries) AWGDeviceSetVersion(ctx context.Context, arg AWGDeviceSetVersi
 	return column_1, err
 }
 
+const aWGLeaseBinding = `-- name: AWGLeaseBinding :one
+SELECT EXISTS (SELECT FROM panel.awg_binding_modes
+   WHERE binding_id=$1 AND node_id=$2 AND profile_id=$3 AND leased)
+`
+
+type AWGLeaseBindingParams struct {
+	BindingID uuid.UUID
+	NodeID    uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) AWGLeaseBinding(ctx context.Context, arg AWGLeaseBindingParams) (bool, error) {
+	row := q.db.QueryRow(ctx, aWGLeaseBinding, arg.BindingID, arg.NodeID, arg.ProfileID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const aWGLeaseRequired = `-- name: AWGLeaseRequired :one
+SELECT EXISTS (SELECT FROM panel.awg_node_protocols WHERE node_id=$1 AND leased)
+`
+
+func (q *Queries) AWGLeaseRequired(ctx context.Context, nodeID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, aWGLeaseRequired, nodeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const aWGOwnerVersion = `-- name: AWGOwnerVersion :one
 SELECT panel.awg_owner_version($1::uuid)::bigint AS owner_version
 `
@@ -44,12 +73,15 @@ func (q *Queries) AWGOwnerVersion(ctx context.Context, ownerID uuid.UUID) (int64
 }
 
 const beginAWGDelivery = `-- name: BeginAWGDelivery :one
-INSERT INTO panel.awg_deliveries (binding_id,owner_id,node_id,profile_id,revision,phase,applying_device)
-VALUES ($1,$2,$3,$4,1,'applying',$5::uuid)
+INSERT INTO panel.awg_deliveries (binding_id,owner_id,node_id,profile_id,revision,phase,applying_device,leased)
+VALUES ($1,$2,$3,$4,1,'applying',$5::uuid,$6::boolean)
 ON CONFLICT (binding_id,owner_id) DO UPDATE
 SET revision=awg_deliveries.revision+1,phase='applying',touched_at=clock_timestamp(),
     applying_device=excluded.applying_device,reduction_requested=false
 WHERE awg_deliveries.phase IN ('active','withdrawn')
+  AND awg_deliveries.leased=excluded.leased
+  AND (NOT awg_deliveries.leased OR awg_deliveries.phase='withdrawn'
+       OR awg_deliveries.lease_expires_at>extract(epoch FROM clock_timestamp()))
   AND awg_deliveries.node_id=excluded.node_id AND awg_deliveries.profile_id=excluded.profile_id
 RETURNING revision
 `
@@ -60,6 +92,7 @@ type BeginAWGDeliveryParams struct {
 	NodeID         uuid.UUID
 	ProfileID      uuid.UUID
 	ApplyingDevice uuid.UUID
+	Leased         bool
 }
 
 func (q *Queries) BeginAWGDelivery(ctx context.Context, arg BeginAWGDeliveryParams) (int64, error) {
@@ -69,6 +102,7 @@ func (q *Queries) BeginAWGDelivery(ctx context.Context, arg BeginAWGDeliveryPara
 		arg.NodeID,
 		arg.ProfileID,
 		arg.ApplyingDevice,
+		arg.Leased,
 	)
 	var revision int64
 	err := row.Scan(&revision)
@@ -77,23 +111,42 @@ func (q *Queries) BeginAWGDelivery(ctx context.Context, arg BeginAWGDeliveryPara
 
 const beginAWGReduction = `-- name: BeginAWGReduction :one
 UPDATE panel.awg_deliveries SET phase='applying',revision=revision+1,touched_at=clock_timestamp(),
-    applying_device=NULL
+    applying_device=NULL,lease_pending_until=0,reduction_requested=false
 WHERE binding_id=$1 AND owner_id=$2 AND revision=$3
+  AND lease_attempt=$4::bigint
+  AND (NOT leased OR lease_expires_at>extract(epoch FROM clock_timestamp()))
   AND (phase='active' OR (phase='applying' AND reduction_requested))
 RETURNING revision
 `
 
 type BeginAWGReductionParams struct {
-	BindingID uuid.UUID
-	OwnerID   uuid.UUID
-	Revision  int64
+	BindingID       uuid.UUID
+	OwnerID         uuid.UUID
+	Revision        int64
+	ExpectedAttempt int64
 }
 
 func (q *Queries) BeginAWGReduction(ctx context.Context, arg BeginAWGReductionParams) (int64, error) {
-	row := q.db.QueryRow(ctx, beginAWGReduction, arg.BindingID, arg.OwnerID, arg.Revision)
+	row := q.db.QueryRow(ctx, beginAWGReduction,
+		arg.BindingID,
+		arg.OwnerID,
+		arg.Revision,
+		arg.ExpectedAttempt,
+	)
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const claimAWGLeaseProtocol = `-- name: ClaimAWGLeaseProtocol :exec
+INSERT INTO panel.awg_node_protocols(node_id,leased)
+VALUES ($1,true)
+ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) ClaimAWGLeaseProtocol(ctx context.Context, nodeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, claimAWGLeaseProtocol, nodeID)
+	return err
 }
 
 const claimAWGOwnerIssue = `-- name: ClaimAWGOwnerIssue :execrows
@@ -111,23 +164,27 @@ func (q *Queries) ClaimAWGOwnerIssue(ctx context.Context, operationID uuid.UUID)
 
 const claimDueAWGDelivery = `-- name: ClaimDueAWGDelivery :one
 WITH writer AS MATERIALIZED (
-    SELECT set_config('iceslab.awg_owner_writer', 'v1', true)
+    SELECT set_config('iceslab.awg_owner_writer', 'v1', true),set_config('iceslab.awg_lease_writer','v3',true)
 ), candidate AS (
     SELECT d.binding_id,d.owner_id FROM panel.awg_deliveries d
     WHERE d.phase <> 'withdrawn' AND d.next_check_at <= now()
-      AND (d.phase <> 'applying' OR d.reduction_requested OR d.touched_at < now() - interval '2 minutes')
-    ORDER BY d.next_check_at,d.binding_id,d.owner_id
+      AND (d.leased AND d.phase = 'active'
+           AND d.lease_expires_at > extract(epoch FROM statement_timestamp())) = $1::boolean
+      AND (d.phase <> 'applying' OR d.reduction_requested
+           OR (d.leased AND d.lease_pending_until<=extract(epoch FROM clock_timestamp())) OR d.touched_at < now() - interval '2 minutes')
+    ORDER BY CASE WHEN $1::boolean THEN d.lease_expires_at END,
+             d.next_check_at,d.binding_id,d.owner_id
     LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 UPDATE panel.awg_deliveries d SET next_check_at=clock_timestamp() + interval '20 seconds'
 FROM candidate c, writer WHERE d.binding_id=c.binding_id AND d.owner_id=c.owner_id
-RETURNING d.binding_id, d.owner_id, d.node_id, d.profile_id, d.revision, d.phase, d.touched_at, d.confirmed_devices, d.binding_digest, d.next_check_at, d.applying_device, d.reduction_requested
+RETURNING d.binding_id, d.owner_id, d.node_id, d.profile_id, d.revision, d.phase, d.touched_at, d.confirmed_devices, d.binding_digest, d.next_check_at, d.applying_device, d.reduction_requested, d.leased, d.lease_expires_at, d.lease_attempt, d.lease_pending_until, d.lease_digest
 `
 
 // Claim one item at a time. A process dying after the claim cannot strand
 // the remaining batch. The revision CAS protects against competing grants.
-func (q *Queries) ClaimDueAWGDelivery(ctx context.Context) (PanelAwgDelivery, error) {
-	row := q.db.QueryRow(ctx, claimDueAWGDelivery)
+func (q *Queries) ClaimDueAWGDelivery(ctx context.Context, liveLeases bool) (PanelAwgDelivery, error) {
+	row := q.db.QueryRow(ctx, claimDueAWGDelivery, liveLeases)
 	var i PanelAwgDelivery
 	err := row.Scan(
 		&i.BindingID,
@@ -142,16 +199,41 @@ func (q *Queries) ClaimDueAWGDelivery(ctx context.Context) (PanelAwgDelivery, er
 		&i.NextCheckAt,
 		&i.ApplyingDevice,
 		&i.ReductionRequested,
+		&i.Leased,
+		&i.LeaseExpiresAt,
+		&i.LeaseAttempt,
+		&i.LeasePendingUntil,
+		&i.LeaseDigest,
 	)
 	return i, err
 }
 
+const enrollAWGLeaseBinding = `-- name: EnrollAWGLeaseBinding :exec
+INSERT INTO panel.awg_binding_modes(binding_id,node_id,profile_id,leased)
+VALUES ($1,$2,$3,true)
+ON CONFLICT DO NOTHING
+`
+
+type EnrollAWGLeaseBindingParams struct {
+	BindingID uuid.UUID
+	NodeID    uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) EnrollAWGLeaseBinding(ctx context.Context, arg EnrollAWGLeaseBindingParams) error {
+	_, err := q.db.Exec(ctx, enrollAWGLeaseBinding, arg.BindingID, arg.NodeID, arg.ProfileID)
+	return err
+}
+
 const fenceAWGDelivery = `-- name: FenceAWGDelivery :one
+WITH writer AS MATERIALIZED (SELECT set_config('iceslab.awg_lease_writer','v3',true))
 UPDATE panel.awg_deliveries
 SET phase='withdrawing',revision=revision+1,touched_at=clock_timestamp(),
+    lease_digest='',lease_pending_until=0,lease_expires_at=0,
     next_check_at=clock_timestamp() + interval '20 seconds'
-WHERE binding_id=$1 AND owner_id=$2 AND revision=$3 AND phase IN ('active','applying')
-  AND (phase=$4 OR ($5::boolean AND $4='applying' AND phase='active'))
+FROM writer
+WHERE binding_id=$1 AND owner_id=$2 AND revision=$3 AND lease_attempt=$5::bigint AND phase IN ('active','applying')
+  AND (phase=$4 OR ($6::boolean AND $4='applying' AND phase='active'))
 RETURNING revision
 `
 
@@ -160,6 +242,7 @@ type FenceAWGDeliveryParams struct {
 	OwnerID          uuid.UUID
 	Revision         int64
 	Phase            string
+	ExpectedAttempt  int64
 	IncludeCommitted bool
 }
 
@@ -169,6 +252,7 @@ func (q *Queries) FenceAWGDelivery(ctx context.Context, arg FenceAWGDeliveryPara
 		arg.OwnerID,
 		arg.Revision,
 		arg.Phase,
+		arg.ExpectedAttempt,
 		arg.IncludeCommitted,
 	)
 	var revision int64
@@ -177,10 +261,18 @@ func (q *Queries) FenceAWGDelivery(ctx context.Context, arg FenceAWGDeliveryPara
 }
 
 const finishAWGDelivery = `-- name: FinishAWGDelivery :execrows
+WITH writer AS MATERIALIZED (SELECT set_config('iceslab.awg_lease_writer','v3',true))
 UPDATE panel.awg_deliveries
 SET phase=CASE phase WHEN 'applying' THEN 'active' ELSE 'withdrawn' END,touched_at=clock_timestamp(),
-    applying_device=NULL, reduction_requested=false, confirmed_devices=$5, binding_digest=$6, next_check_at=clock_timestamp() + interval '20 seconds'
+    applying_device=NULL, reduction_requested=false, confirmed_devices=$5, binding_digest=$6, next_check_at=clock_timestamp() + interval '20 seconds',
+    lease_expires_at=lease_pending_until,lease_pending_until=0
+FROM writer
 WHERE binding_id=$1 AND owner_id=$2 AND revision=$3 AND phase=$4
+  AND lease_attempt=$7::bigint
+  AND (NOT leased OR phase='withdrawing' OR
+      (lease_digest=$8::text
+       AND lease_pending_until=$9::bigint
+       AND lease_pending_until>extract(epoch FROM clock_timestamp())))
 `
 
 type FinishAWGDeliveryParams struct {
@@ -190,6 +282,9 @@ type FinishAWGDeliveryParams struct {
 	Phase            string
 	ConfirmedDevices []uuid.UUID
 	BindingDigest    string
+	ExpectedAttempt  int64
+	ExpectedDigest   string
+	ExpectedUntil    int64
 }
 
 func (q *Queries) FinishAWGDelivery(ctx context.Context, arg FinishAWGDeliveryParams) (int64, error) {
@@ -200,6 +295,9 @@ func (q *Queries) FinishAWGDelivery(ctx context.Context, arg FinishAWGDeliveryPa
 		arg.Phase,
 		arg.ConfirmedDevices,
 		arg.BindingDigest,
+		arg.ExpectedAttempt,
+		arg.ExpectedDigest,
+		arg.ExpectedUntil,
 	)
 	if err != nil {
 		return 0, err
@@ -419,7 +517,8 @@ func (q *Queries) LockAWGReceiptDevices(ctx context.Context, arg LockAWGReceiptD
 
 const markAWGWriter = `-- name: MarkAWGWriter :exec
 SELECT set_config('iceslab.awg_psk_writer', 'v1', true),
-       set_config('iceslab.awg_owner_writer', 'v1', true)
+       set_config('iceslab.awg_owner_writer', 'v1', true),
+       set_config('iceslab.awg_lease_writer','v3',true)
 `
 
 func (q *Queries) MarkAWGWriter(ctx context.Context) error {
@@ -428,7 +527,7 @@ func (q *Queries) MarkAWGWriter(ctx context.Context) error {
 }
 
 const pendingAWGWithdrawals = `-- name: PendingAWGWithdrawals :many
-SELECT binding_id, owner_id, node_id, profile_id, revision, phase, touched_at, confirmed_devices, binding_digest, next_check_at, applying_device, reduction_requested FROM panel.awg_deliveries
+SELECT binding_id, owner_id, node_id, profile_id, revision, phase, touched_at, confirmed_devices, binding_digest, next_check_at, applying_device, reduction_requested, leased, lease_expires_at, lease_attempt, lease_pending_until, lease_digest FROM panel.awg_deliveries
 WHERE phase='withdrawing' OR (phase='applying' AND touched_at < clock_timestamp()-interval '2 minutes')
 ORDER BY touched_at,binding_id,owner_id
 `
@@ -455,6 +554,11 @@ func (q *Queries) PendingAWGWithdrawals(ctx context.Context) ([]PanelAwgDelivery
 			&i.NextCheckAt,
 			&i.ApplyingDevice,
 			&i.ReductionRequested,
+			&i.Leased,
+			&i.LeaseExpiresAt,
+			&i.LeaseAttempt,
+			&i.LeasePendingUntil,
+			&i.LeaseDigest,
 		); err != nil {
 			return nil, err
 		}
@@ -481,7 +585,7 @@ func (q *Queries) PruneAWGOwnerIssues(ctx context.Context) error {
 }
 
 const readAWGDelivery = `-- name: ReadAWGDelivery :one
-SELECT binding_id, owner_id, node_id, profile_id, revision, phase, touched_at, confirmed_devices, binding_digest, next_check_at, applying_device, reduction_requested FROM panel.awg_deliveries WHERE binding_id=$1 AND owner_id=$2
+SELECT binding_id, owner_id, node_id, profile_id, revision, phase, touched_at, confirmed_devices, binding_digest, next_check_at, applying_device, reduction_requested, leased, lease_expires_at, lease_attempt, lease_pending_until, lease_digest FROM panel.awg_deliveries WHERE binding_id=$1 AND owner_id=$2
 `
 
 type ReadAWGDeliveryParams struct {
@@ -505,6 +609,11 @@ func (q *Queries) ReadAWGDelivery(ctx context.Context, arg ReadAWGDeliveryParams
 		&i.NextCheckAt,
 		&i.ApplyingDevice,
 		&i.ReductionRequested,
+		&i.Leased,
+		&i.LeaseExpiresAt,
+		&i.LeaseAttempt,
+		&i.LeasePendingUntil,
+		&i.LeaseDigest,
 	)
 	return i, err
 }
@@ -534,7 +643,7 @@ func (q *Queries) ReadAWGDevice(ctx context.Context, deviceID uuid.UUID) (PanelA
 }
 
 const refreshAWGDelivery = `-- name: RefreshAWGDelivery :one
-UPDATE panel.awg_deliveries SET revision=revision+1,touched_at=clock_timestamp()
+UPDATE panel.awg_deliveries SET revision=revision+1,touched_at=clock_timestamp(),lease_pending_until=0,reduction_requested=false
 WHERE binding_id=$1 AND owner_id=$2 AND revision=$3 AND phase='applying'
 RETURNING revision
 `
@@ -615,6 +724,48 @@ type ScheduleAWGOwnerReductionParams struct {
 func (q *Queries) ScheduleAWGOwnerReduction(ctx context.Context, arg ScheduleAWGOwnerReductionParams) error {
 	_, err := q.db.Exec(ctx, scheduleAWGOwnerReduction, arg.DeviceID, arg.OwnerID, arg.ProfileID)
 	return err
+}
+
+const stageAWGLease = `-- name: StageAWGLease :one
+UPDATE panel.awg_deliveries
+SET phase='applying', touched_at=clock_timestamp(),
+    lease_pending_until=$1::bigint, lease_digest=$2::text,
+    lease_attempt=lease_attempt+1
+WHERE binding_id=$3 AND owner_id=$4
+  AND revision=$5 AND leased AND NOT reduction_requested
+  AND $1::bigint>extract(epoch FROM clock_timestamp())
+  AND (($6::bigint=0 AND phase='applying' AND lease_pending_until=0)
+      OR (phase='active' AND lease_expires_at=$6::bigint
+           AND lease_expires_at>extract(epoch FROM clock_timestamp())
+           AND lease_attempt=$7::bigint AND lease_expires_at<$1::bigint))
+RETURNING lease_attempt
+`
+
+type StageAWGLeaseParams struct {
+	Pending         int64
+	Digest          string
+	BindingID       uuid.UUID
+	OwnerID         uuid.UUID
+	Revision        int64
+	Previous        int64
+	ExpectedAttempt int64
+}
+
+// The request digest and new deadline are durable before transport.
+// Renewal is a CAS on the previous receipt, not a change of roster.
+func (q *Queries) StageAWGLease(ctx context.Context, arg StageAWGLeaseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, stageAWGLease,
+		arg.Pending,
+		arg.Digest,
+		arg.BindingID,
+		arg.OwnerID,
+		arg.Revision,
+		arg.Previous,
+		arg.ExpectedAttempt,
+	)
+	var lease_attempt int64
+	err := row.Scan(&lease_attempt)
+	return lease_attempt, err
 }
 
 const staleAWGReceipt = `-- name: StaleAWGReceipt :one

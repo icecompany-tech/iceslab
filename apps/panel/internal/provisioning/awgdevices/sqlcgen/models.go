@@ -24,6 +24,11 @@ type PanelAwgDelivery struct {
 	NextCheckAt        time.Time
 	ApplyingDevice     *uuid.UUID
 	ReductionRequested bool
+	Leased             bool
+	LeaseExpiresAt     int64
+	LeaseAttempt       int64
+	LeasePendingUntil  int64
+	LeaseDigest        string
 }
 
 type PanelAwgDevice struct {
