@@ -149,7 +149,7 @@ services:
       start_period: 30s
 
   frontend:
-    image: ghcr.io/icecompany-tech/iceslab-panel-web:${ICESLAB_IMAGE_TAG:-main}
+    image: ghcr.io/icecompany-tech/iceslab-frontend:${ICESLAB_IMAGE_TAG:-main}
     pull_policy: never
     container_name: iceslab-prod-frontend
     logging: *default-logging

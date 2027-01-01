@@ -3209,6 +3209,23 @@ jobs:
           pull_verified sub "$GO_SUB_IMAGE" '["sub"]' '["iceslab"]'
           pull_verified node "$GO_NODE_IMAGE" 'null' '["/usr/local/bin/iceslab-node"]'
           bash scripts/ops/go-images.sh verify "$GITHUB_SHA"
+          # Exercise the same three-image download as a fresh panel host.
+          panel_env="$RUNNER_TEMP/go-panel-$GITHUB_SHA.env"
+          bash scripts/ops/go-images.sh pull-panel "$GITHUB_SHA" "$panel_env"
+          test "$(cut -d= -f1 "$panel_env" | paste -sd, -)" = GO_PANEL_IMAGE,GO_WEB_IMAGE,GO_SUB_IMAGE,GO_IMAGE_SHA
+          ids=$(bash scripts/ops/go-images.sh verify-panel "$GITHUB_SHA" "$panel_env")
+          expected=$(docker image inspect -f '{{.Id}}' "$GO_PANEL_IMAGE" "$GO_WEB_IMAGE" "$GO_SUB_IMAGE")
+          test "$ids" = "$(paste -sd' ' <<<"$expected")"
+          {
+            echo '### Panel application images'
+            echo 'Image sizes include shared layers. Database, cache, proxy and data volumes are separate.'
+            for role in backend frontend sub; do
+              ref="$GO_CI_IMAGE_PREFIX/iceslab-$role:sha-${GITHUB_SHA::7}"
+              bytes=$(docker image inspect -f '{{.Size}}' "$ref")
+              test "$bytes" -gt 0
+              printf -- '- iceslab-%s — %s bytes\n' "$role" "$bytes"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
           docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
           node --test .github/scripts/release-notes.test.mjs
           bash -n scripts/install-go.sh
@@ -3218,7 +3235,12 @@ jobs:
           systemd-analyze verify scripts/ops/iceslab-recover@.service
           bash -n scripts/iceslab.sh
           bash scripts/iceslab.sh deploy-go --help
-          python3 -I scripts/ops/test-go-compose.py
+          # Only the panel smoke uses the pinned set. Load tests keep their own tags.
+          GO_CI_PANEL_IDS="$ids" \
+            GO_PANEL_IMAGE="$(sed -n 's/^GO_PANEL_IMAGE=//p' "$panel_env")" \
+            GO_WEB_IMAGE="$(sed -n 's/^GO_WEB_IMAGE=//p' "$panel_env")" \
+            GO_SUB_IMAGE="$(sed -n 's/^GO_SUB_IMAGE=//p' "$panel_env")" \
+            python3 -I scripts/ops/test-go-compose.py
           docker pull grafana/k6:1.3.0
           python3 -I scripts/loadstand/test-go-b2.py
           python3 -I scripts/loadstand/test-go-b2.py --limit-wave
@@ -3401,7 +3423,7 @@ jobs:
       # instead of reaching a location line.
       - name: A prefix the backend would refuse is refused here too
         env:
-          PREFIX_DIAGNOSTIC: ${{ matrix.image.name == 'iceslab-frontend' && 'iceslab-panel-web' || 'iceslab-frontend' }}
+          PREFIX_DIAGNOSTIC: iceslab-frontend
         run: |
           set -euo pipefail
           for bad in '/s2;x' 'sub' '/api'; do

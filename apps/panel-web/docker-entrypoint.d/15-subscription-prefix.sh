@@ -17,7 +17,7 @@ set -eu
 prefix="${SUBSCRIPTION_PATH_PREFIX:-}"
 
 fail() {
-  echo "iceslab-panel-web: SUBSCRIPTION_PATH_PREFIX=\"$prefix\": $1" >&2
+  echo "iceslab-frontend: SUBSCRIPTION_PATH_PREFIX=\"$prefix\": $1" >&2
   exit 1
 }
 
@@ -34,4 +34,4 @@ case "$prefix" in
   /api|/admin|/health|/assets) fail "taken by the panel itself" ;;
 esac
 
-echo "iceslab-panel-web: subscriptions proxied at ${prefix}/"
+echo "iceslab-frontend: subscriptions proxied at ${prefix}/"

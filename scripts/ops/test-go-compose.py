@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import secrets
 import shutil
@@ -422,6 +423,20 @@ def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
     check_agent_events()
     require(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
     require(os.environ.get("GO_SYNTH_IMAGE"), "GO_SYNTH_IMAGE is required")
+    ci_panel_ids = os.environ.get("GO_CI_PANEL_IDS")
+    if ci_panel_ids is not None:
+        ids = ci_panel_ids.split(" ")
+        require(len(ids) == 3 and all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in ids),
+                "GO_CI_PANEL_IDS must contain exactly three sha256 image IDs separated by single spaces")
+        require(len(set(ids)) == 3, "GO_CI_PANEL_IDS must contain distinct image IDs")
+        image_patterns = {
+            "GO_PANEL_IMAGE": r"ghcr\.io/icecompany-tech/iceslab-backend@sha256:[0-9a-f]{64}",
+            "GO_WEB_IMAGE": r"ghcr\.io/icecompany-tech/iceslab-frontend@sha256:[0-9a-f]{64}",
+            "GO_SUB_IMAGE": r"ghcr\.io/icecompany-tech/iceslab-sub@sha256:[0-9a-f]{64}",
+        }
+        for key, pattern in image_patterns.items():
+            require(re.fullmatch(pattern, os.environ.get(key, "")),
+                    f"{key} must be a full GHCR digest in GO_CI_PANEL_IDS mode")
     certificates(root)
     project = "iceslab-qa-" + secrets.token_hex(6)
     # The ingress network publishes only nginx. Workers cannot contact external services.
@@ -461,8 +476,12 @@ services:
         env.update(B2_WORK_DIR=str(root / ".work"), GO_SUB_PREFIX="/sub",
                    B2_REACH="3", B2_ONLINE_SHARE="1")
 
+    compose_files = ["-f", "docker-compose.go.yml"]
+    if ci_panel_ids is not None:
+        compose_files += ["-f", "docker-compose.go-ghcr.yml"]
+    compose_files += ["-f", str(override)]
     prefix = ["docker", "compose", "--env-file", os.devnull, "-p", project,
-              "-f", "docker-compose.go.yml", "-f", str(override), *extra]
+              *compose_files, *extra]
 
     def compose(*args, stdin=None, timeout=180, raw=False):
         cmd = [*prefix, *args]
@@ -493,6 +512,21 @@ services:
         running = set(compose("ps", "--services", "--status", "running").splitlines())
         require(running == {"postgres", "redis", "api", "sub", "frontend", "memberships", "geo",
                             "scheduler", "notifications"}, "unexpected set of running Go services")
+        if ci_panel_ids is not None:
+            expected = {
+                "migrate": ids[0], "api": ids[0], "memberships": ids[0], "geo": ids[0],
+                "scheduler": ids[0], "notifications": ids[0], "sub": ids[2], "frontend": ids[1],
+            }
+            for service, expected_id in expected.items():
+                container_id = compose("ps", "--all", "-q", service)
+                require(container_id and "\n" not in container_id,
+                        f"missing disposable {service} container")
+                inspected = subprocess.run(
+                    ["docker", "inspect", "-f", "{{.Image}}", container_id],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                )
+                require(inspected.returncode == 0 and inspected.stdout.strip() == expected_id,
+                        f"{service} is not pinned to its verified CI image ID")
         scenario(compose, root)
     finally:
         compose("--profile", "fleet", "down", "--volumes", "--remove-orphans",

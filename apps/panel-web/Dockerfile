@@ -4,7 +4,7 @@
 # apps/panel-frontend, which it replaces screen by screen.
 # Build context MUST be the monorepo root (so pnpm-workspace.yaml is accessible).
 #
-#   docker build -f apps/panel-web/Dockerfile -t iceslab-panel-web .
+#   docker build -f apps/panel-web/Dockerfile -t iceslab-frontend .
 #
 # The nginx config reverse-proxies `/api`, the subscription prefix, `/admin` and
 # `/health` to the backend service (compose service name `backend`, port 3000).

@@ -189,7 +189,7 @@ services:
       start_period: 30s
 
   frontend:
-    image: iceslab-panel-web:latest
+    image: iceslab-frontend:latest
     pull_policy: never
     container_name: iceslab-prod-frontend
     logging: *default-logging
