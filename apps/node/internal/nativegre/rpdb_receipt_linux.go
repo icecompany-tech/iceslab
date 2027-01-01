@@ -144,6 +144,10 @@ func (b *LinuxRPDB) RouteReceipt(plan NetlinkPlan) (string, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.routeReceiptLocked(plan, digest)
+}
+
+func (b *LinuxRPDB) routeReceiptLocked(plan NetlinkPlan, digest string) (string, error) {
 	claim := b.owned[plan.Owner.Slot]
 	if !matchesReceiptPlan(claim, plan) || claim.pendingDelete != nil ||
 		len(claim.projection) != len(plan.Routes)+len(plan.Rules) || len(claim.acked) != len(claim.projection) {

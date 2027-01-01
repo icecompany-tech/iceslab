@@ -139,7 +139,10 @@ func rpdbFixtureAt(t *testing.T, side Side, storeID uuid.UUID) (*LinuxRPDB, *rpd
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := drawing.Netlink
+	return rpdbForPlan(t, drawing.Netlink, storeID)
+}
+func rpdbForPlan(t *testing.T, plan NetlinkPlan, storeID uuid.UUID) (*LinuxRPDB, *rpdbFake, NetlinkPlan) {
+	t.Helper()
 	local := Endpoint{Namespace: plan.Owner.Namespace, NodeID: plan.Owner.NodeID, Generation: plan.Owner.Generation}
 	id := JournalIdentity{StoreID: storeID, NodeID: local.NodeID, Namespace: local.Namespace}
 	r := &rpdbFake{t: t, objects: make(map[rpdbObject]struct{})}

@@ -51,6 +51,15 @@ func New(nodeID, configuration string) (*Inventory, error) {
 	return newSystemInventory(node, observers), err
 }
 
+// RetirementGeneration identifies this inventory process without collecting a
+// snapshot. A missing or uninitialized inventory has no generation.
+func (i *Inventory) RetirementGeneration() string {
+	if i == nil || i.generation == uuid.Nil {
+		return ""
+	}
+	return i.generation.String()
+}
+
 // Snapshot returns a copy of the cached result, if currently available.
 func (i *Inventory) Snapshot() (dto.AddressSnapshot, bool) {
 	s := i.latest.Load()

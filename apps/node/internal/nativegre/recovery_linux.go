@@ -19,6 +19,7 @@ type RecoveredExecutor struct {
 	Executor *Executor
 	journal  *fileJournal
 	fence    RecoveryFenceBackend
+	closeErr error // guarded by the journal gate
 }
 
 // OpenRecoveredExecutor acquires the private journal lease, fences old
@@ -95,10 +96,12 @@ func (r *RecoveredExecutor) Close(ctx context.Context) error {
 	}
 	defer unlock()
 	if j.closed {
-		return nil
+		return r.closeErr
 	}
-	err = r.fence.FenceForRecovery(ctx, r.Executor.local, j.id)
+	// Once the lease is released, only a new runtime can retry fencing.
+	// Retain a failed result so repeats cannot acknowledge an unverified close.
+	r.closeErr = r.fence.FenceForRecovery(ctx, r.Executor.local, j.id)
 	j.closed = true
 	j.release()
-	return err
+	return r.closeErr
 }

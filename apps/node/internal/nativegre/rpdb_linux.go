@@ -99,6 +99,14 @@ func (b *LinuxRPDB) RemoveOwnedRoutes(ctx context.Context, plan NetlinkPlan, ifi
 }
 
 func (b *LinuxRPDB) run(ctx context.Context, plan NetlinkPlan, ifindex int, action RPDBAction, persist func(context.Context, string) error) error {
+	return b.runWithReceipt(ctx, plan, ifindex, action, persist, "")
+}
+
+// A publication check needs the same live RPDB proof and an exact durable
+// receipt under one lock. It refuses contention rather than waiting for a writer.
+func (b *LinuxRPDB) runWithReceipt(ctx context.Context, plan NetlinkPlan, ifindex int, action RPDBAction,
+	persist func(context.Context, string) error, requiredReceipt string,
+) error {
 	if action != RPDBRemove && plan.Owner.Generation != b.local.Generation {
 		return ErrNativeGREConflict
 	}
@@ -121,14 +129,34 @@ func (b *LinuxRPDB) run(ctx context.Context, plan NetlinkPlan, ifindex int, acti
 		return ErrNativeGREUnready
 	}
 	defer release()
-	b.mu.Lock()
+	if requiredReceipt != "" {
+		if !b.mu.TryLock() {
+			return ErrNativeGREUnready
+		}
+	} else {
+		b.mu.Lock()
+	}
 	defer b.mu.Unlock()
+	if requiredReceipt != "" && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	r, err := b.open(ctx, b.local.Namespace)
 	if err != nil {
 		return err
 	}
 	defer r.close()
-	return b.apply(ctx, r, plan, alias, scope, ifindex, action, persist)
+	if err := b.apply(ctx, r, plan, alias, scope, ifindex, action, persist); err != nil || requiredReceipt == "" {
+		return err
+	}
+	digest, err := routeProjectionDigest(plan)
+	if err != nil {
+		return ErrNativeGREConflict
+	}
+	raw, err := b.routeReceiptLocked(plan, digest)
+	if err != nil || raw != requiredReceipt {
+		return ErrNativeGREConflict
+	}
+	return ctx.Err()
 }
 
 func cloneRPDBPlan(plan NetlinkPlan) NetlinkPlan {
