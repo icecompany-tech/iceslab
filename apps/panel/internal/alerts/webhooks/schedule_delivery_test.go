@@ -1,12 +1,16 @@
 package webhooks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -14,7 +18,6 @@ import (
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/telegram"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/queues"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -84,10 +87,7 @@ SELECT FROM panel.near_limits_receipts r JOIN panel.river_job j ON j.id=r.job_id
  AND j.errors[cardinality(j.errors)]->>'error' LIKE '%daily digest delivery unconfirmed%')`, id).Scan(&valid) != nil || !valid {
 					t.Fatalf("ambiguous attempt lost its receipt or cancellation reason state=%s", state)
 				}
-				rows, summary, err := queues.NewStore(db).Jobs(ctx, "notifications", "failed", 0)
-				if err != nil || summary.Failed != 1 || len(rows) != 1 || rows[0].ID != strconv.FormatInt(id, 10) || rows[0].Operation != "near_limits_digest" || rows[0].Target != nil || rows[0].Attempts != attempt || rows[0].Reason == nil || *rows[0].Reason != "delivery_unknown" {
-					t.Fatal("missing delivery uncertainty in operator view")
-				}
+				checkDigestOperatorView(t, ctx, db.Config().ConnString(), id, attempt)
 				return id
 			}
 			select {
@@ -145,5 +145,30 @@ SELECT FROM panel.near_limits_receipts r JOIN panel.river_job j ON j.id=r.job_id
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
+	}
+}
+
+// Keep the operator projection in its own package. The observer reads the
+// running scenario's database before we advance the delivery to its next attempt.
+func checkDigestOperatorView(t *testing.T, ctx context.Context, dsn string, id int64, attempt int) {
+	t.Helper()
+	binary := os.Getenv("ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY")
+	if !filepath.IsAbs(binary) {
+		t.Fatal("expected absolute path to the digest queue view test binary")
+	}
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestScheduleDigestQueueView$", "-test.v", "-test.timeout=10s")
+	cmd.Env = []string{
+		"ICESLAB_DIGEST_QUEUE_VIEW_TEST_DSN=" + dsn,
+		"ICESLAB_DIGEST_QUEUE_VIEW_TEST_JOB=" + strconv.FormatInt(id, 10),
+		"ICESLAB_DIGEST_QUEUE_VIEW_TEST_ATTEMPT=" + strconv.Itoa(attempt),
+	}
+	for _, key := range []string{"PGUSER", "PGPASSWORD", "SystemRoot", "TEMP", "TMP"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(output, []byte("--- PASS: TestScheduleDigestQueueView (")) {
+		t.Fatalf("missing delivery uncertainty in operator view at attempt %d", attempt)
 	}
 }

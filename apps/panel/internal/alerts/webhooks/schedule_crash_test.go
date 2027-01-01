@@ -18,7 +18,6 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/telegram"
-	"github.com/icecompany-tech/iceslab/apps/panel/internal/views/queues"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -198,10 +197,7 @@ func TestScheduleDigestCrash(t *testing.T) {
 		}
 		return ok
 	})
-	rows, summary, err := queues.NewStore(db).Jobs(ctx, "notifications", "failed", 0)
-	if err != nil || len(rows) != 1 || summary.Failed != 1 || rows[0].ID != strconv.FormatInt(jobID, 10) || rows[0].Reason == nil || *rows[0].Reason != "delivery_unknown" {
-		t.Fatal("missing crash in operator view")
-	}
+	checkDigestOperatorView(t, ctx, dsn, jobID, 2)
 	if q.EnqueueNearLimitsDigest(ctx, "next", slot.AddDate(0, 0, 1)) != nil {
 		t.Fatal("enqueue next UTC day")
 	}

@@ -2198,6 +2198,8 @@ jobs:
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficResets
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficSwitchToRollingWaitsFromLateCalendarReset
           run_isolated_test iceslab_schedule_slots_test ICESLAB_SCHEDULE_SLOTS_TEST_DATABASE_URL ./internal/app TestStandSchedulerLegacySlots
+          export ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY="$RUNNER_TEMP/schedule-digest-queue-view.test"
+          go test -c -o "$ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY" ./internal/views/queues
           run_isolated_test iceslab_schedule_owner_test ICESLAB_SCHEDULE_OWNER_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleOwnerChanged '?sslmode=disable'
           run_isolated_test iceslab_digest_handoff_test ICESLAB_DIGEST_HANDOFF_TEST_DATABASE_URL ./internal/app TestScheduleDigestHandoff
           run_isolated_test iceslab_digest_crash_test ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleDigestCrash '?sslmode=disable'
