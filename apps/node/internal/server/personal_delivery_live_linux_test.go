@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -100,7 +101,7 @@ func (d personalBridgeDir) read(t *testing.T, name string) []byte {
 	}()
 	info, err := f.Stat()
 	if err != nil || !os.SameFile(before, info) || info.Size() != before.Size() ||
-		((name == "client.uri" || name == "pause.uri" || name == "server.key" || name == "control.uri" || name == "control.add" || name == "control.id") && info.Mode() != 0600) {
+		((name == "client.uri" || name == "pause.uri" || name == "server.key" || name == "control.uri" || name == "control.add" || name == "control.id" || name == "migration.owner" || name == "migration.foreign") && info.Mode() != 0600) {
 		t.Fatal("unexpected bridge file identity or permissions")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -178,14 +179,15 @@ func (d personalBridgeDir) serverTLS(t *testing.T, s *Server) *tls.Config {
 // Observe only successful commands handled by the real routes. A timeout
 // of the original grant cannot be mistaken for an acknowledged revocation.
 type personalBridgeCommand struct {
-	ackAt, deadline time.Time       // Local observations, never read from JSON.
-	UserID          string          `json:"userId"`
-	Revision        int64           `json:"revision"`
-	BindingID       string          `json:"bindingId"`
-	XrayUUID        string          `json:"xrayUuid"`
-	LocalIP         string          `json:"localIp"`
-	ExpiresAt       int64           `json:"expiresAt"`
-	Add             json.RawMessage `json:"add"`
+	ackAt, deadline   time.Time       // Local observations, never read from JSON.
+	withdrawnXrayUUID string          // From the active lease, not the removal request.
+	UserID            string          `json:"userId"`
+	Revision          int64           `json:"revision"`
+	BindingID         string          `json:"bindingId"`
+	XrayUUID          string          `json:"xrayUuid"`
+	LocalIP           string          `json:"localIp"`
+	ExpiresAt         int64           `json:"expiresAt"`
+	Add               json.RawMessage `json:"add"`
 }
 
 type personalBridgeStatus struct {
@@ -200,7 +202,7 @@ func (w *personalBridgeStatus) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, stream *atomic.Pointer[bridgeStream], gre *abEntryHTTP) *atomic.Pointer[personalBridgeCommand] {
+func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, stream *atomic.Pointer[bridgeStream], gre *abEntryHTTP, migrationOwner string) *atomic.Pointer[personalBridgeCommand] {
 	t.Helper()
 	var last atomic.Pointer[personalBridgeCommand]
 	routes := s.routes()
@@ -210,6 +212,7 @@ func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, st
 			return
 		}
 		var deadline time.Time
+		var withdrawnXrayUUID string
 		if r.URL.Path == "/reconcileUser" {
 			prior := last.Load()
 			if prior == nil {
@@ -222,6 +225,15 @@ func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, st
 				t.Error("withdrawal did not find the same active node grant")
 				http.Error(w, "inactive grant", 409)
 				return
+			}
+			if migrationOwner != "" {
+				if prior.UserID != migrationOwner || lease.user.UserID != migrationOwner ||
+					lease.user.XrayUUID != prior.XrayUUID || lease.user.XrayUUID == migrationOwner {
+					t.Error("withdrawal did not find the migration owner and VLESS credential")
+					http.Error(w, "wrong grant identity", 409)
+					return
+				}
+				withdrawnXrayUUID = lease.user.XrayUUID
 			}
 			deadline = lease.deadline
 			stream.Load().BeforeWithdrawal(t)
@@ -238,6 +250,14 @@ func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, st
 			if json.Unmarshal(body.Bytes(), &cmd) != nil || len(cmd.Add) != 0 || (r.URL.Path == "/reconcileUser") != (cmd.ExpiresAt == 0) {
 				t.Error("unexpected accepted bridge command")
 				return
+			}
+			if migrationOwner != "" && r.URL.Path == "/reconcileUser" {
+				// The removal wire carries the owner and revision only.
+				if cmd.UserID != migrationOwner || cmd.XrayUUID != "" || s.personalSource.current(migrationOwner) != nil {
+					t.Error("accepted withdrawal did not remove the migration owner's grant")
+					return
+				}
+				cmd.withdrawnXrayUUID = withdrawnXrayUUID
 			}
 			cmd.ackAt, cmd.deadline = out.at, deadline
 			last.Store(&cmd)
@@ -274,12 +294,19 @@ func TestLivePersonalDeliveryBridge(t *testing.T) {
 	if os.Getenv("ICESLAB_E4_AWG_PAIRED") == "1" {
 		t.Fatal("use the dedicated paired tunnel test")
 	}
-	runPersonalDeliveryBridge(t, dir, directProductCore(t))
+	migration := os.Getenv("ICESLAB_E4_MIGRATION_OWNER") == "1"
+	if migration && (os.Getenv("ICESLAB_E4_DEDICATED_RECOVERY") == "1" || os.Getenv("ICESLAB_E4_AWG_AB") == "1") {
+		t.Fatal("migration identity requires the standalone personal delivery bridge")
+	}
+	runPersonalDeliveryBridge(t, dir, directProductCore(t), migration)
 }
 
 func TestLivePairedSourceBridge(t *testing.T) {
 	if os.Getenv("ICESLAB_E4_AWG_PAIRED") != "1" {
 		t.Skip("opt-in paired TUN and VLESS lab")
+	}
+	if os.Getenv("ICESLAB_E4_MIGRATION_OWNER") == "1" {
+		t.Fatal("migration identity requires the standalone personal delivery bridge")
 	}
 	dir := personalBridgeDir(os.Getenv("ICESLAB_E4_BRIDGE_DIR"))
 	if (os.Getenv("ICESLAB_E4_AWG_DUAL_TUNNEL") == "1") == (os.Getenv("ICESLAB_E4_AWG_AB") == "1") || os.Getenv("ICESLAB_AWG_FENCE_LAB") != "1" || os.Getenv("ICESLAB_E4_DEDICATED_RECOVERY") != "" || filepath.Join(filepath.Dir(os.Getenv("ICESLAB_E4_AWG_BRIDGE_DIR")), "paired") != string(dir) {
@@ -306,10 +333,10 @@ func TestLivePairedSourceBridge(t *testing.T) {
 			}
 		}
 	}
-	runPersonalDeliveryBridge(t, dir, isolatedProductCore(t, links))
+	runPersonalDeliveryBridge(t, dir, isolatedProductCore(t, links), false)
 }
 
-func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary string) {
+func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary string, migration bool) {
 	t.Helper()
 	recordFirewall(t)
 	path := string(dir)
@@ -342,6 +369,9 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 
 	dir.wait(t, "setup", 50*time.Second)
 	signals := []string{"ready", "client.uri", "connected", "revoked", "done", "agent.sock"}
+	if migration {
+		signals = append(signals, "migration.identity.checked")
+	}
 	if os.Getenv("ICESLAB_E4_AWG_AB") == "1" {
 		signals = append(signals, "pause.uri", "pause.connected", "paused", "paused.checked")
 	}
@@ -352,6 +382,11 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 		if _, err := os.Lstat(filepath.Join(path, name)); !os.IsNotExist(err) {
 			t.Fatal("unexpected stale bridge state")
 		}
+	}
+	var migrationOwner, migrationForeign string
+	if migration {
+		migrationOwner = bridgeUUID(t, strings.TrimSuffix(string(dir.read(t, "migration.owner")), "\n"))
+		migrationForeign = bridgeUUID(t, string(dir.read(t, "migration.foreign")))
 	}
 	binding := bridgeUUID(t, strings.TrimSuffix(string(dir.read(t, "binding.id")), "\n"))
 	node := bridgeUUID(t, strings.TrimSuffix(string(dir.read(t, "node.id")), "\n"))
@@ -380,7 +415,7 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 	if out.Code != http.StatusOK || s.accepted[binding] != a || !a.Healthy() {
 		t.Fatal("VLESS binding not accepted by live Xray")
 	}
-	checkBridgePersonalTraffic(t, dir, s, config, a, binary, binding, recovery)
+	checkBridgePersonalTraffic(t, dir, s, config, a, binary, binding, recovery, migrationOwner, migrationForeign)
 	dir.signal(t, "done")
 }
 
@@ -413,7 +448,7 @@ func bridgeOrdinaryClient(t *testing.T, s *Server, binary, binding string) (*htt
 	return client, id
 }
 
-func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, config *tls.Config, a *xray.Adapter, binary, binding string, recovery bool) {
+func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, config *tls.Config, a *xray.Adapter, binary, binding string, recovery bool, migrationOwner, migrationForeign string) {
 	// Keep line-specific failures for the runner, which redacts test output.
 	const marker = "personal-delivery-proof/"
 	var hits atomic.Int64
@@ -463,7 +498,7 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 		}
 		exit = &abEntryHTTP{}
 	}
-	last := dir.serve(t, s, config, &stream, exit)
+	last := dir.serve(t, s, config, &stream, exit, migrationOwner)
 	dir.signal(t, "ready")
 	if ab {
 		d := personalBridgeDir(os.Getenv("ICESLAB_E4_AWG_BRIDGE_DIR"))
@@ -479,18 +514,73 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 	}
 	dir.wait(t, initialURI, 55*time.Second)
 	profile := dir.profileAt(t, binding, initialURI, 443)
+	if migrationOwner != "" {
+		if migrationOwner == profile.user.XrayUUID || migrationForeign == migrationOwner ||
+			migrationForeign == profile.user.XrayUUID || migrationForeign == ordinaryID {
+			t.Fatal("migration owner, issued credential and foreign credential must be distinct")
+		}
+		profile.user.UserID = migrationOwner
+	}
 	grant := last.Load()
 	if grant == nil || grant.UserID == ordinaryID || grant.XrayUUID == ordinaryID || grant.Revision <= 0 || grant.UserID != profile.user.UserID || grant.BindingID != binding || grant.XrayUUID != profile.user.XrayUUID ||
 		grant.LocalIP != profile.localIP || grant.ExpiresAt <= time.Now().UnixMilli() {
 		t.Fatal("issued profile has no matching live personal delivery")
 	}
+	if migrationOwner != "" {
+		lease := s.personalSource.current(migrationOwner)
+		if lease == nil || lease.user.UserID != migrationOwner || lease.user.XrayUUID != profile.user.XrayUUID ||
+			lease.revision != grant.Revision {
+			t.Fatal("active grant does not match the migration owner and issued VLESS credential")
+		}
+	}
 	client, ready := personalSourceClient(t, binary, profile)
 	allow(client, bridgePersonalIP, "personal grant")
 	allow(ordinary, ordinaryIP, "ordinary alongside personal grant")
+	if migrationOwner != "" {
+		for _, probe := range []struct{ credential, label string }{
+			{migrationOwner, "owner UUID as VLESS credential"},
+			{migrationForeign, "foreign VLESS credential"},
+		} {
+			wrongProfile := profile
+			wrongProfile.user.XrayUUID = probe.credential
+			wrong, wrongReady := personalSourceClient(t, binary, wrongProfile)
+			allow(client, bridgePersonalIP, "personal before "+probe.label)
+			allow(ordinary, ordinaryIP, "ordinary before "+probe.label)
+
+			var connected atomic.Bool
+			trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodGet, target.URL, nil)
+			if err != nil {
+				t.Fatal("cannot prepare migration credential probe")
+			}
+			before := hits.Load()
+			response, probeErr := wrong.Do(req)
+			if response != nil {
+				if response.Body.Close() != nil {
+					t.Error("cannot close unexpected migration probe response")
+				}
+				t.Fatalf("%s reached HTTP", probe.label)
+			}
+			if hits.Load() != before {
+				t.Fatalf("%s reached the marker", probe.label)
+			}
+			allow(client, bridgePersonalIP, "personal after "+probe.label)
+			allow(ordinary, ordinaryIP, "ordinary after "+probe.label)
+			if !u2Denied(probeErr, connected.Load(), wrongReady() && a.Healthy()) || hits.Load() != before+2 {
+				t.Fatalf("%s did not prove rejection on the live VLESS binding", probe.label)
+			}
+		}
+		if last.Load() != grant || time.Now().UnixMilli() >= grant.ExpiresAt {
+			t.Fatal("migration credential probes did not complete during the original grant")
+		}
+	}
 	if _, err := os.Lstat(filepath.Join(string(dir), "revoked")); !os.IsNotExist(err) {
 		t.Fatal("premature revocation signal")
 	}
 	stream.Store(openBridgeStream(t, client, bridgePersonalIP))
+	if migrationOwner != "" {
+		dir.signal(t, "migration.identity.checked")
+	}
 	if ab {
 		dir.signal(t, "pause.connected")
 	} else {
@@ -524,6 +614,9 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 		if withdrawal == nil || withdrawal.UserID != active.UserID || withdrawal.Revision <= active.Revision ||
 			withdrawal.ExpiresAt != 0 || time.Now().UnixMilli() >= active.ExpiresAt {
 			t.Fatalf("%s: missing newer withdrawal before grant expiry", signal)
+		}
+		if migrationOwner != "" && (withdrawal.UserID != migrationOwner || withdrawal.withdrawnXrayUUID != profile.user.XrayUUID) {
+			t.Fatal("withdrawal does not match the migration owner and issued VLESS credential")
 		}
 		stream.Load().CheckClosed(t, withdrawal.ackAt, withdrawal.deadline)
 		// The new process can be running before its inbound accepts connections.

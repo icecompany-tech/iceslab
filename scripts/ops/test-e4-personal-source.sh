@@ -29,7 +29,7 @@ fail_test() {
   exit "$code"
 }
 
-unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY ICESLAB_E4_MIGRATION_LEASES
+unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY ICESLAB_E4_MIGRATION_LEASES ICESLAB_E4_MIGRATION_OWNER ICESLAB_E4_MIGRATION_REGISTRY
 if (( $# == 0 )); then
   mode=handoff
   panel_test=TestE4SubscriptionSourcePostgres
@@ -51,6 +51,11 @@ elif (( $# == 1 )) && [[ "$1" = --dedicated-recovery ]]; then
 elif (( $# == 1 )) && [[ "$1" = --migration-leases ]]; then
   mode=migration-leases
   panel_test=TestE4MigrationLeasesPostgres
+  node_test=TestLivePersonalDeliveryBridge
+  test_timeout=180s
+elif (( $# == 1 )) && [[ "$1" = --migration-registry ]]; then
+  mode=migration-registry
+  panel_test=TestE4MigrationRegistryPostgres
   node_test=TestLivePersonalDeliveryBridge
   test_timeout=180s
 else
@@ -231,6 +236,10 @@ if [[ "$mode" = migration-leases ]]; then
   (cd apps/panel/parity && \
     ICESLAB_E4_MIGRATION_LEASES=1 "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
       -test.timeout="$test_timeout") >"$tmp/panel.log" 2>&1 &
+elif [[ "$mode" = migration-registry ]]; then
+  (cd apps/panel/parity && \
+    ICESLAB_E4_MIGRATION_REGISTRY=1 "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
+      -test.timeout="$test_timeout") >"$tmp/panel.log" 2>&1 &
 else
   (cd apps/panel/parity && \
     "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
@@ -282,7 +291,10 @@ test "$(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | sort | paste
 test -z "$(ip -4 route show default)"
 test -z "$(ip -6 route show default)"
 ip link set lo up
-unset ICESLAB_E4_MIGRATION_LEASES
+unset ICESLAB_E4_MIGRATION_LEASES ICESLAB_E4_MIGRATION_REGISTRY ICESLAB_E4_MIGRATION_OWNER
+if [[ "$mode" = migration-registry ]]; then
+  export ICESLAB_E4_MIGRATION_OWNER=1
+fi
 ip addr add 10.77.0.11/32 dev lo
 if [[ "$mode" = dedicated-recovery ]]; then
   ip addr add 10.77.0.12/32 dev lo
@@ -338,6 +350,18 @@ if [[ "$mode" != handoff ]]; then
     for marker in ready client.uri connected migration.checked revoked done; do
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
     done
+  elif [[ "$mode" = migration-registry ]]; then
+    for marker in ready client.uri connected migration.checked migration.owner migration.foreign migration.identity.checked revoked done; do
+      test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
+    done
+    test ! -L "$bridge/migration.owner" || fail_test 'migration-owner-symlink' 1 "$node_test" "$tmp/node.log"
+    test -f "$bridge/migration.owner" || fail_test 'migration-owner-file' 1 "$node_test" "$tmp/node.log"
+    test "$(stat -c '%a' "$bridge/migration.owner")" = 600 || fail_test 'migration-owner-mode' 1 "$node_test" "$tmp/node.log"
+    test "$(stat -c '%s' "$bridge/migration.owner")" = 36 || fail_test 'migration-owner-size' 1 "$node_test" "$tmp/node.log"
+    test ! -L "$bridge/migration.foreign" || fail_test 'migration-foreign-symlink' 1 "$node_test" "$tmp/node.log"
+    test -f "$bridge/migration.foreign" || fail_test 'migration-foreign-file' 1 "$node_test" "$tmp/node.log"
+    test "$(stat -c '%a' "$bridge/migration.foreign")" = 600 || fail_test 'migration-foreign-mode' 1 "$node_test" "$tmp/node.log"
+    test "$(stat -c '%s' "$bridge/migration.foreign")" = 36 || fail_test 'migration-foreign-size' 1 "$node_test" "$tmp/node.log"
   else
     for marker in ready client.uri connected revoked done; do
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
