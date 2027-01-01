@@ -201,14 +201,24 @@ describe('SquadFormPage, gates B2', () => {
   })
 
   it('не проверено: a missing dependent catalog leaves selected entries unconfirmed and read-only', async () => {
-    server({ 'GET /api/profiles': { status: 500, body: {} } })
-    page()
+    let failProfiles = false
+    const s = server({
+      'GET /api/profiles': () => failProfiles
+        ? { status: 500, body: {} }
+        : { body: { profiles: [{ id: 'p1', name: 'vless-1', protocol: 'xray' }, { id: 'p2', name: 'hy-1', protocol: 'hysteria' }] } },
+    })
+    const rendered = page()
+    expect((await screen.findAllByText('vless-1')).length).toBeGreaterThan(0)
+    const selected = await screen.findByRole('checkbox', { name: 'h2' }) as HTMLInputElement
+    await userEvent.click(selected)
+    expect((screen.getByRole('checkbox', { name: 'h2' }) as HTMLInputElement).checked).toBe(true)
+    failProfiles = true
+    await rendered.client.invalidateQueries({ queryKey: ['profiles'] })
     expect((await screen.findAllByText(/Каталог профилей, нод или каскадов не загрузился/)).length).toBeGreaterThan(0)
-    const selected = screen.getByRole('checkbox', { name: 'h1' }) as HTMLInputElement
-    expect(selected.checked).toBe(true)
-    expect(selected.disabled).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'h2' }) as HTMLInputElement).disabled).toBe(true)
     expect(screen.getAllByText('недоступен в каталоге').length).toBeGreaterThan(0)
     expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(s.writes().filter((w) => w.method === 'PUT')).toHaveLength(0)
   })
 
   it('keeps a previously selected hidden host visible and removable after a healthy catalog load', async () => {
