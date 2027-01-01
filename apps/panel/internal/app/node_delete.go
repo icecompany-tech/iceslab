@@ -56,6 +56,10 @@ func registerDeleteNode(api huma.API, pool *pgxpool.Pool, notifications *webhook
 			return nil, httpjson.MissingID("Node", in.ID)
 		}
 		if err != nil {
+			var denied *kernel.Refusal
+			if errors.As(err, &denied) {
+				return nil, httpjson.Refused(http.StatusConflict, denied)
+			}
 			return nil, fmt.Errorf("delete node transaction: %w", err)
 		}
 		return &struct{}{}, nil

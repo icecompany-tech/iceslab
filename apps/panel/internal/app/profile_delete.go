@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/profilecreate"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 )
 
@@ -38,6 +39,10 @@ func registerDeleteProfile(api huma.API, w profileDeleter) {
 		if err := w.Delete(ctx, id); errors.Is(err, profilecreate.ErrProfileNotFound) {
 			return nil, httpjson.MissingID("Profile", in.ID)
 		} else if err != nil {
+			var denied *kernel.Refusal
+			if errors.As(err, &denied) {
+				return nil, httpjson.Refused(http.StatusConflict, denied)
+			}
 			return nil, &httpjson.Answer{Status: http.StatusInternalServerError, Body: map[string]any{
 				"error": "INTERNAL_ERROR", "message": "Internal server error",
 			}}
