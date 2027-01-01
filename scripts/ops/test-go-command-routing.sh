@@ -341,8 +341,12 @@ if [[ ${1:-} == clone ]]; then
     target=${@: -1}
     mkdir -p "$target/scripts/ops"
     cp "$MOCK_SOURCE_WORKERS" "$target/scripts/ops/go-workers.sh"
+    cp "$MOCK_SOURCE_GO_IMAGES" "$target/scripts/ops/go-images.sh"
     : >"$target/scripts/ops/go-queue-preflight.py"
-    : >"$target/docker-compose.go.yml"
+    cp "$MOCK_SOURCE_COMPOSE" "$target/docker-compose.go.yml"
+    cp "$MOCK_SOURCE_GHCR_COMPOSE" "$target/docker-compose.go-ghcr.yml"
+    mkdir -p "$target/apps/panel"
+    cp "$MOCK_SOURCE_DOCKERFILE" "$target/apps/panel/Dockerfile"
     exit 0
 fi
 [[ ${1:-} == -C ]] || exit 2
@@ -351,6 +355,9 @@ case "${1:-}" in
     remote) printf '%s\n' 'https://github.com/icecompany-tech/iceslab.git' ;;
     status) ;;
     branch) printf '%s\n' blackhole ;;
+    sparse-checkout) cat >/dev/null ;;
+    checkout) ;;
+    ls-tree) ;;
     rev-parse)
         if [[ ${MOCK_INSTALL_SCENARIO:-} == legacy-sha-race && "$root" == "${MOCK_LEGACY_ROOT:-}" ]]; then
             n=0; [[ -f "$MOCK_LEGACY_SHA_COUNT" ]] && n=$(<"$MOCK_LEGACY_SHA_COUNT"); n=$((n + 1)); printf '%s\n' "$n" >"$MOCK_LEGACY_SHA_COUNT"
@@ -371,7 +378,72 @@ cat >"$install_mock_bin/docker" <<'MOCK_DOCKER'
 set -Eeuo pipefail
 if [[ ${1:-} == info ]]; then exit 0; fi
 if [[ ${1:-} == ps ]]; then exit 0; fi
-if [[ ${1:-} == volume ]]; then exit 0; fi
+if [[ ${1:-} == volume ]]; then
+    if [[ "${2:-}" == ls && "${3:-}" == --format && -n ${MOCK_UNLABELED_VOLUME:-} ]]; then
+        printf '%s\n' "$MOCK_UNLABELED_VOLUME"
+        exit 0
+    fi
+    if [[ "$*" == *' ls '* && ( "$*" == *' -q '* || "$*" == *' --format '* ) ]]; then exit 0; fi
+    exit 2
+fi
+if [[ ${MOCK_GO_GHCR:-0} == 1 && ${1:-} == pull ]]; then
+    ref=${2:-}
+    if [[ ${MOCK_GO_GHCR_PULL_FAIL:-0} == 1 ]]; then
+        printf 'ghcr-private-pull-failed:%s\n' "$ref" >>"$MOCK_INSTALL_LOG"
+        exit 42
+    fi
+    case "$ref" in
+        "ghcr.io/icecompany-tech/iceslab-backend:sha-${MOCK_INSTALL_SHA:0:7}"|\
+        "ghcr.io/icecompany-tech/iceslab-frontend:sha-${MOCK_INSTALL_SHA:0:7}"|\
+        "ghcr.io/icecompany-tech/iceslab-sub:sha-${MOCK_INSTALL_SHA:0:7}") ;;
+        *) exit 43 ;;
+    esac
+    printf 'ghcr-pull:%s\n' "$ref" >>"$MOCK_INSTALL_LOG"
+    exit 0
+fi
+if [[ ${MOCK_GO_GHCR:-0} == 1 && ${1:-} == image && ${2:-} == inspect ]]; then
+    format=''
+    refs=()
+    for ((i=3; i<=$#; i++)); do
+        if [[ ${!i} == --format ]]; then
+            j=$((i + 1)); format=${!j}
+        elif [[ ${!i} == ghcr.io/* ]]; then
+            refs+=("${!i}")
+        fi
+    done
+    for ref in "${refs[@]}"; do
+        case "$ref" in
+            *iceslab-backend*) role=backend; id=1; digest=0000000000000000000000000000000000000000000000000000000000000001 ;;
+            *iceslab-frontend*) role=frontend; id=2; digest=0000000000000000000000000000000000000000000000000000000000000002 ;;
+            *iceslab-sub*) role=sub; id=3; digest=0000000000000000000000000000000000000000000000000000000000000003 ;;
+            *) exit 44 ;;
+        esac
+        if [[ $format == *RepoDigests* ]]; then
+            printf 'ghcr.io/icecompany-tech/iceslab-%s@sha256:%s\n' "$([ "$role" = backend ] && printf backend || printf "$role")" "$digest"
+        elif [[ $format == *'.Id'* && $format == *org.opencontainers.image.revision* ]]; then
+            printf 'sha256:%064d %s %s\n' "$id" "$MOCK_INSTALL_SHA" "$role"
+        elif [[ $format == *'.Config.Cmd'* ]]; then
+            case "$role" in
+                backend) printf '["api"]\n' ;;
+                frontend) printf '["nginx","-g","daemon off;"]\n' ;;
+                sub) printf '["sub"]\n' ;;
+            esac
+        elif [[ $format == *'.Config.Entrypoint'* ]]; then
+            if [[ $role == frontend ]]; then
+                printf '["/docker-entrypoint.sh"]\n'
+            else
+                printf '["iceslab"]\n'
+            fi
+        elif [[ $format == *'.Id'* ]]; then
+            printf 'sha256:%064d\n' "$id"
+        elif [[ $format == *org.opencontainers.image.revision* ]]; then
+            printf '%s\n' "$MOCK_INSTALL_SHA"
+        else
+            printf '%s\n' "$digest"
+        fi
+    done
+    exit 0
+fi
 if [[ ${1:-} == image && ${2:-} == inspect ]]; then
     [[ ${3:-} == --format && ${4:-} == '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' ]]
     case $5 in
@@ -405,7 +477,7 @@ if [[ ${1:-} == run ]]; then
     esac
     exit 0
 fi
-if [[ ${1:-} == inspect ]]; then
+if [[ ${MOCK_GO_GHCR:-0} != 1 && ${1:-} == inspect ]]; then
     id=${@: -1}
     case "$id" in
         1111111111111111) printf 'true 0 worker memberships\n' ;;
@@ -415,8 +487,55 @@ if [[ ${1:-} == inspect ]]; then
     esac
     exit 0
 fi
+if [[ ${MOCK_GO_GHCR:-0} == 1 && ${1:-} == inspect ]]; then
+    format=''
+    for ((i=2; i<=$#; i++)); do
+        if [[ ${!i} == -f || ${!i} == --format ]]; then
+            j=$((i + 1)); format=${!j}
+        fi
+    done
+    id=${@: -1}
+    case "$id" in
+        000000000001) service=migrate ;;
+        000000000002) service=api ;;
+        000000000003) service=sub ;;
+        000000000004) service=frontend ;;
+        000000000005) service=memberships ;;
+        000000000006) service=scheduler ;;
+        000000000007) service=geo ;;
+        000000000008) service=notifications ;;
+        *) exit 45 ;;
+    esac
+    case "$service" in
+        migrate|api|memberships|scheduler|geo|notifications) image=$(printf 'sha256:%064d' 1) ;;
+        sub) image=$(printf 'sha256:%064d' 3) ;;
+        frontend) image=$(printf 'sha256:%064d' 2) ;;
+        *) exit 45 ;;
+    esac
+    if [[ $format == *RestartCount* ]]; then
+        printf 'true 0 worker %s\n' "$service"
+    elif [[ $format == *'.Image'* ]]; then
+        printf 'inspected:%s\n' "$service" >>"$MOCK_INSTALL_LOG"
+        printf '%s\n' "$image"
+    elif [[ $format == *'join .Config.Cmd'* ]]; then
+        case "$service" in
+            migrate) printf 'api migrate\n' ;;
+            api) printf 'api\n' ;;
+            sub) printf 'sub\n' ;;
+            frontend) printf 'nginx -g daemon off;\n' ;;
+            memberships|scheduler|geo|notifications) printf 'worker %s\n' "$service" ;;
+        esac
+    elif [[ $format == *'.Config.Entrypoint'* ]]; then
+        if [[ $service == frontend ]]; then printf '["/docker-entrypoint.sh"]\n'; else printf '["iceslab"]\n'; fi
+    else
+        exit 46
+    fi
+    exit 0
+fi
 [[ ${1:-} == compose ]] || exit 2
 shift
+ghcr_compose=0
+[[ ${MOCK_GO_GHCR:-0} == 1 || "$*" == *docker-compose.go-ghcr.yml* ]] && ghcr_compose=1
 if [[ "$*" == *' config --format json'* ]]; then
     env_file=''
     for ((i=1; i<$#; i++)); do
@@ -426,6 +545,35 @@ if [[ "$*" == *' config --format json'* ]]; then
     panel=$(sed -n 's/^GO_PANEL_IMAGE=//p' "$env_file")
     web=$(sed -n 's/^GO_WEB_IMAGE=//p' "$env_file")
     sub=$(sed -n 's/^GO_SUB_IMAGE=//p' "$env_file")
+    if (( ghcr_compose )); then
+        port=$(sed -n 's/^GO_HTTP_PORT=//p' "$env_file")
+        project=''
+        for ((i=1; i<$#; i++)); do
+            if [[ ${!i} == -p ]]; then j=$((i + 1)); project=${!j}; break; fi
+        done
+        tls_dir=$(sed -n 's/^GO_TLS_DIR=//p' "$env_file")
+        final_root=${tls_dir%/tls}
+        /usr/bin/python3 -c '
+import json, sys
+panel, web, sub, port, project, tls_dir, caddyfile = sys.argv[1:]
+services = {
+    "postgres": {"image": "postgres:16-alpine", "pull_policy": "never", "volumes": [{"type": "volume", "source": "pgdata", "target": "/var/lib/postgresql/data"}]},
+    "redis": {"image": "redis:7-alpine", "pull_policy": "never", "volumes": [{"type": "volume", "source": "redisdata", "target": "/data"}]},
+    "migrate": {"image": panel, "pull_policy": "never"},
+    "api": {"image": panel, "pull_policy": "never", "ports": [{"host_ip": "127.0.0.1", "published": port, "target": 80}], "volumes": [{"type": "bind", "source": tls_dir + "/api", "target": "/tls", "read_only": True}]},
+    "sub": {"image": sub, "pull_policy": "never", "command": ["sub"], "network_mode": "service:api", "volumes": [{"type": "bind", "source": tls_dir + "/sub", "target": "/tls", "read_only": True}]},
+    "frontend": {"image": web, "pull_policy": "never", "network_mode": "service:api"},
+    "memberships": {"image": panel, "pull_policy": "never"},
+    "scheduler": {"image": panel, "pull_policy": "never"},
+    "geo": {"image": panel, "pull_policy": "never"},
+    "notifications": {"image": panel, "pull_policy": "never"},
+    "edge": {"image": "caddy:2-alpine", "network_mode": "host", "volumes": [{"type": "bind", "source": caddyfile, "target": "/etc/caddy/Caddyfile", "read_only": True}, {"type": "volume", "source": "edge_data", "target": "/data"}]},
+}
+volumes = {name: {"name": project + "_" + name} for name in ("pgdata", "redisdata", "edge_data")}
+print(json.dumps({"services": services, "volumes": volumes}))
+' "$panel" "$web" "$sub" "$port" "$project" "$tls_dir" "$final_root/Caddyfile"
+        exit 0
+    fi
     /usr/bin/python3 -c '
 import json, sys
 panel, web, sub, layout = sys.argv[1:]
@@ -455,7 +603,20 @@ assert json.load(sys.stdin) == {"services": {name: {"build": {"labels": {
     exit 0
 fi
 if [[ "$*" == *' pull '* ]]; then printf 'pull\n' >>"$MOCK_INSTALL_LOG"; exit 0; fi
-if [[ "$*" == *' up '* ]]; then : >"$MOCK_WRITERS_STARTED"; printf 'up\n' >>"$MOCK_INSTALL_LOG"; exit 0; fi
+if [[ "$*" == *' up '* ]]; then
+    if (( ghcr_compose )); then
+        env_file=''
+        for ((i=1; i<$#; i++)); do
+            if [[ ${!i} == --env-file ]]; then j=$((i + 1)); env_file=${!j}; break; fi
+        done
+        root=${env_file%/go.env}
+        : >"$root/.mock-writers.started"
+    else
+        : >"$MOCK_WRITERS_STARTED"
+        printf 'up\n' >>"$MOCK_INSTALL_LOG"
+    fi
+    exit 0
+fi
 if [[ "$*" == *' exec '* ]]; then
     if [[ "$*" == *statement_timestamp* ]]; then printf '1000\n'
     elif [[ "$*" == *'count(*)'* ]]; then printf 't\n'
@@ -464,6 +625,18 @@ if [[ "$*" == *' exec '* ]]; then
 fi
 if [[ "$*" == *' ps '* ]]; then
     service=${@: -1}
+    if (( ghcr_compose )); then
+        case "$service" in
+            migrate) printf '000000000001\n'; exit 0 ;;
+            api) printf '000000000002\n'; exit 0 ;;
+            sub) printf '000000000003\n'; exit 0 ;;
+            frontend) printf '000000000004\n'; exit 0 ;;
+            memberships) printf '000000000005\n'; exit 0 ;;
+            scheduler) printf '000000000006\n'; exit 0 ;;
+            geo) printf '000000000007\n'; exit 0 ;;
+            notifications) printf '000000000008\n'; exit 0 ;;
+        esac
+    fi
     case "$service" in
         memberships) printf '1111111111111111\n' ;;
         scheduler) printf '2222222222222222\n' ;;
@@ -523,9 +696,13 @@ MOCK_FLOCK
 chmod 700 "$install_mock_bin/flock"
 
 export PATH="$install_mock_bin:$PATH"
-export MOCK_SOURCE_WORKERS="$SCRIPT_DIR/go-workers.sh" MOCK_INSTALL_SHA=$install_sha
+export MOCK_SOURCE_WORKERS="$SCRIPT_DIR/go-workers.sh" MOCK_SOURCE_GO_IMAGES="$SCRIPT_DIR/go-images.sh" MOCK_INSTALL_SHA=$install_sha
+export MOCK_SOURCE_COMPOSE="$SCRIPT_DIR/../../docker-compose.go.yml"
+export MOCK_SOURCE_GHCR_COMPOSE="$SCRIPT_DIR/../../docker-compose.go-ghcr.yml"
+export MOCK_SOURCE_DOCKERFILE="$SCRIPT_DIR/../../apps/panel/Dockerfile"
 export MOCK_INSTALL_LOG="$tmp/install-mock.log" MOCK_BUILD_COUNT="$tmp/install-build.count" MOCK_WRITERS_STARTED="$tmp/install-writers.started"
 export GO_PROJECT=iceslab-go-resume GO_INSTALL_ROOT="$install_root" PANEL_DOMAIN=resume.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3187 ICESLAB_RELEASE=blackhole GO_BOOT_RECOVERY=0
+export GO_IMAGE_SOURCE=build
 : >"$MOCK_INSTALL_LOG"
 : >"$MOCK_BUILD_COUNT"
 rm -f "$MOCK_WRITERS_STARTED"
@@ -552,6 +729,7 @@ grep -Fxq 'build:sub' "$MOCK_INSTALL_LOG"
 grep -Fxq "GO_PANEL_IMAGE=iceslab-backend:$install_sha" "$install_root/go.env"
 grep -Fxq "GO_WEB_IMAGE=iceslab-frontend:$install_sha" "$install_root/go.env"
 grep -Fxq "GO_SUB_IMAGE=iceslab-sub:$install_sha" "$install_root/go.env"
+grep -Fxq 'GO_IMAGE_SOURCE=build' "$install_root/go.env"
 [[ $(stat -c %u "$install_root/tls/api/server.key") == 1000 && $(stat -c %u "$install_root/tls/sub/client.key") == 1001 ]]
 
 # I3: each image tag and ID still matches, but one build has a different
@@ -750,6 +928,134 @@ MOCK_QUEUE_PREFLIGHT_STATUS=0 bash "$tmp/install-go-standalone.sh" >"$tmp/instal
 [[ $(last_matching_line 'queue-preflight' "$MOCK_INSTALL_LOG") -lt $(first_matching_line '^up$' "$MOCK_INSTALL_LOG") ]]
 printf 'PASS standalone install legacy queue preflight before consume and before writers\n'
 unset MOCK_INSTALL_SCENARIO MOCK_LEGACY_ROOT MOCK_LEGACY_SHA_COUNT MOCK_SOURCE_SHA MOCK_LATE_LEGACY_SHA GO_LEGACY_CUTOVER_GUARD ICESLAB_DIR ICESLAB_LEGACY_DIR
+
+# A fresh blackhole install defaults to GHCR. Explicit build remains covered
+# by the existing scenario through GO_IMAGE_SOURCE=build.
+ghcr_root="$tmp/install-ghcr"
+ghcr_log="$tmp/install-ghcr.log"
+ghcr_build_count="$tmp/install-ghcr-build.count"
+ghcr_writers="$ghcr_root/.mock-writers.started"
+: >"$ghcr_log"
+: >"$ghcr_build_count"
+rm -f "$ghcr_writers"
+set +e
+env -u GO_IMAGE_SOURCE GO_PREPARE_ONLY=1 GO_PROJECT=iceslab-go-ghcr GO_INSTALL_ROOT="$ghcr_root" \
+    PANEL_DOMAIN=ghcr.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3188 ICESLAB_RELEASE=blackhole \
+    MOCK_GO_GHCR=1 MOCK_INSTALL_LOG="$ghcr_log" MOCK_BUILD_COUNT="$ghcr_build_count" \
+    MOCK_WRITERS_STARTED="$ghcr_writers" bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-ghcr-prepare.out" 2>&1
+ghcr_prepare_status=$?
+set -e
+if [[ $ghcr_prepare_status != 0 ]]; then
+    cat "$tmp/install-ghcr-prepare.out" >&2
+    exit 1
+fi
+[[ -f "$ghcr_root/prepared" && -f "$ghcr_root/prepared.meta" && ! -e "$ghcr_writers" ]]
+ghcr_backend="ghcr.io/icecompany-tech/iceslab-backend@sha256:0000000000000000000000000000000000000000000000000000000000000001"
+ghcr_frontend="ghcr.io/icecompany-tech/iceslab-frontend@sha256:0000000000000000000000000000000000000000000000000000000000000002"
+ghcr_sub="ghcr.io/icecompany-tech/iceslab-sub@sha256:0000000000000000000000000000000000000000000000000000000000000003"
+mapfile -t ghcr_image_lines < <(grep -E '^GO_(PANEL|WEB|SUB)_IMAGE=|^GO_IMAGE_SHA=' "$ghcr_root/go.env")
+[[ ${#ghcr_image_lines[@]} == 4 ]]
+[[ ${ghcr_image_lines[0]} == "GO_PANEL_IMAGE=$ghcr_backend" ]]
+[[ ${ghcr_image_lines[1]} == "GO_WEB_IMAGE=$ghcr_frontend" ]]
+[[ ${ghcr_image_lines[2]} == "GO_SUB_IMAGE=$ghcr_sub" ]]
+[[ ${ghcr_image_lines[3]} == "GO_IMAGE_SHA=$install_sha" ]]
+ghcr_image_start=$(grep -n '^GO_PANEL_IMAGE=' "$ghcr_root/go.env" | cut -d: -f1)
+mapfile -t ghcr_image_block < <(sed -n "${ghcr_image_start},$((ghcr_image_start + 3))p" "$ghcr_root/go.env")
+[[ ${#ghcr_image_block[@]} == 4 && "${ghcr_image_block[*]}" == "${ghcr_image_lines[*]}" ]]
+grep -Fxq 'GO_IMAGE_SOURCE=ghcr' "$ghcr_root/go.env"
+! grep -q '^GO_NODE_IMAGE=' "$ghcr_root/go.env"
+[[ $(grep -c '^ghcr-pull:' "$ghcr_log") == 3 ]]
+! grep -Eq '^build:' "$ghcr_log"
+grep -Fxq "ghcr-pull:ghcr.io/icecompany-tech/iceslab-backend:sha-${install_sha:0:7}" "$ghcr_log"
+grep -Fxq "ghcr-pull:ghcr.io/icecompany-tech/iceslab-frontend:sha-${install_sha:0:7}" "$ghcr_log"
+grep -Fxq "ghcr-pull:ghcr.io/icecompany-tech/iceslab-sub:sha-${install_sha:0:7}" "$ghcr_log"
+
+ghcr_env_saved="$tmp/install-ghcr.env.saved"
+cp "$ghcr_root/go.env" "$ghcr_env_saved"
+for ghcr_bad in wrong-sha missing-sub; do
+    bad_log="$tmp/install-ghcr-$ghcr_bad.log"
+    bad_writers="$tmp/install-ghcr-$ghcr_bad-writers.started"
+    : >"$bad_log"
+    rm -f "$bad_writers"
+    if [[ $ghcr_bad == wrong-sha ]]; then
+        sed -i 's/^GO_IMAGE_SHA=.*/GO_IMAGE_SHA=4444444444444444444444444444444444444444/' "$ghcr_root/go.env"
+    else
+        sed -i '/^GO_SUB_IMAGE=/d' "$ghcr_root/go.env"
+    fi
+    set +e
+    env -u GO_IMAGE_SOURCE GO_PROJECT=iceslab-go-ghcr GO_INSTALL_ROOT="$ghcr_root" \
+        PANEL_DOMAIN=ghcr.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3188 ICESLAB_RELEASE=blackhole \
+        MOCK_GO_GHCR=1 MOCK_INSTALL_LOG="$bad_log" MOCK_BUILD_COUNT="$ghcr_build_count" \
+        MOCK_WRITERS_STARTED="$bad_writers" \
+        bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-ghcr-$ghcr_bad.out" 2>&1
+    bad_status=$?
+    set -e
+    [[ $bad_status != 0 && ! -e "$bad_writers" && ! -s "$bad_log" ]]
+    cp "$ghcr_env_saved" "$ghcr_root/go.env"
+done
+
+private_root="$tmp/install-ghcr-private"
+private_log="$tmp/install-ghcr-private.log"
+private_build_count="$tmp/install-ghcr-private-build.count"
+private_writers="$private_root/.mock-writers.started"
+: >"$private_log"
+: >"$private_build_count"
+rm -f "$private_writers"
+set +e
+env -u GO_IMAGE_SOURCE GO_PREPARE_ONLY=1 GO_PROJECT=iceslab-go-ghcr-private GO_INSTALL_ROOT="$private_root" \
+    PANEL_DOMAIN=ghcr-private.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3189 ICESLAB_RELEASE=blackhole \
+    MOCK_GO_GHCR=1 MOCK_GO_GHCR_PULL_FAIL=1 MOCK_INSTALL_LOG="$private_log" \
+    MOCK_BUILD_COUNT="$private_build_count" MOCK_WRITERS_STARTED="$private_writers" \
+    bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-ghcr-private-fail.out" 2>&1
+private_fail_status=$?
+set -e
+[[ $private_fail_status != 0 && ! -e "$private_root/prepared" && ! -e "$private_writers" ]]
+grep -q '^ghcr-private-pull-failed:' "$private_log"
+set +e
+env -u GO_IMAGE_SOURCE GO_PREPARE_ONLY=1 GO_PROJECT=iceslab-go-ghcr-private GO_INSTALL_ROOT="$private_root" \
+    PANEL_DOMAIN=ghcr-private.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3189 ICESLAB_RELEASE=blackhole \
+    MOCK_GO_GHCR=1 MOCK_INSTALL_LOG="$private_log" MOCK_BUILD_COUNT="$private_build_count" \
+    MOCK_WRITERS_STARTED="$private_writers" \
+    bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-ghcr-private-retry.out" 2>&1
+private_retry_status=$?
+set -e
+if [[ $private_retry_status != 0 ]]; then
+    cat "$tmp/install-ghcr-private-retry.out" >&2
+    exit 1
+fi
+[[ -f "$private_root/prepared" && ! -e "$private_writers" ]]
+[[ $(grep -c '^ghcr-pull:' "$private_log") == 3 ]]
+! grep -Eq '^build:' "$private_log"
+
+for existing in pgdata redisdata edge_data; do
+    if env -u GO_IMAGE_SOURCE GO_PROJECT=iceslab-go-ghcr GO_INSTALL_ROOT="$ghcr_root" \
+        PANEL_DOMAIN=ghcr.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3188 ICESLAB_RELEASE=blackhole \
+        MOCK_UNLABELED_VOLUME="iceslab-go-ghcr_$existing" MOCK_GO_GHCR=1 MOCK_INSTALL_LOG="$ghcr_log" \
+        MOCK_BUILD_COUNT="$ghcr_build_count" MOCK_WRITERS_STARTED="$ghcr_writers" \
+        bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/existing.out" 2>&1; then exit 1; fi
+    grep -Fq 'GHCR project volumes already exist' "$tmp/existing.out"
+    [[ ! -e "$ghcr_writers" && ! -e "$ghcr_root/installed" ]]
+done
+ghcr_pull_count=$(grep -c '^ghcr-pull:' "$ghcr_log")
+set +e
+env -u GO_IMAGE_SOURCE GO_PROJECT=iceslab-go-ghcr GO_INSTALL_ROOT="$ghcr_root" \
+    PANEL_DOMAIN=ghcr.example GO_PANEL_PUBLIC_IP=127.0.0.1 GO_HTTP_PORT=3188 ICESLAB_RELEASE=blackhole \
+    MOCK_GO_GHCR=1 MOCK_INSTALL_LOG="$ghcr_log" \
+    MOCK_BUILD_COUNT="$ghcr_build_count" MOCK_WRITERS_STARTED="$ghcr_writers" \
+    bash "$SCRIPT_DIR/../install-go.sh" >"$tmp/install-ghcr-resume.out" 2>&1
+ghcr_resume_status=$?
+set -e
+if [[ $ghcr_resume_status != 0 ]]; then
+    cat "$tmp/install-ghcr-resume.out" >&2
+    exit 1
+fi
+[[ -f "$ghcr_root/installed" && -e "$ghcr_writers" ]]
+[[ $(grep -c '^ghcr-pull:' "$ghcr_log") == "$ghcr_pull_count" ]]
+! grep -Eq '^build:' "$ghcr_log"
+for service in migrate api sub frontend memberships scheduler geo notifications; do
+    grep -Fxq "inspected:$service" "$ghcr_log"
+done
+printf 'PASS default GHCR install, digest env, and no-pull resume\n'
 
 run_bad_install() {
     local root=$1 output=$2
