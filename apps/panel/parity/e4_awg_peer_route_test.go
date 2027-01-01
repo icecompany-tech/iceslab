@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,8 +19,49 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/nativegre"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func peerRouteErrorClass(err error) string {
+	kind := "unknown"
+	switch {
+	case err == nil:
+		kind = "accepted"
+	case errors.Is(err, nativegre.ErrSupersededRequest):
+		kind = "superseded"
+	case errors.Is(err, wire.ErrNativeGREUnready):
+		kind = "unready"
+	case errors.Is(err, wire.ErrNativeGREInvalid):
+		kind = "invalid"
+	case errors.Is(err, wire.ErrNativeGREConflict):
+		kind = "conflict"
+	case errors.Is(err, nativegre.ErrStaleRevision):
+		kind = "stale"
+	case errors.Is(err, exitrights.ErrNoAccess):
+		kind = "denied"
+	case errors.Is(err, awgdevices.ErrDeliveryChanged):
+		kind = "delivery"
+	case errors.Is(err, context.DeadlineExceeded):
+		kind = "deadline"
+	}
+	var db *pgconn.PgError
+	switch {
+	case errors.As(err, &db) && db.Code == "40001":
+		kind = "serialization"
+	case errors.As(err, &db) && db.Code == "40P01":
+		kind = "deadlock"
+	case errors.As(err, &db):
+		kind = "postgres"
+	case errors.Is(err, nativegre.ErrReceipt):
+		kind = "receipt"
+	case errors.Is(err, exitrights.ErrIPMismatch):
+		kind = "address"
+	case errors.Is(err, context.Canceled):
+		kind = "canceled"
+	}
+	return kind
+}
 
 // GRE agent measurements and resource reports are synthetic. The directed
 // pair and per-device approvals pass through the actual operator API.
@@ -92,10 +134,14 @@ func (a *peerRouteAgent) Revoke(_ context.Context, f nativegre.Fence) (nativegre
 	return f, nil
 }
 
-func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture productAccessFixture, target awgdevices.Target, first, second awgdevices.Device, ack int64) (func(func()), func(int64)) {
-	node := uuid.New()
+func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture productAccessFixture, target awgdevices.Target, first, second awgdevices.Device, ack int64, node uuid.UUID, exitPin [32]byte, pki greR2PKI) (func(func()), func(int64)) {
 	f.exec("INSERT INTO nodes(id,name,address,status,heartbeat_secret,updated_at) VALUES($1,'fixture-peer-exit','192.0.2.92:3333','online',decode(repeat('01',32),'hex'),now())", node)
 	f.exec("UPDATE nodes SET cores=jsonb_build_object('cores',jsonb_build_array(jsonb_build_object('name','xray','reservedPorts',jsonb_build_array(jsonb_build_object('owner','service','port',24010,'transport','tcp')))), 'observedAt',clock_timestamp()) WHERE id=$1", node)
+	if dir := os.Getenv("ICESLAB_E4_PORT_BRIDGE"); dir != "" {
+		relay, address := startE4PersonalRelay(t, filepath.Join(dir, "exit.sock"))
+		t.Cleanup(relay.close)
+		f.exec("UPDATE nodes SET address=$1 WHERE id=$2", address, node)
+	}
 	addresses := seedBatchRecoveryInventory(t, f, node)
 	now := time.Now().UTC()
 	entry := wire.NativeGREEnd{NativeGREPairSide: wire.NativeGREPairSide{NodeID: target.NodeID, Outer: netip.MustParseAddr("192.0.2.1")}, Generation: uuid.New()}
@@ -185,11 +231,24 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 	t.Cleanup(router.Close)
 	apply := func(route panelapp.AWGPeerRoute, prior nativegre.Result) nativegre.Result {
 		t.Helper()
+		start := time.Now()
 		got, err := router.Apply(f.ctx, route, prior)
 		if err != nil || got.Revision != route.Revision || got.AttemptID != route.AttemptID {
-			t.Fatalf("peer route apply revision %s: %v", route.Revision, err)
+			end := time.Now()
+			t.Fatalf("peer apply result=%s remaining_ms=%d inventory_ms=%d operations=%d issued_age_ms=%d wall_ms=%d elapsed_ms=%d",
+				peerRouteErrorClass(err), route.ValidUntil.Sub(end).Milliseconds(), end.Sub(agent.inventory[node].ObservedAt).Milliseconds(), len(agent.order),
+				end.Sub(route.IssuedAt).Milliseconds(), end.UTC().Sub(start.UTC()).Milliseconds(), end.Sub(start).Milliseconds())
 		}
 		return got
+	}
+	if dir := os.Getenv("ICESLAB_E4_PORT_BRIDGE"); dir != "" {
+		// The SQL fixture and the private lab can take several seconds to
+		// start. Timestamp the first request only when both sides are ready.
+		// Nothing has reached the agent yet. Never renew an existing permit.
+		waitE4BridgeMarker(t, filepath.Join(validateE4BridgeDir(t, dir), "lab-ready"))
+		a.IssuedAt = time.Now().UTC()
+		a.ValidUntil = a.IssuedAt.Add(29 * time.Second)
+		desired[first.Identity] = a
 	}
 	unapproved := a
 	unapproved.GrantVersion = 0
@@ -215,7 +274,48 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 	}
 	agent.inventory[node] = fresh
 	old := apply(a, nativegre.Result{})
-	checkAWGPorts(t, f, first, a)
+	f.exec("INSERT INTO panel.awg_port_exit_pins(node_id,generation,leaf_sha256) VALUES($1,$2,$3)", node, exit.Generation, exitPin[:])
+	var foreign string
+	if os.Getenv("ICESLAB_E4_PORT_BRIDGE") == "" {
+		foreign = foreignPortExit(t, pki)
+	}
+	checkAWGPorts(t, f, first, a, foreign)
+	if os.Getenv("ICESLAB_E4_PORT_BRIDGE") != "" {
+		// The kernel drain and independent LAN checks can outlast one
+		// inventory sample. Model the next survey of both GRE endpoints,
+		// preserving the original permit, generation and absolute cutoff.
+		for _, end := range []wire.NativeGREEnd{entry, exit} {
+			prev := agent.inventory[end.NodeID]
+			rev, err := strconv.ParseUint(prev.Revision, 10, 63)
+			if err != nil || prev.NodeID != end.NodeID || prev.Generation != end.Generation || len(prev.Managed) != 1 {
+				t.Fatal("unexpected GRE inventory after port cleanup")
+			}
+			claim := prev.Managed[0]
+			if claim.LinkID != old.LinkID || claim.AttemptID != old.AttemptID || claim.Revision != old.Revision ||
+				claim.PlanSHA256 != old.PlanSHA256 || claim.ActiveUntil == nil ||
+				!claim.ActiveUntil.Equal(old.ValidUntil.Truncate(time.Second)) || !time.Now().Before(*claim.ActiveUntil) {
+				t.Fatal("GRE permit changed or expired during port cleanup")
+			}
+			var snat []netip.Addr
+			if end.NodeID == exit.NodeID {
+				snat = assigned
+			}
+			sample := fixtureGREInventory(end, snat...)
+			sample.Revision = strconv.FormatUint(rev+1, 10)
+			sample.Managed = prev.Managed
+			agent.inventory[end.NodeID] = sample
+		}
+		// Only A has been installed. Issue the still-unsent B and
+		// replacement requests after the port lab (including a full
+		// cleanup retry). Never change A's deadline or replay its grant.
+		issued := time.Now().UTC()
+		for _, pending := range []*panelapp.AWGPeerRoute{&b, &next} {
+			pending.IssuedAt = issued
+			pending.ValidUntil = issued.Add(29 * time.Second)
+			pending.AttemptID = uuid.New()
+		}
+		desired[second.Identity] = b
+	}
 	other := apply(b, nativegre.Result{})
 	bCalls := agent.calls[other.LinkID]
 	checkNeighbor := func() {
@@ -230,7 +330,7 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 		t.Fatal("incorrect initial peer routes")
 	}
 	checkOtherExit(t, f, first, a)
-	next.GrantVersion = awgGrantAssign(t, f, first, next, a.GrantVersion)
+	next.GrantVersion = checkPairedAWGAssignment(t, f, first, a, next, paired.lease)
 	expectAWGGrantStaleAssign(t, f, first, a, a.GrantVersion)
 	previousCalls := len(agent.order)
 	if _, err := router.Apply(f.ctx, a, old); !errors.Is(err, exitrights.ErrNoAccess) || len(agent.order) != previousCalls {
@@ -240,8 +340,12 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 	stale := old
 	stale.PlanSHA256 = "different"
 	before := len(agent.order)
-	if _, err := router.Apply(f.ctx, next, stale); !errors.Is(err, nativegre.ErrStaleRevision) || len(agent.order) != before {
-		t.Fatal("stale replace touched existing route")
+	_, staleErr := router.Apply(f.ctx, next, stale)
+	if len(agent.order) != before {
+		t.Fatal("stale replace reached agent")
+	}
+	if !errors.Is(staleErr, nativegre.ErrStaleRevision) {
+		t.Fatalf("stale replace result=%s prior_ms=%d proposed_ms=%d", peerRouteErrorClass(staleErr), time.Until(old.ValidUntil).Milliseconds(), time.Until(next.ValidUntil).Milliseconds())
 	}
 	if _, err := router.Apply(f.ctx, next, other); !errors.Is(err, nativegre.ErrStaleRevision) || len(agent.order) != before {
 		t.Fatal("foreign route accepted")
@@ -275,13 +379,17 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 		checkNeighbor()
 	}
 	return during, func(reduced int64) {
-		t.Helper()
+		// Preserve the failing assertion location in redacted bridge logs.
+		if !time.Now().Before(b.ValidUntil) {
+			t.Fatal("GRE route expired before reduction verification")
+		}
 		awgGrantRead(t, f, first, next.GrantVersion+1, "revoked")
 		awgGrantRead(t, f, second, b.GrantVersion, "assigned")
 		delayed := b
 		onRead = func() { b.Peer.DeliveryRevision = reduced; desired[second.Identity] = b }
 		if _, err := router.Apply(f.ctx, delayed, other); !errors.Is(err, nativegre.ErrSupersededRequest) || onRead != nil {
-			t.Fatal("delayed neighbor not rejected")
+			kind := peerRouteErrorClass(err)
+			t.Fatalf("delayed neighbor result=%s read=%t elapsed_ms=%d", kind, onRead == nil, time.Since(now).Milliseconds())
 		}
 		checkNeighbor()
 		// Revoked A cannot return. Loss of entitlement must not prevent cleanup.
@@ -413,6 +521,46 @@ func exerciseAWGPeerRoutes(t *testing.T, f productAccessOperator, fixture produc
 		checkPairRotation(t, f, pair, b.PairVersion)
 		writeE4BridgeMarker(t, filepath.Join(os.Getenv("ICESLAB_E4_AWG_BRIDGE_DIR"), "peer-route.checked"))
 	}
+}
+
+// A lease for the same owner and IP is not interchangeable across protocols.
+// Check the persisted decision as well as the intentionally narrow public GET.
+func checkPairedAWGAssignment(t *testing.T, f productAccessOperator, d awgdevices.Device, prior, next panelapp.AWGPeerRoute, xray exitrights.Lease) int64 {
+	t.Helper()
+	checkGrant := func(want panelapp.AWGPeerRoute) {
+		t.Helper()
+		awgGrantRead(t, f, d, want.GrantVersion, "assigned")
+		tx, err := f.pool.BeginTx(f.ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal("read paired decision")
+		}
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		got, found, err := exitrights.ReadAWGPeerGrant(f.ctx, tx, d.DeviceID)
+		expected := exitrights.AWGPeerGrant{
+			DeviceID: d.DeviceID, OwnerID: d.OwnerID, ProfileID: want.Peer.ProfileID,
+			BindingID: want.Peer.BindingID, EntryNodeID: want.Entry.NodeID, ExitNodeID: want.Exit.NodeID,
+			DeviceRevision: want.Peer.DeviceRevision, DeliveryRevision: want.Peer.DeliveryRevision,
+			ProductID: want.ProductID, LeaseID: want.LeaseID, LeaseVersion: want.LeaseVersion, Version: want.GrantVersion,
+		}
+		if err != nil || !found || got != expected {
+			t.Fatal("unexpected stored AWG decision")
+		}
+	}
+	checkGrant(prior)
+	crossed := next
+	crossed.LeaseID, crossed.LeaseVersion = uuid.MustParse(xray.ID), int64(xray.Version)
+	stale := next
+	stale.LeaseVersion--
+	if crossed.LeaseID == next.LeaseID || crossed.LeaseVersion != next.LeaseVersion || stale.LeaseVersion < 1 {
+		t.Fatal("invalid paired lease controls")
+	}
+	for _, refused := range []panelapp.AWGPeerRoute{crossed, stale} {
+		expectAWGGrantStaleAssign(t, f, d, refused, prior.GrantVersion)
+		checkGrant(prior)
+	}
+	next.GrantVersion = awgGrantAssign(t, f, d, next, prior.GrantVersion)
+	checkGrant(next)
+	return next.GrantVersion
 }
 
 func checkOtherExit(t *testing.T, f productAccessOperator, d awgdevices.Device, route panelapp.AWGPeerRoute) {

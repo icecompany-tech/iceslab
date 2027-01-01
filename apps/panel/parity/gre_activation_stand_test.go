@@ -28,6 +28,7 @@ import (
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
+	provision "github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/cascades"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/topology/contract/linkmaterial"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
@@ -51,35 +52,38 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), logger); err != nil {
-		t.Fatal("bootstrap stand schema: ", err)
-	}
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal("open GRE activation database: ", err)
 	}
 	t.Cleanup(db.Close)
+	greActivationAssertPreBootstrap(t, ctx, db)
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), logger); err != nil {
+		t.Fatal("bootstrap stand schema: ", err)
+	}
 	greActivationAssertFresh(t, ctx, db)
 
 	pki := greR2NewPKI(t)
 	left := newGREActivationAgent(t, pki, true)
 	right := newGREActivationAgent(t, pki, true)
+	hyEntry := newGREActivationAgent(t, pki, true)
+	hyExit := newGREActivationAgent(t, pki, true)
 	wrongReady := newGREActivationAgent(t, pki, false)
 	released := newGREActivationAgent(t, pki, true)
 	legacy := newGREActivationAgent(t, pki, true)
 	legacy.renewal.Store(false)
 	legacy.multi.Store(false)
 	released.released.Store(true)
-	for _, agent := range []*greActivationAgent{left, right, wrongReady, released, legacy} {
+	for _, agent := range []*greActivationAgent{left, right, wrongReady, released, legacy, hyEntry, hyExit} {
 		t.Cleanup(agent.Close)
 	}
-	admin, fullToken, readToken := greActivationSeed(t, ctx, db, pki, left, right, wrongReady, released, legacy)
+	admin, fullToken, readToken := greActivationSeed(t, ctx, db, pki, left, right, wrongReady, released, legacy, hyEntry, hyExit)
 	t.Cleanup(func() {
 		clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = db.Exec(clean, "DELETE FROM panel.river_job WHERE args->>'nodeId'=ANY($1::text[])", []string{left.node.String(), right.node.String(), wrongReady.node.String(), released.node.String(), legacy.node.String()})
+		_, _ = db.Exec(clean, "DELETE FROM panel.river_job WHERE args->>'nodeId'=ANY($1::text[])", []string{left.node.String(), right.node.String(), wrongReady.node.String(), released.node.String(), legacy.node.String(), hyEntry.node.String(), hyExit.node.String()})
 		_, _ = db.Exec(clean, "DELETE FROM cascades WHERE name LIKE 'gre-activation-%'")
-		_, _ = db.Exec(clean, "DELETE FROM nodes WHERE id=ANY($1::uuid[])", []uuid.UUID{left.node, right.node, wrongReady.node, released.node, legacy.node})
+		_, _ = db.Exec(clean, "DELETE FROM nodes WHERE id=ANY($1::uuid[])", []uuid.UUID{left.node, right.node, wrongReady.node, released.node, legacy.node, hyEntry.node, hyExit.node})
 		_, _ = db.Exec(clean, "DELETE FROM api_tokens WHERE created_by_admin_id=$1", admin)
 		_, _ = db.Exec(clean, "DELETE FROM admin_users WHERE id=$1", admin)
 		_, _ = db.Exec(clean, "DELETE FROM keygen_ca WHERE id=1 AND cert_pem=$1", pki.ca.certPEM)
@@ -151,6 +155,15 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 	})
 
 	t.Run("legacy node with tunnel and apply but no renewal is ineligible", func(t *testing.T) {
+		// Verify the agent report independently of the public admission bit.
+		health, err := transport.PollHealth(ctx, legacy.node)
+		if err != nil || !health.GRETunnelV1 || !health.GREApplyV1 || health.GRERenewalV1 {
+			t.Fatal("legacy health must advertise apply without renewal")
+		}
+		var legacyReport bool
+		if err = db.QueryRow(ctx, `SELECT cores @> '{"greApplyV1":true,"greRenewalV1":false}'::jsonb FROM nodes WHERE id=$1`, legacy.node).Scan(&legacyReport); err != nil || !legacyReport {
+			t.Fatal("legacy catalog must advertise apply without renewal")
+		}
 		status, body := call(http.MethodGet, "/api/nodes", fullToken, "")
 		if status != http.StatusOK {
 			t.Fatalf("GET /api/nodes status=%d body=%s", status, body)
@@ -163,8 +176,8 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 			t.Fatal("legacy node without greRenewalV1 was considered eligible")
 		}
 		status, response := call(http.MethodPost, "/api/cascades", fullToken, greActivationCascadeBody("gre-activation-legacy", legacy.node, right.node))
-		if status == http.StatusCreated {
-			t.Fatalf("legacy node unexpectedly admitted by operator API: %s", response)
+		if status != http.StatusConflict || greR2Error(response) != "LINK_UNDERLAY_NOT_ON_NODE" {
+			t.Fatalf("legacy GRE activation status=%d error=%q", status, greR2Error(response))
 		}
 		greR2AssertNoCascadeEffects(t, ctx, db, "gre-activation-legacy", []uuid.UUID{legacy.node, right.node})
 		generation, err := transport.ReadGREGeneration(ctx, legacy.node)
@@ -333,6 +346,38 @@ func TestGREActivationStandGateAndMTLSReadiness(t *testing.T) {
 		}
 	})
 
+	t.Run("hysteria entry uses the bound GRE listener", func(t *testing.T) {
+		if !cascades.GREProductionAdmitted {
+			t.Fatal("operator GRE admission is required for this test")
+		}
+		if _, err := db.Exec(ctx, `UPDATE nodes SET cores=jsonb_set(cores, '{cores}', (cores->'cores') ||
+			'[{"name":"hysteria","engine":"hysteria","version":"2.6.1","running":true,"installed":true}]'::jsonb)
+			WHERE id=$1`, hyEntry.node); err != nil {
+			t.Fatal("seed Hysteria capability")
+		}
+		payload := strings.Replace(greActivationCascadeBody("gre-activation-hysteria", hyEntry.node, hyExit.node),
+			`"entryProtocol":"xray"`, `"entryProtocol":"hysteria"`, 1)
+		status, body := call(http.MethodPost, "/api/cascades", fullToken, payload)
+		if status != http.StatusCreated {
+			t.Fatalf("Hysteria GRE activation status=%d error=%q", status, greR2Error(body))
+		}
+		var created struct{ ID uuid.UUID }
+		if json.Unmarshal(body, &created) != nil || created.ID == uuid.Nil {
+			t.Fatal("no Hysteria cascade ID")
+		}
+		var link uuid.UUID
+		if err := db.QueryRow(ctx, "SELECT link_id FROM panel.gre_links WHERE cascade_id=$1", created.ID).Scan(&link); err != nil {
+			t.Fatal("read Hysteria GRE link")
+		}
+		effects := &greActivationEffects{}
+		worker := cascades.NewWriter(db, cascades.WriterDependencies{Effects: effects})
+		progress, err := worker.RunGRELinkWithProof(ctx, transport, link)
+		if err != nil || progress.Phase != wire.GREActivated || !progress.Ready || effects.deliveries.Load() != 2 {
+			t.Fatal("Hysteria GRE worker did not activate both sides")
+		}
+		checkHysteriaGRERequest(t, ctx, db, hyEntry.node)
+	})
+
 	t.Run("second squad token cannot write cascades", func(t *testing.T) {
 		beforeJobs := greR2JobCount(t, ctx, db, []uuid.UUID{left.node, right.node})
 		status, body := call(http.MethodPost, "/api/cascades", readToken, greR2CascadeBody("gre-activation-forbidden", left.node, right.node, "gre"))
@@ -402,8 +447,7 @@ func newGREActivationAgent(t *testing.T, pki greR2PKI, ready bool) *greActivatio
 		a.verified.Store(true)
 		switch r.URL.Path {
 		case "/healthz":
-			apply := a.renewal.Load()
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "greTunnelV1": true, "greApplyV1": apply, "greRenewalV1": a.renewal.Load(), "greMultiProtocolV1": a.multi.Load(), "arch": "amd64", "chainEngine": "singbox", "cores": []map[string]any{{"name": "xray", "engine": "xray", "version": "26.3.27", "running": true, "installed": true}, {"name": "singbox", "engine": "singbox", "version": "1.12.0", "running": true, "installed": true}, {"name": "amneziawg", "engine": "amneziawg", "version": "1.0.0", "running": true, "installed": true}}, "chain": map[string]any{"running": true, "reservedPorts": []any{}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "greTunnelV1": true, "greApplyV1": true, "greRenewalV1": a.renewal.Load(), "greMultiProtocolV1": a.multi.Load(), "arch": "amd64", "chainEngine": "singbox", "cores": []map[string]any{{"name": "xray", "engine": "xray", "version": "26.3.27", "running": true, "installed": true}, {"name": "singbox", "engine": "singbox", "version": "1.12.0", "running": true, "installed": true}, {"name": "amneziawg", "engine": "amneziawg", "version": "1.0.0", "running": true, "installed": true}}, "chain": map[string]any{"running": true, "reservedPorts": []any{}}})
 		case wire.GREGenerationPath:
 			if !a.ready.Load() {
 				http.Error(w, "generation unavailable", http.StatusServiceUnavailable)
@@ -488,11 +532,55 @@ func newGREActivationAgent(t *testing.T, pki greR2PKI, ready bool) *greActivatio
 
 func (a *greActivationAgent) Close() { a.server.Close() }
 
+func checkHysteriaGRERequest(t *testing.T, ctx context.Context, db *pgxpool.Pool, node uuid.UUID) {
+	t.Helper()
+	conn, err := db.Acquire(ctx)
+	if err != nil {
+		t.Fatal("acquire Hysteria renderer connection")
+	}
+	defer conn.Release()
+	if err = provision.EnsureNodeChainSecret(ctx, conn, node); err != nil {
+		t.Fatal("prepare chain secret")
+	}
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		t.Fatal("begin Hysteria renderer snapshot")
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	req, err := provision.InboundRequest(ctx, tx, node, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("render Hysteria GRE snapshot: %T", err)
+	}
+	if req == nil || req.Chain == nil || len(req.Chain.GRETunnels) != 1 ||
+		len(req.Chain.Socks) != 1 || req.Chain.Socks[0].Tag <= 0 {
+		t.Fatal("expected one bound GRE direction")
+	}
+	core, listener := req.Chain.UserCore, req.Chain.Socks[0]
+	if core == nil || core.Engine != "hysteria" || core.Socks == nil ||
+		core.Socks.Port != listener.Port || listener.Port != 26000+listener.Tag {
+		t.Fatal("Hysteria handoff misses the GRE listener")
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Type   string
+			Listen string
+			Port   int `json:"listen_port"`
+			Users  []struct{ Username, Password string }
+		}
+		Route struct{ Final string }
+	}
+	if json.Unmarshal(req.Chain.Config, &cfg) != nil || len(cfg.Inbounds) != 1 || cfg.Route.Final != fmt.Sprintf("out-d%d", listener.Tag) {
+		t.Fatal("incorrect GRE route")
+	}
+	in := cfg.Inbounds[0]
+	if in.Type != "socks" || in.Listen != "127.0.0.1" || in.Port != core.Socks.Port || len(in.Users) != 1 ||
+		in.Users[0].Username != core.Socks.Username || in.Users[0].Password != core.Socks.Password || core.Socks.Password == "" {
+		t.Fatal("Hysteria and the loopback SOCKS listener disagree")
+	}
+}
+
 func greActivationSeed(t *testing.T, ctx context.Context, db *pgxpool.Pool, pki greR2PKI, agents ...*greActivationAgent) (uuid.UUID, string, string) {
 	t.Helper()
-	if _, err := db.Exec(ctx, "DELETE FROM group_route_policies; DELETE FROM route_policies"); err != nil {
-		t.Fatal("clear route policy fixture: ", err)
-	}
 	if _, err := db.Exec(ctx, `INSERT INTO keygen_ca(id,cert_pem,private_key_pem,panel_client_cert_pem,panel_client_key_pem) VALUES(1,$1,$2,$3,$4)`, pki.ca.certPEM, pki.ca.keyPEM, pki.panel.certPEM, pki.panel.keyPEM); err != nil {
 		t.Fatal("seed mTLS authority: ", err)
 	}
@@ -501,15 +589,15 @@ func greActivationSeed(t *testing.T, ctx context.Context, db *pgxpool.Pool, pki 
 		t.Fatal(err)
 	}
 	for _, agent := range agents {
-		apply, renewal := "false", "false"
+		renewal := "false"
 		if agent.renewal.Load() {
-			apply, renewal = "true", "true"
+			renewal = "true"
 		}
 		multi := "false"
 		if agent.multi.Load() {
 			multi = "true"
 		}
-		cores := `{"greTunnelV1":true,"greApplyV1":` + apply + `,"greRenewalV1":` + renewal + `,"greMultiProtocolV1":` + multi + `,"chainEngine":"singbox","cores":[{"name":"xray","engine":"xray","version":"26.3.27","running":true,"installed":true},{"name":"singbox","engine":"singbox","version":"1.12.0","running":true,"installed":true},{"name":"amneziawg","engine":"amneziawg","version":"1.0.0","running":true,"installed":true}],"arch":"amd64"}`
+		cores := `{"greTunnelV1":true,"greApplyV1":true,"greRenewalV1":` + renewal + `,"greMultiProtocolV1":` + multi + `,"chainEngine":"singbox","cores":[{"name":"xray","engine":"xray","version":"26.3.27","running":true,"installed":true},{"name":"singbox","engine":"singbox","version":"1.12.0","running":true,"installed":true},{"name":"amneziawg","engine":"amneziawg","version":"1.0.0","running":true,"installed":true}],"arch":"amd64"}`
 		if _, err := db.Exec(ctx, `INSERT INTO nodes(id,name,address,status,heartbeat_secret,cores,updated_at) VALUES($1,$2,$3,'online',decode(repeat('01',32),'hex'),$4::jsonb,now())`, agent.node, "gre-activation-"+agent.node.String()[:8], agent.server.Listener.Addr().String(), cores); err != nil {
 			t.Fatal(err)
 		}
@@ -633,5 +721,21 @@ func greActivationAssertFresh(t *testing.T, ctx context.Context, db *pgxpool.Poo
 	var fresh bool
 	if err := db.QueryRow(ctx, `SELECT current_database()='iceslab_gre_activation_test' AND NOT EXISTS(SELECT FROM keygen_ca) AND NOT EXISTS(SELECT FROM nodes) AND NOT EXISTS(SELECT FROM cascades) AND NOT EXISTS(SELECT FROM admin_users) AND NOT EXISTS(SELECT FROM api_tokens)`).Scan(&fresh); err != nil || !fresh {
 		t.Fatal("GRE activation fixture must be a fresh migrated database")
+	}
+}
+
+func greActivationAssertPreBootstrap(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
+	t.Helper()
+	var safe bool
+	if err := db.QueryRow(ctx, `SELECT current_database() = 'iceslab_gre_activation_test'
+		AND inet_server_addr() IS NOT NULL
+		AND (inet_server_addr() = '127.0.0.1'::inet OR inet_server_addr() = '::1'::inet)
+		AND to_regnamespace('panel') IS NULL
+		AND NOT EXISTS (
+			SELECT FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public'
+		)`).Scan(&safe); err != nil || !safe {
+		t.Fatal("GRE activation database must be a fresh loopback database before bootstrap")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,10 +31,11 @@ func registerE4PersonalRelay(t *testing.T, f productAccessOperator, fixture prod
 	f.exec("UPDATE hosts SET address_override='127.0.0.1' WHERE binding_id=$1", fixture.bindingA)
 }
 
-func runE4PersonalMTLSBridge(t *testing.T, f productAccessOperator, fixture productAccessFixture, assignmentID uuid.UUID, tokenA, dir string) {
+func startE4DeliveryBridge(t *testing.T, f productAccessOperator, fixture productAccessFixture, dir string) app.PersonalSourceAgent {
+	t.Helper()
 	root := validateE4BridgeDir(t, dir)
 	pki := greR2NewPKI(t)
-	for _, name := range []string{"ca.crt", "server.crt", "server.key", "client.crt", "binding.id", "node.id", "setup", "ready", "client.uri", "connected", "revoked", "done"} {
+	for _, name := range []string{"ca.crt", "server.crt", "server.key", "client.crt", "binding.id", "node.id", "setup", "ready", "client.uri", "connected", "isolated", "isolated.checked", "recovered", "recovered.checked", "revoked", "done", "profile.tmp"} {
 		if _, err := os.Lstat(filepath.Join(root, name)); err == nil {
 			t.Fatalf("bridge directory contains stale %s marker/material", name)
 		} else if !os.IsNotExist(err) {
@@ -59,6 +61,12 @@ func runE4PersonalMTLSBridge(t *testing.T, f productAccessOperator, fixture prod
 
 	transport := fleet.NewUserTransport(fleet.NewNodes(f.pool))
 	t.Cleanup(transport.CloseIdleConnections)
+	return transport
+}
+
+func runE4PersonalMTLSBridge(t *testing.T, f productAccessOperator, fixture productAccessFixture, assignmentID uuid.UUID, tokenA, dir string) {
+	root := validateE4BridgeDir(t, dir)
+	transport := startE4DeliveryBridge(t, f, fixture, root)
 	if err := app.ReconcilePersonalSources(f.ctx, f.pool, transport); err != nil {
 		t.Fatalf("production mTLS personal-source reconcile: %v", err)
 	}
@@ -90,9 +98,41 @@ func runE4PersonalMTLSBridge(t *testing.T, f productAccessOperator, fixture prod
 }
 
 type e4PersonalRelay struct {
-	ln     net.Listener
-	socket string
-	stop   chan struct{}
+	ln      net.Listener
+	socket  string
+	stop    chan struct{}
+	mu      sync.Mutex
+	offline bool
+	active  map[net.Conn]struct{}
+	refused int
+}
+
+// The outage fixture cuts both existing streams and new connections. The
+// packet probe stays on independent veth links in the other namespace.
+func (r *e4PersonalRelay) setOffline(offline bool) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.offline = offline
+	if offline {
+		for c := range r.active {
+			_ = c.Close()
+		}
+	}
+	return r.refused
+}
+
+func (r *e4PersonalRelay) serve(client net.Conn) {
+	r.mu.Lock()
+	if r.offline {
+		r.refused++
+		r.mu.Unlock()
+		_ = client.Close()
+		return
+	}
+	r.active[client] = struct{}{}
+	r.mu.Unlock()
+	defer func() { r.mu.Lock(); delete(r.active, client); r.mu.Unlock() }()
+	proxyE4PersonalRelay(client, r.socket)
 }
 
 func (r *e4PersonalRelay) close() {
@@ -111,7 +151,7 @@ func startE4PersonalRelay(t *testing.T, socket string) (*e4PersonalRelay, string
 	if err != nil {
 		t.Fatal("start personal-source TCP relay")
 	}
-	r := &e4PersonalRelay{ln: ln, socket: socket, stop: make(chan struct{})}
+	r := &e4PersonalRelay{ln: ln, socket: socket, stop: make(chan struct{}), active: make(map[net.Conn]struct{})}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -123,7 +163,7 @@ func startE4PersonalRelay(t *testing.T, socket string) (*e4PersonalRelay, string
 				}
 				continue
 			}
-			go proxyE4PersonalRelay(conn, socket)
+			go r.serve(conn)
 		}
 	}()
 	return r, ln.Addr().String()
@@ -180,6 +220,11 @@ func writeE4BridgeMarker(t *testing.T, path string) {
 
 func waitE4BridgeMarker(t *testing.T, path string) {
 	t.Helper()
+	waitE4BridgeMarkerEvery(t, path, 100*time.Millisecond)
+}
+
+func waitE4BridgeMarkerEvery(t *testing.T, path string, interval time.Duration) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		info, err := os.Lstat(path)
@@ -192,7 +237,7 @@ func waitE4BridgeMarker(t *testing.T, path string) {
 		if !os.IsNotExist(err) {
 			t.Fatal("inspect bridge marker")
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(interval)
 	}
 	t.Fatalf("timed out waiting for bridge marker %s", filepath.Base(path))
 }

@@ -1,6 +1,7 @@
 package parity_test
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -129,9 +130,13 @@ func (v peerVLESS) afterAWGWithdrawal(t *testing.T, f productAccessOperator) {
 }
 
 func (v peerVLESS) revoke(t *testing.T, f productAccessOperator) {
+	v.revokeAt(t, f, 2)
+}
+
+func (v peerVLESS) revokeAt(t *testing.T, f productAccessOperator, version int64) {
 	t.Helper()
 	status, body := f.request(t, true, http.MethodPut, "/api/product-access/assignments/"+v.assignment.String()+"/personal-source",
-		map[string]any{"action": "revoke", "expectedVersion": 2}, f.origin)
+		map[string]any{"action": "revoke", "expectedVersion": version}, f.origin)
 	if status != http.StatusOK || mapString(body, "status") != "queued" {
 		t.Fatal("revoke paired Xray")
 	}
@@ -156,24 +161,86 @@ func TestE4PairedSourcePostgres(t *testing.T) {
 		addr := seedBatchRecoveryInventory(t, f, node)[2]
 		source := exitrights.AddressAssessment{ID: addr.ID.String(), PublicIP: addr.PublicIP, State: exitrights.AddressConfirmed}
 		awg, v := reservePeerVLESS(t, f, x, node, product, source, time.Now().UTC())
+		if awg.Product != product.String() || v.lease.Product == awg.Product {
+			t.Fatal("paired lease products mismatch")
+		}
+		var controlToken string
+		if err := f.pool.QueryRow(f.ctx, "SELECT subscription_token FROM users WHERE id=$1", x.userB).Scan(&controlToken); err != nil || controlToken == "" || controlToken == v.token {
+			t.Fatal("missing independent control subscription")
+		}
+		checkSubscriptions := func(visible bool) {
+			t.Helper()
+			awaitRawSubscription(t, f, v.token, func(raw string) bool {
+				return vlessWireScope(raw, x.userA, "127.0.0.1:444", "127.0.0.1:443", visible)
+			})
+			awaitRawSubscription(t, f, controlToken, func(raw string) bool {
+				return vlessWireScope(raw, x.userB, "127.0.0.1:444", "127.0.0.1:443", false)
+			})
+		}
+
+		// Both protocols must see the same inventory in one committed snapshot.
+		// Each later checkpoint starts a fresh transaction to observe withdrawals.
+		checkProofs := func(xrayLive, awgLive bool) {
+			t.Helper()
+			tx, err := f.pool.BeginTx(f.ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+			if err != nil {
+				t.Fatal("begin paired proof")
+			}
+			defer func() { _ = tx.Rollback(f.ctx) }()
+			now := time.Now().UTC()
+			snapshot, err := addressinventory.New(tx).VerifiedSnapshot(f.ctx, node, now)
+			if err != nil {
+				t.Fatal("paired inventory")
+			}
+			for _, c := range []struct {
+				lease  exitrights.Lease
+				live   bool
+				viaAWG bool
+			}{{v.lease, xrayLive, false}, {awg, awgLive, true}} {
+				for _, viaAWG := range []bool{false, true} {
+					resolve := exitrights.ResolvePersonalSource
+					if viaAWG {
+						resolve = exitrights.ResolveAWGSource
+					}
+					for _, user := range []uuid.UUID{x.userA, x.userB} {
+						l := c.lease
+						got, err := resolve(f.ctx, tx, uuid.MustParse(l.ID), int64(l.Version), uuid.MustParse(l.Product), user, node, snapshot, now)
+						if c.live && viaAWG == c.viaAWG && user == x.userA {
+							if err != nil || got.AddressID != source.ID || got.LocalIP != addr.LocalIP || got.PublicIP != source.PublicIP || !got.ExpiresAt.Equal(l.ExpiresAt) {
+								t.Fatalf("wrong paired address or deadline (AWG=%t)", viaAWG)
+							}
+						} else if !errors.Is(err, exitrights.ErrNoAccess) || got != (exitrights.PersonalSource{}) {
+							t.Fatalf("expected denial (AWG=%t, crossed=%t, control=%t, live=%t)", viaAWG, viaAWG != c.viaAWG, user == x.userB, c.live)
+						}
+					}
+				}
+			}
+		}
+		checkSubscriptions(false)
 		v.confirm(t, f, addr.LocalIP)
-		v.revoke(t, f)
-		tx, err := f.pool.BeginTx(f.ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			t.Fatal("begin paired proof")
+		checkSubscriptions(true)
+		checkProofs(true, true)
+
+		checkPairedLifecycle(t, f, &v, &awg, addr.LocalIP, checkProofs, checkSubscriptions)
+		// Revoking the operator assignment hides VLESS. Withdraw the underlying
+		// lease separately before checking the old proof against the store.
+		v.revokeAt(t, f, 5)
+		checkSubscriptions(false)
+		checkProofs(true, true) // The assignment is gone, both underlying reservations still exist.
+		withdraw := func(l exitrights.Lease) {
+			t.Helper()
+			next, err := exitrights.NewStore(f.pool).Revoke(f.ctx, exitrights.LeaseAction{
+				LeaseID: l.ID, OperationKey: l.OperationKey, Version: l.Version,
+			})
+			if err != nil || next.State != exitrights.LeaseWithdrawing || next.Version != l.Version+1 {
+				t.Fatal("paired lease withdrawal")
+			}
 		}
-		defer func() { _ = tx.Rollback(f.ctx) }()
-		now := time.Now().UTC()
-		snapshot, err := addressinventory.New(tx).VerifiedSnapshot(f.ctx, node, now)
-		if err != nil {
-			t.Fatal("paired inventory")
-		}
-		remaining, err := exitrights.ResolveAWGSource(f.ctx, tx, uuid.MustParse(awg.ID), int64(awg.Version), product, x.userA, node, snapshot, now)
-		if err != nil || remaining.LocalIP != addr.LocalIP || remaining.PublicIP != addr.PublicIP {
-			t.Fatal("Xray revoke displaced AWG address")
-		}
-		if _, err := exitrights.ResolvePersonalSource(f.ctx, tx, uuid.MustParse(awg.ID), int64(awg.Version), product, x.userA, node, snapshot, now); err == nil {
-			t.Fatal("Xray resolved AWG proof")
-		}
+		withdraw(v.lease)
+		checkProofs(false, true)
+		checkSubscriptions(false)
+		withdraw(awg)
+		checkProofs(false, false)
+		checkSubscriptions(false)
 	})
 }
