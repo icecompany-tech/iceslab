@@ -58,7 +58,7 @@ func TestAWGPortsIsolatedSmoke(t *testing.T) {
 	}
 }
 
-func requireAWGPortSmokeNamespace(t *testing.T) uint64 {
+func requireAWGPortUserNetwork(t *testing.T) uint64 {
 	t.Helper()
 	parentNet := smokeParentInode(t, "ICESLAB_AWGPORTS_PARENT_NET")
 	parentUser := smokeParentInode(t, "ICESLAB_AWGPORTS_PARENT_USER")
@@ -80,6 +80,12 @@ func requireAWGPortSmokeNamespace(t *testing.T) uint64 {
 	if err != nil || parentUID == 0 {
 		t.Fatal("smoke requires an unprivileged host UID")
 	}
+	return network
+}
+
+func requireAWGPortSmokeNamespace(t *testing.T) uint64 {
+	t.Helper()
+	network := requireAWGPortUserNetwork(t)
 	links, err := net.Interfaces()
 	if err != nil || len(links) != 1 || links[0].Name != "lo" || links[0].Flags&net.FlagLoopback == 0 {
 		t.Fatal("smoke namespace must contain only loopback")
