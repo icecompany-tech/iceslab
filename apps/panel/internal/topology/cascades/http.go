@@ -114,7 +114,12 @@ func RegisterUpdate(api huma.API, updater interface {
 		}
 		if err := updater.UpdateFields(ctx, id, patch); errors.Is(err, ErrNoRow) {
 			return nil, httpjson.MissingID("Cascade", in.ID)
+		} else if errors.Is(err, ErrRegionChanged) {
+			return nil, httpjson.Refused(http.StatusConflict, kernel.Refuse("REGIONAL_DIRECTION_CONFLICT", "Use the regional pool change for a managed direction."))
 		} else if err != nil {
+			if answer := dedicatedNodeConflict(err); answer != nil {
+				return nil, answer
+			}
 			var capability *CapabilityError
 			if errors.As(err, &capability) {
 				return nil, &httpjson.Answer{Status: capability.Status, Body: capability.Body}
@@ -233,7 +238,19 @@ func RegisterCreate(api huma.API, writer interface {
 	documentCascadeReply[Cascade, greCascade](api, path.Post, "201")
 }
 
+func dedicatedNodeConflict(err error) *httpjson.Answer {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "dedicated_node_cascade_conflict" {
+		return nil
+	}
+	return httpjson.Refused(http.StatusConflict,
+		kernel.Refuse("DEDICATED_NODE_CONFLICT", "A dedicated node cannot be used in a cascade."))
+}
+
 func createFailure(name string, err error) error {
+	if answer := dedicatedNodeConflict(err); answer != nil {
+		return answer
+	}
 	var capability *CapabilityError
 	var policy *EntryPolicyNotFoundError
 	var occupied *NodeInOtherCascadeError

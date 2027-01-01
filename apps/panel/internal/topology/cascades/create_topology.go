@@ -36,6 +36,9 @@ func createTopology(id uuid.UUID, in input.Create) (TopologyMaterialRequest, err
 		req.Hops = nil
 	} else if hops, mode, ok := legacyProjection(req.Positions, req.Directions); ok {
 		req.Hops, req.Mode = hops, mode
+	} else if len(req.Positions) != 0 {
+		// A pool has no single-hop rollback representation.
+		req.Hops = nil
 	}
 	if _, err := planLegacyLegs(req.Mode, req.Hops); err != nil {
 		return TopologyMaterialRequest{}, err

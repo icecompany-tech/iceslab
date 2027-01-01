@@ -11,13 +11,20 @@ import (
 )
 
 func saveCreatedMaterials(ctx context.Context, q *sqlcgen.Queries, req TopologyMaterialRequest, materials TopologyMaterials) error {
-	if err := validateMaterials(materials); err != nil {
+	return saveTopologyMaterials(ctx, q, req, materials, nil)
+}
+
+// Check all planned tunnels, but insert only the ones minted in this transaction.
+func saveTopologyMaterials(ctx context.Context, q *sqlcgen.Queries, req TopologyMaterialRequest, materials TopologyMaterials, retained []TunnelMaterial) error {
+	complete := materials
+	complete.Tunnels = append(retained, materials.Tunnels...)
+	if err := validateMaterials(complete); err != nil {
 		return fmt.Errorf("validate issued materials: %w", err)
 	}
-	if err := checkCreateCoverage(req, materials); err != nil {
+	if err := checkCreateCoverage(req, complete); err != nil {
 		return err
 	}
-	if err := checkTunnelBindingSockets(ctx, q, materials.Tunnels); err != nil {
+	if err := checkTunnelBindingSockets(ctx, q, complete.Tunnels); err != nil {
 		return err
 	}
 	if len(materials.DroppedTunnelIDs) > 0 {
@@ -57,8 +64,7 @@ func saveCreatedMaterials(ctx context.Context, q *sqlcgen.Queries, req TopologyM
 	return nil
 }
 
-// A new cascade has no surviving rows. Every requested listening leg, hop and
-// tunnel must therefore be accounted for by the issuer before jobs are queued.
+// Every requested leg, hop and tunnel must be accounted for before jobs are queued.
 func checkCreateCoverage(req TopologyMaterialRequest, materials TopologyMaterials) error {
 	legs, err := planLegs(req.Positions, req.DirectionPlans)
 	if err != nil {

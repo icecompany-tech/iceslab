@@ -21,6 +21,12 @@ func ReconcileDirections(existing []StoredDirection, requested []input.Direction
 	byID := make(map[uuid.UUID]StoredDirection, len(existing))
 	used := make(map[int]struct{}, len(existing))
 	for _, d := range existing {
+		if d.ID == uuid.Nil || d.Tag < 1 || d.Tag > input.MaxDirectionTag {
+			return nil, next, fmt.Errorf("invalid stored direction identity")
+		}
+		// Include removed rows: the old client tag must stay retired even
+		// if a legacy cursor trails the greatest tag in the locked snapshot.
+		next = max(next, int(d.Tag)+1)
 		byID[d.ID] = d
 		used[int(d.Tag)] = struct{}{}
 	}

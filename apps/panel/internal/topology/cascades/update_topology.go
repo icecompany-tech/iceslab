@@ -35,49 +35,58 @@ func (w *Writer) updateTopology(ctx context.Context, id uuid.UUID, in input.Upda
 		if err != nil {
 			return &invalidCreateInput{cause: err}
 		}
+		if w.deps.ManagedDirections != nil {
+			managed, err := w.deps.ManagedDirections(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err = preserveRegionalPools(managed, parts[id], req); err != nil {
+				return err
+			}
+		}
 		if err = w.deps.Gates.Validate(ctx, tx, req); err != nil {
 			return fmt.Errorf("validate cascade topology: %w", err)
 		}
-		materials, err := w.deps.Materials.Issue(ctx, tx, req)
-		if err != nil {
-			return fmt.Errorf("issue cascade topology materials: %w", err)
-		}
-		if err = replaceTopologyRows(ctx, tx, q, req, materials); err != nil {
-			return fmt.Errorf("replace cascade topology: %w", err)
-		}
-		var nextDirectionTag int32
-		nextDirectionTagSet := len(req.DirectionPlans) > 0
-		if len(req.DirectionPlans) > 0 {
-			nextDirectionTag = 1
-			for _, plan := range req.DirectionPlans {
-				if candidate := int32(plan.Tag + 1); candidate > nextDirectionTag {
-					nextDirectionTag = candidate
-				}
-			}
-		}
-		if err = q.UpdateCascadeFields(ctx, sqlcgen.UpdateCascadeFieldsParams{
-			NameSet: in.Name != "", Name: in.Name,
-			EnabledSet: in.EnabledSet, Enabled: in.Enabled,
-			ModeSet: in.ModeSet, Mode: in.Mode,
-			HideHopsFromSubSet: in.HideHopsFromSubSet, HideHopsFromSub: in.HideHopsFromSub,
-			AutoProfileSet: in.AutoProfileSet, AutoProfile: in.AutoProfile,
-			EntryPolicySet: in.EntryPolicySet, EntryPolicyID: req.EntryPolicyID,
-			NextDirectionTagSet: nextDirectionTagSet, NextDirectionTag: nextDirectionTag,
-			ID: id,
-		}); err != nil {
-			return fmt.Errorf("update cascade fields: %w", err)
-		}
-		if err := reconcileEditedGRE(ctx, tx, q, req, parts[id]); err != nil {
-			return err
-		}
-		for _, n := range updatedTopologyMembers(parts[id], req) {
-			if err = w.deps.Effects.EnqueueInboundSync(ctx, tx, n); err != nil {
-				return fmt.Errorf("enqueue cascade inbound sync: %w", err)
-			}
-		}
-		return nil
+		return w.writeTopology(ctx, tx, parts[id], in, req)
 	}); err != nil {
 		return fmt.Errorf("update cascade topology transaction: %w", err)
+	}
+	return nil
+}
+
+// writeTopology persists a validated change and the complete set of sync
+// jobs in the transaction that locked and read the old topology.
+func (w *Writer) writeTopology(ctx context.Context, tx cascadeTx, old Parts, in input.Update, req TopologyMaterialRequest) error {
+	id := req.CascadeID
+	q := sqlcgen.New(tx)
+	materials, err := w.deps.Materials.Issue(ctx, tx, req)
+	if err != nil {
+		return fmt.Errorf("issue cascade topology materials: %w", err)
+	}
+	if err = replaceTopologyRows(ctx, tx, q, req, materials); err != nil {
+		return fmt.Errorf("replace cascade topology: %w", err)
+	}
+	// The cursor includes past allocations, even after the highest
+	// numbered direction disappears from the requested topology.
+	if err = q.UpdateCascadeFields(ctx, sqlcgen.UpdateCascadeFieldsParams{
+		NameSet: in.Name != "", Name: in.Name,
+		EnabledSet: in.EnabledSet, Enabled: in.Enabled,
+		ModeSet: in.ModeSet, Mode: in.Mode,
+		HideHopsFromSubSet: in.HideHopsFromSubSet, HideHopsFromSub: in.HideHopsFromSub,
+		AutoProfileSet: in.AutoProfileSet, AutoProfile: in.AutoProfile,
+		EntryPolicySet: in.EntryPolicySet, EntryPolicyID: req.EntryPolicyID,
+		NextDirectionTagSet: len(req.DirectionPlans) > 0 || len(old.Directions) > 0, NextDirectionTag: req.nextDirectionTag,
+		ID: id,
+	}); err != nil {
+		return fmt.Errorf("update cascade fields: %w", err)
+	}
+	if err := reconcileEditedGRE(ctx, tx, q, req, old); err != nil {
+		return err
+	}
+	for _, n := range updatedTopologyMembers(old, req) {
+		if err = w.deps.Effects.EnqueueInboundSync(ctx, tx, n); err != nil {
+			return fmt.Errorf("enqueue cascade inbound sync: %w", err)
+		}
 	}
 	return nil
 }
@@ -133,7 +142,7 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 			}
 		}
 	}
-	plans, _, err := ReconcileDirections(old.Directions, directions, int(row.NextDirectionTag))
+	plans, next, err := ReconcileDirections(old.Directions, directions, int(row.NextDirectionTag))
 	if err != nil {
 		return TopologyMaterialRequest{}, err
 	}
@@ -149,6 +158,9 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 		hops = nil
 	} else if hs, m, ok := legacyProjection(positions, directions); ok {
 		hops, mode = hs, m
+	} else if len(positions) != 0 {
+		// Never keep a stale single-exit path when a pool replaces it.
+		hops = nil
 	}
 	if _, err = planLegacyLegs(mode, hops); err != nil {
 		return TopologyMaterialRequest{}, err
@@ -161,7 +173,7 @@ func updateRequest(id uuid.UUID, row cascadeUpdateRow, old Parts, in input.Updat
 	if in.EnabledSet {
 		enabled = in.Enabled
 	}
-	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans}, nil
+	return TopologyMaterialRequest{CascadeID: id, Mode: mode, Enabled: enabled, EntryPolicyID: ep, Hops: hops, Positions: positions, Directions: directions, DirectionPlans: plans, nextDirectionTag: int32(next)}, nil
 }
 
 // Legacy reads omit GRE MTU. Keep the saved options when an existing GRE
@@ -190,13 +202,26 @@ func replaceTopologyRows(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, 
 	if err := q.DeleteCascadeLinks(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade links: %w", err)
 	}
-	if err := q.DeleteCascadeTunnels(ctx, req.CascadeID); err != nil {
-		return fmt.Errorf("delete cascade tunnels: %w", err)
+	// The issuer returns inserts only. Existing compatible tunnel rows
+	// must keep their IDs, indexes and keys across a direction change.
+	stored, err := readTunnels(ctx, q, req.CascadeID)
+	if err != nil {
+		return err
 	}
-	// All old tunnel rows were removed above. The issuer's dropped list is
-	// meaningful when updating in place, but must not be replayed against an
-	// already-empty table or a valid update would fail its row-count check.
-	m.DroppedTunnelIDs = nil
+	legs, err := planLegs(req.Positions, req.DirectionPlans)
+	if err != nil {
+		return err
+	}
+	_, dropped := tunnelChanges(legs, stored)
+	if !slices.Equal(dropped, m.DroppedTunnelIDs) {
+		return fmt.Errorf("%w: tunnel removals differ from locked topology", ErrInvalidWrite)
+	}
+	var retained []TunnelMaterial
+	for _, row := range stored {
+		if !slices.Contains(dropped, row.id) {
+			retained = append(retained, TunnelMaterial{FromNodeID: row.pair.from, ToNodeID: row.pair.to, Index: row.index, Port: row.port, Config: row.config})
+		}
+	}
 	if err := q.DeleteCascadeHops(ctx, req.CascadeID); err != nil {
 		return fmt.Errorf("delete cascade hops: %w", err)
 	}
@@ -247,7 +272,7 @@ func replaceTopologyRows(ctx context.Context, tx cascadeTx, q *sqlcgen.Queries, 
 			}
 		}
 	}
-	return saveCreatedMaterials(ctx, q, req, m)
+	return saveTopologyMaterials(ctx, q, req, m, retained)
 }
 
 // Removed nodes must also receive a new drawing to clear the old cascade.
