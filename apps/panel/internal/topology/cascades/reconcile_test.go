@@ -27,4 +27,23 @@ func TestReconcileDirectionsRejectsUnknownID(t *testing.T) {
 	}
 }
 
+func TestReconcileRetiredRegionTags(t *testing.T) {
+	keep, remove := uuid.New(), uuid.New()
+	old := []StoredDirection{{ID: keep, Tag: 1}, {ID: remove, Tag: 8}}
+	for _, cursor := range []int{1, 9, 255, 256} {
+		plans, next, err := ReconcileDirections(old, []input.Direction{{ID: &keep}}, cursor)
+		if err != nil || len(plans) != 1 || plans[0].Tag != 1 || next != max(cursor, 9) {
+			t.Fatalf("lost allocation history for cursor %d", cursor)
+		}
+		plans, after, err := ReconcileDirections(old[:1], []input.Direction{{}, {ID: &keep}}, next)
+		if next == 256 {
+			if err == nil || plans != nil || after != next {
+				t.Fatal("exhaustion must survive deletion")
+			}
+		} else if err != nil || plans[0].Tag != next || plans[1].Tag != 1 || after != next+1 {
+			t.Fatal("reused removed direction tag")
+		}
+	}
+}
+
 func strPtr(s string) *string { return &s }

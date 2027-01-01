@@ -172,6 +172,102 @@ func TestCreateCascadeMaterialsPostgres(t *testing.T) {
 	count(1, "SELECT count(*) FROM cascade_hops WHERE cascade_id=$1 AND node_id=$2 AND link_config->>'uuid' IS NOT NULL", legacyID, b)
 	count(1, "SELECT count(*) FROM cascade_hops WHERE cascade_id=$1 AND node_id=$2 AND link_config IS NULL", legacyID, a)
 	count(0, "SELECT count(*) FROM cascade_links WHERE cascade_id=$1", legacyID)
+
+	// Removing the last direction must not return its tag to the allocator.
+	// An old client may still carry the previous route tag.
+	var original uuid.UUID
+	if err := db.QueryRow(ctx, "SELECT id FROM cascade_directions WHERE cascade_id=$1 AND tag=1", namedID).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	fixed := input.Direction{ID: &original, OutboundID: &outbound}
+	region := func(code string) input.Direction { return input.Direction{NodeIDs: []uuid.UUID{b}, CountryCode: &code} }
+	change := func(dirs ...input.Direction) input.Update {
+		return input.Update{Create: input.Create{Positions: in.Positions, Directions: dirs}, PositionsSet: true, DirectionsSet: true}
+	}
+	edit := func(dirs ...input.Direction) error {
+		return w.UpdateFields(ctx, namedID, change(dirs...))
+	}
+	verify := func(next int) {
+		t.Helper()
+		count(1, "SELECT count(*) FROM cascades WHERE id=$1 AND next_direction_tag=$2", namedID, next)
+		count(1, "SELECT count(*) FROM cascade_directions WHERE id=$1 AND cascade_id=$2 AND tag=1 AND outbound_id=$3", original, namedID, outbound)
+	}
+	if err := edit(fixed, region("NL")); err != nil {
+		t.Fatal(err)
+	}
+	verify(3)
+	count(1, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND country_code='NL' AND tag=2", namedID)
+	if err := edit(fixed); err != nil {
+		t.Fatal(err)
+	}
+	count(0, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND tag=2", namedID)
+	if err := edit(region("SE"), fixed); err != nil {
+		t.Fatal(err)
+	}
+	count(0, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND tag=2", namedID)
+	count(1, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND country_code='SE' AND tag=3", namedID)
+	verify(4)
+	tunnelProof := func() string {
+		t.Helper()
+		var proof string
+		if err := db.QueryRow(ctx, "SELECT md5(row(id,from_node_id,to_node_id,index,port,config)::text) FROM cascade_tunnels WHERE cascade_id=$1", namedID).Scan(&proof); err != nil {
+			t.Fatal("read surviving tunnel")
+		}
+		return proof
+	}
+	previous := tunnelProof()
+	exec("UPDATE cascades SET next_direction_tag=255 WHERE id=$1", namedID)
+	queue := func() []string {
+		t.Helper()
+		var nodes []string
+		if err := db.QueryRow(ctx, "SELECT ARRAY(SELECT node_id::text FROM pg_temp.create_sync_fixture ORDER BY node_id)").Scan(&nodes); err != nil {
+			t.Fatal("read test sync queue")
+		}
+		return nodes
+	}
+	pending := queue()
+	assertUnchanged := func() {
+		t.Helper()
+		verify(255)
+		if !slices.Equal(pending, queue()) {
+			t.Fatal("failed edit changed sync queue")
+		}
+		count(1, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND country_code='SE' AND tag=3", namedID)
+		count(1, "SELECT count(*) FROM cascade_tunnels WHERE cascade_id=$1 AND id=$2", id, kept)
+		if tunnelProof() != previous || !slices.Equal(before, digest()) {
+			t.Fatal("failed edit changed tunnel material")
+		}
+	}
+	if err := bad.UpdateFields(ctx, namedID, change(fixed)); !errors.Is(err, ErrInvalidWrite) {
+		t.Fatal("foreign tunnel deletion not rejected")
+	}
+	assertUnchanged()
+	effects.fail = injected
+	err = edit(fixed, region("DE"))
+	effects.fail = nil
+	if !errors.Is(err, injected) {
+		t.Fatal("expected enqueue failure during update")
+	}
+	assertUnchanged()
+	if err := edit(fixed, region("DE")); err != nil {
+		t.Fatal(err)
+	}
+	verify(256)
+	count(1, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1 AND country_code='DE' AND tag=255", namedID)
+	if tunnelProof() != previous {
+		t.Fatal("rotated an unchanged physical tunnel")
+	}
+	if err := edit(fixed); err != nil {
+		t.Fatal(err)
+	}
+	verify(256)
+	count(0, "SELECT count(*) FROM cascade_tunnels WHERE cascade_id=$1", namedID)
+	var exhausted *invalidCreateInput
+	if err := edit(fixed, region("CH")); !errors.As(err, &exhausted) || exhausted.Error() != "direction tag range exhausted" {
+		t.Fatal("expected explicit tag exhaustion")
+	}
+	verify(256)
+	count(1, "SELECT count(*) FROM cascade_directions WHERE cascade_id=$1", namedID)
 }
 
 type foreignTunnelIssuer struct{ foreign uuid.UUID }
