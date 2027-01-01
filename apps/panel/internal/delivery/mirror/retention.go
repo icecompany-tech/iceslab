@@ -102,6 +102,9 @@ func (m *Mirror) confirmAt(fp string, checked time.Time, kind proofKind, request
 		return ErrSnapshotSuperseded
 	}
 	if checked.After(m.checkedAt) || kind == readAfterRequest {
+		if m.taggedSnapshot && requestedAt != nil && kind == readAfterRequest {
+			m.reconcileHWIDChecks(checked, false)
+		}
 		m.acceptProof(fp, checked, kind)
 		m.checkedAt = checked
 		m.generation++

@@ -245,36 +245,52 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 
 func (h subscriptionHTTP) checkDevice(ctx context.Context, id uuid.UUID, p mirror.Prepared, q publicsub.Query) (contract.HWIDCheck, error) {
 	roster := p.User.HWID
-	var check contract.HWIDCheck
-	if roster != nil {
-		check.Limit = roster.Limit
-	}
+	var local contract.HWIDCheck
+	var hash string
+	var known bool
+	var finish func(bool)
 	family := h.devices.family(q.UserAgent)
 	if roster != nil {
+		local.Limit = roster.Limit
 		if q.HWID == "" {
-			check.Status = "disabled"
-			return check, nil
+			local.Status = "disabled"
+			return local, nil
 		}
-		hash := contract.HWIDDeviceHash(id, q.HWID)
-		if _, found := slices.BinarySearch(roster.DeviceHashes, hash); found {
-			check.Status = "allowed"
-			if check.Limit != nil {
-				check.Active = len(roster.DeviceHashes)
-			}
+		local.Status = "allowed"
+		if local.Limit != nil {
+			local.Active = len(roster.DeviceHashes)
+		}
+		hash = contract.HWIDDeviceHash(id, q.HWID)
+		_, known = slices.BinarySearch(roster.DeviceHashes, hash)
+		// Keep the local Touch for known devices and let SubscriptionAccess report revocation.
+		if known && (p.User.RevokedAt != nil || !h.held.RecheckKnownHWID(p.User.TokenSHA256, p.User.ID, hash)) {
 			h.queue.Touch(id, hash, family)
-			return check, nil
+			return local, nil
+		}
+	}
+	if q.HWID != "" {
+		if known {
+			finish = h.held.TrackKnownHWID(p.User.TokenSHA256, p.User.ID, hash)
+		} else {
+			if roster == nil {
+				hash = contract.HWIDDeviceHash(id, q.HWID)
+			}
+			finish = h.held.TrackNewHWID(p.User.TokenSHA256, p.User.ID, hash)
 		}
 	}
 	res, err := h.check(ctx, devicePayload{UserID: id, TokenHash: p.User.TokenSHA256, HWID: q.HWID, Family: family})
-	if !errors.Is(err, errDeviceOffline) || roster == nil || q.HWID == "" {
+	if finish != nil {
+		finish(err == nil && res.Status == "allowed" && res.Limit != nil && *res.Limit > 0)
+	}
+	if !errors.Is(err, errDeviceOffline) || roster == nil {
 		return res, err
 	}
-	h.queue.Enroll(id, p.User.TokenSHA256, q.HWID, family)
-	check.Status = "allowed"
-	if check.Limit != nil {
-		check.Active = len(roster.DeviceHashes)
+	if known {
+		h.queue.Touch(id, hash, family)
+	} else {
+		h.queue.Enroll(id, p.User.TokenSHA256, q.HWID, family)
 	}
-	return check, nil
+	return local, nil
 }
 
 func subscriptionUnavailable(w http.ResponseWriter) {

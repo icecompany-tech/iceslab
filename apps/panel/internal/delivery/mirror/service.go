@@ -40,9 +40,11 @@ type heldData struct {
 	policy         *requestIndex
 	checkedAt      time.Time
 	fingerprint    string
+	taggedSnapshot bool // fingerprint verified against the HTTP body
 	builtAt        time.Time
 	receivedAt     time.Time
 	users          map[string]contract.UserRecord
+	hwidChecks     map[string]*pendingHWID
 	squadPresets   map[string]presetChoice
 	squads         int
 	grants         map[string]hostGrant
@@ -115,12 +117,21 @@ func (m *Mirror) install(fingerprint string, s snapshot.Snapshot, readErr error,
 		return indexErr
 	}
 	next.fingerprint, next.checkedAt, next.receivedAt = fingerprint, checkedAt, now
+	next.taggedSnapshot = requestedAt != nil
 	if m.productCurrent != nil {
 		m.productCurrent.Store(false)
 	}
 	if next.productAccess != nil {
 		next.productCurrent = new(atomic.Bool)
 		next.productCurrent.Store(true)
+	}
+	if !m.expiredLocked(now) {
+		next.hwidChecks = m.hwidChecks
+		var sourceReadAt time.Time
+		if next.taggedSnapshot && kind == readAfterRequest {
+			sourceReadAt = checkedAt
+		}
+		next.reconcileHWIDChecks(sourceReadAt, true)
 	}
 	m.heldData = next
 	if next.productAccess != nil {
