@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 )
@@ -23,10 +24,11 @@ type nearLimitsWorker struct {
 	river.WorkerDefaults[nearLimitsDelivery]
 	chatID string
 	chat   telegramSender
+	pool   *pgxpool.Pool
 }
 
 type telegramSender interface {
-	Send(context.Context, string) error
+	SendDigest(context.Context, string) error
 }
 
 func (w *nearLimitsWorker) Work(ctx context.Context, j *river.Job[nearLimitsDelivery]) error {
@@ -34,10 +36,7 @@ func (w *nearLimitsWorker) Work(ctx context.Context, j *river.Job[nearLimitsDeli
 	if a.Recipient == "" || a.Recipient != w.chatID || a.Text == "" {
 		return nil
 	}
-	if err := w.chat.Send(ctx, a.Text); err != nil {
-		return fmt.Errorf("deliver near-limits digest: %w", err)
-	}
-	return nil
+	return w.deliver(ctx, j)
 }
 
 // EnqueueNearLimitsDigest preserves the first snapshot for a recipient and UTC
@@ -51,7 +50,7 @@ func (q *Queue) EnqueueNearLimitsDigest(ctx context.Context, text string, at tim
 	// upgrade. For concurrent inserts by current producers, River's key is
 	// the final arbiter even when both lookups return no rows.
 	prior, err := q.client.JobList(ctx, river.NewJobListParams().
-		Queues(queueName).Kinds(a.Kind()).States(rivertype.UniqueOptsByStateDefault()...).First(1).
+		Queues(queueName).Kinds(a.Kind()).States(append(rivertype.UniqueOptsByStateDefault(), rivertype.JobStateCancelled)...).First(1).
 		Where("args->>'recipient' = @recipient AND args->>'day' = @day",
 			river.NamedArgs{"recipient": a.Recipient, "day": a.Day}))
 	if err != nil {
