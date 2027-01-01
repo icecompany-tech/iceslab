@@ -53,6 +53,9 @@ func TestAWGReconcilePostgres(t *testing.T) {
 	}
 	agent.clear()
 	forceAWGDue(t, ctx, pool, fx.binding)
+	if !errors.Is(store.EnableDeviceLeases(ctx, target, fx.profile, false, leaseTestProbe), awgdevices.ErrConflict) || !errors.Is(store.VerifyDeviceLeases(ctx, target, fx.profile, false, leaseTestProbe), awgdevices.ErrConflict) {
+		t.Fatal("v2 binding was enrolled into v3")
+	}
 	// A non-versioned worker must not be able to postpone the claim and
 	// leave a stale delivery active by reading its old projection.
 	_, legacyErr := pool.Exec(ctx, `UPDATE panel.awg_deliveries
