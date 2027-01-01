@@ -97,7 +97,14 @@ function Form({ template, imported }: { template: SubscriptionTemplate | null; i
       { type, body },
       {
         onSuccess: (result) => setRun({ type, body, result }),
-        onError: (err) => setFailure(isNotImplemented(err) ? words.dryRunAbsent : `${words.dryRunFailed}: ${failureText(err, locale)}`),
+        onError: (err) => {
+          const refusal = templateRefusal(err)
+          if (refusal?.code === 'TEMPLATE_INVALID') {
+            setInvalid({ line: refusal.line ?? null, column: refusal.column ?? null, message: refusal.message ?? words.invalidNoMessage })
+            return
+          }
+          setFailure(isNotImplemented(err) ? words.dryRunAbsent : `${words.dryRunFailed}: ${failureText(err, locale)}`)
+        },
       },
     )
   }

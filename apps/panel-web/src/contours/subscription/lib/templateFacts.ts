@@ -2,6 +2,7 @@ import { DRY_RUN_WARNING_CODES, templateTypeForFormat, type DryRunWarningCode } 
 import type { SrrRule } from '@/lib/old/srr';
 import {
   TEMPLATE_TYPES,
+  templateRefusal,
   type SubscriptionTemplate,
   type TemplateDryRun,
   type TemplateType,
@@ -313,6 +314,7 @@ export async function saveAfterRun<T>(calls: {
       run = await calls.runDry();
       calls.onRun?.(run);
     } catch (err) {
+      if (templateRefusal(err)?.code === 'TEMPLATE_INVALID') throw err;
       note = calls.notImplemented(err) ? 'not-here' : 'no-answer';
     }
   }

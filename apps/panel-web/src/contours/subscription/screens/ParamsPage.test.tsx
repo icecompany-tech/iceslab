@@ -64,6 +64,7 @@ describe('ParamsPage', () => {
     const s = server()
     renderApp(<ParamsPage />)
     fireEvent.change(await screen.findByLabelText(/Публичный домен/), { target: { value: '256.256.256.256' } })
+    expect(screen.getByText(/Для переноса в Happ нужны настройка сервера и Provider ID/).textContent).toContain('сведения об устройстве')
     await screen.findByText(/Укажите домен без пути/)
     expect((await saveButton()).disabled).toBe(true)
     expect(s.writes()).toEqual([])

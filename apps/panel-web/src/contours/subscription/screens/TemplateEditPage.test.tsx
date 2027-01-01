@@ -34,6 +34,25 @@ afterEach(() => vi.unstubAllGlobals())
 vi.setConfig({ testTimeout: 25_000 })
 
 describe('TemplateEditPage', () => {
+  it.each(['Сухой прогон', 'Сохранить'])('keeps a rejected draft local on %s and discards it on cancel', async (action) => {
+    const s = server({
+      'POST /api/subscription-templates/dry-run': { status: 400, body: { error: 'TEMPLATE_INVALID', message: 'invalid draft', line: 2, column: 3 } },
+    })
+    page()
+    const save = await button('Сохранить')
+    const draft = 'proxies: null\nbroken: ['
+    fireEvent.change(screen.getByLabelText('Тело'), { target: { value: draft } })
+    await userEvent.click(await button(action))
+    await waitFor(() => expect(s.writes()).toHaveLength(1))
+    await screen.findByText(/Строка 2, столбец 3: invalid draft/)
+    expect(save.disabled).toBe(true)
+    expect((screen.getByLabelText('Тело') as HTMLTextAreaElement).value).toBe(draft)
+    fireEvent.keyDown(screen.getByLabelText('Тело'), { key: 's', ctrlKey: true })
+    await userEvent.click(await button('Отмена'))
+    await screen.findByText('list')
+    expect(s.writes()).toEqual([{ method: 'POST', path: '/api/subscription-templates/dry-run', body: { type: 'mihomo', body: draft } }])
+  })
+
   it('загрузка', () => {
     server()
     page()
