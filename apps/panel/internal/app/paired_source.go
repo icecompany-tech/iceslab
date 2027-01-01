@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"time"
 
@@ -55,7 +56,7 @@ func changePairedSource(ctx context.Context, tx pgx.Tx, a productaccess.Assignme
 		// node. The worker drops the receipt only after withdrawal succeeds.
 		receipts, err := productaccess.ListPersonalReceipts(ctx, tx)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("list personal receipts: %w", err)
 		}
 		for _, r := range receipts {
 			if r.AssignmentID == a.ID || r.LeaseID == a.LeaseID {
@@ -71,7 +72,7 @@ func changePairedSource(ctx context.Context, tx pgx.Tx, a productaccess.Assignme
 	if c.Action == "resumePair" {
 		clear, err := nativegre.AWGLeaseRetired(ctx, tx, next.ExitNodeID, next.AWGLeaseID)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("check retired AWG lease: %w", err)
 		}
 		if !clear {
 			return 0, productaccess.ErrConflict

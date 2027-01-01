@@ -36,7 +36,6 @@ type BinaryCreateResult struct {
 	UpdatedAt       time.Time
 }
 
-//nolint:gochecknoglobals // Mirrors the node's immutable binary version grammar.
 var binaryTicketVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
 
 func buildBinaryTicket(id, nodeID uuid.UUID, engine, arch string, selection corereleases.InstallSelection, issuedAt time.Time) (string, time.Time, error) {

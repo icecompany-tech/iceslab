@@ -180,7 +180,7 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 		if cfg.FetchJournalDir != "" {
 			history, err = journal.OpenHistory(cfg.FetchJournalDir, capacity)
 			if err != nil {
-				return err
+				return fmt.Errorf("open snapshot journal history: %w", err)
 			}
 			workers.Go(func() {
 				if err := history.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {

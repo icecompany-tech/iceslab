@@ -2,11 +2,12 @@ package app
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
+	"fmt"
 	"slices"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/snapshot"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights"
+	"github.com/jackc/pgx/v5"
 )
 
 // Remove the whole entry before variants and peers are built. Clearing the
@@ -19,7 +20,7 @@ func filterRegionalHosts(ctx context.Context, tx pgx.Tx, hosts []snapshot.Direct
 	}
 	ids, err := exitrights.BlockedRegionalCascades(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read blocked regional cascades: %w", err)
 	}
 	if len(ids) == 0 {
 		return hosts, nil

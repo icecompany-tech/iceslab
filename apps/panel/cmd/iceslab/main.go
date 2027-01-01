@@ -84,15 +84,21 @@ func run(args []string) error {
 				return fmt.Errorf("AWG lease target must match the configured owner scope")
 			}
 			if err := app.ConfigureAWGDeviceLeases(ctx, cfg, args[1] == "enable"); err != nil {
-				return err
+				return fmt.Errorf("configure AWG device leases: %w", err)
 			}
 			_, err = fmt.Fprintln(os.Stdout, "AWG v3 binding enrolled")
-			return err
+			if err != nil {
+				return fmt.Errorf("write AWG lease confirmation: %w", err)
+			}
+			return nil
 		case "awg-port-lookup":
 			if len(args) != 1 {
 				return fmt.Errorf("usage: iceslab awg-port-lookup")
 			}
-			return app.RunAWGPortLookup(ctx, os.LookupEnv)
+			if err := app.RunAWGPortLookup(ctx, os.LookupEnv); err != nil {
+				return fmt.Errorf("run AWG port lookup: %w", err)
+			}
+			return nil
 		case "awg-owner":
 			if len(args) != 1 {
 				return fmt.Errorf("usage: iceslab awg-owner")

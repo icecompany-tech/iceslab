@@ -64,7 +64,10 @@ func (w *nativeGRERecoveryWorker) Work(ctx context.Context, _ *river.Job[nativeG
 	if err := w.recoverPage(ctx, &scan); err != nil {
 		return err
 	}
-	return river.RecordOutput(ctx, scan)
+	if err := river.RecordOutput(ctx, scan); err != nil {
+		return fmt.Errorf("record native GRE recovery scan: %w", err)
+	}
+	return nil
 }
 
 func (w *nativeGRERecoveryWorker) recoverPage(ctx context.Context, scan *nativeGRERecoveryScan) error {

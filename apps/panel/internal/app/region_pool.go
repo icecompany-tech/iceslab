@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -86,7 +87,7 @@ func registerRegionalPool(api huma.API, p Parts, pool *pgxpool.Pool, effects cas
 		}
 		detail, err := json.Marshal(map[string]int{"directions": 1, "nodes": len(plan.SyncNodes)})
 		if err != nil {
-			return err
+			return fmt.Errorf("marshal regional pool audit detail: %w", err)
 		}
 		return journal.NewWriter(tx, p.Redis, clock, p.Logger).Record(ctx, journal.Entry{
 			Action: "cascade.update", Outcome: "ok", Actor: actor, Target: journal.Party{Kind: "cascade", ID: &row.ID, Label: row.Name}, Detail: detail,

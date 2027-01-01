@@ -44,12 +44,12 @@ func readHappMigration(lookup func(string) (string, bool)) (*HappMigration, erro
 		return nil, nil
 	}
 	if !hasID || !hasPrimary || !hasBackup || !happID.MatchString(id) || !happHost(primary) || !happHost(backup) {
-		return nil, errors.New("Happ migration requires SUB_HAPP_PROVIDER_ID and two valid DNS hosts in SUB_HAPP_NEW_HOST and SUB_HAPP_FALLBACK_HOST")
+		return nil, errors.New("happ migration requires SUB_HAPP_PROVIDER_ID and two valid DNS hosts in SUB_HAPP_NEW_HOST and SUB_HAPP_FALLBACK_HOST")
 	}
 	p, _, _ := strings.Cut(primary, ":")
 	b, _, _ := strings.Cut(backup, ":")
 	if p == b {
-		return nil, errors.New("Happ migration requires distinct primary and fallback domains")
+		return nil, errors.New("happ migration requires distinct primary and fallback domains")
 	}
 	return &HappMigration{provider: id, primary: primary, backup: backup}, nil
 }
