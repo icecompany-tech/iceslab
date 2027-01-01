@@ -17,7 +17,13 @@ import (
 func TestNativeGRETransportMTLS(t *testing.T) {
 	pki := newTransportTestPKI(t)
 	var calls atomic.Int32
-	var malformed atomic.Bool
+	var malformed, wrongAttempt atomic.Bool
+	type reply struct {
+		status    int
+		body      string
+		truncated bool
+	}
+	var refusal atomic.Pointer[reply]
 	addr := pki.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.Method != http.MethodPost || r.URL.RawQuery != "" {
@@ -50,9 +56,20 @@ func TestNativeGRETransportMTLS(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
+		if resp := refusal.Load(); resp != nil {
+			if resp.truncated {
+				w.Header().Set("Content-Length", "4096")
+			}
+			w.WriteHeader(resp.status)
+			_, _ = w.Write([]byte(resp.body))
+			return
+		}
 		var result any = f
 		if r.URL.Path == wire.NativeGREProbePath {
 			result = wire.NativeGREACK{NodeID: f.NodeID, Generation: f.Generation, Revision: f.Revision, PlanSHA256: f.PlanSHA256, ObservedAt: time.Now().UTC(), OuterMTU: 1500, KernelGRE: true, PeerRoute: true, Protocol47: true, ReturnPath: true, PMTUAndMSS: true, Egress: []wire.NativeGREEgressACK{{Source: netip.MustParsePrefix("10.0.0.3/32"), SNAT: netip.MustParseAddr("192.0.2.3"), TCP: true, UDP: true, ICMP: true}}}
+		} else if wrongAttempt.Load() {
+			f.AttemptID = uuid.New()
+			result = f
 		} else if malformed.Load() {
 			f.Generation = uuid.New()
 			result = f
@@ -108,18 +125,53 @@ func TestNativeGRETransportMTLS(t *testing.T) {
 	if got, err := client.Revoke(ctx, stale); err != nil || got != stale {
 		t.Fatalf("late revoke: %v", err)
 	}
+	prepare := wire.NativeGREPrepareRequest{Plan: p, Fence: f}
 	p.Key++
 	if _, err := client.Prepare(ctx, wire.NativeGREPrepareRequest{Plan: p, Fence: f}); !errors.Is(err, ErrAgentUnconfirmed) {
 		t.Fatal("tampered plan")
 	}
+	wrongAttempt.Store(true)
+	if got, err := client.Revoke(ctx, f); got != (wire.NativeGREFence{}) || !errors.Is(err, ErrNativeGREAttemptMismatch) || !errors.Is(err, ErrAgentUnconfirmed) {
+		t.Fatal("foreign attempt was not distinguished from a lost response")
+	}
+	wrongAttempt.Store(false)
 	malformed.Store(true)
-	if _, err := client.Revoke(ctx, f); !errors.Is(err, ErrAgentUnconfirmed) {
+	if _, err := client.Revoke(ctx, f); !errors.Is(err, ErrAgentUnconfirmed) || errors.Is(err, ErrNativeGREAttemptMismatch) {
 		t.Fatal("foreign generation")
 	}
 	if _, err := client.Probe(ctx, f); !errors.Is(err, ErrAgentUnconfirmed) {
 		t.Fatal("duplicate egress field")
 	}
-	if n := calls.Load(); n != 6 {
+	if n := calls.Load(); n != 7 {
 		t.Fatalf("unexpected requests: %d", n)
+	}
+
+	malformed.Store(false)
+	const conflict = `{"error":"NATIVE_GRE_CONFLICT","message":"private diagnostic"}`
+	for _, tc := range []struct {
+		resp reply
+		want bool
+	}{
+		{reply{409, conflict, false}, true},
+		{reply{409, conflict, true}, false},
+		{reply{503, conflict, false}, false},
+		{reply{200, conflict, false}, false},
+		{reply{409, conflict + "{}", false}, false},
+		{reply{409, strings.Replace(conflict, "CONFLICT", "UNREADY", 1), false}, false},
+		{reply{409, `{"error":"NATIVE_GRE_CONFLICT"}`, false}, false},
+		{reply{409, `{"extra":true,` + conflict[1:], false}, false},
+		{reply{409, `{"message":"duplicate",` + conflict[1:], false}, false},
+	} {
+		refusal.Store(&tc.resp)
+		before := calls.Load()
+		got, err := client.Prepare(ctx, prepare)
+		if got != (wire.NativeGREFence{}) || !errors.Is(err, ErrAgentUnconfirmed) || errors.Is(err, ErrNativeGREPrepareConflict) != tc.want || strings.Contains(err.Error(), "private diagnostic") || calls.Load() != before+1 {
+			t.Fatalf("unexpected Prepare refusal classification for HTTP %d (truncated %t, want conflict %t)", tc.resp.status, tc.resp.truncated, tc.want)
+		}
+	}
+	refusal.Store(&reply{409, conflict, false})
+	before := calls.Load()
+	if got, err := client.Revoke(ctx, f); got != (wire.NativeGREFence{}) || !errors.Is(err, ErrAgentUnconfirmed) || errors.Is(err, ErrNativeGREPrepareConflict) || calls.Load() != before+1 {
+		t.Fatal("Revoke misclassified as Prepare")
 	}
 }

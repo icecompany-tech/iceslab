@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,14 @@ import (
 	"github.com/google/uuid"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
 )
+
+// ErrNativeGREPrepareConflict marks an explicit refusal of Prepare. A lost
+// reply is unconfirmed too, but cannot establish that the agent refused.
+var ErrNativeGREPrepareConflict = fmt.Errorf("%w: native GRE prepare conflict", ErrAgentUnconfirmed)
+
+// ErrNativeGREAttemptMismatch distinguishes a complete receipt for another
+// attempt from a lost response. Both leave the command unconfirmed.
+var ErrNativeGREAttemptMismatch = fmt.Errorf("%w: native GRE receipt for another attempt", ErrAgentUnconfirmed)
 
 // NativeGRETransport shares the registered mTLS target and bounded response
 // reader. It never retries an ambiguous write or selects a proxy route.
@@ -57,6 +66,13 @@ func (t NativeGRETransport) echo(ctx context.Context, f wire.NativeGREFence, pat
 	}
 	ack.ValidUntil = f.ValidUntil
 	if ack != f {
+		if ack.AttemptID != uuid.Nil && ack.AttemptID != f.AttemptID {
+			expected := f
+			expected.AttemptID = ack.AttemptID
+			if ack == expected {
+				return wire.NativeGREFence{}, ErrNativeGREAttemptMismatch
+			}
+		}
 		return wire.NativeGREFence{}, ErrAgentUnconfirmed
 	}
 	return ack, nil

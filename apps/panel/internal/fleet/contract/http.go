@@ -267,7 +267,18 @@ func (t *UserTransport) sendEntryUser(ctx context.Context, nodeID uuid.UUID, use
 		return errInvalidUserCommand
 	}
 	entry := reconcileEntryCommand{reconcileUserCommand: command, ExpectedState: expectedState, Drawing: drawing, DrawingDigest: digest, RequiredRosterEpoch: epoch}
-	return t.sendMembership(ctx, nodeID, "/reconcileEntryUser", command, entry, digest)
+	path, err := scopedPolicyPath("/reconcileEntryUser", drawing.Policy, true, drawing.Mode == "handover")
+	if err != nil {
+		return err
+	}
+	if drawing.Mode == "handover" && grantsChainProfile(drawing) {
+		parent, ok := ctx.Value(profileLifetimeKey{}).(context.Context)
+		if !ok {
+			parent = ctx
+		}
+		return t.watchEntry(ctx, parent, nodeID, command, entry, digest)
+	}
+	return t.sendMembership(ctx, nodeID, path, command, entry, digest)
 }
 
 // Positive AWG grants must reach an endpoint that an older node cannot apply.
@@ -333,7 +344,7 @@ func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, 
 	if method == http.MethodPost && path == wire.GREControlPath && greRefusalStatus(resp.StatusCode) {
 		return nil, greAgentResponseError(resp, "control")
 	}
-	awgPost := method == http.MethodPost && (path == "/v2/reconcileUser" || path == "/v2/reconcileEntryUser")
+	awgPost := method == http.MethodPost && (path == "/v2/reconcileUser" || path == "/v2/reconcileEntryUser" || path == "/v2/reconcileEntryUserGated" || path == "/v2/reconcileEntryUserProfiled")
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		if resp.StatusCode == http.StatusNotFound && awgPost {
@@ -364,6 +375,10 @@ func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, 
 		if ok {
 			code := agentString(fields["error"])
 			switch {
+			case method == http.MethodPost && path == wire.NativeGREPreparePath && resp.StatusCode == http.StatusConflict && code == "NATIVE_GRE_CONFLICT" && utf8.Valid(body):
+				if exact, valid := agentFields(body, true, "error", "message"); valid && agentString(exact["message"]) != "" {
+					return nil, ErrNativeGREPrepareConflict
+				}
 			case resp.StatusCode == http.StatusConflict && code == "ENTRY_STATE_CONFLICT":
 				return nil, ErrAgentEntryStateConflict
 			case resp.StatusCode == http.StatusServiceUnavailable && code == "AWG_CHECK_UNAVAILABLE" && utf8.Valid(body):
@@ -371,6 +386,9 @@ func (t *UserTransport) exchange(ctx context.Context, nodeID uuid.UUID, method, 
 			}
 		}
 		return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentUnconfirmed, resp.StatusCode)
+	}
+	if !profileReceipt(path, resp.Header) {
+		return nil, ErrAgentUnconfirmed
 	}
 	markers := resp.Header.Values("X-IceSlab-AWG-Check")
 	return &agentReply{body: body, awgChecked: len(markers) == 1 && markers[0] == "1"}, nil
@@ -401,7 +419,9 @@ func (t *UserTransport) requestWithStatsAck(ctx context.Context, nodeID uuid.UUI
 		return nil, err
 	}
 	var payload io.Reader
-	if command != nil {
+	if stream, ok := command.(*io.PipeReader); ok {
+		payload = stream
+	} else if command != nil {
 		b, err := json.Marshal(command)
 		if err != nil {
 			return nil, errInvalidUserCommand
@@ -672,19 +692,62 @@ type InboundReceipt struct {
 }
 
 type InboundACK struct {
-	Applied, Skipped  int
-	RetirementPending bool
-	Confirmed         *InboundReceipt
+	Applied, Skipped     int
+	RetirementPending    bool
+	Confirmed            *InboundReceipt
+	DaemonsRetired       bool      `json:"-"`
+	RetirementGeneration uuid.UUID `json:"-"`
 }
 
 var ErrInboundAdapterFailed = errors.New("node adapter refused the inbound configuration")
 var ErrInboundGeo = errors.New("node refused Geo assets")
 var ErrInboundOwnership = errors.New("node requires a reconciled entry ownership handback")
 
+// A generic success from a proxy or older handler is not a receipt.
+func profileReceipt(path string, headers http.Header) bool {
+	if !strings.HasSuffix(path, "Profiled") {
+		return true
+	}
+	values := headers.Values("X-IceSlab-Chain-Profile")
+	return len(values) == 1 && values[0] == "1"
+}
+
+// A legacy agent can keep its old policy yet install new inbounds. Bind
+// scoped denials to a distinct route on the actual target, not cached health.
+// Missing support must not trigger a retry through the legacy endpoint.
+func scopedPolicyPath(path string, raw json.RawMessage, entry, handover bool) (string, error) {
+	if len(raw) == 0 {
+		return path, nil
+	}
+	var policy wire.NodePolicy
+	if json.Unmarshal(raw, &policy) != nil {
+		return "", errInvalidUserCommand
+	}
+	// Gated agents recognize VLESS routes but can lose the Chain
+	// account on a domain override. Require support on this exact POST.
+	if handover && len(policy.Rules) > 0 {
+		return path + "Profiled", nil
+	}
+	for _, rule := range policy.Rules {
+		if entry || rule.Action.Kind == wire.PolicyActionBlockUsers {
+			return path + "Gated", nil
+		}
+	}
+	return path, nil
+}
+
 func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req wire.ApplyInboundsRequest) (InboundACK, error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	resp, err := t.requestAgent(ctx, node, http.MethodPost, "/applyInbounds", req)
+	// A policy exception (including Direct) must not preempt the VLESS
+	// profile gate. Both Xray drawings require the gate-aware handler.
+	handover := req.Chain != nil && req.Chain.UserCore != nil && req.Chain.UserCore.Engine == "xray"
+	entry := req.Cascade != nil && req.Cascade.Engine == "xray"
+	path, err := scopedPolicyPath("/applyInbounds", req.Policy, entry, handover)
+	if err != nil {
+		return InboundACK{}, err
+	}
+	resp, err := t.requestAgent(ctx, node, http.MethodPost, path, req)
 	if err != nil {
 		return InboundACK{}, err
 	}
@@ -695,22 +758,38 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
+		if !profileReceipt(path, resp.Header) {
+			return InboundACK{}, ErrAgentUnconfirmed
+		}
 		fields, ok := agentFields(body, false, "ok", "applied", "skipped")
 		applied, e1 := strconv.Atoi(string(fields["applied"]))
 		skipped, e2 := strconv.Atoi(string(fields["skipped"]))
 		if ok && string(fields["ok"]) == "true" && e1 == nil && e2 == nil && applied >= 0 && skipped >= 0 &&
 			applied <= len(req.Inbounds) && skipped == len(req.Inbounds)-applied {
-			return InboundACK{Applied: applied, Skipped: skipped}, nil
+			retired := resp.Header.Values("X-Iceslab-Retired")
+			ack := InboundACK{
+				Applied: applied, Skipped: skipped,
+				DaemonsRetired: req.Inbounds != nil && len(req.Inbounds) == 0 && len(retired) == 1 && retired[0] == "v1",
+			}
+			if generations := resp.Header.Values("X-Iceslab-Retired-Generation"); ack.DaemonsRetired && len(generations) == 1 {
+				id, err := uuid.Parse(generations[0])
+				if err == nil && id != uuid.Nil && id.String() == generations[0] {
+					ack.RetirementGeneration = id
+				}
+			}
+			return ack, nil
 		}
-	case http.StatusServiceUnavailable:
+	case http.StatusServiceUnavailable, http.StatusInternalServerError:
 		fields, ok := agentFields(body, false, "error")
-		if ok && agentString(fields["error"]) == "AWG_RETIREMENT_PENDING" {
-			return InboundACK{RetirementPending: true, Confirmed: confirmedFromAgent(body, req.Inbounds)}, nil
-		}
-	case http.StatusInternalServerError:
-		fields, ok := agentFields(body, false, "error")
-		if ok && agentString(fields["error"]) == "ADAPTER_FAILED" {
-			return InboundACK{}, ErrInboundAdapterFailed
+		if ok {
+			switch agentString(fields["error"]) {
+			case "ADAPTER_FAILED":
+				return InboundACK{}, ErrInboundAdapterFailed
+			case "AWG_RETIREMENT_PENDING":
+				if resp.StatusCode == http.StatusServiceUnavailable && profileReceipt(path, resp.Header) {
+					return InboundACK{RetirementPending: true, Confirmed: confirmedFromAgent(body, req.Inbounds)}, nil
+				}
+			}
 		}
 	case http.StatusConflict:
 		fields, ok := agentFields(body, false, "error")
