@@ -78,6 +78,9 @@ func TestXHTTPRestoreRejectsLegacyTimeoutUntilCorrectedPush(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	first.handleApplyInbounds(response, req)
+	if got := response.Header().Values("X-IceSlab-Xray-Sockopt"); len(got) != 1 || got[0] != "v1" {
+		t.Error("missing Xray socket renderer receipt")
+	}
 	var ack dto.ApplyInboundsResponse
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ack) != nil || !ack.OK || ack.Applied != 1 || ack.Skipped != 0 {
 		t.Fatalf("corrected push was not fully acknowledged, status %d", response.Code)
