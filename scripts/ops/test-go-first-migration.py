@@ -27,7 +27,11 @@ def exercise_migration(live, sql, nid, call, token, group_id, receipt, until, re
         except (TypeError, ValueError):
             raise RuntimeError(step + ' invalid JSON') from None
 
+    put_attempts = []
+
     def request(path, method='GET', payload=None):
+        if method == 'PUT':
+            put_attempts.append(path)
         return call(3181, path, payload, method, token)
 
     def spec(name, source, gib):
@@ -89,6 +93,15 @@ def exercise_migration(live, sql, nid, call, token, group_id, receipt, until, re
 
     def watermark():
         return int(sql('SELECT COALESCE(max(id),0) FROM panel.river_job'))
+
+    def membership_jobs(uid):
+        return decode(sql(f"""SELECT coalesce(json_agg(json_build_array(
+            j.id::text, j.xmin::text,
+            encode(sha256(convert_to(to_jsonb(j)::text, 'UTF8')), 'hex'))
+            ORDER BY j.id)::text, '[]')
+            FROM panel.river_job j
+            WHERE j.kind='membership_node' AND j.args->>'userId'='{uid}'
+            AND j.args->>'nodeId'='{node}'"""), 'membership job snapshot')
 
     def fresh_receipt(uid, action, after_id, after_revision=0):
         receipt(uid, action)
@@ -172,9 +185,84 @@ def exercise_migration(live, sql, nid, call, token, group_id, receipt, until, re
         return status == 403 and decode(data, 'disabled RAW').get('reason') == 'DISABLED'
 
     until(denied, 'migration disabled RAW')
-    fresh_receipt(a, 'remove', before_disable, a_revision)
+    remove_revision = fresh_receipt(a, 'remove', before_disable, a_revision)
     require(confirm_account(source_a, name_a, 3, new_expiry, 'disabled', a) == (a, path_a, key_a)
             and confirm_account(source_b, name_b, 5, original_expiry, 'active', b) == (b, path_b, key_b)
             and raw_profile(path_b, key_b) == kept, 'migration withdrawal changed identity or control')
     live.after()
-    print('PASS I1 T27 source replay refused, expiry delta idempotent, A withdrawal ACK and B live')
+
+    # A failed recovery is a validation refusal, not an implicit retry. Keep
+    # the payload status-valid while making the quota field contract-invalid.
+    rejected_jobs = membership_jobs(a)
+    rejected_puts = len(put_attempts)
+    code, body = request(f'/api/users/{a}', 'PUT', {'status': 'active', 'trafficLimitGb': 0})
+    require(code == 400, 'migration restore rejection HTTP ' + str(code))
+    refusal = decode(body, 'migration restore rejection')
+    issues = refusal.get('issues')
+    require(refusal.get('error') == 'VALIDATION_ERROR' and isinstance(issues, list)
+            and any(isinstance(issue, dict) and issue.get('code') == 'too_small'
+                    and issue.get('path') == ['trafficLimitGb'] for issue in issues),
+            'migration restore rejection reason')
+    require(len(put_attempts) == rejected_puts + 1 and membership_jobs(a) == rejected_jobs,
+            'migration restore rejection created a PUT retry or membership job')
+    require(confirm_account(source_a, name_a, 3, new_expiry, 'disabled', a) == (a, path_a, key_a)
+            and confirm_account(source_b, name_b, 5, original_expiry, 'active', b) == (b, path_b, key_b)
+            and raw_profile(path_b, key_b) == kept and denied(),
+            'migration rejected restore changed paid state or B')
+    live.refused()
+    live.retained(25082)
+    live.exchange(25082)
+    require(live.roster([str(key_b)]) == live.pid, 'migration rejected restore changed B roster')
+
+    # Recovery is allowed only as a separate explicit PUT after rereading the
+    # refused state. Its add ACK must be newer than the withdrawal ACK.
+    restore_jobs = membership_jobs(a)
+    require(restore_jobs == rejected_jobs,
+            'migration rejected restore snapshot changed before explicit PUT')
+    restore_puts = len(put_attempts)
+    restore_watermark = watermark()
+    code, _ = request(f'/api/users/{a}', 'PUT', {'status': 'active'})
+    require(code == 200 and len(put_attempts) == restore_puts + 1,
+            'migration explicit restore HTTP or PUT count')
+    require(confirm_account(source_a, name_a, 3, new_expiry, 'active', a) == (a, path_a, key_a),
+            'migration explicit restore changed paid identity')
+    restore_revision = fresh_receipt(a, 'add', restore_watermark, remove_revision)
+    restore_snapshot = membership_jobs(a)
+    require(restore_revision > remove_revision
+            and len(restore_snapshot) == len(restore_jobs) + 1
+            and restore_snapshot[:-1] == restore_jobs
+            and int(restore_snapshot[-1][0]) > int(restore_jobs[-1][0]),
+            'migration explicit restore ACK or River snapshot')
+    stale_disabled = [0]
+
+    def restored_raw():
+        status_a, body_a = call(3100, path_a)
+        if status_a == 200:
+            require(body_a == raw, 'migration restore RAW A changed during convergence')
+            return True
+        require(status_a == 403, 'migration restore RAW A unexpected HTTP phase')
+        try:
+            reason = decode(body_a, 'migration restore RAW A convergence').get('reason')
+        except (AttributeError, TypeError, ValueError):
+            raise RuntimeError('migration restore RAW A convergence phase') from None
+        require(reason == 'DISABLED', 'migration restore RAW A unexpected refusal phase')
+        status_b, body_b = call(3100, path_b)
+        require(status_b == 200 and body_b == kept,
+                'migration restore RAW B failed during A convergence phase')
+        live.retained(25082)
+        live.exchange(25082)
+        stale_disabled[0] += 1
+        return False
+
+    until(restored_raw, 'migration restore RAW convergence after add ACK', 10)
+    require(raw_profile(path_a, key_a) == raw and raw_profile(path_b, key_b) == kept,
+            'migration explicit restore changed RAW profiles')
+    require(live.roster([str(key_a), str(key_b)]) == live.pid,
+            'migration explicit restore changed Xray roster or PID')
+    live.exchange(25081)
+    live.retained(25082)
+    live.exchange(25082)
+    require(confirm_account(source_a, name_a, 3, new_expiry, 'active', a) == (a, path_a, key_a)
+            and confirm_account(source_b, name_b, 5, original_expiry, 'active', b) == (b, path_b, key_b),
+            'migration explicit restore changed paid expiry or control B')
+    print('PASS I1 T27 source replay refused, expiry delta idempotent, A withdrawal ACK, rejected restore, explicit recovery ACK and B live; stale_disabled=' + str(stale_disabled[0]))
