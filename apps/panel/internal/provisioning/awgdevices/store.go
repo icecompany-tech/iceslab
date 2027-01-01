@@ -3,6 +3,7 @@ package awgdevices
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -871,4 +872,221 @@ func ResolveDeviceTarget(ctx context.Context, tx pgx.Tx, device uuid.UUID) (Peer
 		return PeerRef{}, ErrInvalid
 	}
 	return ResolvePeerTarget(ctx, tx, Identity{DeviceID: device, OwnerID: row.OwnerID, ProfileID: row.ProfileID})
+}
+
+func (s *Store) deviceLeaseMode(ctx context.Context, target Target, profile uuid.UUID, generation3, enroll bool, probe DeviceLeaseProbe) error {
+	if target.NodeID == uuid.Nil || target.BindingID == uuid.Nil || profile == uuid.Nil || probe == nil {
+		return ErrInvalid
+	}
+	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}
+	var layout leaseLayout
+	err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+		var err error
+		layout, err = leaseTargetLayout(ctx, tx, target, profile, generation3)
+		if err != nil || enroll {
+			return err
+		}
+		return requireLeaseMode(ctx, sqlcgen.New(tx), target, profile)
+	})
+	if err != nil {
+		return fmt.Errorf("read AWG lease layout: %w", err)
+	}
+	verify, err := probe(ctx, target.NodeID, profile, target.BindingID, layout.digest)
+	if err != nil || verify == nil {
+		return ErrConflict
+	}
+	if enroll {
+		opts.AccessMode = pgx.ReadWrite
+	}
+	err = pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+		current, err := leaseTargetLayout(ctx, tx, target, profile, generation3)
+		if err != nil {
+			return err
+		}
+		if current != layout || verify(ctx, fleet.NewNodes(tx)) != nil {
+			return ErrConflict
+		}
+		q := sqlcgen.New(tx)
+		if enroll {
+			if err := claimLeaseProtocol(ctx, q, target.NodeID); err != nil {
+				return err
+			}
+			if err := q.EnrollAWGLeaseBinding(ctx, sqlcgen.EnrollAWGLeaseBindingParams{BindingID: target.BindingID, NodeID: target.NodeID, ProfileID: profile}); err != nil {
+				return fmt.Errorf("enroll AWG lease binding: %w", err)
+			}
+		}
+		return requireLeaseMode(ctx, q, target, profile)
+	})
+	if err != nil {
+		return fmt.Errorf("verify AWG lease binding: %w", err)
+	}
+	return nil
+}
+
+func requireLeaseMode(ctx context.Context, q *sqlcgen.Queries, target Target, profile uuid.UUID) error {
+	mode, err := leaseMode(ctx, q, target, profile)
+	if err != nil {
+		return err
+	}
+	if !mode {
+		return ErrConflict
+	}
+	return nil
+}
+
+func leaseTargetLayout(ctx context.Context, tx pgx.Tx, target Target, profile uuid.UUID, generation3 bool) (leaseLayout, error) {
+	var layout leaseLayout
+	bindings, err := catalog.NewPushed(tx).Bindings(ctx, target.NodeID)
+	if err != nil {
+		return layout, fmt.Errorf("read AWG pushed bindings: %w", err)
+	}
+	inputs, err := leaseInputs(bindings)
+	if err != nil {
+		return layout, err
+	}
+	for i, b := range inputs {
+		if b.ID == uuid.Nil {
+			continue
+		}
+		state := deliveryState{binding: b}
+		if err := state.loadBindingGeometry(ctx, tx, Target{NodeID: target.NodeID, BindingID: b.ID}); err != nil {
+			return layout, err
+		}
+		digest, err := bindingDigest(b, nil, state.geometry)
+		if err != nil {
+			return layout, err
+		}
+		layout.slots[i] = leaseSlot{binding: b.ID, profile: b.ProfileID, digest: digest}
+		if b.ID == target.BindingID && b.ProfileID == profile && (i == 1) == generation3 {
+			layout.digest = digest
+		}
+	}
+	if layout.digest == "" {
+		return layout, ErrInvalid
+	}
+	return layout, nil
+}
+
+func claimLeaseProtocol(ctx context.Context, q *sqlcgen.Queries, node uuid.UUID) error {
+	if err := q.ClaimAWGLeaseProtocol(ctx, node); err != nil {
+		return fmt.Errorf("claim AWG lease protocol: %w", err)
+	}
+	ok, err := q.AWGLeaseRequired(ctx, node)
+	if err != nil {
+		return fmt.Errorf("read AWG lease protocol: %w", err)
+	}
+	if !ok {
+		return ErrConflict
+	}
+	return nil
+}
+
+func leaseMode(ctx context.Context, q *sqlcgen.Queries, target Target, profile uuid.UUID) (bool, error) {
+	ready, err := q.AWGLeaseBinding(ctx, sqlcgen.AWGLeaseBindingParams{BindingID: target.BindingID, NodeID: target.NodeID, ProfileID: profile})
+	if err != nil {
+		return ready, fmt.Errorf("read AWG lease binding: %w", err)
+	}
+	if ready {
+		return true, nil
+	}
+	required, err := q.AWGLeaseRequired(ctx, target.NodeID)
+	if required {
+		return false, ErrConflict
+	}
+	if err != nil {
+		return false, fmt.Errorf("read required AWG lease mode: %w", err)
+	}
+	return false, nil
+}
+
+// Store the exact command commitment in the same transaction that reserves
+// the revision. No secret or client key is copied into the delivery log.
+func (d *deliveryState) stageLease(ctx context.Context, q *sqlcgen.Queries, target Target, id Identity, previous, attempt, capAt int64) error {
+	if !d.leased {
+		return nil
+	}
+	end := d.accountEnd
+	if capAt > 0 && (end == nil || capAt < end.Unix()) {
+		limit := time.Unix(capAt, 0)
+		end = &limit
+	}
+	cmd, err := wire.NewAWGDeviceLease(d.command(target, id), previous, end, time.Now())
+	if err != nil {
+		return fmt.Errorf("build AWG device lease: %w", err)
+	}
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		return ErrInvalid
+	}
+	digest := wire.AWGDeviceSnapshotDigest(raw)
+	n, err := q.StageAWGLease(ctx, sqlcgen.StageAWGLeaseParams{BindingID: target.BindingID, OwnerID: id.OwnerID,
+		Revision: d.revision, Previous: previous, ExpectedAttempt: attempt, Pending: cmd.ExpiresAt, Digest: digest})
+	if err != nil {
+		return fmt.Errorf("stage AWG device lease: %w", err)
+	}
+	d.lease = leaseProof{attempt: n, previous: previous, until: cmd.ExpiresAt, digest: digest}
+	return nil
+}
+
+// A sweep never issues a new grant to recover an expired one. Renewals
+// keep the roster revision and compare the previous ACK, including the
+// attempt number. A reduction cannot extend its predecessor's deadline.
+func (s *Store) claimSweep(ctx context.Context, row sqlcgen.PanelAwgDelivery, state *deliveryState, renew bool) error {
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
+		if err := q.MarkAWGWriter(ctx); err != nil {
+			return fmt.Errorf("declare AWG sweep writer: %w", err)
+		}
+		var previous, capAt int64
+		if renew {
+			if !row.Leased || !state.leased || row.Phase != "active" {
+				return ErrInvalid
+			}
+			state.revision = row.Revision
+			previous = row.LeaseExpiresAt
+		} else {
+			rev, err := q.BeginAWGReduction(ctx, sqlcgen.BeginAWGReductionParams{
+				BindingID: row.BindingID, OwnerID: row.OwnerID, Revision: row.Revision, ExpectedAttempt: row.LeaseAttempt,
+			})
+			if err != nil {
+				return fmt.Errorf("reserve AWG reduction revision: %w", err)
+			}
+			state.revision = rev
+			capAt = row.LeaseExpiresAt
+		}
+		return state.stageLease(ctx, q, Target{NodeID: row.NodeID, BindingID: row.BindingID},
+			Identity{OwnerID: row.OwnerID, ProfileID: row.ProfileID}, previous, row.LeaseAttempt, capAt)
+	})
+	if err != nil {
+		return fmt.Errorf("claim AWG lease sweep: %w", err)
+	}
+	return nil
+}
+
+// CheckPortOwner runs under the grant, device and delivery locks. It never
+// changes the roster. Consume a fresh approval once, before contacting the
+// exit, then repeat all association checks before returning any parameters.
+func (o OwnerIssue) CheckPortOwner(ctx context.Context, tx pgx.Tx, ref PeerRef, consume bool) error {
+	if tx == nil || !o.valid() || !o.validAssertion() || o.Identity != ref.Identity || o.ExpectedRevision <= 0 || o.ExpectedRevision != ref.DeviceRevision {
+		return ErrInvalid
+	}
+	if err := o.lockOwner(ctx, tx); err != nil {
+		return err
+	}
+	q := sqlcgen.New(tx)
+	d, err := q.ReadAWGDevice(ctx, o.DeviceID)
+	if err != nil || d.Revoked || d.OwnerID != o.OwnerID || d.OwnerVersion != o.OwnerVersion || d.ProfileID != o.ProfileID || d.Revision != o.ExpectedRevision || d.PublicKey != o.PublicKey || d.PskSha256 != o.PSKSHA256 {
+		return ErrConflict
+	}
+	var state deliveryState
+	if err = state.loadBinding(ctx, tx, ref.Target, ref.Identity); err != nil {
+		return err
+	}
+	if (state.geometry != nil) != o.Generation3 || !o.fresh() {
+		return ErrConflict
+	}
+	if consume {
+		return claimOwnerOperation(ctx, q, o.OperationID)
+	}
+	return nil
 }
