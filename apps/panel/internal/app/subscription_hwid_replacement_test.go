@@ -82,7 +82,7 @@ func TestSubscriptionHWIDReplacementStaysAuthoritative(t *testing.T) {
 				if laptopAfterLateDenied {
 					return contract.HWIDCheck{Status: "denied", Active: 1, Limit: &limit}, nil
 				}
-				return contract.HWIDCheck{Status: "allowed", Active: 1, Limit: &limit}, nil
+				return contract.HWIDCheck{Status: "allowed", Active: 1, Limit: &limit, Touched: true}, nil
 			case phone:
 				if offlinePhone {
 					return contract.HWIDCheck{}, errDeviceOffline

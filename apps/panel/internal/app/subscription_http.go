@@ -248,7 +248,8 @@ func (h subscriptionHTTP) checkDevice(ctx context.Context, id uuid.UUID, p mirro
 	var local contract.HWIDCheck
 	var hash string
 	var known bool
-	var finish func(bool)
+	var finishKnown func(bool, bool)
+	var finishNew func(bool)
 	family := h.devices.family(q.UserAgent)
 	if roster != nil {
 		local.Limit = roster.Limit
@@ -270,17 +271,21 @@ func (h subscriptionHTTP) checkDevice(ctx context.Context, id uuid.UUID, p mirro
 	}
 	if q.HWID != "" {
 		if known {
-			finish = h.held.TrackKnownHWID(p.User.TokenSHA256, p.User.ID, hash)
+			finishKnown = h.held.TrackKnownHWID(p.User.TokenSHA256, p.User.ID, hash)
 		} else {
 			if roster == nil {
 				hash = contract.HWIDDeviceHash(id, q.HWID)
 			}
-			finish = h.held.TrackNewHWID(p.User.TokenSHA256, p.User.ID, hash)
+			finishNew = h.held.TrackNewHWID(p.User.TokenSHA256, p.User.ID, hash)
 		}
 	}
 	res, err := h.check(ctx, devicePayload{UserID: id, TokenHash: p.User.TokenSHA256, HWID: q.HWID, Family: family})
-	if finish != nil {
-		finish(err == nil && res.Status == "allowed" && res.Limit != nil && *res.Limit > 0)
+	allowed := err == nil && res.Status == "allowed" && res.Limit != nil && *res.Limit > 0
+	if finishKnown != nil {
+		finishKnown(allowed, res.Touched)
+	}
+	if finishNew != nil {
+		finishNew(allowed)
 	}
 	if !errors.Is(err, errDeviceOffline) || roster == nil {
 		return res, err

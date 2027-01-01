@@ -42,16 +42,20 @@ func (m *Mirror) RecheckKnownHWID(tokenHash, userID, hash string) bool {
 // TrackNewHWID tracks an online check for a device absent from the prepared
 // roster. Complete it with true only for an explicit limited allowance.
 func (m *Mirror) TrackNewHWID(tokenHash, userID, hash string) func(bool) {
-	return m.trackHWIDCheck(tokenHash, userID, hash, false)
+	complete := m.trackHWIDCheck(tokenHash, userID, hash, false)
+	if complete == nil {
+		return nil
+	}
+	return func(allowed bool) { complete(allowed, false) }
 }
 
-// TrackKnownHWID tracks an online recheck for a device in the prepared roster.
-// A successful recheck can register the device again after its deletion.
-func (m *Mirror) TrackKnownHWID(tokenHash, userID, hash string) func(bool) {
+// TrackKnownHWID tracks a recheck for a device in the prepared roster.
+// Complete it with the limited allowance and the authority's touch receipt.
+func (m *Mirror) TrackKnownHWID(tokenHash, userID, hash string) func(bool, bool) {
 	return m.trackHWIDCheck(tokenHash, userID, hash, true)
 }
 
-func (m *Mirror) trackHWIDCheck(tokenHash, userID, hash string, known bool) func(bool) {
+func (m *Mirror) trackHWIDCheck(tokenHash, userID, hash string, knownInPrepared bool) func(bool, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	user, found := m.users[tokenHash]
@@ -68,9 +72,9 @@ func (m *Mirror) trackHWIDCheck(tokenHash, userID, hash string, known bool) func
 	}
 	confirmedBefore := pending.confirmed
 	previousHash := pending.hash
-	known = known || containsHWID(user.HWID, hash)
+	known := knownInPrepared || containsHWID(user.HWID, hash)
 	pending.inFlight++
-	return func(allowed bool) {
+	return func(allowed, touched bool) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		// An install that dropped this identity or discarded the held data
@@ -80,7 +84,9 @@ func (m *Mirror) trackHWIDCheck(tokenHash, userID, hash string, known bool) func
 		}
 		pending.inFlight--
 		now := m.clock.Now()
-		if allowed && !m.expiredLocked(now) {
+		current := m.users[tokenHash]
+		rosterUnchangedByCheck := knownInPrepared && touched && current.ID == userID && containsHWID(current.HWID, hash)
+		if allowed && !m.expiredLocked(now) && !rosterUnchangedByCheck {
 			// A delayed response can be older than another commit, and a
 			// re-registered hash can also appear in a pre-deletion snapshot.
 			distinctPrevious := previousHash != "" && previousHash != hash
