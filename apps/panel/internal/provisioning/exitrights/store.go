@@ -2,8 +2,11 @@ package exitrights
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"reflect"
 	"time"
@@ -1143,4 +1146,185 @@ func ActiveAWGPeerGrants(ctx context.Context, tx pgx.Tx, owner uuid.UUID) ([]AWG
 		grants[i] = AWGPeerGrant(row)
 	}
 	return grants, nil
+}
+
+// CheckRegionalExit uses the same node and public-IP claims as dedicated
+// reservations. A removed, offline node need not prove continued service.
+func CheckRegionalExit(ctx context.Context, tx pgx.Tx, id, region, direction uuid.UUID, removed bool) (RegionalExitEvidence, bool, error) {
+	var e RegionalExitEvidence
+	inv, found, err := addressinventory.ReadLocked(ctx, tx, id)
+	if err != nil {
+		return e, false, fmt.Errorf("read regional exit inventory: %w", err)
+	}
+	if !found {
+		return e, false, nil
+	}
+	c, err := dedicatedConflicts(ctx, tx, id, inv)
+	if err != nil {
+		return e, false, err
+	}
+	if c.DedicatedLeases != 0 {
+		if !removed {
+			return e, false, nil
+		}
+		detachable, err := sqlcgen.New(tx).CanDetachRegionalConflict(ctx, sqlcgen.CanDetachRegionalConflictParams{NodeID: id, DirectionID: direction, RegionID: region})
+		if err != nil {
+			return e, false, fmt.Errorf("check regional exit detachment: %w", err)
+		}
+		if !detachable {
+			return e, false, nil
+		}
+	}
+	if c.OtherLeases != 0 || c.SharedAddresses != 0 || c.NativeLinks != 0 || c.OrdinaryBindings != 0 {
+		return e, false, nil
+	}
+	if removed {
+		pinned, err := sqlcgen.New(tx).HasRegionalExitClaim(ctx, sqlcgen.HasRegionalExitClaimParams{NodeID: id, DirectionID: direction, RegionID: region})
+		if err != nil {
+			return e, false, fmt.Errorf("read regional exit claim: %w", err)
+		}
+		e.ClaimBeforeRemoval = !pinned
+	}
+	if !removed || e.ClaimBeforeRemoval {
+		a, err := selectDedicatedAddress(inv, "", "")
+		if err != nil {
+			return e, false, nil
+		}
+		for _, candidate := range inv.Addresses {
+			if candidate.State == "conflict" || (candidate.Kind == "host" && candidate.Up && candidate.ID != a.ID) {
+				return e, false, nil
+			}
+		}
+		at, err := time.Parse(time.RFC3339Nano, inv.ObservedAt)
+		if err != nil {
+			return e, false, nil
+		}
+		e.Until = at.Add(addressinventory.MaxAge)
+		taken, err := sqlcgen.New(tx).OtherRegionalClaim(ctx, sqlcgen.OtherRegionalClaimParams{NodeID: id, RegionID: region, DirectionID: direction, PublicIp: a.PublicIP})
+		if err != nil {
+			return e, false, fmt.Errorf("check overlapping regional exit claim: %w", err)
+		}
+		if taken {
+			return e, false, nil
+		}
+		e.NAT = sha256.Sum256([]byte(a.PublicIP))
+	}
+	data, err := json.Marshal([]any{inv, inv.Generation, inv.Revision, inv.ExpectationVersion, c})
+	if err != nil {
+		return e, false, fmt.Errorf("encode regional exit evidence: %w", err)
+	}
+	e.Stamp = sha256.Sum256(data)
+	return e, true, nil
+}
+
+// ManagedRegionalDirections protects stable tags in the ordinary editor.
+func ManagedRegionalDirections(ctx context.Context, tx pgx.Tx, cascade uuid.UUID) ([]uuid.UUID, error) {
+	directions, err := sqlcgen.New(tx).ManagedRegionalDirections(ctx, cascade)
+	if err != nil {
+		return directions, fmt.Errorf("read managed regional directions: %w", err)
+	}
+	return directions, nil
+}
+
+// BlockedRegionalCascades is read in the same snapshot as subscription
+// hosts. It grants no rights and does not acknowledge node withdrawal.
+func BlockedRegionalCascades(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	cascades, err := sqlcgen.New(tx).BlockedRegionalCascades(ctx)
+	if err != nil {
+		return cascades, fmt.Errorf("read blocked regional cascades: %w", err)
+	}
+	return cascades, nil
+}
+
+// ClaimRegionalExit runs while the member belongs to the direction.
+// Fence writers racing the earlier snapshot, including first removal.
+func ClaimRegionalExit(ctx context.Context, tx pgx.Tx, id, region, direction uuid.UUID) error {
+	if tx == nil || id == uuid.Nil || region == uuid.Nil || direction == uuid.Nil {
+		return ErrInvalidRequest
+	}
+	inv, found, err := addressinventory.ReadLocked(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("read regional claim inventory: %w", err)
+	}
+	if !found {
+		return ErrUnconfirmed
+	}
+	a, err := selectDedicatedAddress(inv, "", "")
+	if err != nil {
+		return err
+	}
+	n, err := sqlcgen.New(tx).ClaimRegionalExit(ctx, sqlcgen.ClaimRegionalExitParams{NodeID: id, RegionID: region, DirectionID: direction, PublicIp: a.PublicIP})
+	if err != nil {
+		return fmt.Errorf("claim regional exit: %w", err)
+	}
+	if n != 1 {
+		return ErrLeaseConflict
+	}
+	return nil
+}
+
+// ChangePairInTx requires the caller's serializable product and membership
+// transaction. Every error must abort that transaction.
+func ChangePairInTx(ctx context.Context, tx pgx.Tx, c PairChange) (PairResult, error) {
+	if tx == nil || c.UserID == uuid.Nil || c.ProductID == uuid.Nil || c.LeaseID == uuid.Nil || c.LeaseVersion <= 0 || c.AWGVersion <= 0 || c.LeaseVersion == math.MaxInt64 || c.AWGVersion == math.MaxInt64 {
+		return PairResult{}, ErrLeaseStale
+	}
+	x, err := loadLease(ctx, tx, c.LeaseID)
+	if err != nil {
+		return PairResult{}, err
+	}
+	if x.UserID != c.UserID.String() || x.Product != c.ProductID.String() || x.Protocol != "xray" || x.Version != uint64(c.LeaseVersion) || x.resource.Scope != ScopePersonal {
+		return PairResult{}, ErrLeaseStale
+	}
+	other, err := pairedLeaseID(ctx, tx, x.OperationKey)
+	if err != nil {
+		return PairResult{}, err
+	}
+	a, err := loadLease(ctx, tx, other)
+	if err != nil {
+		return PairResult{}, err
+	}
+	if a.UserID != x.UserID || a.Protocol != "amneziawg" || a.Version != uint64(c.AWGVersion) || a.resource.Scope != ScopePersonal || a.State != x.State || a.PublicIP != x.PublicIP || a.CandidateID != x.CandidateID || a.resource.NodeID != x.resource.NodeID {
+		return PairResult{}, ErrLeaseStale
+	}
+	// Read the clock after acquiring both row locks. Renewal adds paid time
+	// to each remaining reservation and cannot reactivate either protocol.
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	nextX, err := c.transition(x, now)
+	if err != nil {
+		return PairResult{}, err
+	}
+	nextA, err := c.transition(a, now)
+	if err != nil {
+		return PairResult{}, err
+	}
+	if err := persistLeaseChange(ctx, tx, x, nextX); err != nil {
+		return PairResult{}, err
+	}
+	if err := persistLeaseChange(ctx, tx, a, nextA); err != nil {
+		return PairResult{}, err
+	}
+	// Revoke only this pair's decisions. A resume needs a fresh device
+	// authorization with the new lease version and delivery proof.
+	grants, err := ActiveAWGPeerGrants(ctx, tx, c.UserID)
+	if err != nil {
+		return PairResult{}, err
+	}
+	for _, g := range grants {
+		if g.LeaseID != other {
+			continue
+		}
+		if c.Action != "pausePair" {
+			return PairResult{}, ErrLeaseConflict
+		}
+		g.Revoked = true
+		if err := SaveAWGPeerGrant(ctx, tx, g, g.Version); err != nil {
+			return PairResult{}, err
+		}
+	}
+	node, err := uuid.Parse(x.resource.NodeID)
+	if err != nil || node == uuid.Nil || node.String() != x.resource.NodeID {
+		return PairResult{}, ErrLeaseConflict
+	}
+	return PairResult{LeaseVersion: int64(nextX.Version), AWGLeaseID: other, ExitNodeID: node}, nil
 }
