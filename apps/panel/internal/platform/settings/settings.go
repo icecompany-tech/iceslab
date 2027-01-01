@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -59,8 +60,11 @@ func (s SnapshotListener) On() bool { return s.Listen != "" }
 
 // Sub is what the role `sub` needs.
 type Sub struct {
+	// HappMigration is nil until all trusted migration settings are supplied.
+	HappMigration               *HappMigration
 	RequireProductAccess        bool
 	JournalCapacity             int
+	FetchJournalDir             string
 	TrustProxyHops              int
 	RateLimitIP, RateLimitToken int
 	// PublicOrigin and PathPrefix build client links independently of request headers.
@@ -149,11 +153,20 @@ func SubFromEnv(lookup func(string) (string, bool)) (Sub, error) {
 		return Sub{}, err
 	}
 	s := Sub{Listen: ":3100", PathPrefix: prefix, PublicOrigin: origin, RateLimitIP: 120, RateLimitToken: 30, JournalCapacity: DefaultJournalCapacity}
+	if s.HappMigration, err = readHappMigration(lookup); err != nil {
+		return Sub{}, err
+	}
 	if raw, ok := lookup("SUB_REQUIRE_PRODUCT_ACCESS"); ok {
 		if raw != "true" && raw != "false" {
 			return Sub{}, errors.New("SUB_REQUIRE_PRODUCT_ACCESS must be true or false")
 		}
 		s.RequireProductAccess = raw == "true"
+	}
+	if raw, ok := lookup("SUB_FETCH_JOURNAL_DIR"); ok {
+		if !filepath.IsAbs(raw) || filepath.Clean(raw) != raw || filepath.Dir(raw) == raw || strings.TrimSpace(raw) != raw || strings.ContainsRune(raw, 0) {
+			return Sub{}, errors.New("SUB_FETCH_JOURNAL_DIR requires an absolute private directory")
+		}
+		s.FetchJournalDir = raw
 	}
 	if raw, ok := lookup("SUB_JOURNAL_CAPACITY"); ok {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))

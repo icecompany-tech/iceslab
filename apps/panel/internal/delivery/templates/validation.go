@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/render"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"go.yaml.in/yaml/v3"
 )
@@ -206,6 +207,17 @@ func validateBody(t, body string) error {
 			if e := serviceKey(p.Content[i], []string{"include-proxies"}); e != nil {
 				return e
 			}
+		}
+	}
+	// Use the delivery parser for YAML frames after the more specific
+	// service-key diagnostics. Slot-free legacy documents may still contain
+	// unresolved aliases (see templateDocument).
+	for _, key := range []string{"proxies", "proxy-groups", "rules", "proxy-providers"} {
+		if k, _ := pair(root, key); k != nil {
+			if _, err := render.ParseConfigFrame("mihomo", body); err != nil {
+				return invalid("invalid YAML configuration frame: check proxies, proxy-groups, rules and proxy-providers", 0, 0)
+			}
+			break
 		}
 	}
 	return nil

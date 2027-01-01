@@ -44,11 +44,11 @@ func sampleText(t, body string) (string, error) {
 	}
 	f, e := render.ParseConfigFrame(format, body)
 	if e != nil {
-		return "", fmt.Errorf("prepare synthetic frame: %w", e)
+		return "", invalid("the template does not match the selected configuration format", 0, 0)
 	}
 	out, e := build(sampleNodes(), render.ConfigOptions{Frame: f})
 	if e != nil {
-		return "", fmt.Errorf("render synthetic frame: %w", e)
+		return "", invalid("the template cannot be rendered with the sample nodes", 0, 0)
 	}
 	return out, nil
 }

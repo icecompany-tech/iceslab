@@ -47,6 +47,18 @@ func TestSubFromEnvRateAndProxyDefaults(t *testing.T) {
 			t.Fatalf("journal capacity %q: got %d, err %v", raw, cfg.JournalCapacity, err)
 		}
 	}
+	if got.FetchJournalDir != "" {
+		t.Fatal("unexpected on-disk journal")
+	}
+	for _, path := range []string{"", "relative", "/", "/tmp/../bad", "/tmp/ ", "./journal"} {
+		if _, err := settings.SubFromEnv(lookup(map[string]string{"SUB_FETCH_JOURNAL_DIR": path})); err == nil {
+			t.Fatal("unsafe history path")
+		}
+	}
+	dir := t.TempDir()
+	if cfg, err := settings.SubFromEnv(lookup(map[string]string{"SUB_FETCH_JOURNAL_DIR": dir})); err != nil || cfg.FetchJournalDir != dir {
+		t.Fatal("valid history path")
+	}
 	for _, explicitHops := range []string{"0", "1"} {
 		cfg, err := settings.SubFromEnv(lookup(map[string]string{"SUB_TRUST_PROXY_HOPS": explicitHops}))
 		if err != nil || cfg.TrustProxyHops != int(explicitHops[0]-'0') {
