@@ -1534,48 +1534,12 @@ jobs:
       # The worker fixture checks inet_server_addr(), so use a disposable
       # loopback cluster instead of a port forwarded into the service container.
       # Run in the full checkout for the panel/agent shared wire fixture.
-      - name: Prepare loopback PostgreSQL port picker
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/choose-loopback-pgport.py" <<'PORT_PICKER'
-          import errno
-          from pathlib import Path
-          import socket
-
-          def main():
-              values = Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()
-              if len(values) != 2 or not all(value.isdigit() for value in values):
-                  raise SystemExit('invalid ip_local_port_range')
-              range_start, range_end = map(int, values)
-              lower, upper = 1024, range_start - 1
-              if range_start <= lower or range_end < range_start or upper < lower:
-                  raise SystemExit('no valid loopback PostgreSQL port range')
-              for candidate in range(upper, max(lower - 1, upper - 64), -1):
-                  with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                      try:
-                          sock.bind(('127.0.0.1', candidate))
-                      except OSError as error:
-                          if error.errno == errno.EADDRINUSE:
-                              continue
-                          raise SystemExit('loopback PostgreSQL port bind failed')
-                      print(candidate)
-                      return
-              raise SystemExit('no free loopback PostgreSQL port below ip_local_port_range')
-
-          if __name__ == '__main__':
-              main()
-          PORT_PICKER
-
       - name: Require address inventory transport, operator and worker tests
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          pgport=$(python3 -I -B "$RUNNER_TEMP/choose-loopback-pgport.py")
-          socket_dir=$(mktemp -d)
-          export socket_dir
-          # Some pg_virtualenv versions already remove the private socket directory.
-          trap 'if [[ -d "$socket_dir" ]]; then rmdir -- "$socket_dir"; fi' EXIT
-          PGPORT="$pgport" pg_virtualenv -t -v 16 -o listen_addresses=localhost -o "unix_socket_directories=$socket_dir" bash -euo pipefail <<'SH'
+          go list -mod=readonly -deps -test ./apps/panel/... ./packages/contract > /dev/null
+          bash "$GITHUB_WORKSPACE/.github/scripts/with-loopback-pg.sh" <<'SH'
           export PGHOST=127.0.0.1
           [[ $(psql -XAt -v ON_ERROR_STOP=1 -c "SHOW unix_socket_directories") == "$socket_dir" ]]
           base="postgres://$PGHOST:$PGPORT"
@@ -2247,16 +2211,7 @@ jobs:
               ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY \
               ICESLAB_STAND_DATABASE_URL ICESLAB_FEATURES_DSN \
               PANEL_TEST_DATABASE_URL ICESLAB_FRONT_CONTRACT_DSN PANEL_JOURNAL_TEST_DATABASE_URL PANEL_RULESET_TEST_DATABASE_URL
-            socket_dir=$(mktemp -d)
-            export socket_dir
-            # pg_virtualenv owns this one disposable cluster and removes it on exit.
-            cleanup_digest_databases() {
-              if [[ -d "$socket_dir" ]]; then rmdir -- "$socket_dir"; fi
-            }
-            trap cleanup_digest_databases EXIT
-            pgport=$(python3 -I -B "$RUNNER_TEMP/choose-loopback-pgport.py")
-            PGPORT="$pgport" pg_virtualenv -t -v 16 -o listen_addresses=localhost \
-              -o "unix_socket_directories=$socket_dir" bash -euo pipefail <<'DIGEST_PG'
+            bash "$GITHUB_WORKSPACE/.github/scripts/with-loopback-pg.sh" <<'DIGEST_PG'
           export PGHOST=127.0.0.1
           [[ $(psql -XAt -v ON_ERROR_STOP=1 -c "SHOW unix_socket_directories") == "$socket_dir" ]]
           base="postgres://$PGHOST:$PGPORT"
