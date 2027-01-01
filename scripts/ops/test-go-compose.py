@@ -149,6 +149,93 @@ def exercise_recovery(compose):
     print("PASS Docker startup recovery, idempotence and manual stop", flush=True)
 
 
+def collect_installation_metrics(compose, project, pinned_ids, phase, image_snapshot=None):
+    # These are logical metrics only; shared image layers may repeat, and Caddy is not raised by this scenario.
+    def inspect_container(container_id, template, message):
+        result = subprocess.run(
+            ["docker", "inspect", "-f", template, container_id],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        require(result.returncode == 0 and result.stdout.strip(), message)
+        return result.stdout.strip()
+
+    def inspect_image(image_id, message):
+        template = '{"Id":{{json .Id}},"Size":{{.Size}},"RootFS":{"Layers":{{json .RootFS.Layers}}}}'
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format", template, image_id],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        require(result.returncode == 0 and result.stdout.strip(), message)
+        try:
+            value = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            raise SystemExit(message) from None
+        require(isinstance(value, dict) and set(value) == {"Id", "Size", "RootFS"}, message)
+        require(value["Id"] == image_id and isinstance(value["Id"], str)
+                and type(value["Size"]) is int and value["Size"] > 0,
+                message)
+        require(isinstance(value["RootFS"], dict) and set(value["RootFS"]) == {"Layers"}, message)
+        layers = value["RootFS"]["Layers"]
+        require(isinstance(layers, list) and layers and all(
+            isinstance(layer, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", layer) for layer in layers), message)
+        return value
+
+    image_ids = {"backend": pinned_ids[0], "frontend": pinned_ids[1], "sub": pinned_ids[2]}
+    for service, volume, target in (
+        ("postgres", "pgdata", "/var/lib/postgresql/data"),
+        ("redis", "redisdata", "/data"),
+    ):
+        container_id = compose("ps", "-q", service)
+        require(container_id and "\n" not in container_id, f"missing {service} container for metrics")
+        image_id = inspect_container(container_id, "{{.Image}}", f"could not inspect {service} image")
+        require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id), f"{service} image is not immutable")
+        image_ids[service] = image_id
+        try:
+            mounts = json.loads(inspect_container(container_id, "{{json .Mounts}}",
+                                                  f"could not inspect {service} mounts"))
+        except json.JSONDecodeError:
+            raise SystemExit(f"could not inspect {service} mounts") from None
+        require(isinstance(mounts, list) and all(isinstance(mount, dict) for mount in mounts),
+                f"invalid {service} mounts")
+        destination_mounts = [mount for mount in mounts if mount.get("Destination") == target]
+        require(len(destination_mounts) == 1, f"unexpected {service} destination mount")
+        mount = destination_mounts[0]
+        require(mount.get("Type") == "volume" and mount.get("Name") == f"{project}_{volume}",
+                f"unexpected {service} volume mount")
+
+    require(len(set(image_ids.values())) == 5, "panel and infrastructure images are not distinct")
+    if image_snapshot is None:
+        image_snapshot = {
+            role: inspect_image(image_id, f"could not inspect {role} image")
+            for role, image_id in image_ids.items()
+        }
+    else:
+        require(set(image_snapshot) == set(image_ids), "image set changed during exercise")
+        for role, image_id in image_ids.items():
+            require(image_snapshot[role].get("Id") == image_id, "image ID changed during exercise")
+    sizes = {role: info["Size"] for role, info in image_snapshot.items()}
+    diffids = [layer for info in image_snapshot.values() for layer in info["RootFS"]["Layers"]]
+
+    def du_bytes(service, target):
+        value = compose("exec", "-T", service, "du", "-sk", target)
+        match = re.fullmatch(r"\s*([0-9]+)\s+(\S+)\s*", value)
+        require(match is not None and match.group(2) == target, f"invalid {service} volume size")
+        return int(match.group(1)) * 1024
+
+    pgdata_bytes = du_bytes("postgres", "/var/lib/postgresql/data")
+    redisdata_bytes = du_bytes("redis", "/data")
+    print(
+        "SIZE "
+        f"phase={phase} "
+        f"backend_bytes={sizes['backend']} frontend_bytes={sizes['frontend']} sub_bytes={sizes['sub']} "
+        f"postgres_bytes={sizes['postgres']} redis_bytes={sizes['redis']} "
+        f"unique_diffids={len(set(diffids))} layer_references={len(diffids)} "
+        f"pgdata_bytes={pgdata_bytes} redisdata_bytes={redisdata_bytes}",
+        flush=True,
+    )
+    return image_snapshot
+
+
 def exercise(compose, root, *, interactive=False):
     def sql(statement):
         return compose("exec", "-T", "postgres", "psql", "-XAtq", "-v", "ON_ERROR_STOP=1",
@@ -419,6 +506,23 @@ def exercise(compose, root, *, interactive=False):
     print("PASS: Go Compose bootstrap, mTLS agent, disable, metering, limits, journal, link revoke and sub restart")
 
 
+def verify_pinned_images(compose, ids):
+    expected = {
+        "migrate": ids[0], "api": ids[0], "memberships": ids[0], "geo": ids[0],
+        "scheduler": ids[0], "notifications": ids[0], "sub": ids[2], "frontend": ids[1],
+    }
+    for service, expected_id in expected.items():
+        container_id = compose("ps", "--all", "-q", service)
+        require(container_id and "\n" not in container_id,
+                f"missing disposable {service} container")
+        inspected = subprocess.run(
+            ["docker", "inspect", "-f", "{{.Image}}", container_id],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        require(inspected.returncode == 0 and inspected.stdout.strip() == expected_id,
+                f"{service} is not pinned to its verified CI image ID")
+
+
 def main(root, *, scenario=exercise, overlay=None, snapshot_seconds=1):
     check_agent_events()
     require(os.environ.get("GO_SUB_IMAGE"), "GO_SUB_IMAGE is required")
@@ -513,21 +617,18 @@ services:
         require(running == {"postgres", "redis", "api", "sub", "frontend", "memberships", "geo",
                             "scheduler", "notifications"}, "unexpected set of running Go services")
         if ci_panel_ids is not None:
-            expected = {
-                "migrate": ids[0], "api": ids[0], "memberships": ids[0], "geo": ids[0],
-                "scheduler": ids[0], "notifications": ids[0], "sub": ids[2], "frontend": ids[1],
-            }
-            for service, expected_id in expected.items():
-                container_id = compose("ps", "--all", "-q", service)
-                require(container_id and "\n" not in container_id,
-                        f"missing disposable {service} container")
-                inspected = subprocess.run(
-                    ["docker", "inspect", "-f", "{{.Image}}", container_id],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-                )
-                require(inspected.returncode == 0 and inspected.stdout.strip() == expected_id,
-                        f"{service} is not pinned to its verified CI image ID")
+            verify_pinned_images(compose, ids)
+        collect_metrics = ci_panel_ids is not None and overlay is None and scenario is exercise
+        image_snapshot = None
+        if collect_metrics:
+            image_snapshot = collect_installation_metrics(compose, project, ids, "ready")
         scenario(compose, root)
+        if collect_metrics:
+            verify_pinned_images(compose, ids)
+            running_after = set(compose("ps", "--services", "--status", "running").splitlines())
+            require({"postgres", "redis"}.issubset(running_after),
+                    "postgres or redis stopped after exercise")
+            collect_installation_metrics(compose, project, ids, "after", image_snapshot)
     finally:
         compose("--profile", "fleet", "down", "--volumes", "--remove-orphans",
                 timeout=900 if overlay else 180)
