@@ -11,10 +11,12 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/journal"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/publicsub"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/users"
 )
@@ -25,7 +27,9 @@ type deviceLookup func(context.Context, devicePayload) (contract.HWIDCheck, erro
 const publicPagePath = "/v1/subscriptions/"
 
 type subscriptionHTTP struct {
+	history        *journal.History
 	prefix, origin string
+	migration      *settings.HappMigration
 	held           *mirror.Mirror
 	queue          interface {
 		Record(uuid.UUID, string, string, *string)
@@ -179,13 +183,16 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 		subscriptionUnavailable(w)
 		return
 	}
+	var agent *string
+	if _, ok := r.Header["User-Agent"]; ok {
+		agent = &q.UserAgent
+	}
 	body, err := p.RenderFile(now, func() {
-		var agent *string
-		if _, ok := r.Header["User-Agent"]; ok {
-			agent = &q.UserAgent
+		// Preserve legacy render accounting, including HEAD, in RAM-only mode.
+		if h.history == nil {
+			h.queue.Record(id, p.Format, ip, agent)
+			setSubscriptionMetadata(w.Header(), meta, p.User, now)
 		}
-		h.queue.Record(id, p.Format, ip, agent)
-		setSubscriptionMetadata(w.Header(), meta, p.User, now)
 	})
 	if err != nil {
 		var empty *mirror.ProtocolEmpty
@@ -204,13 +211,35 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 		writeSubscriptionError(w, err, p.Format, q.Template)
 		return
 	}
+	var transfer *journal.Transfer
+	if h.history != nil {
+		if r.Method == http.MethodGet {
+			transfer, err = h.history.Begin(id, p.Format, ip, agent)
+			if err != nil {
+				subscriptionUnavailable(w)
+				return
+			}
+			defer transfer.Abort()
+		}
+		setSubscriptionMetadata(w.Header(), meta, p.User, now)
+	}
 	node := ""
 	if q.Node != nil {
 		node = *q.Node
 	}
 	publicsub.SetFileHeaders(w.Header(), p.Format, p.User.Username, node, q.Download)
+	if h.migration != nil {
+		w.Header().Add("Vary", "User-Agent")
+		if page := p.PageSettings(); page != nil {
+			h.setHappMigration(w.Header(), r, page.PublicHost, token, client)
+		}
+	}
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, body)
+		if transfer != nil {
+			transfer.WriteFile(w, body)
+		} else {
+			_, _ = io.WriteString(w, body)
+		}
 	}
 }
 

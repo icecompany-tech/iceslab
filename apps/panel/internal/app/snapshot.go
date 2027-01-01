@@ -62,6 +62,10 @@ func snapshotSource(pool *pgxpool.Pool) snapshot.Source {
 			if err != nil {
 				return fmt.Errorf("read direct hosts: %w", err)
 			}
+			result.DirectHosts, err = filterRegionalHosts(ctx, tx, result.DirectHosts)
+			if err != nil {
+				return fmt.Errorf("check regional exits: %w", err)
+			}
 			result.AWGPeers, err = snapshot.ReadAWGPeers(ctx, tx, result.DirectHosts)
 			if err != nil {
 				return fmt.Errorf("read AWG peers: %w", err)
@@ -146,6 +150,12 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	defer func() { _ = ln.Close() }()
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	var history *journal.History
+	defer func() {
+		if history != nil {
+			history.Close()
+		}
+	}()
 	defer workers.Wait()
 	defer cancel()
 	held := mirror.New(kernel.SystemClock{})
@@ -156,7 +166,7 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 	workers.Go(func() { puller.Run(ctx) })
 
 	// Only an explicitly bound loopback address serves subscriber requests.
-	handler := subRouteHandler(false, held, version, nil, "", nil, nil)
+	handler := subRouteHandler(false, held, version, nil, nil, "", nil, nil)
 	if subListenIsLoopback(cfg.Listen) {
 		upstream, e := url.Parse(cfg.SnapshotURL)
 		if e != nil {
@@ -166,6 +176,17 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 		capacity := cfg.JournalCapacity
 		if capacity == 0 {
 			capacity = settings.DefaultJournalCapacity
+		}
+		if cfg.FetchJournalDir != "" {
+			history, err = journal.OpenHistory(cfg.FetchJournalDir, capacity)
+			if err != nil {
+				return err
+			}
+			workers.Go(func() {
+				if err := history.Run(ctx, client, endpoint(journal.Path)); err != nil && ctx.Err() == nil {
+					logger.Error("fetch journal stopped")
+				}
+			})
 		}
 		queue := journal.NewQueue(capacity)
 		workers.Go(func() {
@@ -181,10 +202,10 @@ func RunSub(ctx context.Context, cfg settings.Sub, version string, logger *slog.
 		if origin == "" {
 			origin = "http://" + cfg.Listen
 		}
-		subscription := subscriptionHTTP{devices: newDevicePatterns(), held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
+		subscription := subscriptionHTTP{history: history, migration: cfg.HappMigration, devices: newDevicePatterns(), held: held, queue: queue, prefix: prefix, origin: origin, countries: publicsub.NewCountryCache(kernel.SystemClock{}), clock: kernel.SystemClock{}, check: func(ctx context.Context, p devicePayload) (contract.HWIDCheck, error) {
 			return askDevice(ctx, client, endpoint(devicePath), p)
 		}}
-		handler = subRouteHandler(true, held, version, queue, prefix,
+		handler = subRouteHandler(true, held, version, queue, history, prefix,
 			subscriptionPeer(limitSubscription(subscription, prefix, cfg.RateLimitIP, cfg.RateLimitToken, time.Now), cfg.TrustProxyHops),
 			http.HandlerFunc(subscription.servePageAPI))
 	}
@@ -222,12 +243,12 @@ func subListenIsLoopback(listen string) bool {
 // subRouteHandler keeps the non-loopback role deliberately liveness-only. The
 // full subscription and public-page routes are composed only after the mTLS
 // snapshot client has been constructed for a loopback listener.
-func subRouteHandler(loopback bool, held *mirror.Mirror, version string, queue *journal.Queue, prefix string, subscription, page http.Handler) http.Handler {
+func subRouteHandler(loopback bool, held *mirror.Mirror, version string, queue *journal.Queue, history *journal.History, prefix string, subscription, page http.Handler) http.Handler {
 	if !loopback {
 		return subHandler(held, version)
 	}
 	mux := http.NewServeMux()
-	mux.Handle(livenessPath, subHealth(held, version, queue))
+	mux.Handle(livenessPath, subHealth(held, version, queue, history))
 	if prefix == "" {
 		prefix = "/sub"
 	}
@@ -243,10 +264,10 @@ func subRouteHandler(loopback bool, held *mirror.Mirror, version string, queue *
 }
 
 func subHandler(held *mirror.Mirror, version string) http.Handler {
-	return subHealth(held, version, nil)
+	return subHealth(held, version, nil, nil)
 }
 
-func subHealth(held *mirror.Mirror, version string, queue *journal.Queue) http.Handler {
+func subHealth(held *mirror.Mirror, version string, queue *journal.Queue, history *journal.History) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != livenessPath {
 			http.NotFound(w, r)
@@ -261,6 +282,12 @@ func subHealth(held *mirror.Mirror, version string, queue *journal.Queue) http.H
 			pending, dropped := queue.Stats()
 			body["journalCapacity"] = queue.Capacity()
 			body["journalPending"], body["journalDropped"] = pending, dropped
+		}
+		if history != nil {
+			status := history.Status()
+			body["fetchWrites"], body["fetchWriteErrors"] = status.Writes, status.WriteErrors
+			body["fetchWriting"], body["fetchUncertain"] = status.Writing, status.Uncertain
+			body["fetchPending"], body["fetchRefused"], body["fetchJournalFailed"] = status.Pending, status.Refused, status.Failed
 		}
 		if !s.BuiltAt.IsZero() {
 			body["builtAt"] = s.BuiltAt.UTC().Format(time.RFC3339)

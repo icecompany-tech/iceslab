@@ -23,7 +23,7 @@ func TestSubHealthOfflineDeadlineAndJournal(t *testing.T) {
 	for range 2 {
 		queue.Record(uuid.New(), "plain", "", nil)
 	}
-	h := subHealth(m, "test", queue)
+	h := subHealth(m, "test", queue, nil)
 	read := func() map[string]any {
 		t.Helper()
 		w := httptest.NewRecorder()

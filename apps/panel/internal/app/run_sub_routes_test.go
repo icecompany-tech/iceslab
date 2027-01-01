@@ -42,7 +42,7 @@ func TestSubRoutesLoopbackAndLivenessOnly(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	full := subRouteHandler(true, m, "test", nil, "/connect", subscription, page)
+	full := subRouteHandler(true, m, "test", nil, nil, "/connect", subscription, page)
 	for _, tc := range []struct {
 		path     string
 		status   int
@@ -62,7 +62,7 @@ func TestSubRoutesLoopbackAndLivenessOnly(t *testing.T) {
 		}
 	}
 
-	liveOnly := subRouteHandler(false, m, "test", nil, "/connect", subscription, page)
+	liveOnly := subRouteHandler(false, m, "test", nil, nil, "/connect", subscription, page)
 	for _, path := range []string{livenessPath, "/connect/client", publicPagePath} {
 		calledSubscription, calledPage = false, false
 		w := httptest.NewRecorder()
