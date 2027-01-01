@@ -101,6 +101,9 @@ type Topology struct {
 	// ClosedEntryGate names every allowed user, even if they are all of the
 	// current roster. It protects a routing-only update from stale clients.
 	ClosedEntryGate bool
+	// HandoverBypass means the node policy can route before Chain sees
+	// the authenticated account. Mirror its denies at the entry as well.
+	HandoverBypass bool
 }
 
 // BrokenError is CascadeTopologyBrokenError: a leg to or from a node with no address.
@@ -630,7 +633,7 @@ func TopologyFragments(nodeID string, in Topology) (*HopConfig, error) {
 	if isEntry {
 		rules = append(rules, quicBlockRule())
 	}
-	if isEntry && !handover {
+	if isEntry && (!handover || in.HandoverBypass) {
 		for _, p := range in.Policies {
 			var tags []int
 			for _, d := range in.Directions {
@@ -641,7 +644,11 @@ func TopologyFragments(nodeID string, in Topology) (*HopConfig, error) {
 			}
 			gate := Obj{"type": "field", "vlessRoute": joinInts(tags)}
 			rules = append(rules, policyRules(gate, p.BlockDomains, "blocked", routing.XrayGeoEntry)...)
-			rules = append(rules, policyRules(gate, p.DirectDomains, directTag, routing.XrayGeoEntry)...)
+			// Direct exceptions still execute inside Chain. Copying those permits
+			// here could skip a downstream block after resolving the destination.
+			if !handover {
+				rules = append(rules, policyRules(gate, p.DirectDomains, directTag, routing.XrayGeoEntry)...)
+			}
 		}
 	}
 

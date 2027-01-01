@@ -62,6 +62,16 @@ UPDATE groups AS g SET display_order = desired.position::integer
 FROM unnest(@ids::uuid[]) WITH ORDINALITY AS desired(id, position)
 WHERE g.id = desired.id AND g.display_order <> desired.position;
 
+-- Take the same row locks as the grant foreign keys, before locking the
+-- squad. Catalog removal locks the profile/hosts first and the squad last.
+-- name: LockGrantProfiles :exec
+SELECT p.id FROM profiles p WHERE p.id = ANY(@ids::uuid[])
+ORDER BY p.id FOR KEY SHARE OF p;
+
+-- name: LockGrantHosts :exec
+SELECT h.id FROM hosts h WHERE h.id = ANY(@ids::uuid[])
+ORDER BY h.id FOR KEY SHARE OF h;
+
 -- name: LockEditedSquad :one
 SELECT id FROM groups WHERE id = $1 FOR UPDATE;
 

@@ -71,9 +71,10 @@ func (w *Writer) reorder(ctx context.Context, expected, desired []uuid.UUID) ([]
 var errMembersChanged = errors.New("squad membership changed while acquiring locks")
 
 // lockEditedMembers takes the same per-user locks as the Go membership writer
-// and worker in UUID order, then locks the squad against new foreign-key references.
+// and worker in UUID order, then locks the referenced catalog rows before the squad.
+// This matches the deletion order even when saving the same selection again.
 // A concurrent addition before the squad lock requires a fresh transaction.
-func lockEditedMembers(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, id uuid.UUID) ([]sqlcgen.SquadMembersForEditRow, error) {
+func lockEditedMembers(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, id uuid.UUID, in writeInput) ([]sqlcgen.SquadMembersForEditRow, error) {
 	members, err := q.SquadMembersForEdit(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("read edited members: %w", err)
@@ -81,6 +82,16 @@ func lockEditedMembers(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, id uu
 	for _, m := range members {
 		if err := contract.LockMembership(ctx, tx, m.UserID); err != nil {
 			return nil, fmt.Errorf("lock edited member: %w", err)
+		}
+	}
+	if len(in.Profiles) > 0 {
+		if err := q.LockGrantProfiles(ctx, in.Profiles); err != nil {
+			return nil, fmt.Errorf("lock grant profiles: %w", err)
+		}
+	}
+	if len(in.Hosts) > 0 {
+		if err := q.LockGrantHosts(ctx, in.Hosts); err != nil {
+			return nil, fmt.Errorf("lock grant hosts: %w", err)
 		}
 	}
 	if _, err := q.LockEditedSquad(ctx, id); err != nil {
@@ -114,7 +125,7 @@ func (w *Writer) mutate(ctx context.Context, id uuid.UUID, in writeInput, create
 				}
 			} else {
 				var err error
-				members, err = lockEditedMembers(ctx, tx, q, id)
+				members, err = lockEditedMembers(ctx, tx, q, id, in)
 				if err != nil {
 					return err
 				}
@@ -183,7 +194,40 @@ func classifyEdit(err error, in writeInput, create bool) error {
 	return fmt.Errorf("save squad: %w", err)
 }
 
+// A missing group_hosts row set means every host of each granted profile.
+// The squad row is already locked. Read the latest assignments only after
+// acquiring that lock so concurrent edits and catalog removals serialize.
+func checkHostSelection(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, in writeInput) error {
+	if in.Hosts == nil || len(in.Hosts) > 0 || (in.Profiles != nil && len(in.Profiles) == 0) {
+		return nil
+	}
+	hosts, err := q.Hosts(ctx, []uuid.UUID{id})
+	if err != nil {
+		return fmt.Errorf("read current host selection: %w", err)
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	if in.Profiles == nil {
+		profiles, err := q.Profiles(ctx, []uuid.UUID{id})
+		if err != nil {
+			return fmt.Errorf("read current profile grants: %w", err)
+		}
+		if len(profiles) == 0 {
+			return nil
+		}
+	}
+	r := kernel.Refuse("HOST_SELECTION_REQUIRED", "Select the remaining hosts or clear both host and profile grants together.")
+	r.Fields = map[string]any{"squadIds": []uuid.UUID{id}}
+	return fmt.Errorf("refuse implicit broad squad access: %w", r)
+}
+
 func saveSquad(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, id uuid.UUID, in writeInput, create bool) error {
+	if !create {
+		if err := checkHostSelection(ctx, q, id, in); err != nil {
+			return err
+		}
+	}
 	if in.Name != nil {
 		taken, err := q.SquadNameTaken(ctx, sqlcgen.SquadNameTakenParams{Name: *in.Name, ExceptID: id})
 		if err != nil {
@@ -215,7 +259,11 @@ func saveSquad(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, id uuid.UUID,
 		}
 		err = q.AddSquad(ctx, sqlcgen.AddSquadParams{ID: id, Name: *in.Name, Description: in.Description.Value,
 			RoutingPreset: in.RoutingPreset.Value, CustomRoutingPresetID: in.CustomPreset.Value, HwidDeviceLimit: in.HWID.Value})
-	} else if in.Name != nil || in.Description.Set || in.RoutingPreset.Set || in.CustomPreset.Set || in.HWID.Set {
+	} else if in.Name != nil || in.Description.Set || in.RoutingPreset.Set || in.CustomPreset.Set || in.HWID.Set ||
+		in.Hosts != nil || in.Profiles != nil || in.ACL != nil {
+		// A first host restriction can be an insert with no previous child
+		// to lock. Touch the squad for grant edits too, so a reservation
+		// locking this row cannot authorize from an older snapshot.
 		err = q.EditSquad(ctx, sqlcgen.EditSquadParams{ID: id, Name: in.Name, SetDescription: in.Description.Set, Description: in.Description.Value,
 			SetRoutingPreset: in.RoutingPreset.Set || in.CustomPreset.Value != nil, RoutingPreset: in.RoutingPreset.Value,
 			SetCustomPreset: in.CustomPreset.Set || in.RoutingPreset.Value != nil, CustomRoutingPresetID: in.CustomPreset.Value,

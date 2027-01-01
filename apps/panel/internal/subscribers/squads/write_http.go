@@ -28,7 +28,7 @@ func writeFailure(err error) *httpjson.Answer {
 			return httpjson.Refused(404, r)
 		case "PROTECTED":
 			return httpjson.Refused(403, r)
-		case "NAME_TAKEN", "SQUAD_ORDER_CONFLICT", "REFERENCED":
+		case "NAME_TAKEN", "SQUAD_ORDER_CONFLICT", "REFERENCED", "HOST_SELECTION_REQUIRED":
 			return httpjson.Refused(409, r)
 		case "EXIT_ACL_INVALID", "ROUTING_PRESET_NOT_FOUND":
 			return httpjson.Refused(400, r)

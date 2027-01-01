@@ -306,6 +306,28 @@ func (q *Queries) LockEditedSquad(ctx context.Context, id uuid.UUID) (uuid.UUID,
 	return id_2, err
 }
 
+const lockGrantHosts = `-- name: LockGrantHosts :exec
+SELECT h.id FROM hosts h WHERE h.id = ANY($1::uuid[])
+ORDER BY h.id FOR KEY SHARE OF h
+`
+
+func (q *Queries) LockGrantHosts(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockGrantHosts, ids)
+	return err
+}
+
+const lockGrantProfiles = `-- name: LockGrantProfiles :exec
+SELECT p.id FROM profiles p WHERE p.id = ANY($1::uuid[])
+ORDER BY p.id FOR KEY SHARE OF p
+`
+
+// Take the same row locks as the grant foreign keys, before locking the
+// squad. Catalog removal locks the profile/hosts first and the squad last.
+func (q *Queries) LockGrantProfiles(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockGrantProfiles, ids)
+	return err
+}
+
 const lockSquadOrder = `-- name: LockSquadOrder :exec
 LOCK TABLE groups IN SHARE ROW EXCLUSIVE MODE
 `
