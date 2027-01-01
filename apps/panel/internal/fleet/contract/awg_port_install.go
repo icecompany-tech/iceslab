@@ -111,7 +111,7 @@ func (t *UserTransport) installPort(ctx context.Context, q PortInstallCommand, l
 	if e != nil {
 		return empty, nil, e
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/json" {
 		return empty, nil, ErrAgentUnconfirmed
 	}

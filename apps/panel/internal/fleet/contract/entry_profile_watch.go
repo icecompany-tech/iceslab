@@ -125,9 +125,9 @@ func (t *UserTransport) watchEntry(ctx, lifetime context.Context, node uuid.UUID
 	attached = true
 	go func() {
 		defer cancel()
-		defer resp.Body.Close()
-		defer writer.Close()
-		defer reader.Close()
+		defer func() { _ = resp.Body.Close() }()
+		defer func() { _ = writer.Close() }()
+		defer func() { _ = reader.Close() }()
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		for {

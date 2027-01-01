@@ -49,7 +49,7 @@ func (t *UserTransport) WithdrawPort(ctx context.Context, node, generation, inst
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return ErrAgentUnconfirmed
 	}

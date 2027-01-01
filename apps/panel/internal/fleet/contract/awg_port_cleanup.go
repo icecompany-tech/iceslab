@@ -71,7 +71,7 @@ func (t *UserTransport) FetchPortCleanup(ctx context.Context, node, generation, 
 	if err != nil {
 		return none, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusConflict && withdrawal == 3 && resp.Header.Get("Content-Type") == "application/json" {
 		data, e := io.ReadAll(io.LimitReader(resp.Body, 513))
 		var hint portPreparedReply
