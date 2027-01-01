@@ -75,6 +75,7 @@ type world struct {
 	hosts   map[string]string
 	squads  map[string]string
 	users   map[string]*userState
+	ports   *portPool
 	// batch is the users a step named together, for «these users».
 	batch          []string
 	waitForFixture bool
@@ -140,9 +141,11 @@ func pairedSuffix(s *godog.Scenario) string {
 
 // Scenario binds the language to one scenario's world.
 func Scenario(cfg Config) func(*godog.ScenarioContext) {
+	ports := newPortPool()
 	return func(sc *godog.ScenarioContext) {
 		w := &world{
 			cfg:     cfg,
+			ports:   ports,
 			profile: map[string]string{},
 			nodes:   map[string]*nodeState{},
 			hosts:   map[string]string{},
@@ -263,7 +266,7 @@ func (w *world) node(ctx context.Context, short string, bytesPerPoll int64) erro
 	if err := w.operator(ctx); err != nil {
 		return err
 	}
-	port, err := freePort()
+	port, err := w.ports.reserve()
 	if err != nil {
 		return err
 	}

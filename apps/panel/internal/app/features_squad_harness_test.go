@@ -236,7 +236,40 @@ func runAgentFeature(t *testing.T, featureFile string, traffic, refusal bool, ex
 }
 
 func classifyFeatureFailure(output string) string {
+	nodeAddressConflict, listenerInUse, adapterFailed := false, false, false
+	for line := range strings.SplitSeq(output, "\n") {
+		if _, conflict, found := strings.Cut(line, "POST /api/nodes: 409 "); found &&
+			strings.Contains(conflict, `"error":"CONFLICT"`) &&
+			strings.Contains(conflict, `"message":"Node with address \"`) &&
+			strings.Contains(conflict, `\" already exists"`) {
+			nodeAddressConflict = true
+		}
+		_, listener, freePort := strings.Cut(line, "free port: listen ")
+		if !freePort {
+			listener, _ = strings.CutPrefix(strings.TrimSpace(line), "listen ")
+			if strings.Contains(line, `"msg":"synth-agent stopped"`) {
+				_, listener, _ = strings.Cut(line, ": listen ")
+			}
+		}
+		network, listener, _ := strings.Cut(listener, " ")
+		if network == "tcp" || network == "tcp4" || network == "tcp6" {
+			_, reason, _ := strings.Cut(listener, ": bind: ")
+			reason, _, _ = strings.Cut(reason, "\"")
+			reason, _, _ = strings.Cut(reason, "\x1b")
+			switch strings.TrimSpace(reason) {
+			case "address already in use", "Only one usage of each socket address (protocol/network address/port) is normally permitted.":
+				listenerInUse = true
+			}
+		}
+		adapterFailed = adapterFailed ||
+			strings.Contains(line, `"msg":"adapter getStats failed"`) ||
+			strings.Contains(line, `"msg":"adapter addUser failed"`)
+	}
 	switch {
+	case nodeAddressConflict:
+		return "FEATURE_NODE_ADDRESS_CONFLICT"
+	case listenerInUse:
+		return "FEATURE_LISTENER_IN_USE"
 	// The scenario itself contains "Subscription is disabled". Match
 	// the actual polling error before checking any quoted step text.
 	case strings.Contains(output, "waiting for readmission and a new poll"):
@@ -249,7 +282,7 @@ func classifyFeatureFailure(output string) string {
 		return "FEATURE_NODE_STILL_ON"
 	case strings.Contains(output, "subscription:") || strings.Contains(output, "Subscription is"):
 		return "FEATURE_SUBSCRIPTION_REFUSED"
-	case strings.Contains(output, "stats") || strings.Contains(output, "add"):
+	case adapterFailed:
 		return "FEATURE_STATS_OR_ADD"
 	case strings.Contains(output, "plain") || strings.Contains(output, "raw") || strings.Contains(output, "clash") || strings.Contains(output, "mihomo") || strings.Contains(output, "stash") || strings.Contains(output, "singbox") || strings.Contains(output, "xrayjson"):
 		return "FEATURE_FORMAT_RESPONSE"

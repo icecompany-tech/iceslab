@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,45 @@ func freePort() (int, error) {
 		return 0, errors.New("free port: not a TCP address")
 	}
 	return addr.Port, nil
+}
+
+const portSelectionAttempts = 16
+
+type portPool struct {
+	mu   sync.Mutex
+	used map[int]struct{}
+	next func() (int, error)
+}
+
+func newPortPool() *portPool {
+	return newPortPoolWithSource(freePort)
+}
+
+func newPortPoolWithSource(next func() (int, error)) *portPool {
+	return &portPool{used: make(map[int]struct{}), next: next}
+}
+
+// reserve remembers every port selected during this Scenario initializer's
+// lifetime. The OS probe is intentionally retried before the caller can POST a
+// node, because freePort closes its probe listener immediately.
+func (p *portPool) reserve() (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for attempt := 0; attempt < portSelectionAttempts; attempt++ {
+		port, err := p.next()
+		if err != nil {
+			return 0, fmt.Errorf("select node port: %w", err)
+		}
+		if port <= 0 || port > 65535 {
+			return 0, fmt.Errorf("select node port: OS returned invalid port %d", port)
+		}
+		if _, exists := p.used[port]; exists {
+			continue
+		}
+		p.used[port] = struct{}{}
+		return port, nil
+	}
+	return 0, fmt.Errorf("select node port: OS repeated an already reserved port %d times", portSelectionAttempts)
 }
 
 // startAgent runs the synth-agent for one node. bytesPerPoll is what each user on
