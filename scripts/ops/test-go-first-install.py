@@ -235,6 +235,11 @@ def exercise(root, binaries, base, start, token, live):
         runner['exercise_overlap'](live, issue, sql, nid, call, token)
         return
 
+    if sys.argv[4] == 'usage':
+        runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-usage.py')))
+        runner['exercise_usage'](live, sql, nid, call, token, group['id'], receipt, until, require)
+        return
+
     if sys.argv[4] == 'migration':
         runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-migration.py')))
         runner['exercise_migration'](live, sql, nid, call, token, group['id'], receipt, until, require)
@@ -376,7 +381,7 @@ def runtime(root, binaries, migrations, version, children):
     if sys.argv[4] != 'synthetic':
         helper = runpy.run_path(str(Path(__file__).with_name('test-go-first-xray.py')))
         live = helper['Live'](root, binaries, base, start, alive, until, require,
-                              sys.argv[4] in ('xray', 'migration'), os.environ['initial_net'])
+                              sys.argv[4] in ('xray', 'migration', 'usage'), os.environ['initial_net'])
     try:
         exercise(root, binaries, base, start, json.loads(data)['token'], live)
     finally:
@@ -386,7 +391,7 @@ def runtime(root, binaries, migrations, version, children):
 
 
 def main():
-    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration'), 'mode')
+    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage'), 'mode')
     require(os.geteuid() != 0 and os.environ['PGHOST'] == LOCAL and os.environ['PGPORT'].isdigit()
             and os.readlink('/proc/self/ns/net') != os.environ['initial_net']
             and [n for _, n in socket.if_nameindex()] == ['lo'], 'namespace')
@@ -411,7 +416,7 @@ def main():
             require(children['memberships'].returncode == 0 and log.count(b'=== RUN   TestMembershipOverlapWorker') == 1
                     and sum(line.startswith(b'--- PASS: TestMembershipOverlapWorker ') for line in log) == 1
                     and log[-1:] == [b'PASS'], 'overlap worker exit')
-        if sys.argv[4] in ('xray', 'sockopt', 'migration'):
+        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage'):
             log = (Path(folder) / 'node.log').read_bytes().splitlines()
             require(children['node'].returncode == 0 and log.count(b'=== RUN   TestFirstInstallXrayAgent') == 1
                     and sum(line.startswith(b'--- PASS: TestFirstInstallXrayAgent ') for line in log) == 1

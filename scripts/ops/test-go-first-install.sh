@@ -10,13 +10,14 @@ case "$#:${1-}" in
     1:--xray-unconfirmed) mode=unconfirmed ;;
     1:--xray-overlap) mode=overlap ;;
     1:--xray-migration) mode=migration ;;
-    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration]" >&2; exit 2 ;;
+    1:--xray-migration-usage) mode=usage ;;
+    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration|--xray-migration-usage]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 export GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS='' GOVCS='*:off'
 export GOWORK="$PWD/go.work" GONOPROXY=none GOPRIVATE=none
 tmp=$(mktemp -d /tmp/iceslab-first-install.XXXXXXXX)
-trap 'rm -f -- "$tmp/mini.go" "$tmp/mini" "$tmp/overlap.test" "$tmp/agent" "$tmp/iceslab" "$tmp/xray" "$tmp/hosts"; rmdir -- "$tmp"' EXIT
+trap 'rm -f -- "$tmp/mini.go" "$tmp/mini" "$tmp/overlap.test" "$tmp/usage.test" "$tmp/agent" "$tmp/iceslab" "$tmp/xray" "$tmp/hosts"; rmdir -- "$tmp"' EXIT
 version=i1-local
 migrations="$PWD/apps/panel/db/migrations"
 go build -buildvcs=false -mod=readonly -ldflags "-X main.version=$version" -o "$tmp/iceslab" ./apps/panel/cmd/iceslab
@@ -62,13 +63,16 @@ Path(argv[2]).write_bytes(core)
 PY
     chmod 700 "$tmp/xray"
 fi
-if [[ $mode == xray || $mode == sockopt || $mode == migration ]]; then
+if [[ $mode == xray || $mode == sockopt || $mode == migration || $mode == usage ]]; then
     GOWORK=off go -C apps/node test -c -buildvcs=false -mod=readonly -o "$tmp/agent" ./cmd/synth-agent
 else
     GOWORK=off go -C apps/node build -buildvcs=false -mod=readonly -o "$tmp/agent" "$target"
 fi
 if [[ $mode == overlap ]]; then
     go test -c -buildvcs=false -mod=readonly -o "$tmp/overlap.test" ./apps/panel/internal/provisioning/membership
+fi
+if [[ $mode == usage ]]; then
+    go test -c -buildvcs=false -mod=readonly -o "$tmp/usage.test" ./apps/panel/internal/metering/contract
 fi
 for key in ${!PG@}; do unset "$key"; done
 export initial_net=$(readlink /proc/self/ns/net)
