@@ -51,6 +51,12 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
+scan_t28_logs() {
+  local mode=$1
+  local stage=$2
+  shift 2
+  python3 -I "$root/scripts/ops/test-e4-no-ads-log.py" "$mode" "$stage" "$@"
+}
 python3 -I - "$zip" "$d/xray" <<'PY'
 from hashlib import sha256
 from io import BytesIO
@@ -154,8 +160,7 @@ if [[ $queue == 1 ]]; then export ICESLAB_NO_ADS_QUEUE_DIR="$work/queue"; budget
 TMPDIR="$work/operator-tmp" ICESLAB_NO_ADS_SQUAD_DIR="$work" "$work/operator.test" -test.v -test.timeout="$budget" -test.run '^TestE4NoAdsSquadPostgres$' >"$work/operator.log" 2>&1
 PANEL
   if ((rc != 0)); then
-    echo "isolated squad setup or snapshot failed" >&2
-    grep -Eho '([a-z0-9_]+_test.go:[0-9]+: [a-zA-Z0-9 ,.:=-]+|SQLSTATE [0-9A-Z]+|[a-z_]+: (command not found|Permission denied))' "$d/"*.log >&2 || true
+    scan_t28_logs diagnose squad-setup "$d/"*.log || true
     exit "$rc"
   fi
   if [[ $queue == 1 ]]; then
@@ -189,25 +194,29 @@ PANEL
       [[ ${observed_held[i]-} == "HELD_UDP_CHECKED ${expected_held[i]}" ]] || rc=1
     done
     if ((rc)); then
-      echo "queued agent or client proof failed" >&2
-      grep -Eho "no_ads_[a-z_]+_test.go:[0-9]+: [A-Za-z0-9 .-]+" "$d/queue.log" >&2 || true
+      scan_t28_logs diagnose queue-proof "$d/queue.log" || true
       exit 1
     fi
     fail_scan=0
     grep -E "FAIL|SKIP" "$d/queue.log" >/dev/null || fail_scan=$?
     if ((fail_scan != 1)); then
-      echo "queued agent or client proof contains FAIL/SKIP or could not be read" >&2
-      grep -Eho "no_ads_[a-z_]+_test.go:[0-9]+: [A-Za-z0-9 .-]+" "$d/queue.log" >&2 || true
+      scan_t28_logs diagnose queue-scan "$d/queue.log" || true
       exit 1
     fi
   fi
   [[ $(grep -c '^=== RUN   TestEntryDrawingSharedSnapshot$' "$d/snapshot.log") == 1 ]]
   [[ $(grep -c '^--- PASS: TestEntryDrawingSharedSnapshot ' "$d/snapshot.log") == 1 ]]
-  if grep -Eq 'FAIL|SKIP' "$d/snapshot.log"; then exit 1; fi
+  if grep -Eq 'FAIL|SKIP' "$d/snapshot.log"; then
+    scan_t28_logs diagnose snapshot "$d/snapshot.log" || true
+    exit 1
+  fi
   [[ $(grep -c '^SQUAD_CHECKED$' "$d/snapshot.log") == 1 ]]
   [[ $(grep -c '^=== RUN   TestE4NoAdsSquadPostgres$' "$d/operator.log") == 1 ]]
   [[ $(grep -c '^--- PASS: TestE4NoAdsSquadPostgres ' "$d/operator.log") == 1 ]]
-  if grep -Eq 'FAIL|SKIP' "$d/operator.log"; then exit 1; fi
+  if grep -Eq 'FAIL|SKIP' "$d/operator.log"; then
+    scan_t28_logs diagnose operator "$d/operator.log" || true
+    exit 1
+  fi
   if ((peak)); then
     [[ $(grep -c '^L1 ' "$d/operator.log") == 4 ]]
     for spec in 'background 88 264' 'peak 527 6324' 'recovery 88 440'; do
@@ -275,7 +284,7 @@ env -i PATH="$PATH" HOME="$d" TMPDIR="$d" SQUAD="$squad" XRAY_BIN="$d/xray" ICES
     exec setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
       "$HOME/routes.test" -test.v -test.timeout=110s -test.run "^(TestNoAdsParallelRoutes|TestNoAdsLiveExitLoss)$"
   ' >"$d/report" 2>&1 || {
-    grep -Eo 'no_ads_(transport|live|sessions|squad|chain|profile|first|held|udp|udp_held)_linux_test.go:[0-9]+: [A-Za-z0-9 .=-]+' "$d/report" || true
+    scan_t28_logs diagnose live-report "$d/report" || true
     exit 1
   }
 tests=(TestNoAdsParallelRoutes TestNoAdsLiveExitLoss)
@@ -284,7 +293,16 @@ for test in "${tests[@]}"; do
   [[ $(grep -c "^=== RUN   ${test}$" "$d/report") == 1 ]]
   [[ $(grep -c "^--- PASS: ${test} " "$d/report") == 1 ]]
 done
-if grep -Eq 'FAIL|SKIP' "$d/report"; then exit 1; fi
+if grep -Eq 'FAIL|SKIP' "$d/report"; then
+  scan_t28_logs diagnose report "$d/report" || true
+  exit 1
+fi
+marker_logs=("$d/report")
+if ((queue == 1)); then
+  [[ -f "$d/queue.log" ]]
+  marker_logs+=("$d/queue.log")
+fi
+scan_t28_logs reject markers "${marker_logs[@]}"
 if [[ $squad == 1 ]]; then
   [[ $(grep -c "^FIRST_PLAIN_CHECKED" "$d/report") == 1 ]]
   grep -Fxq "FIRST_PLAIN_CHECKED tcp=3 udp=3 reconnect=2 replay=denied restored=live domain=moved" "$d/report"

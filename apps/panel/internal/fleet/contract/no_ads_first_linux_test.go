@@ -58,67 +58,93 @@ func requireOpenPlainRoute(t *testing.T, raw json.RawMessage, restricted wire.En
 
 func checkFirstPlainClosure(t *testing.T, udp *profileDatagrams, probe func(string, string, string), hold func(string, string) *heldProfile, restrict, replay, restore func()) {
 	t.Helper()
-	first := hold("A0001", "2-p0")
-	other := hold("B0001", "1-p0")
-	kept := hold("A0002", "2-p0")
-	u1 := udp.openAssociation(t, "A0001", "19441")
-	u2 := udp.openAssociation(t, "A0002", "19442")
-	ub := udp.openAssociation(t, "B0001", "19441")
-	first.check(t, false)
-	other.check(t, false)
-	kept.check(t, false)
-	restrict()
+	mode := "plain"
+	if replay == nil {
+		mode = "river"
+	}
+	var first, other, kept *heldProfile
+	var u1, u2, ub *heldAssociation
+	t28ClosureStep(t, mode, "open", 1, func() { first = hold("A0001", "2-p0") })
+	t28ClosureStep(t, mode, "open", 2, func() { other = hold("B0001", "1-p0") })
+	t28ClosureStep(t, mode, "open", 3, func() { kept = hold("A0002", "2-p0") })
+	t28ClosureStep(t, mode, "open", 4, func() { u1 = udp.openAssociation(t, "A0001", "19441") })
+	t28ClosureStep(t, mode, "open", 5, func() { u2 = udp.openAssociation(t, "A0002", "19442") })
+	t28ClosureStep(t, mode, "open", 6, func() { ub = udp.openAssociation(t, "B0001", "19441") })
+	t28ClosureStep(t, mode, "open", 7, func() { first.check(t, false) })
+	t28ClosureStep(t, mode, "open", 8, func() { other.check(t, false) })
+	t28ClosureStep(t, mode, "open", 9, func() { kept.check(t, false) })
+	t28ClosureStep(t, mode, "restrict", 1, restrict)
 	// The open direction has no per-user stream owner. A real process
 	// replacement cuts even the allowed streams. Prove fresh access too.
-	first.check(t, true)
-	other.check(t, true)
-	kept.check(t, true)
-	u1.check(t, true)
-	u2.check(t, true)
-	ub.check(t, true)
-	check := func() {
-		probe("B0001", "google.test", "1-p0")
-		probe("A0002", "google.test", "2-p0")
-		probe("A0001", "google.test", "")
-		udp.probe(t, "A0002", 19443, false, "19442")
-		udp.probe(t, "A0001", 19443, false, "")
-		udp.probe(t, "B0001", 19443, false, "19441")
+	t28ClosureStep(t, mode, "restrict", 2, func() { first.check(t, true) })
+	t28ClosureStep(t, mode, "restrict", 3, func() { other.check(t, true) })
+	t28ClosureStep(t, mode, "restrict", 4, func() { kept.check(t, true) })
+	t28ClosureStep(t, mode, "restrict", 5, func() { u1.check(t, true) })
+	t28ClosureStep(t, mode, "restrict", 6, func() { u2.check(t, true) })
+	t28ClosureStep(t, mode, "restrict", 7, func() { ub.check(t, true) })
+	check := func(phase string, base int) {
+		t28ClosureStep(t, mode, phase, base, func() { probe("B0001", "google.test", "1-p0") })
+		t28ClosureStep(t, mode, phase, base+1, func() { probe("A0002", "google.test", "2-p0") })
+		t28ClosureStep(t, mode, phase, base+2, func() { probe("A0001", "google.test", "") })
+		t28ClosureStep(t, mode, phase, base+3, func() { udp.probe(t, "A0002", 19443, false, "19442") })
+		t28ClosureStep(t, mode, phase, base+4, func() { udp.probe(t, "A0001", 19443, false, "") })
+		t28ClosureStep(t, mode, phase, base+5, func() { udp.probe(t, "B0001", 19443, false, "19441") })
 	}
-	check()
-	b := hold("B0001", "1-p0")
-	k := hold("A0002", "2-p0")
-	bu := udp.openAssociation(t, "B0001", "19441")
-	ku := udp.openAssociation(t, "A0002", "19442")
-	verifyHeld := func() {
-		b.check(t, false)
-		k.check(t, false)
-		bu.check(t, false)
-		ku.check(t, false)
+	check("restrict", 8)
+	var b, k *heldProfile
+	var bu, ku *heldAssociation
+	t28ClosureStep(t, mode, "reconnect", 1, func() { b = hold("B0001", "1-p0") })
+	t28ClosureStep(t, mode, "reconnect", 2, func() { k = hold("A0002", "2-p0") })
+	t28ClosureStep(t, mode, "reconnect", 3, func() { bu = udp.openAssociation(t, "B0001", "19441") })
+	t28ClosureStep(t, mode, "reconnect", 4, func() { ku = udp.openAssociation(t, "A0002", "19442") })
+	verifyHeld := func(phase string, base int) {
+		t28ClosureStep(t, mode, phase, base, func() { b.check(t, false) })
+		t28ClosureStep(t, mode, phase, base+1, func() { k.check(t, false) })
+		t28ClosureStep(t, mode, phase, base+2, func() { bu.check(t, false) })
+		t28ClosureStep(t, mode, phase, base+3, func() { ku.check(t, false) })
 	}
 	if replay != nil {
-		replay()
-		verifyHeld()
-		check()
+		t28ClosureStep(t, mode, "replay", 1, replay)
+		verifyHeld("replay", 2)
+		check("replay", 6)
 	}
 	// This name changes exits on restoration. The literal on the
 	// same VLESS tag must not be closed together with it.
-	named := udp.openDestination(t, "A0002", "19442", uuid.NewString()+".control.test")
-	restore()
-	verifyHeld()
-	named.check(t, true)
-	udp.openDestination(t, "A0002", "19441", uuid.NewString()+".control.test")
-	probe("A0001", "google.test", "2-p0")
-	udp.probe(t, "A0001", 19443, false, "19441")
+	var named *heldAssociation
+	t28ClosureStep(t, mode, "restore", 1, func() {
+		named = udp.openDestination(t, "A0002", "19442", uuid.NewString()+".control.test")
+	})
+	t28ClosureStep(t, mode, "restore", 2, restore)
+	verifyHeld("restore", 3)
+	t28ClosureStep(t, mode, "restore", 7, func() { named.check(t, true) })
+	t28ClosureStep(t, mode, "restore", 8, func() {
+		udp.openDestination(t, "A0002", "19441", uuid.NewString()+".control.test")
+	})
+	t28ClosureStep(t, mode, "restore", 9, func() { probe("A0001", "google.test", "2-p0") })
+	t28ClosureStep(t, mode, "restore", 10, func() { udp.probe(t, "A0001", 19443, false, "19441") })
 	want := 16
 	if replay != nil {
 		want += 2
 	}
-	if udp.closed != 4 || udp.retained != want {
-		t.Fatal("incomplete first closure checks")
-	}
+	t28ClosureStep(t, mode, "verify", 1, func() {
+		if udp.closed != 4 || udp.retained != want {
+			t.Fatal("incomplete first closure checks")
+		}
+	})
 	if replay == nil {
 		fmt.Println("FIRST_RIVER_CHECKED tcp=3 udp=3 reconnect=2 restored=live domain=moved")
 		return
 	}
 	fmt.Println("FIRST_PLAIN_CHECKED tcp=3 udp=3 reconnect=2 replay=denied restored=live domain=moved")
+}
+
+func t28ClosureStep(t *testing.T, mode, phase string, step int, action func()) {
+	t.Helper()
+	wasFailed := t.Failed()
+	defer func() {
+		if !wasFailed && t.Failed() {
+			fmt.Printf("T28_CLOSURE mode=%s phase=%s step=%d\n", mode, phase, step)
+		}
+	}()
+	action()
 }

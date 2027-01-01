@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -106,6 +109,99 @@ func newRouteDNS(t *testing.T, last byte) *routeDNS {
 // process throughout. Each exit is a separate Xray with a raw VLESS link.
 func TestNoAdsLiveExitLoss(t *testing.T) {
 	runNoAdsLive(t, nil)
+}
+
+func noAdsOverlapStage(stage string) string {
+	switch stage {
+	case "parallel", "parallel-variant", "parallel-account":
+		return stage
+	default:
+		return "other"
+	}
+}
+
+func noAdsOverlapCause(status int, requestErr, readErr error, echoed bool) string {
+	if status != 0 && status != http.StatusOK {
+		return "status"
+	}
+	err := requestErr
+	if err == nil {
+		err = readErr
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "reset"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "eof"
+	}
+	// An outer network error can report Timeout false when another wrapper
+	// separates it from the timeout. Check each error in the chain.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if netErr, ok := cause.(net.Error); ok && netErr.Timeout() {
+			return "deadline"
+		}
+	}
+	switch {
+	case requestErr != nil:
+		return "transport"
+	case readErr != nil || !echoed:
+		return "body"
+	default:
+		return "early"
+	}
+}
+
+func TestNoAdsOverlapStage(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{input: "parallel", want: "parallel"},
+		{input: "parallel-variant", want: "parallel-variant"},
+		{input: "parallel-account", want: "parallel-account"},
+		{input: "parallel\nT28_OVERLAP", want: "other"},
+	} {
+		if got := noAdsOverlapStage(tc.input); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestNoAdsOverlapCause(t *testing.T) {
+	wrap := func(err error) error {
+		return &url.Error{Op: "Get", URL: "synthetic", Err: &net.OpError{Op: "read", Err: fmt.Errorf("wrapped: %w", err)}}
+	}
+	for _, tc := range []struct {
+		name    string
+		err     error
+		readErr error
+		status  int
+		echoed  bool
+		want    string
+	}{
+		{name: "refused", err: wrap(syscall.ECONNREFUSED), want: "refused"},
+		{name: "reset", err: wrap(syscall.ECONNRESET), want: "reset"},
+		{name: "cancelled", err: wrap(context.Canceled), want: "cancelled"},
+		{name: "deadline", err: wrap(context.DeadlineExceeded), want: "deadline"},
+		{name: "socket deadline", err: wrap(os.ErrDeadlineExceeded), want: "deadline"},
+		{name: "network timeout", err: wrap(&net.DNSError{IsTimeout: true}), want: "deadline"},
+		{name: "eof", err: wrap(io.EOF), want: "eof"},
+		{name: "unexpected eof", err: wrap(io.ErrUnexpectedEOF), want: "eof"},
+		{name: "other transport", err: wrap(errors.New("synthetic transport failure")), want: "transport"},
+		{name: "HTTP refusal", status: http.StatusForbidden, readErr: wrap(io.ErrUnexpectedEOF), want: "status"},
+		{name: "body deadline", status: http.StatusOK, readErr: wrap(context.DeadlineExceeded), want: "deadline"},
+		{name: "body truncated", status: http.StatusOK, readErr: wrap(io.ErrUnexpectedEOF), want: "eof"},
+		{name: "other body error", status: http.StatusOK, readErr: wrap(errors.New("synthetic body failure")), want: "body"},
+		{name: "invalid echo", status: http.StatusOK, want: "body"},
+		{name: "valid early echo", status: http.StatusOK, echoed: true, want: "early"},
+	} {
+		if got := noAdsOverlapCause(tc.status, tc.err, tc.readErr, tc.echoed); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }
 
 func runNoAdsLive(t *testing.T, squad *noAdsSquad) {
@@ -357,12 +453,17 @@ func runNoAdsLive(t *testing.T, squad *noAdsSquad) {
 		type result struct {
 			name, marker, host string
 			p                  probe
-			echoed, failed     bool
+			index, status      int
+			echoed             bool
+			err, readErr       error
 		}
 		results := make(chan result, len(checks))
-		for _, p := range checks {
+		markers := make([]string, len(checks))
+		for i, p := range checks {
+			token := uuid.NewString()
+			marker := "/" + token
+			markers[i] = marker
 			go func() {
-				token := uuid.NewString()
 				name := token + "." + p.suffix
 				if net.ParseIP(p.suffix) != nil {
 					name = p.suffix
@@ -376,31 +477,52 @@ func runNoAdsLive(t *testing.T, squad *noAdsSquad) {
 				tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
 				defer tr.CloseIdleConnections()
 				c := &http.Client{Transport: tr, Timeout: 5 * time.Second}
-				marker := "/" + token
 				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+dial+marker, nil)
 				req.Host = host
 				if len(checks) == 2 {
 					req.Header.Set("X-Overlap", "1")
 				}
-				res, e := c.Do(req)
-				ok := false
-				if e == nil {
-					body, readErr := io.ReadAll(io.LimitReader(res.Body, 64))
-					_ = res.Body.Close()
-					ok = readErr == nil && res.StatusCode == 200 && string(body) == marker
+				res, err := c.Do(req)
+				status, echoed := 0, false
+				var readErr error
+				if res != nil {
+					status = res.StatusCode
 				}
-				results <- result{name, marker, host, p, ok, e != nil}
+				if err == nil {
+					var body []byte
+					body, readErr = io.ReadAll(io.LimitReader(res.Body, 64))
+					_ = res.Body.Close()
+					echoed = readErr == nil && status == http.StatusOK && string(body) == marker
+				}
+				results <- result{name: name, marker: marker, host: host, p: p, index: i + 1,
+					status: status, echoed: echoed, err: err, readErr: readErr}
 			}()
 		}
 		if len(checks) == 2 {
+			reportOverlap := func(index int, cause string) {
+				// Sample actual origin arrivals, even if select took a result
+				// or timeout before consuming their queued notifications.
+				mu.Lock()
+				arrivals := 0
+				for _, marker := range markers {
+					if len(seen[marker]) != 0 {
+						arrivals++
+					}
+				}
+				mu.Unlock()
+				fmt.Printf("T28_OVERLAP stage=%s probe=%d cause=%s arrivals=%d expired=%t\n",
+					noAdsOverlapStage(stage), index, cause, arrivals, ctx.Err() != nil)
+			}
 			unique := map[string]bool{}
 			for range 2 {
 				select {
 				case path := <-arrived:
 					unique[path] = true
 				case r := <-results:
-					t.Fatalf("%s request ended before overlap: failed=%t echoed=%t arrivals=%d", stage, r.failed, r.echoed, len(unique))
+					reportOverlap(r.index, noAdsOverlapCause(r.status, r.err, r.readErr, r.echoed))
+					t.Fatalf("%s request ended before overlap: failed=%t echoed=%t arrivals=%d", stage, r.err != nil, r.echoed, len(unique))
 				case <-time.After(4 * time.Second):
+					reportOverlap(0, "missing")
 					t.Fatalf("%s overlap missing: arrivals=%d expired=%t", stage, len(unique), ctx.Err() != nil)
 				}
 			}
@@ -425,7 +547,7 @@ func runNoAdsLive(t *testing.T, squad *noAdsSquad) {
 					t.Fatalf("%s wrong exit or answer for %s count %d", stage, r.p.suffix, len(hits))
 				}
 			} else {
-				if !r.failed || len(hits) != 0 || ctx.Err() != nil {
+				if r.err == nil || len(hits) != 0 || ctx.Err() != nil {
 					t.Fatalf("%s traffic escaped", stage)
 				}
 				denied = append(denied, r.marker)
