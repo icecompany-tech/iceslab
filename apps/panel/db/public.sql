@@ -1276,6 +1276,8 @@ CREATE TRIGGER iceslab_awg_listener AFTER UPDATE OF protocol ON public.profiles 
 
 CREATE TRIGGER iceslab_awg_owner_epoch AFTER DELETE OR UPDATE OF telegram_id, id ON public.users FOR EACH ROW EXECUTE FUNCTION panel.bump_awg_owner_epoch();
 
+CREATE TRIGGER iceslab_awg_retired_account_key AFTER DELETE OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION panel.remember_awg_retired_account_key();
+
 CREATE TRIGGER iceslab_dedicated_binding AFTER INSERT OR UPDATE OF node_id, enabled ON public.profile_node_bindings FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_bindings();
 
 CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF node_id, direction_id ON public.cascade_direction_nodes FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
@@ -1293,6 +1295,8 @@ CREATE TRIGGER iceslab_dedicated_cascade AFTER UPDATE OF cascade_id ON public.ca
 CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF from_node_id, to_node_id, cascade_id ON public.cascade_tunnels FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
 
 CREATE TRIGGER iceslab_dedicated_cascade AFTER UPDATE OF enabled ON public.cascades FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_guard_awg_retired_account_key BEFORE DELETE OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_retired_account_key();
 
 ALTER TABLE ONLY public.admin_audit_events
     ADD CONSTRAINT admin_audit_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.admin_users(id) ON UPDATE CASCADE ON DELETE SET NULL;
