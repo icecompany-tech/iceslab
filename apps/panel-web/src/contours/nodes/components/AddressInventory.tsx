@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import styles from '@/contours/nodes/components/nodes.module.css'
 import { DICT } from '@/contours/nodes/dict'
-import { useNodeAddressChecks, useNodeAddressInventory, usePutNodeAddressCheck, useSetNodeAddressExpectation } from '@/contours/nodes/hooks/useNodes'
+import { useDedicatedNodePreview, useNodeAddressChecks, useNodeAddressInventory, usePutNodeAddressCheck, useSetNodeAddressExpectation } from '@/contours/nodes/hooks/useNodes'
 import { useSession } from '@/lib/auth/session'
 import { useDict, useLocale } from '@/lib/i18n'
 import { useNow } from '@/lib/clock'
@@ -24,6 +24,8 @@ export function AddressInventory({ nodeId }: { nodeId: string }) {
   const now = useNow()
   const session = useSession()
   const inventory = useNodeAddressInventory(nodeId)
+  const preview = useDedicatedNodePreview(nodeId)
+  const [previewRequested, setPreviewRequested] = useState(false)
   const updateExpectation = useSetNodeAddressExpectation(nodeId)
   const [checkAddressId, setCheckAddressId] = useState<string | null>(null)
   const [checkKind, setCheckKind] = useState<NodeAddressCheck>('e4.nat_ip.v1')
@@ -56,9 +58,37 @@ export function AddressInventory({ nodeId }: { nodeId: string }) {
     saveCheck.reset()
   }
   const hasDraft = hasEdited || editingAddress !== null || Object.keys(drafts).length > 0 || Object.keys(clearRequests).length > 0
+  const previewBlock = session.data?.role === 'admin' ? (
+    <div className={styles.addressInventoryPreview} aria-labelledby="dedicated-preview-title">
+      <h3 id="dedicated-preview-title" className={styles.subTitle}>{words.dedicatedPreviewTitle}</h3>
+      <div className={styles.actions}>
+        <Button disabled={preview.isFetching} onClick={() => { setPreviewRequested(true); void preview.refetch() }}>
+          {preview.data ? words.dedicatedPreviewRefresh : words.dedicatedPreviewButton}
+        </Button>
+      </div>
+      {previewRequested && preview.isPending && <QueryLoading label={words.addressInventoryLoading} />}
+      {previewRequested && preview.isError && <div role="alert" className={styles.note}>{words.dedicatedPreviewError}</div>}
+      {previewRequested && preview.isSuccess && preview.data && (
+        <>
+          <p className={styles.note}>{words.dedicatedPreviewHint}</p>
+          <p className={styles.note}>{words.dedicatedPreviewScope}</p>
+          <div className={styles.addressInventoryMeta} data-status={preview.data.inventoryStatus}>
+            <strong>{words.addressInventoryStatus[preview.data.inventoryStatus]}</strong>
+          </div>
+          <div className={styles.addressInventoryPreviewCounts}>
+            {(['confirmedIPs', 'ordinaryBindings', 'sharedAddresses', 'otherLeases', 'dedicatedLeases', 'cascades', 'nativeLinks'] as const).map((key) => (
+              <div key={key} className={styles.addressInventoryMeta} data-preview={key} aria-label={`${words.dedicatedPreviewCounts[key]}: ${preview.data[key]}`}>
+                <span>{words.dedicatedPreviewCounts[key]}</span><strong>{preview.data[key]}</strong>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  ) : null
 
-  if (inventory.isPending) return <section className={`${styles.panel} ${styles.addressInventory}`}><h2 className={styles.panelTitle}>{words.addressInventoryTitle}</h2><QueryLoading label={words.addressInventoryLoading} /></section>
-  if (inventory.isError) return <section className={`${styles.panel} ${styles.addressInventory}`}><h2 className={styles.panelTitle}>{words.addressInventoryTitle}</h2><QueryFailedLine retryLabel={words.retry} onRetry={() => void inventory.refetch()}>{failureText(inventory.error, locale)}</QueryFailedLine>{hasDraft && <div role="alert" className={styles.note}>{words.addressInventoryDraftUnavailable}<Button onClick={cancelDraft}>{words.addressInventoryCancel}</Button></div>}</section>
+  if (inventory.isPending) return <section className={`${styles.panel} ${styles.addressInventory}`}><h2 className={styles.panelTitle}>{words.addressInventoryTitle}</h2><QueryLoading label={words.addressInventoryLoading} />{previewBlock}</section>
+  if (inventory.isError) return <section className={`${styles.panel} ${styles.addressInventory}`}><h2 className={styles.panelTitle}>{words.addressInventoryTitle}</h2><QueryFailedLine retryLabel={words.retry} onRetry={() => void inventory.refetch()}>{failureText(inventory.error, locale)}</QueryFailedLine>{hasDraft && <div role="alert" className={styles.note}>{words.addressInventoryDraftUnavailable}<Button onClick={cancelDraft}>{words.addressInventoryCancel}</Button></div>}{previewBlock}</section>
   const data = inventory.data
   if (!data) return null
   const currentVersions = data.generation && data.revision && data.expectationVersion ? { generation: data.generation, revision: data.revision, expectationVersion: data.expectationVersion } : null
@@ -102,6 +132,7 @@ export function AddressInventory({ nodeId }: { nodeId: string }) {
     <section className={`${styles.panel} ${styles.addressInventory}`} aria-labelledby="address-inventory-title">
       <h2 id="address-inventory-title" className={styles.panelTitle}>{words.addressInventoryTitle}</h2>
       <p className={styles.note}>{words.addressInventoryHint}</p>
+      {previewBlock}
       <div className={styles.addressInventoryMeta} data-status={data.status}>
         <strong>{words.addressInventoryStatus[statusKey[data.status] ?? 'unknown']}</strong>
         {data.observedAt && <time dateTime={data.observedAt}>{words.addressInventoryObservedAt(data.observedAt)}</time>}

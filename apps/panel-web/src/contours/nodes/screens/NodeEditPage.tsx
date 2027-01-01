@@ -23,6 +23,7 @@ import { useDict, useLocale } from '@/lib/i18n'
 import { guardedLeave } from '@/lib/leaveGuard'
 import { isApiError } from '@/lib/net/errors'
 import { failureText } from '@/lib/net/messages'
+import { hostSelectionRequired } from '@/lib/net/removalRefusal'
 import { cascadeMemberships } from '@/lib/old/cascadeMembership'
 import type { Node } from '@/lib/old/nodes'
 import { policyFitRefusal } from '@/lib/old/nodePolicies'
@@ -63,6 +64,7 @@ function NodeForm({ node }: { node: Node }) {
   const [refusal, setRefusal] = useState<string | null>(null)
   const [versionsRefused, setVersionsRefused] = useState<string[] | null>(null)
   const [asking, setAsking] = useState(false)
+  const [removeRefusal, setRemoveRefusal] = useState<string | null>(null)
   const patch = (next: Partial<NodeDraft>) => setDraft((d) => ({ ...d, ...next }))
   const body = nodeUpdateBody(initial, draft, node)
   const errors = draftErrors(draft)
@@ -218,16 +220,24 @@ function NodeForm({ node }: { node: Node }) {
         <Confirm
           title={words.deleteConfirmTitle(node.name)}
           labels={{ confirm: words.deleteRun, cancel: words.cancel }}
-          state={{ busy: remove.isPending, error: remove.error ? failureText(remove.error, locale) : null }}
-          onClose={() => setAsking(false)}
-          onConfirm={() =>
+          state={{ busy: remove.isPending, error: removeRefusal ?? (remove.error ? failureText(remove.error, locale) : null) }}
+          onClose={() => { if (!remove.isPending) { setRemoveRefusal(null); setAsking(false) } }}
+          onConfirm={() => {
+            setRemoveRefusal(null)
             remove.mutate(node.id, {
               onSuccess: () => {
                 toast.show(words.deleted(node.name))
                 void navigate('/nodes')
               },
+              onError: (err) => {
+                const affected = hostSelectionRequired(err)
+                if (affected) {
+                  const labels = affected.map((id) => squads.data?.find((squad) => squad.id === id)?.name ?? id).join(', ')
+                  setRemoveRefusal(words.deleteLastHost(labels))
+                }
+              },
             })
-          }
+          }}
         >
           {words.deleteConfirmBody}
           <Command text={UNINSTALL} copyLabel={words.copy} copiedLabel={words.copied} />

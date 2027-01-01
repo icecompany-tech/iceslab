@@ -5,6 +5,7 @@ import { clearConnLog, getConnLog } from '@/lib/old/connLog'
 import { listHosts } from '@/lib/old/hosts'
 import { getPolicyDrawing, listNodePolicies } from '@/lib/old/nodePolicies'
 import { createNode, deleteNode, disableNodeWarp, findNode, getNodeAddressChecks, getNodeAddressInventory, getNodeExposure, getNodeSyncStatus, listAllNodes, listRegions, putNodeAddressCheck, refreshNodeBootstrap, registerNodeWarp, rotateHysteriaTls, rotateNodeCert, setNodeAddressExpectation, updateNode, type BootstrapInfo, type CreateNodeInput, type NodeAddressCheck, type NodeAddressCheckInput, type NodeAddressCheckSnapshot, type NodeAddressExpectationInput, type NodeAddressInventory, type UpdateNodeInput } from '@/lib/old/nodes'
+import { getDedicatedNodePreview, type DedicatedNodePreview } from '@/lib/old/dedicatedNodePreview'
 import { listBindings, listProfiles, testConnectProfile } from '@/lib/old/profiles'
 import { listRoutePolicies } from '@/lib/old/routePolicies'
 import { listSquads } from '@/lib/old/squads'
@@ -25,6 +26,10 @@ export function useNode(id: string) {
 
 export function useNodeAddressInventory(id: string) {
   return useQuery({ queryKey: ['node-address-inventory', id], queryFn: () => getNodeAddressInventory(id), retry: false, refetchInterval: POLL_MS })
+}
+
+export function useDedicatedNodePreview(id: string) {
+  return useQuery<DedicatedNodePreview>({ queryKey: ['dedicated-node-preview', id], queryFn: () => getDedicatedNodePreview(id), enabled: false, retry: false, refetchOnWindowFocus: false })
 }
 
 export function useSetNodeAddressExpectation(id: string) {

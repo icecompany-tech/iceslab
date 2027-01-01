@@ -227,6 +227,9 @@
   gap: var(--spacing-2);
 }
 
+.addressInventoryPreview { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.addressInventoryPreviewCounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); gap: var(--spacing-2); }
+
 .addressInventoryMeta {
   display: flex;
   align-items: baseline;

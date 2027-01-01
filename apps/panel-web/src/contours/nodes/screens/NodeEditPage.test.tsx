@@ -49,13 +49,13 @@ const server = (n: object, over: Record<string, object> = {}) =>
     ...over,
   })
 
-const page = (client?: QueryClient) =>
+const page = (client?: QueryClient, route = '/nodes/n1') =>
   renderApp(
     <Routes>
       <Route path="/nodes/:id" element={<NodeEditPage />} />
       <Route path="/nodes" element={<div>list</div>} />
     </Routes>,
-    { route: '/nodes/n1', client },
+    { route, client },
   )
 
 afterEach(() => {
@@ -65,6 +65,29 @@ afterEach(() => {
 vi.setConfig({ testTimeout: 20_000 })
 
 describe('NodeEditPage', () => {
+  it('T09c previews dedicated-node counts only after an explicit admin click', async () => {
+    const previewNodeId = '11111111-1111-4111-8111-111111111111'
+    const s = server(node({ id: previewNodeId }), {
+      [`GET /api/nodes/${previewNodeId}/address-inventory`]: { body: { nodeId: previewNodeId, status: 'stale', addresses: [] } },
+      [`GET /api/product-access/dedicated-nodes/${previewNodeId}/preview`]: { body: { inventoryStatus: 'stale', confirmedIPs: 0, sharedAddresses: 2, otherLeases: 1, dedicatedLeases: 1, cascades: 3, nativeLinks: 4, ordinaryBindings: 5 } },
+    })
+    page(undefined, `/nodes/${previewNodeId}`)
+    await screen.findByText('Адреса и NAT')
+    await screen.findByRole('button', { name: 'Предпросмотр выделения' })
+    expect(screen.getByRole('heading', { name: 'Снимок выделения' })).toBeTruthy()
+    expect(s.sent.some((request) => request.path === `/api/product-access/dedicated-nodes/${previewNodeId}/preview`)).toBe(false)
+    await userEvent.click(await screen.findByRole('button', { name: 'Предпросмотр выделения' }))
+    await screen.findByText('Снимок выделения')
+    await waitFor(() => expect(screen.getByLabelText('Общие адреса: 2')).toBeTruthy())
+    expect(screen.getByText('Выделенные аренды')).toBeTruthy()
+    expect(screen.getByText('Обычные входы')).toBeTruthy()
+    expect(screen.getByLabelText('Обычные входы: 5')).toBeTruthy()
+    expect(screen.getByText('Каскады')).toBeTruthy()
+    expect(screen.getByText('Связи Native GRE')).toBeTruthy()
+    expect(screen.getByText(/совпадающие подтверждённые IP/i)).toBeTruthy()
+    expect(s.sent.filter((request) => request.path === `/api/product-access/dedicated-nodes/${previewNodeId}/preview`)).toHaveLength(1)
+  })
+
   it('limits a successful Hysteria check to TCP and filters out other nodes', async () => {
     const result = { bindingId: 'b1', hostId: null, kind: 'endpoint', hostRemark: 'Direct', port: 443, probe: 'tcp', protocol: 'hysteria', ok: true, latencyMs: 6 }
     server(node(), {
@@ -452,6 +475,19 @@ describe('NodeEditPage', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toMatch(/--uninstall/)
     expect(s.writes()).toEqual([])
+  })
+
+  it('U2: node deletion names affected squads from the server refusal', async () => {
+    const s = server(node(), {
+      'DELETE /api/nodes/n1': { status: 409, body: { error: 'HOST_SELECTION_REQUIRED', message: 'Update the affected squads first.', squadIds: ['s1', 's2'] } },
+      'GET /api/squads': { body: { squads: [{ id: 's1', name: 'premium', hostIds: [], profileIds: ['p'], memberCount: 1, description: null, hwidDeviceLimit: null }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Удалить ноду' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить ноду' }))
+    await screen.findByText(/premium.*s2/)
+    expect(s.writes()).toHaveLength(1)
   })
 
   it('a node in a cascade cannot be deleted and names it', async () => {
