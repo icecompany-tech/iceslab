@@ -87,8 +87,8 @@ type Adapter struct {
 	// inbounds by the push's inbound id ("" for a push without one), all
 	// rendered into the one process of this protocol (multi.go).
 	inbounds map[string]InboundConfig
-	// scopeDropped: ScopePush took inbounds out, RetainInbounds renders
-	// without them (core.PushScoped).
+	// scopeDropped stays pending until RetainInbounds has successfully
+	// rendered without the removed bindings (core.PushScoped).
 	scopeDropped bool
 	proc         *subprocess.Subprocess
 
@@ -570,7 +570,11 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 	}
 	a.mu.Lock()
 	if cur, ok := a.inbounds[id]; ok && cur == newInbound {
+		retry := a.started && a.cfg.BinaryPath != "" && a.proc == nil && !a.scopeDropped
 		a.mu.Unlock()
+		if retry {
+			return a.regenerateAndRestart()
+		}
 		a.logger.Info("singbox ApplyInbound: config unchanged, skipping")
 		return nil
 	}
@@ -675,7 +679,22 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		}
 		return a.Idle(context.Background())
 	}
-	return a.regenerateAndRestart()
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	if err := a.regenerateLocked(); err != nil {
+		// A failed check may have left the old listener serving. Do not
+		// restore revoked bindings. Keep survivors for the next retry.
+		a.mu.Lock()
+		a.scopeDropped = true
+		proc := a.proc
+		a.proc = nil
+		a.mu.Unlock()
+		if proc != nil {
+			return errors.Join(err, proc.Stop(context.Background()))
+		}
+		return err
+	}
+	return nil
 }
 
 // parseInbound reads one pushed inbound for this adapter's protocol.
@@ -755,7 +774,11 @@ func (a *Adapter) render(certPath, keyPath, statsListen string, inbound InboundC
 func (a *Adapter) regenerateAndRestart() error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.regenerateLocked()
+}
 
+// regenerateLocked swaps the process under restartMu.
+func (a *Adapter) regenerateLocked() error {
 	a.mu.Lock()
 	// This render carries every user change so far: a batch still waiting
 	// would only restart again for nothing.
@@ -821,6 +844,9 @@ func (a *Adapter) regenerateAndRestart() error {
 		RestartBackoff: subprocess.DefaultRestartBackoff,
 	})
 	if err := proc.Start(ctx); err != nil {
+		a.mu.Lock()
+		a.proc = nil
+		a.mu.Unlock()
 		return fmt.Errorf("singbox: start subprocess: %w", err)
 	}
 
