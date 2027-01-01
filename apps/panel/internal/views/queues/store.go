@@ -71,7 +71,10 @@ func (s *Store) client() (*river.Client[pgx.Tx], error) {
 }
 
 func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
-	specs := queueSpecs()
+	return s.summaries(ctx, queueSpecs())
+}
+
+func (s *Store) summaries(ctx context.Context, specs []queueSpec) ([]Summary, error) {
 	queries := sqlcgen.New(s.pool)
 	result := make([]Summary, 0, len(specs))
 	for _, spec := range specs {
@@ -95,6 +98,16 @@ func (s *Store) Summary(ctx context.Context) ([]Summary, error) {
 		result = append(result, out)
 	}
 	return result, nil
+}
+
+// Keep notifications out of the registry and every mutation allowlist.
+const notifications = "notifications"
+
+func readSpec(name string) (queueSpec, bool) {
+	if name == notifications {
+		return queueSpec{public: name, rivers: []string{name}}, true
+	}
+	return findSpec(name)
 }
 
 func findSpec(name string) (queueSpec, bool) {
@@ -128,7 +141,13 @@ func refFor(queue string, id int64) string {
 	return hex.EncodeToString(h[:])
 }
 
-func project(queue string, row *rivertype.JobRow) Job {
+func operationAndTarget(queue string, row *rivertype.JobRow) (string, *string) {
+	if queue == notifications {
+		if row.Kind == "near_limits_digest" {
+			return row.Kind, nil
+		}
+		return "job", nil
+	}
 	operation := "job"
 	target := (*string)(nil)
 	var args map[string]any
@@ -156,11 +175,18 @@ func project(queue string, row *rivertype.JobRow) Job {
 			operation = row.Kind
 		}
 	}
+	return operation, target
+}
+
+func project(queue string, row *rivertype.JobRow) Job {
+	operation, target := operationAndTarget(queue, row)
 	var reason *string
 	if n := len(row.Errors); n > 0 {
 		value := "failed"
 		text := row.Errors[n-1].Error
 		switch {
+		case queue == notifications && operation == "near_limits_digest" && strings.Contains(text, "daily digest delivery unconfirmed"):
+			value = "delivery_unknown"
 		case strings.Contains(strings.ToLower(text), "timeout"):
 			value = "timeout"
 		case strings.Contains(text, "refused"):
@@ -184,11 +210,14 @@ func millis(t *time.Time) *int64 {
 }
 
 func (s *Store) Jobs(ctx context.Context, name, state string, offset int) ([]Job, Summary, error) {
-	spec, ok := findSpec(name)
+	spec, ok := readSpec(name)
 	if !ok {
 		return nil, Summary{}, fmt.Errorf("queue not found")
 	}
 	states, ok := statesFor(state)
+	if name == notifications && state == "delayed" {
+		states = append(states, rivertype.JobStateRetryable)
+	}
 	if !ok || offset < 0 || offset > maxOffset {
 		return nil, Summary{}, fmt.Errorf("invalid queue query")
 	}
@@ -206,18 +235,11 @@ func (s *Store) Jobs(ctx context.Context, name, state string, offset int) ([]Job
 			rows = append(rows, project(name, row))
 		}
 	}
-	summaries, err := s.Summary(ctx)
+	summaries, err := s.summaries(ctx, []queueSpec{spec})
 	if err != nil {
 		return nil, Summary{}, err
 	}
-	var summary Summary
-	for _, item := range summaries {
-		if item.Name == name {
-			summary = item
-			break
-		}
-	}
-	return rows, summary, nil
+	return rows, summaries[0], nil
 }
 
 func (s *Store) Change(ctx context.Context, name, action string, refs []string, offset int) (int, int, error) {

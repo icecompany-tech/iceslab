@@ -62,9 +62,9 @@ CREATE TRIGGER queue_probe BEFORE DELETE OR UPDATE ON panel.river_job FOR EACH R
 	group := huma.NewGroup(humago.New(mux, cfg))
 	group.UseMiddleware(httpjson.ParseBody)
 	Register(group, NewStore(db))
-	call := func(method, path, body string, status int) []byte {
+	request := func(method, path, body string, status int) []byte {
 		t.Helper()
-		r := httptest.NewRequest(method, "/api/queues/node-users/"+path, strings.NewReader(body))
+		r := httptest.NewRequest(method, "/api/queues"+path, strings.NewReader(body))
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
 		}
@@ -74,6 +74,10 @@ CREATE TRIGGER queue_probe BEFORE DELETE OR UPDATE ON panel.river_job FOR EACH R
 			t.Fatalf("%s: status %d: %s", path, w.Code, w.Body.String())
 		}
 		return w.Body.Bytes()
+	}
+	call := func(method, path, body string, status int) []byte {
+		t.Helper()
+		return request(method, "/node-users/"+path, body, status)
 	}
 	var page struct {
 		Rows  []Job
@@ -100,4 +104,38 @@ CREATE TRIGGER queue_probe BEFORE DELETE OR UPDATE ON panel.river_job FOR EACH R
 	call("POST", "clear", both, 409)
 	call("POST", "clear", fmt.Sprintf(`{"offset":50,"refs":["%s"]}`, b.Ref), 200)
 	check(fmt.Sprintf("SELECT count(*)=51 AND bool_and(id<>%s) AND count(*) FILTER(WHERE state='available' AND id=%s)=1 FROM panel.river_job", b.ID, a.ID))
+	exec(`INSERT INTO panel.river_job(kind,queue,args,state,attempt,max_attempts,finalized_at,errors) VALUES
+('near_limits_digest','notifications','{"text":"private-text","recipient":"private-chat"}','cancelled',1,3,now(),
+ ARRAY['{"attempt":1,"error":"daily digest delivery unconfirmed private-error"}'::jsonb]),
+('scheduled_private-kind','notifications','{"nodeId":"private-target"}','retryable',1,3,NULL,'{}')`)
+	var registry struct{ Queues []Summary }
+	if json.Unmarshal(request("GET", "", "", 200), &registry) != nil || len(registry.Queues) != 4 {
+		t.Fatal("changed queue registry")
+	}
+	for _, q := range registry.Queues {
+		if q.Name == "notifications" {
+			t.Fatal("read-only queue in management registry")
+		}
+	}
+	read := func(state string) Job {
+		t.Helper()
+		data := request("GET", "/notifications/jobs?state="+state, "", 200)
+		if strings.Contains(string(data), "private-") || json.Unmarshal(data, &page) != nil || len(page.Rows) != 1 || page.Queue.Name != "notifications" || page.Queue.Failed != 1 || page.Queue.Delayed != 1 || page.Rows[0].Target != nil {
+			t.Fatal("unsafe notification projection or inconsistent counts")
+		}
+		return page.Rows[0]
+	}
+	lost := read("failed")
+	if lost.Operation != "near_limits_digest" || lost.Reason == nil || *lost.Reason != "delivery_unknown" || read("delayed").Operation != "job" {
+		t.Fatal("missing safe notification reason")
+	}
+	for _, action := range []string{"clear", "retry"} {
+		request("POST", "/notifications/"+action, fmt.Sprintf(`{"refs":["%s"]}`, lost.Ref), 409)
+	}
+	for _, action := range []string{"pause", "resume"} {
+		request("POST", "/notifications/"+action, "", 404)
+	}
+	if read("failed").Ref != lost.Ref {
+		t.Fatal("read-only queue changed")
+	}
 }

@@ -2,7 +2,7 @@
 SELECT count(*) FILTER (WHERE state IN ('discarded','cancelled')) AS failed_count,
        count(*) FILTER (WHERE state IN ('available','pending')) AS waiting_count,
        count(*) FILTER (WHERE state='running') AS active_count,
-       count(*) FILTER (WHERE state='scheduled') AS delayed_count,
+       count(*) FILTER (WHERE state='scheduled' OR (queue='notifications' AND state='retryable')) AS delayed_count,
        count(*) FILTER (WHERE state='completed') AS completed_count,
        count(*) FILTER (WHERE state='completed' AND finalized_at >= now()-interval '24 hours') AS completed_24h_count
 FROM panel.river_job
