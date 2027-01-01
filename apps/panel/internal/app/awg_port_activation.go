@@ -115,7 +115,10 @@ func recheckAWGPortPermit(ctx context.Context, tx pgx.Tx, apps ...awgports.Appli
 			return fmt.Errorf("recheck AWG port authority: %w", e)
 		}
 	}
-	return final.Err()
+	if err := final.Err(); err != nil {
+		return fmt.Errorf("recheck AWG port deadline: %w", err)
+	}
+	return nil
 }
 
 func minPortDeadline(a, b time.Time) time.Time {
