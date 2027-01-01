@@ -1,6 +1,6 @@
 const ru = {
-  names: { 'inbound-sync': 'Настройка нод', 'node-users': 'Юзеры на нодах', 'geo-sets': 'Гео-наборы', 'cron-tasks': 'Плановые задачи' },
-  descriptions: { 'inbound-sync': 'применяет конфигурацию на нодах', 'node-users': 'добавляет и снимает юзеров на нодах', 'geo-sets': 'загружает и проверяет наборы', 'cron-tasks': 'сроки подписок, сброс трафика, чистка' },
+  names: { 'inbound-sync': 'Настройка нод', 'node-users': 'Юзеры на нодах', 'geo-sets': 'Гео-наборы', 'cron-tasks': 'Плановые задачи', notifications: 'Уведомления' },
+  descriptions: { 'inbound-sync': 'применяет конфигурацию на нодах', 'node-users': 'добавляет и снимает юзеров на нодах', 'geo-sets': 'загружает и проверяет наборы', 'cron-tasks': 'сроки подписок, сброс трафика, чистка', notifications: 'Только просмотр. Получатели и тексты сообщений скрыты.' },
   all: 'Все', failedFilter: 'С упавшими', paused: 'На паузе', running: 'Работает', status: 'Состояние', queue: 'Очередь', back: 'К очередям', day: 'Готово, 24 ч',
   states: { failed: 'Упали', waiting: 'Ждут', active: 'В работе', delayed: 'Отложены', completed: 'Готово' },
   pause: 'Пауза', resume: 'Продолжить', pausedNote: 'Очередь на паузе. Новые задачи ждут возобновления. Уже начатые продолжают выполняться.',
@@ -8,14 +8,14 @@ const ru = {
   clearNote: 'Упавшие задачи будут удалены без повтора.', nodeClearNote: 'Плановая сверка отдельно проверит юзеров, которых нужно снять с нод.', selected: 'Выбрано задач', affected: 'Обработано задач',
   empty: 'В этом состоянии задач нет', noFailed: 'Упавших задач нет', noQueues: 'Очередей с таким состоянием нет',
   data: 'Данные', attempts: 'Попыток', task: 'Задача', op: 'Что делает', reason: 'Почему', lastError: 'Ошибка последней попытки', created: 'Создана', started: 'Начата', finished: 'Завершена', when: 'Время',
-  reasons: { timeout: 'Истекло время ожидания', refused: 'В соединении отказано', tls: 'Ошибка TLS', nodes: 'Часть нод не приняла операцию', failed: 'Ошибка выполнения задачи' },
-  operations: { addUser: 'Добавить юзера', removeUser: 'Снять юзера', backfillNode: 'Обновить юзеров ноды', applyNodeInbounds: 'Применить конфигурацию', fetchBuiltin: 'Загрузить встроенный набор', fetchUrl: 'Загрузить набор по URL', job: 'Фоновая задача' },
+  reasons: { delivery_unknown: 'Доставка не подтверждена. Повтор остановлен, чтобы избежать дубликата.', timeout: 'Истекло время ожидания', refused: 'В соединении отказано', tls: 'Ошибка TLS', nodes: 'Часть нод не приняла операцию', failed: 'Ошибка выполнения задачи' },
+  operations: { near_limits_digest: 'Ежедневная сводка по лимитам', addUser: 'Добавить юзера', removeUser: 'Снять юзера', backfillNode: 'Обновить юзеров ноды', applyNodeInbounds: 'Применить конфигурацию', fetchBuiltin: 'Загрузить встроенный набор', fetchUrl: 'Загрузить набор по URL', job: 'Фоновая задача' },
   prev: 'Назад', next: 'Дальше', loading: 'Чтение очередей…', failedRead: 'Не удалось прочитать очереди', offline: 'Redis недоступен', offlineBody: 'Панель не может прочитать состояние очередей. Повторите после восстановления связи.',
   stale: 'Список упавших задач изменился. Проверьте свежие данные и повторите действие.', denied: 'Для этого действия недостаточно прав.', missing: 'Очередь не найдена.', unavailable: 'Суточные метрики ещё накапливаются.',
 }
 const en: typeof ru = {
-  names: { 'inbound-sync': 'Node configuration', 'node-users': 'Users on nodes', 'geo-sets': 'Geo sets', 'cron-tasks': 'Scheduled tasks' },
-  descriptions: { 'inbound-sync': 'applies configuration on nodes', 'node-users': 'adds and removes users on nodes', 'geo-sets': 'fetches and checks sets', 'cron-tasks': 'subscription expiry, traffic resets, cleanup' },
+  names: { 'inbound-sync': 'Node configuration', 'node-users': 'Users on nodes', 'geo-sets': 'Geo sets', 'cron-tasks': 'Scheduled tasks', notifications: 'Notifications' },
+  descriptions: { 'inbound-sync': 'applies configuration on nodes', 'node-users': 'adds and removes users on nodes', 'geo-sets': 'fetches and checks sets', 'cron-tasks': 'subscription expiry, traffic resets, cleanup', notifications: 'Read only. Recipients and message contents are hidden.' },
   all: 'All', failedFilter: 'With failures', paused: 'Paused', running: 'Running', status: 'State', queue: 'Queue', back: 'Back to queues', day: 'Done, 24 h',
   states: { failed: 'Failed', waiting: 'Waiting', active: 'Active', delayed: 'Delayed', completed: 'Completed' },
   pause: 'Pause', resume: 'Resume', pausedNote: 'Queue paused. New jobs wait until it resumes. Active jobs continue running.',
@@ -23,8 +23,8 @@ const en: typeof ru = {
   clearNote: 'The selected failed jobs will be deleted without a retry.', nodeClearNote: 'Scheduled reconciliation will check which users still need removing from nodes.', selected: 'Jobs selected', affected: 'Jobs processed',
   empty: 'No jobs in this state', noFailed: 'No failed jobs', noQueues: 'No queues in this state',
   data: 'Data', attempts: 'Attempts', task: 'Job', op: 'Operation', reason: 'Reason', lastError: 'Last attempt error', created: 'Created', started: 'Started', finished: 'Finished', when: 'Time',
-  reasons: { timeout: 'Request timed out', refused: 'Connection refused', tls: 'TLS error', nodes: 'Some nodes did not accept the operation', failed: 'Job execution failed' },
-  operations: { addUser: 'Add user', removeUser: 'Remove user', backfillNode: 'Refresh node users', applyNodeInbounds: 'Apply configuration', fetchBuiltin: 'Fetch built-in set', fetchUrl: 'Fetch URL set', job: 'Background job' },
+  reasons: { delivery_unknown: 'Delivery unconfirmed. Retries stopped to prevent a duplicate.', timeout: 'Request timed out', refused: 'Connection refused', tls: 'TLS error', nodes: 'Some nodes did not accept the operation', failed: 'Job execution failed' },
+  operations: { near_limits_digest: 'Daily limits digest', addUser: 'Add user', removeUser: 'Remove user', backfillNode: 'Refresh node users', applyNodeInbounds: 'Apply configuration', fetchBuiltin: 'Fetch built-in set', fetchUrl: 'Fetch URL set', job: 'Background job' },
   prev: 'Previous', next: 'Next', loading: 'Loading queues…', failedRead: 'Could not read queues', offline: 'Redis unavailable', offlineBody: 'The panel cannot read queue state. Retry after the connection is restored.',
   stale: 'Failed jobs changed. Review the refreshed list and confirm again.', denied: 'Insufficient permission.', missing: 'Queue not found.', unavailable: 'Daily metrics are still accumulating.',
 }
