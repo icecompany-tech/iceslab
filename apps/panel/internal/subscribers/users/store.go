@@ -676,7 +676,8 @@ func updateHWIDDevice(
 	if err != nil {
 		return result, fmt.Errorf("touch HWID device: %w", err)
 	}
-	if touched > 0 && limit == nil {
+	result.Touched = touched > 0
+	if result.Touched && limit == nil {
 		return result, nil
 	}
 

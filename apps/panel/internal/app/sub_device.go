@@ -34,15 +34,17 @@ type deviceAuthority interface {
 }
 
 type deviceAnswer struct {
-	Status string `json:"status"`
-	Active int    `json:"active"`
-	Limit  *int32 `json:"limit"`
+	Status  string `json:"status"`
+	Active  int    `json:"active"`
+	Limit   *int32 `json:"limit"`
+	Touched bool   `json:"touched,omitempty"`
 }
 
 type deviceAnswerWire struct {
-	Status string `json:"status"`
-	Active *int   `json:"active"`
-	Limit  *int32 `json:"limit"`
+	Status  string          `json:"status"`
+	Active  *int            `json:"active"`
+	Limit   *int32          `json:"limit"`
+	Touched json.RawMessage `json:"touched,omitempty"`
 }
 
 // Registered only on the API listener that requires a client certificate.
@@ -118,5 +120,16 @@ func askDevice(ctx context.Context, client *http.Client, endpoint string, p devi
 	if err != nil || len(data) > 1024 || json.Unmarshal(data, &out) != nil || out.Active == nil || *out.Active < 0 || (out.Status == "disabled" && *out.Active != 0) || (out.Limit != nil && *out.Limit < 0) || (out.Status != "allowed" && out.Status != "disabled" && out.Status != "denied") || (out.Status == "denied" && out.Limit == nil) {
 		return result, errDeviceProtocol
 	}
-	return contract.HWIDCheck{Status: out.Status, Active: *out.Active, Limit: out.Limit}, nil
+	switch string(out.Touched) {
+	case "", "false":
+	case "true":
+		if out.Status != "allowed" {
+			return result, errDeviceProtocol
+		}
+		result.Touched = true
+	default:
+		return result, errDeviceProtocol
+	}
+	result.Status, result.Active, result.Limit = out.Status, *out.Active, out.Limit
+	return result, nil
 }

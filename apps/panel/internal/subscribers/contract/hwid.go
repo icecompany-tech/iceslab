@@ -17,9 +17,10 @@ type HWIDSnapshot struct {
 // HWIDCheck is the result of checking a device for a valid subscription token.
 // Active is zero without a device or under an unlimited policy.
 type HWIDCheck struct {
-	Status string
-	Active int
-	Limit  *int32
+	Status  string
+	Active  int
+	Limit   *int32
+	Touched bool // The authorization committed an update to an existing device.
 }
 
 // HWIDDeviceHash fingerprints an exact device identifier within one user's

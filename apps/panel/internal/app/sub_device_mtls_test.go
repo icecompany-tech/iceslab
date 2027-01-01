@@ -40,6 +40,8 @@ func (a *deviceFixtureAuthority) Authorize(_ context.Context, id uuid.UUID, hash
 	result := contract.HWIDCheck{Status: "allowed", Active: 1, Limit: &limit}
 	if device != a.expected.HWID {
 		result.Status = "denied"
+	} else {
+		result.Touched = true
 	}
 	return result, nil
 }
@@ -110,10 +112,13 @@ func TestDeviceAuthorityMutualTLS(t *testing.T) {
 	if _, err := askDevice(t.Context(), &http.Client{Transport: unauth}, endpoint, p); !errors.Is(err, errDeviceOffline) || authority.calls.Load() != 0 {
 		t.Fatal("anonymous request reached authority")
 	}
-	for _, want := range []string{"allowed", "denied"} {
+	for _, want := range []struct {
+		status  string
+		touched bool
+	}{{status: "allowed", touched: true}, {status: "denied"}} {
 		got, err := askDevice(t.Context(), client, endpoint, p)
-		if err != nil || got.Status != want || got.Active != 1 || got.Limit == nil || *got.Limit != 1 {
-			t.Fatalf("bad %s response", want)
+		if err != nil || got.Status != want.status || got.Active != 1 || got.Limit == nil || *got.Limit != 1 || got.Touched != want.touched {
+			t.Fatalf("bad %s response", want.status)
 		}
 		p.HWID = "laptop"
 	}

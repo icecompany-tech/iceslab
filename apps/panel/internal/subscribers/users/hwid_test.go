@@ -146,6 +146,27 @@ func TestHWIDPolicyTouchesAndProjectsRegisteredDevices(t *testing.T) {
 	}
 }
 
+func TestHWIDTouchReceipt(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	id, token := seedHWIDUser(t, pool)
+	runHWIDSQL(t, pool, `UPDATE users SET hwid_device_limit = 1 WHERE id = $1`, id)
+	hash, writer := users.TokenSHA256(token), users.NewHWIDWriter(pool)
+	check := func(device, wantStatus string, wantTouched bool) {
+		t.Helper()
+		result, err := writer.Authorize(ctx, id, hash, device, "touch-receipt", 10)
+		if err != nil || result.Status != wantStatus || result.Touched != wantTouched {
+			t.Fatalf("HWID touch receipt: status=%s touched=%t wantStatus=%s wantTouched=%t err=%v", result.Status, result.Touched, wantStatus, wantTouched, err)
+		}
+	}
+	check("", "disabled", false)
+	check("touch-device", "allowed", false)
+	check("touch-device", "allowed", true)
+	check("over-cap", "denied", false)
+	runHWIDSQL(t, pool, `DELETE FROM hwid_user_devices WHERE user_id = $1 AND hwid = $2`, id, "touch-device")
+	check("touch-device", "allowed", false)
+}
+
 func TestHWIDRepeatAndLastSlotDuringConcurrentAuthorization(t *testing.T) {
 	pool := testPool(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
