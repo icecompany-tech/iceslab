@@ -994,6 +994,21 @@ jobs:
           revision=$(git rev-parse HEAD)
           bundle="$RUNNER_TEMP/iceslab-go-source.tar.gz"
           python3 -I -B scripts/ops/go-source-bundle.py --revision "$revision" --output "$bundle"
+          alternate="$RUNNER_TEMP/iceslab-go-source-crlf.tar.gz"
+          GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true \
+            GIT_CONFIG_KEY_1=core.eol GIT_CONFIG_VALUE_1=crlf GIT_CONFIG_KEY_2=tar.umask GIT_CONFIG_VALUE_2=0077 \
+            python3 -I -B scripts/ops/go-source-bundle.py --revision "$revision" --output "$alternate"
+          cmp "$bundle" "$alternate"
+          cmp "$bundle.revision" "$alternate.revision"
+          # A local export filter must not silently remove part of the UI.
+          printf '%s\n' 'apps/panel-web/index.html export-ignore' >"$RUNNER_TEMP/i3-attributes"
+          rejected="$RUNNER_TEMP/i3-incomplete.tar.gz"
+          if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0="$RUNNER_TEMP/i3-attributes" \
+            python3 -I -B scripts/ops/go-source-bundle.py --revision "$revision" --output "$rejected" 2>"$RUNNER_TEMP/i3-rejected"; then
+            exit 1
+          fi
+          grep -Fxq 'go-source-bundle: production input omitted during export: apps/panel-web/index.html' "$RUNNER_TEMP/i3-rejected"
+          test ! -e "$rejected" && test ! -e "$rejected.sha256" && test ! -e "$rejected.revision"
           (
             cd "$RUNNER_TEMP"
             sha256sum -c "$(basename "$bundle").sha256"
@@ -1347,6 +1362,7 @@ jobs:
           # ownership. Keep the mock installer offline in its own network namespace.
           sudo -n unshare --net bash scripts/ops/test-go-command-routing.sh | tee "$RUNNER_TEMP/go-command-routing.log"
           grep -F -- 'PASS Go/legacy command routing' "$RUNNER_TEMP/go-command-routing.log"
+          grep -Fxc 'PASS I3 mixed revisions blocked at install and resume' "$RUNNER_TEMP/go-command-routing.log" | grep -Fx 1
           bash scripts/ops/test-go91-reverse-race.sh | tee "$RUNNER_TEMP/go91-reverse-race.log"
           grep -Fxc -- 'PASS Go91 exact-lock-recheck and pre-start guards' "$RUNNER_TEMP/go91-reverse-race.log" | grep -Fx 1
           bash scripts/ops/test-go94-pgready-race.sh | tee "$RUNNER_TEMP/go94-pgready-race.log"
@@ -1359,6 +1375,9 @@ jobs:
           done
           sudo -n bash scripts/ops/test-go-deploy-scenarios.sh | tee "$RUNNER_TEMP/go-deploy-scenarios.log"
           grep -F -- 'PASS Go deploy scenarios:' "$RUNNER_TEMP/go-deploy-scenarios.log"
+          grep -Fxc 'PASS I3 mismatched UI blocked before stopping existing services' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
+          grep -Fxc 'PASS I3 replaced image blocked and existing services restored' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
+          grep -Fxc 'PASS M2 writer and disk queue drain before upgrade, invalid history blocks switch' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
           if grep -E -- '\bSKIP:' "$RUNNER_TEMP/go-deploy-scenarios.log"; then
             echo 'unexpected deploy scenario skip' >&2
             exit 1
@@ -1534,6 +1553,8 @@ jobs:
           export ICESLAB_PERSONAL_RECEIPT_TEST_DATABASE_URL="$base/iceslab_personal_receipt_test?sslmode=disable"
           export ICESLAB_SHARED_POOL_TEST_DATABASE_URL="$base/iceslab_shared_pool_test"
           export ICESLAB_SHARED_CONFLICT_TEST_DATABASE_URL="$base/iceslab_shared_conflict_test"
+          export ICESLAB_DEDICATED_SHARED_RACE_TEST_DATABASE_URL="$base/iceslab_dedicated_shared_race_test"
+          export PANEL_TEST_DATABASE_URL="$base/iceslab_projection_test?sslmode=disable"
           export ICESLAB_SHARED_AUTH_TEST_DATABASE_URL="$base/iceslab_shared_auth_test?sslmode=disable"
           export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$base/iceslab_product_access_test"
           export ICESLAB_ASSIGNMENT_PROOF_TEST_DATABASE_URL="$base/iceslab_assignment_proof_test"
@@ -1541,6 +1562,7 @@ jobs:
           export ICESLAB_PRODUCT_ACCESS_ROLLBACK_TEST_DATABASE_URL="$base/iceslab_product_access_rollback_test"
           export ICESLAB_PRODUCT_STORE_TEST_DATABASE_URL="$base/iceslab_product_store_test"
           export ICESLAB_NATIVEGRE_TEST_DATABASE_URL="$base/iceslab_nativegre_test?sslmode=disable"
+          export HOST_CREATE_TEST_DATABASE_URL="$base/iceslab_u2_test?sslmode=disable"
           # Unlike TestRunSubDeviceJournal, this test bootstraps an empty database.
           export PANEL_SUB_RUNTIME_TEST_DATABASE_URL="$base/iceslab_sub_runtime_test?sslmode=disable"
           for db in iceslab_nativegre_river_test iceslab_address_inventory_test iceslab_node_policy_test iceslab_fleet_inventory_test \
@@ -1549,18 +1571,20 @@ jobs:
             iceslab_shared_pool_test iceslab_shared_conflict_test \
             iceslab_shared_auth_test \
             iceslab_product_access_test iceslab_assignment_proof_test iceslab_product_admissions_test \
-            iceslab_product_access_rollback_test iceslab_product_store_test iceslab_nativegre_test; do
+            iceslab_product_access_rollback_test iceslab_product_store_test iceslab_nativegre_test \
+            iceslab_u2_test iceslab_projection_test iceslab_dedicated_shared_race_test; do
             createdb "$db"
           done
           # Transactional readers require separate migrated, empty catalogs.
           # The other fixtures explicitly require pristine databases.
-          for dsn in "$ICESLAB_PERSONAL_GRANT_TEST_DATABASE_URL" "$ICESLAB_PERSONAL_RECEIPT_TEST_DATABASE_URL" "$ICESLAB_SHARED_AUTH_TEST_DATABASE_URL"; do
+          for dsn in "$ICESLAB_PERSONAL_GRANT_TEST_DATABASE_URL" "$ICESLAB_PERSONAL_RECEIPT_TEST_DATABASE_URL" "$ICESLAB_SHARED_AUTH_TEST_DATABASE_URL" "$HOST_CREATE_TEST_DATABASE_URL" "$PANEL_TEST_DATABASE_URL"; do
             ICESLAB_STAND_DATABASE_URL="$dsn" go run ./apps/panel/cmd/iceslab api migrate apps/panel/db/migrations
           done
           go test -json -count=1 -timeout=3m \
-            -run '^Test(AddressInventory.*|E4AddressInventoryOperatorRead|ScheduledAddressInventoryPostgres|NativeGRERecoveryRiverPostgres|NativeGRETransportMTLS|NativeGREInventoryTransportMTLS|NativeGREInventoryTransportRejectsOversizedBody|IP03.*|ACL01SevenCases|ConcurrentLastSlotHasOneWinner|ExitLeaseStorePostgres|ExitLeaseFirstSaleRacePostgres|VerifyAssignmentPostgres|ResolvePersonalSourcePostgres|PersonalSourceGrantPostgres|PersonalReceiptFencingPostgres|SharedPoolStorePostgres|SharedExitConflictPostgres|SharedAuthorizationPostgres|SharedAuthorityExactBinding|SharedPoolStrictRequests|SharedPoolAdminSessionAndOrigin|SharedPoolSuccessAndErrorContract|SharedPoolOperatorOpenAPI|SharedSourceTicketIdentity|SharedSourceChangesAndIsolation|E4ProductAccessOperatorReadWrite|ProductBindingAdmissionsPostgres|ManagedProductNarrowsSubscriptionAndOperatorEndpoints|ProductAccessRollbackAndPrivateLeasePostgres|ProductAccessSessionAndStrictBody|ProductAccessInputsAndOwnership|ProductAccessViewAndNodeEffects|ProductAccessStorePostgres|InboundRosterBatchPreservesOnlyCompleteAddresslessGrants|InboundRosterRequiresExactRevisionRefusal|ReconcileOnlyRefusedRosterRows|SubRequireProductAccess|RequireProductAccessColdStart|ManagedProductPostgresOperatorCatalog|ProductAccessWireNormalizesExpiryAndNeverExpandsExpiredGrant|PersonalChangeStrictInput|PersonalSourceProjectionRequiresCurrentReceipt|PersonalSourceWireStaysPrivateForOlderReaders|PersonalSourceSubscriptionOnlyAfterExactProof|AddressSnapshotJSON|AssessAddressSources)$' \
+            -run '^Test(AddressInventory.*|E4AddressInventoryOperatorRead|ScheduledAddressInventoryPostgres|LastHostAtomicCleanup|LastHostConcurrentCleanup|NativeGRERecoveryRiverPostgres|NativeGRETransportMTLS|NativeGREInventoryTransportMTLS|NativeGREInventoryTransportRejectsOversizedBody|IP03.*|ACL01SevenCases|ConcurrentLastSlotHasOneWinner|ExitLeaseStorePostgres|ExitLeaseFirstSaleRacePostgres|VerifyAssignmentPostgres|ResolvePersonalSourcePostgres|PersonalSourceGrantPostgres|PersonalReceiptFencingPostgres|SharedPoolStorePostgres|SharedExitConflictPostgres|DedicatedSharedNodeRacePersistencePostgres|DedicatedSelection|LeaseReleaseRechecksCleanupProof|DedicatedSharedRecovery|SharedAuthorizationPostgres|SharedAuthorityExactBinding|SharedPoolStrictRequests|SharedPoolAdminSessionAndOrigin|SharedPoolSuccessAndErrorContract|SharedPoolOperatorOpenAPI|SharedSourceTicketIdentity|SharedSourceChangesAndIsolation|E4ProductAccessOperatorReadWrite|ProductBindingAdmissionsPostgres|ManagedProductNarrowsSubscriptionAndOperatorEndpoints|ProductAccessRollbackAndPrivateLeasePostgres|ProductAccessSessionAndStrictBody|ProductAccessInputsAndOwnership|ProductAccessViewAndNodeEffects|ProductAccessStorePostgres|InboundRosterBatchPreservesOnlyCompleteAddresslessGrants|InboundRosterRequiresExactRevisionRefusal|ReconcileOnlyRefusedRosterRows|SubRequireProductAccess|RequireProductAccessColdStart|ManagedProductPostgresOperatorCatalog|ProductAccessWireNormalizesExpiryAndNeverExpandsExpiredGrant|PersonalChangeStrictInput|PersonalSourceProjectionRequiresCurrentReceipt|PersonalSourceWireStaysPrivateForOlderReaders|PersonalSourceSubscriptionOnlyAfterExactProof|AddressSnapshotJSON|AssessAddressSources)$' \
             ./apps/panel/parity ./apps/panel/internal/app ./apps/panel/internal/fleet/contract \
             ./apps/panel/internal/provisioning/exitrights ./apps/panel/internal/subscribers/contract ./apps/panel/internal/subscribers/contract/productaccess ./apps/panel/internal/delivery/mirror ./apps/panel/internal/provisioning/membership ./apps/panel/internal/platform/settings ./apps/panel/internal/delivery/snapshot ./packages/contract \
+            ./apps/panel/internal/catalog/hostcreate \
             | tee "$RUNNER_TEMP/address-inventory.jsonl"
           # TestE4PersonalDeliveryPostgres uses the same DSN variable and the
           # same database name as TestE4ProductAccessOperatorReadWrite, but its
@@ -1594,7 +1618,7 @@ jobs:
           if runs != 1 or passes != 1:
               raise SystemExit(f"expected exactly one personal delivery run/pass, got run={runs} pass={passes}")
           PY
-          for test_name in TestE4SharedPoolOperatorPostgres TestE4SharedDeliveryPostgres TestE4SharedRecoveryPostgres TestE4SharedRecoveryBatchPostgres TestE4NativeGREJournalMTLS; do
+          for test_name in TestE4SharedPoolOperatorPostgres TestE4SharedDeliveryPostgres TestE4SharedRecoveryPostgres TestE4SharedRecoveryBatchPostgres TestE4NativeGREJournalMTLS TestE4HostSelectionPostgres TestE4TokenRightsPostgres TestE4DedicatedCascadePostgres TestE4DedicatedRetirementPostgres TestE4DedicatedOperatorPostgres TestE4RegionalDeliveryPostgres TestTemplatePreviewIsIsolated TestDownloadHistoryCrash TestE4CredentialRotationPostgres; do
             # withProductAccessOperator deliberately accepts only this canonical
             # loopback database name. Recreate it before every shared E4 test.
             dropdb --if-exists iceslab_product_access_test
@@ -1625,7 +1649,35 @@ jobs:
                   "TestE4SharedDeliveryPostgres/ordinary_personal_revoke_removes_shared_publication",
               },
               "TestE4NativeGREJournalMTLS": {"TestE4NativeGREJournalMTLS"},
+              "TestE4DedicatedCascadePostgres": {"TestE4DedicatedCascadePostgres"},
+              "TestE4DedicatedRetirementPostgres": {"TestE4DedicatedRetirementPostgres"},
+              "TestE4DedicatedOperatorPostgres": {"TestE4DedicatedOperatorPostgres"},
+              "TestE4RegionalDeliveryPostgres": {"TestE4RegionalDeliveryPostgres"},
+              "TestTemplatePreviewIsIsolated": {"TestTemplatePreviewIsIsolated"},
+              "TestDownloadHistoryCrash": {"TestDownloadHistoryCrash"},
+              "TestE4CredentialRotationPostgres": {"TestE4CredentialRotationPostgres"},
               "TestE4SharedRecoveryBatchPostgres": {"TestE4SharedRecoveryBatchPostgres"},
+              "TestE4HostSelectionPostgres": {
+                  "TestE4HostSelectionPostgres",
+                  "TestE4HostSelectionPostgres/hosts",
+                  "TestE4HostSelectionPostgres/hosts/profile",
+                  "TestE4HostSelectionPostgres/hosts/host",
+                  "TestE4HostSelectionPostgres/bindings",
+                  "TestE4HostSelectionPostgres/profiles",
+                  "TestE4HostSelectionPostgres/nodes",
+                  "TestE4HostSelectionPostgres/narrow_legacy_squad_on_one_profile",
+              },
+              "TestE4TokenRightsPostgres": {
+                  "TestE4TokenRightsPostgres",
+                  "TestE4TokenRightsPostgres/omitted_scopes",
+                  "TestE4TokenRightsPostgres/empty_scopes",
+                  "TestE4TokenRightsPostgres/selection_without_scopes",
+                  "TestE4TokenRightsPostgres/limited",
+                  "TestE4TokenRightsPostgres/empty_operations",
+                  "TestE4TokenRightsPostgres/full_and_legacy",
+                  "TestE4TokenRightsPostgres/full_and_legacy/explicit",
+                  "TestE4TokenRightsPostgres/full_and_legacy/legacy",
+              },
               "TestE4SharedRecoveryPostgres": {
                   "TestE4SharedRecoveryPostgres",
                   "TestE4SharedRecoveryPostgres/foreign_origin_403_no_mutation",
@@ -1661,12 +1713,24 @@ jobs:
           done
           export ICESLAB_NATIVEGRE_TEST_DATABASE_URL="$base/iceslab_nativegre_test?sslmode=disable"
           export ICESLAB_AWG_PORTS_TEST_DATABASE_URL="$base/iceslab_awg_ports_test"
-          for native_test in TestNativeGREPostgresStore TestNativeGREConcurrentAdmissionPostgres TestAWGPortsSchemaPostgres; do
+          export ICESLAB_DEDICATED_SCHEMA_TEST_DATABASE_URL="$base/iceslab_dedicated_schema_test"
+          export ICESLAB_DEDICATED_EXPIRY_TEST_DATABASE_URL="$base/iceslab_dedicated_expiry_test"
+          export ICESLAB_REGION_POOL_TEST_DATABASE_URL="$base/iceslab_region_pool_test"
+          for native_test in TestNativeGREPostgresStore TestNativeGREConcurrentAdmissionPostgres TestAWGPortsSchemaPostgres TestDedicatedCascadesSchemaPostgres TestDedicatedExpirySchedulerPostgres TestRegionPoolPostgres; do
             db=iceslab_nativegre_test
             package=apps/panel/internal/provisioning/nativegre
             if [[ "$native_test" == TestAWGPortsSchemaPostgres ]]; then
               db=iceslab_awg_ports_test
               package=apps/panel/internal/platform/schema
+            elif [[ "$native_test" == TestDedicatedCascadesSchemaPostgres ]]; then
+              db=iceslab_dedicated_schema_test
+              package=apps/panel/internal/platform/schema
+            elif [[ "$native_test" == TestRegionPoolPostgres ]]; then
+              db=iceslab_region_pool_test
+              package=apps/panel/internal/app
+            elif [[ "$native_test" == TestDedicatedExpirySchedulerPostgres ]]; then
+              db=iceslab_dedicated_expiry_test
+              package=apps/panel/internal/app
             fi
             dropdb --if-exists "$db"
             createdb "$db"
@@ -1702,6 +1766,9 @@ jobs:
                   "reversed_roles_on_shared_nodes",
                   "same_pair_with_disjoint_replacement_nodes",
               ),
+              "TestDedicatedCascadesSchemaPostgres": (),
+              "TestDedicatedExpirySchedulerPostgres": (),
+              "TestRegionPoolPostgres": (),
           }
           expected = {parent} | {f"{parent}/{child}" for child in children[parent]}
           runs = {name: 0 for name in expected}
@@ -1765,6 +1832,9 @@ jobs:
               "apps/panel/internal/provisioning/exitrights": [
                   "TestACL01SevenCases",
                   "TestConcurrentLastSlotHasOneWinner",
+                  "TestDedicatedSelection",
+                  "TestLeaseReleaseRechecksCleanupProof",
+                  "TestDedicatedSharedRecovery",
                   "TestIP03Balances300UsersAcrossFourEqualAddresses",
                   "TestIP03RejectsThe401stUserAtCapacity",
                   "TestIP03RestoreAndRecoverOnlyFailedAddress",
@@ -1795,6 +1865,7 @@ jobs:
                   "TestSharedPoolStorePostgres",
                   "TestSharedPoolStorePostgres/grant_withdrawn_while_waiting_for_pool_lock",
                   "TestSharedPoolStorePostgres/recovery_missing_address_two_batches",
+                  "TestDedicatedSharedNodeRacePersistencePostgres",
                   "TestSharedExitConflictPostgres",
                   "TestSharedExitConflictPostgres/separate_addresses_same_node",
                   "TestSharedExitConflictPostgres/rejected_catalog_replacement_is_atomic",
@@ -1813,6 +1884,7 @@ jobs:
               ],
               "apps/panel/internal/platform/settings": ["TestSubRequireProductAccess"],
               "apps/panel/internal/delivery/snapshot": ["TestManagedProductPostgresOperatorCatalog", "TestProductAccessWireNormalizesExpiryAndNeverExpandsExpiredGrant", "TestPersonalSourceWireStaysPrivateForOlderReaders"],
+              "apps/panel/internal/catalog/hostcreate": ["TestLastHostAtomicCleanup", "TestLastHostConcurrentCleanup"],
               "packages/contract": ["TestAddressSnapshotJSON", "TestAssessAddressSources"],
           }
           runs = Counter()
@@ -1835,6 +1907,24 @@ jobs:
                   if test is not None and runs[key] != 1:
                       raise SystemExit(f"expected exactly one RUN for {key}, got {runs[key]}")
           PY
+
+      - name: Require GRE activation stand and mTLS readiness in a private netns
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -f -- "$tmp/parity.test"; rmdir -- "$tmp"' EXIT
+          go test -mod=readonly -buildvcs=false -c -o "$tmp/parity.test" ./apps/panel/parity
+          # The checkout and test binary run only after dropping privileges.
+          sudo -n /usr/bin/unshare --net -- /bin/bash -euc '
+            /usr/sbin/ip link set lo up
+            for octet in 11 12 13 14 15 16 17; do
+              /usr/sbin/ip addr add "192.0.2.$octet/32" dev lo
+            done
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" PATH="$4" \
+              /bin/bash scripts/ops/test-e4-gre-activation.sh "$5"
+          ' gre-isolated "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$tmp/parity.test"
 
       - name: Test metrics cache with a dedicated Redis
         working-directory: apps/panel
@@ -2108,6 +2198,9 @@ jobs:
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficResets
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficSwitchToRollingWaitsFromLateCalendarReset
           run_isolated_test iceslab_schedule_slots_test ICESLAB_SCHEDULE_SLOTS_TEST_DATABASE_URL ./internal/app TestStandSchedulerLegacySlots
+          run_isolated_test iceslab_schedule_owner_test ICESLAB_SCHEDULE_OWNER_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleOwnerChanged '?sslmode=disable'
+          run_isolated_test iceslab_digest_handoff_test ICESLAB_DIGEST_HANDOFF_TEST_DATABASE_URL ./internal/app TestScheduleDigestHandoff
+          run_isolated_test iceslab_digest_crash_test ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleDigestCrash '?sslmode=disable'
           run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionKeepsOldAndDropsDeletedHost
           run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionDeleteAutoRefresh
           run_isolated_test iceslab_sub_runtime_test PANEL_SUB_RUNTIME_TEST_DATABASE_URL ./internal/app TestRunSubDeviceJournal '?sslmode=disable'
