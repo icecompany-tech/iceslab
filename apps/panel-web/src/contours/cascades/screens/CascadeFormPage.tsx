@@ -6,6 +6,7 @@ import { EntryStep } from '@/contours/cascades/components/EntryStep'
 import { ExitStep } from '@/contours/cascades/components/ExitStep'
 import { LinkStep } from '@/contours/cascades/components/LinkStep'
 import { PushPanel, SubscribersPanel, TunnelsPanel } from '@/contours/cascades/components/SidePanels'
+import RegionalPoolPanel from '@/contours/cascades/components/RegionalPoolPanel'
 import { TransitStep } from '@/contours/cascades/components/TransitStep'
 import styles from '@/contours/cascades/components/cascades.module.css'
 import { DICT } from '@/contours/cascades/dict'
@@ -16,6 +17,7 @@ import { exitSelection, type Blocker } from '@/contours/cascades/lib/draft'
 import { buildFlow } from '@/contours/cascades/lib/flow'
 import { refusalCount } from '@/contours/cascades/lib/refusal'
 import { useDict, useLocale } from '@/lib/i18n'
+import { useSession } from '@/lib/auth/session'
 import { failureText } from '@/lib/net/messages'
 import { cascadeStatusView } from '@/lib/old/cascadeStatus'
 import type { Cascade } from '@/lib/old/cascades'
@@ -139,6 +141,7 @@ function Steps({ form }: { form: CascadeForm }) {
 
 function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascadeForm>[0]) {
   const words = useDict(DICT)
+  const session = useSession()
   const navigate = useNavigate()
   const form = useCascadeForm({ cascade, cascades, fields, nodes })
   const [deleting, setDeleting] = useState(false)
@@ -168,7 +171,7 @@ function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascade
             </Button>
           )}
           <Button size="md" onClick={() => void navigate('/cascades')}>{words.cancel}</Button>
-          <Button size="md" icon={cascade === null ? <Icon name="plus" /> : undefined} variant="primary" loading={form.saving} disabled={form.blocker !== null || form.untouched} onClick={form.save}>
+          <Button size="md" icon={cascade === null ? <Icon name="plus" /> : undefined} variant="primary" loading={form.saving} disabled={form.blocker !== null || form.untouched || form.serverChanged} onClick={form.save}>
             {saveWord}
           </Button>
         </div>
@@ -194,10 +197,12 @@ function Form({ cascade, cascades, fields, nodes }: Parameters<typeof useCascade
             <p className={styles.note}>{words.stateHint}</p></>}
           </section>
           <section className={styles.chainSteps}><header><h2>{words.chainTitle}</h2><p className={styles.note}>{words.chainHelp}</p></header><Steps form={form} /></section>
+          {form.serverChanged && <p className={styles.formBlocker}>{words.serverChanged}</p>}
           {form.blocker && draft.name.trim() && !form.untouched && <p className={styles.formBlocker}>{blockerWords(form.blocker, words)}</p>}
         </div>
         <div className={styles.right}>
           <SubscribersPanel form={form} />
+          {cascade !== null && session.data?.role === 'admin' && <RegionalPoolPanel cascade={cascade} nodes={nodes} editable={form.untouched} />}
           {cascade !== null && <PushPanel form={form} cascade={cascade} />}
           {cascade !== null && <TunnelsPanel form={form} cascade={cascade} />}
         </div>

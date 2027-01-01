@@ -1,5 +1,5 @@
 import { useOpenSteps } from '@/ui/Step/useOpenSteps'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCreateCascade, useEntryFacts, useOutbounds, useRoutePolicies, useUpdateCascade } from '@/contours/cascades/hooks/useCascades'
 import { cascadeCreateBody, cascadeUpdateBody, isUntouched } from '@/contours/cascades/lib/cascadeBody'
@@ -48,6 +48,11 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
 
   const [initial, setInitial] = useState<CascadeDraft>(() => (cascade ? draftOfCascade(cascade, nodeById, entryPolicyKnown) : newDraft(entryPolicyKnown)))
   const [draft, setDraft] = useState<CascadeDraft>(initial)
+  const initialRef = useRef(initial)
+  const draftRef = useRef(draft)
+  const serverKey = useRef(cascade ? JSON.stringify(cascade) : null)
+  const [serverKeyState, setServerKeyState] = useState(cascade ? JSON.stringify(cascade) : null)
+  const [serverChanged, setServerChanged] = useState(false)
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [ask, setAsk] = useState<EntryAsk | null>(null)
@@ -58,6 +63,33 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
     setRefusal(null)
     setFailure(null)
   }
+  useEffect(() => {
+    initialRef.current = initial
+    draftRef.current = draft
+  }, [initial, draft])
+
+  useEffect(() => {
+    if (!cascade) return
+    const nextKey = JSON.stringify(cascade)
+    if (nextKey === serverKey.current) return
+    serverKey.current = nextKey
+    setServerKeyState(nextKey)
+    const currentInitial = initialRef.current
+    const currentDraft = draftRef.current
+    if (!isUntouched(cascadeUpdateBody(currentInitial, currentDraft))) {
+      // Keep a live operator draft visible, but never let it overwrite a newer server composition.
+      setAsk(null)
+      consented.current.clear()
+      setServerChanged(true)
+      return
+    }
+    const next = draftOfCascade(cascade, nodeById, entryPolicyKnown)
+    initialRef.current = next
+    draftRef.current = next
+    setInitial(next)
+    setDraft(next)
+    setServerChanged(false)
+  }, [cascade, nodeById, entryPolicyKnown])
   const patch = (next: Partial<CascadeDraft>) => {
     clear()
     setDraft((d) => ({ ...d, ...next }))
@@ -91,6 +123,9 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
   const body = cascade ? cascadeUpdateBody(initial, draft) : null
   const blocker = firstBlocker(draft, nodeName, !body || !!body.directions || body.enabled === true)
   const untouched = body !== null && isUntouched(body)
+  // The effect records this after the render. Keep the guard effective during that render too.
+  const serverSnapshotChanged = cascade !== null && JSON.stringify(cascade) !== serverKeyState && !untouched
+  const blockedByServer = serverChanged || serverSnapshotChanged
   const saving = create.isPending || update.isPending
 
   const entryIds = useMemo(() => draft.pools[0]?.nodeIds.filter(Boolean) ?? [], [draft.pools])
@@ -114,11 +149,33 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
   }
 
   const sendUpdate = (confirmed: boolean) => {
+    if (blockedByServer) {
+      setAsk(null)
+      consented.current.clear()
+      return
+    }
+    const requestServerKey = cascade ? JSON.stringify(cascade) : null
+    const requestDraftKey = JSON.stringify(draft)
     update.mutate(cascadeUpdateBody(initial, draft, confirmed), {
       onSuccess: (saved) => {
+        const savedKey = JSON.stringify(saved)
+        const serverStillMatchesRequest = serverKey.current === requestServerKey
+        const serverAlreadyShowsOwnWrite = serverKey.current === savedKey
+        const draftStillMatchesRequest = JSON.stringify(draftRef.current) === requestDraftKey
+        if (!serverAlreadyShowsOwnWrite && (!serverStillMatchesRequest || !draftStillMatchesRequest)) {
+          setAsk(null)
+          consented.current.clear()
+          setServerChanged(true)
+          return
+        }
         const next = draftOfCascade(saved, nodeById, entryPolicyKnown)
+        serverKey.current = savedKey
+        setServerKeyState(savedKey)
+        initialRef.current = next
+        draftRef.current = next
         setInitial(next)
         setDraft(next)
+        setServerChanged(false)
         toast.show(words.saved)
       },
       onError: (err) => onRefused(err, confirmed),
@@ -126,7 +183,7 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
   }
 
   const save = () => {
-    if (blocker || untouched || saving) return
+    if (blocker || untouched || saving || blockedByServer) return
     clear()
     consented.current.clear()
     if (!cascade) {
@@ -144,7 +201,11 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
 
   /** A consent lives for one request; the chain of questions restarts with every press of Save. */
   const agree = () => {
-    if (!ask) return
+    if (!ask || blockedByServer) {
+      setAsk(null)
+      consented.current.clear()
+      return
+    }
     consented.current.add(ask.kind === 'entryChange' ? 'ENTRY_CHANGE_DROPS_USERS' : 'ENTRY_NODES_DROPPED')
     setAsk(null)
     sendUpdate(true)
@@ -181,6 +242,7 @@ export function useCascadeForm({ cascade, cascades, fields, nodes }: CascadeForm
     toggleStep: steps.toggle,
     blocker,
     untouched,
+    serverChanged: blockedByServer,
     saving,
     save,
   }

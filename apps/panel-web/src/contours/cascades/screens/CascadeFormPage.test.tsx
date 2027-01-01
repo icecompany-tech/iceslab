@@ -115,6 +115,53 @@ describe('CascadeFormPage', () => {
     await waitFor(() => expect(save.disabled).toBe(true))
   })
 
+  it('keeps a dirty draft when a newer cascade composition arrives', async () => {
+    server()
+    const rendered = page()
+    const name = await screen.findByLabelText(/Имя/) as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'local-draft' } })
+    await waitFor(() => expect(name.value).toBe('local-draft'))
+    rendered.client.setQueryData(['cascades'], {
+      cascades: [cascade({ name: 'remote-change', updatedAt: '2026-11-07T00:00:00Z', positions: [{ position: 0, nodeIds: ['n3'], entryProtocol: 'xray', linkProtocol: 'vless', linkParams: null }] })],
+      fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'],
+    })
+    await waitFor(() => expect(name.value).toBe('local-draft'))
+    expect(screen.getByText(/Каскад изменился на сервере/)).toBeTruthy()
+    expect((await saveLive()).disabled).toBe(true)
+    expect(screen.getByText('remote-change')).toBeTruthy()
+  })
+
+  it('ignores a delayed PUT response after a newer background composition', async () => {
+    const old = cascade()
+    const remote = cascade({ name: 'remote-change', updatedAt: '2026-11-07T00:00:00Z', positions: [{ position: 0, nodeIds: ['n3'], entryProtocol: 'xray', linkProtocol: 'vless', linkParams: null }] })
+    let remoteVisible = false
+    server({
+      'GET /api/cascades': () => ({ body: { cascades: [remoteVisible ? remote : old], fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'] } }),
+    })
+    let resolvePut: ((response: Response) => void) | undefined
+    const baseFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://panel.test')
+      if (url.pathname === '/api/cascades/c1' && (init?.method ?? 'GET') === 'PUT') {
+        return new Promise<Response>((resolve) => { resolvePut = resolve })
+      }
+      return baseFetch(input, init)
+    }))
+    const rendered = page()
+    const name = await screen.findByLabelText(/Имя/) as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'local-draft' } })
+    await userEvent.click(await saveLive())
+    await waitFor(() => expect(resolvePut).toBeTypeOf('function'))
+    remoteVisible = true
+    rendered.client.setQueryData(['cascades'], { cascades: [remote], fields: ['entryPolicy', 'directions[].linkProtocol', 'directions[].outboundId'] })
+    await screen.findByText('remote-change')
+    resolvePut!(new Response(JSON.stringify(old), { status: 200, headers: { 'content-type': 'application/json' } }))
+    await waitFor(() => expect(rendered.client.isMutating()).toBe(0))
+    await screen.findByText(/Каскад изменился на сервере/)
+    expect((screen.getByLabelText(/Имя/) as HTMLInputElement).value).toBe('local-draft')
+    expect((await saveLive()).disabled).toBe(true)
+  })
+
   it('shows GRE beside Direct/AWG without offering an unsupported save', async () => {
     server()
     page()

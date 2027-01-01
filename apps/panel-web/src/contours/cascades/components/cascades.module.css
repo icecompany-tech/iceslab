@@ -369,6 +369,17 @@
   line-height: var(--leading-base);
 }
 
+.regionalPool label {
+  min-width: min(100%, var(--size-field));
+  max-width: 100%;
+}
+
+.regionalPool select {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .pool {
   display: flex;
   flex-direction: column;
