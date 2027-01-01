@@ -144,34 +144,33 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 		subscriptionUnavailable(w)
 		return
 	}
+	now := h.clock.Now()
+	accessErr := h.held.RecheckSubscriptionAccess(p, now)
+	var refusal *kernel.Refusal
+	if accessErr != nil && (!errors.As(accessErr, &refusal) || refusal.Code != "FORBIDDEN") {
+		if pageRequest && refusal != nil && refusal.Code == "NOT_FOUND" {
+			h.missingPage(w, r, q, pageAPI)
+			return
+		}
+		writeSubscriptionError(w, accessErr, p.Format, q.Template)
+		return
+	}
 	var limit *int
 	if check.Limit != nil {
 		n := int(*check.Limit)
 		limit = &n
 	}
 	publicsub.SetHWID(w.Header(), check.Active, limit)
-	if check.Status == "denied" && limit != nil {
+	if check.Status == "denied" && limit != nil && (refusal == nil || refusal.Fields["reason"] != "REVOKED") {
 		publicsub.HWIDDenied(check.Active, *limit).Write(w)
 		return
 	}
-	now := h.clock.Now()
-	if err = p.SubscriptionAccess(); err != nil {
-		var refusal *kernel.Refusal
-		if pageRequest && errors.As(err, &refusal) && refusal.Code == "FORBIDDEN" {
-			if reason, ok := refusal.Fields["reason"].(string); ok {
-				h.subscriberPage(w, r, q, p, token, strings.ToLower(reason), pageAPI, now)
-				return
-			}
-		}
-		writeSubscriptionError(w, err, p.Format, q.Template)
-		return
-	}
-	if p.User.ExpireAt != nil && !p.User.ExpireAt.After(now) {
-		if pageRequest {
-			h.subscriberPage(w, r, q, p, token, "expired", pageAPI, now)
+	if accessErr != nil {
+		if reason, ok := refusal.Fields["reason"].(string); pageRequest && ok {
+			h.subscriberPage(w, r, q, p, token, strings.ToLower(reason), pageAPI, now)
 			return
 		}
-		publicsub.Forbidden("EXPIRED").Write(w)
+		writeSubscriptionError(w, accessErr, p.Format, q.Template)
 		return
 	}
 	if pageRequest {

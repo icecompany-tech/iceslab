@@ -82,11 +82,45 @@ func (m *Mirror) Prepare(token string, req ClientRequest) (Prepared, error) {
 	return Prepared{Subscriber: s, Format: format, request: req, frame: loadFrame}, nil
 }
 
-func (s Subscriber) SubscriptionAccess() error {
-	if s.User.RevokedAt != nil {
+// RecheckSubscriptionAccess checks the current owner and account state while
+// leaving the prepared selection and its permissions pinned to the old snapshot.
+func (m *Mirror) RecheckSubscriptionAccess(p Prepared, now time.Time) error {
+	m.mu.RLock()
+	current, found := m.users[p.User.TokenSHA256]
+	unavailable := m.fingerprint == "" || m.expiredLocked(m.clock.Now())
+	m.mu.RUnlock()
+
+	if unavailable {
+		return ErrCatalogUnavailable
+	}
+	if !found || p.User.TokenSHA256 == "" || current.ID != p.User.ID {
+		return fmt.Errorf("recheck subscription owner: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
+	}
+	if current.RevokedAt != nil {
 		return denied("REVOKED")
 	}
-	switch s.User.Status {
+	if err := p.SubscriptionAccess(); err != nil {
+		return err
+	}
+	if err := subscriptionAccess(current); err != nil {
+		return err
+	}
+	if (p.User.ExpireAt != nil && !p.User.ExpireAt.After(now)) ||
+		(current.ExpireAt != nil && !current.ExpireAt.After(now)) {
+		return denied("EXPIRED")
+	}
+	return nil
+}
+
+func (s Subscriber) SubscriptionAccess() error {
+	return subscriptionAccess(s.User)
+}
+
+func subscriptionAccess(user contract.UserRecord) error {
+	if user.RevokedAt != nil {
+		return denied("REVOKED")
+	}
+	switch user.Status {
 	case "active":
 	case "expired":
 		return denied("EXPIRED")
