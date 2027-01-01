@@ -593,11 +593,19 @@ describe('UsersPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /Сквады, premium/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Снять все' }))
     await userEvent.keyboard('{Escape}')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    const save = await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Снять все' })).toBeNull()
+      const button = within(dialog).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
+      expect(button.disabled).toBe(false)
+      return button
+    })
+    await userEvent.click(save)
     const confirm = (await screen.findAllByRole('dialog')).at(-1) as HTMLElement
     expect(confirm.textContent).toMatch(/сервер назначит All.*прежнее сужение.*premium/i)
+    expect(s.writes()).toEqual([])
     await userEvent.click(within(confirm).getByRole('button', { name: 'Сохранить' }))
-    await waitFor(() => expect(s.writes()[0]?.body).toEqual({ groupIds: [] }))
+    await waitFor(() => expect(s.writes()).toHaveLength(1))
+    expect(s.writes()[0]?.body).toEqual({ groupIds: [] })
   })
 
   it('an old preset can only be cleared, and clearing sends both nulls', async () => {
