@@ -38,6 +38,11 @@ func (a *startupAWG) close() {
 func configureStartupAWG(logger *slog.Logger, panelPin string, cfg amneziawg.Config) (*startupAWG, error) {
 	raw, enabled := os.LookupEnv("NODE_AWG_DEVICES")
 	dir, configured := os.LookupEnv("NODE_AWG_DEVICE_KEY_DIR")
+	digest, pinned := os.LookupEnv("NODE_AWG_DEVICE_NFT_SHA256")
+	iface, leased := os.LookupEnv("NODE_AWG_DEVICE_LEASE_INTERFACE")
+	if pinned != leased || leased && (!enabled || !configured || iface == "" || digest == "") {
+		return nil, errAWGStartup
+	}
 	if !enabled && !configured {
 		if _, err := os.Stat(cfg.AwgBin); err != nil {
 			if amneziawg.DeviceScopePresent(cfg.ConfigPath) {
@@ -55,7 +60,7 @@ func configureStartupAWG(logger *slog.Logger, panelPin string, cfg amneziawg.Con
 	}
 	pairs, ok := parseDeviceBindings(raw)
 	pin, err := hex.DecodeString(panelPin)
-	if !ok || dir == "" || err != nil || len(pin) != sha256.Size || strings.Trim(panelPin, "0") == "" {
+	if !ok || leased && (len(pairs) == 2) != (iface == "awg0,awg3") || dir == "" || err != nil || len(pin) != sha256.Size || strings.Trim(panelPin, "0") == "" {
 		return nil, errAWGStartup
 	}
 	// Only these managed units (awg0 and its awg3 sibling) have the
@@ -77,6 +82,9 @@ func configureStartupAWG(logger *slog.Logger, panelPin string, cfg amneziawg.Con
 	devices, err := server.NewAWGDevicesConfig(pairs[0][0], pairs[0][1], cfg, logger)
 	if err == nil && len(pairs) == 2 {
 		devices, err = devices.WithSecondBinding(pairs[1][0], pairs[1][1])
+	}
+	if err == nil && leased {
+		devices, err = devices.WithManagedDeviceLeases(iface, digest)
 	}
 	if err != nil {
 		_ = keys.Close()

@@ -208,6 +208,11 @@ func main() {
 			serverCfg.NativeGREInventory = source
 		}
 	}
+	if err := server.ConfigurePortCleanup(&serverCfg, os.LookupEnv); err != nil {
+		logger.Error("invalid AWG port receipt configuration")
+		awg.close()
+		os.Exit(1)
+	}
 	srv, err := server.New(serverCfg)
 	if err != nil && serverCfg.GRE != nil {
 		logger.Warn("GRE control unavailable", "err", err)

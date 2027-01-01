@@ -180,6 +180,7 @@ func TestAWGStartupRejectsIncompleteOrMalformedSettings(t *testing.T) {
 func unsetAWGStartupEnv(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{
+		"NODE_AWG_DEVICE_NFT_SHA256", "NODE_AWG_DEVICE_LEASE_INTERFACE",
 		"NODE_AWG_DEVICES", "NODE_AWG_DEVICE_KEY_DIR", "AMNEZIAWG_BIN",
 		"AMNEZIAWG_QUICK_BIN", "SYSTEMCTL_BIN", "AMNEZIAWG_INTERFACE",
 	} {

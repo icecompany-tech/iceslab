@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -47,6 +48,10 @@ type awgDevicesReceipt struct {
 // awgDevicesReconcileHandler applies snapshots for users already authorized by
 // the panel, within the fixed scope supplied by its caller.
 func (s *Server) awgDevicesReconcileHandler(bindings [2]awgDevicesBinding, adapter *amneziawg.Adapter) http.HandlerFunc {
+	return s.awgDeviceHandler(bindings, adapter, false)
+}
+
+func (s *Server) awgDeviceHandler(bindings [2]awgDevicesBinding, adapter *amneziawg.Adapter, leased bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if s.cfg.Payload == nil || !pinnedPanelClient(r, s.cfg.Payload.PanelClientFingerprint) {
@@ -72,7 +77,23 @@ func (s *Server) awgDevicesReconcileHandler(bindings [2]awgDevicesBinding, adapt
 			}
 			return
 		}
-		cmd, err := decodeAWGDevices(raw)
+		if leased && r.URL.Path == awgDeviceLeaseCheckPath {
+			checkAWGDeviceLease(w, r, raw, bindings, adapter)
+			return
+		}
+		var cmd awgDevicesCommand
+		var lease awgDeviceLeaseCommand
+		var receiptOnly bool
+		if leased {
+			lease, err = decodeAWGDeviceLease(raw, time.Now())
+			if errors.Is(err, errLeaseReceiptOnly) {
+				receiptOnly = true
+				err = nil
+			}
+			cmd = lease.snapshot
+		} else {
+			cmd, err = decodeAWGDevices(raw)
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_BODY", "invalid AWG device snapshot")
 			return
@@ -82,9 +103,13 @@ func (s *Server) awgDevicesReconcileHandler(bindings [2]awgDevicesBinding, adapt
 			writeError(w, http.StatusForbidden, "AWG_DEVICES_SCOPE", "AWG device snapshot is outside the configured scope")
 			return
 		}
-		err = adapter.ApplyBindingDeviceSnapshotWithDigest(binding.bindingID.String(), amneziawg.UserDeviceSet{
-			UserID: cmd.user.String(), Version: uint64(cmd.version), Devices: cmd.devices,
-		}, cmd.bindingDigest)
+		sum := sha256.Sum256(raw)
+		set := amneziawg.UserDeviceSet{UserID: cmd.user.String(), Version: uint64(cmd.version), Devices: cmd.devices}
+		if leased {
+			err = adapter.ApplyBindingDeviceLease(r.Context(), binding.bindingID.String(), set, cmd.bindingDigest, amneziawg.DeviceLeaseTiming{Previous: lease.previousExpiresAt, Expires: lease.expiresAt, Request: sum, ReceiptOnly: receiptOnly})
+		} else {
+			err = adapter.ApplyBindingDeviceSnapshotWithDigest(binding.bindingID.String(), set, cmd.bindingDigest)
+		}
 		if errors.Is(err, amneziawg.ErrMultiDeviceInvalid) {
 			writeError(w, http.StatusBadRequest, "AWG_DEVICES_INVALID", "invalid AWG device snapshot")
 			return
@@ -93,10 +118,40 @@ func (s *Server) awgDevicesReconcileHandler(bindings [2]awgDevicesBinding, adapt
 			writeError(w, http.StatusConflict, "AWG_DEVICES_CONFLICT", "AWG device snapshot could not be applied")
 			return
 		}
-		sum := sha256.Sum256(raw)
-		writeJSON(w, http.StatusOK, awgDevicesReceipt{OK: true, UserID: cmd.user, ProfileID: binding.profileID, BindingID: binding.bindingID,
-			Version: cmd.version, Digest: hex.EncodeToString(sum[:])})
+		receipt := awgDevicesReceipt{OK: true, UserID: cmd.user, ProfileID: binding.profileID, BindingID: binding.bindingID,
+			Version: cmd.version, Digest: hex.EncodeToString(sum[:])}
+		if leased {
+			writeJSON(w, http.StatusOK, struct {
+				awgDevicesReceipt
+				ExpiresAt int64 `json:"expiresAt"`
+			}{receipt, lease.expiresAt})
+			return
+		}
+		writeJSON(w, http.StatusOK, receipt)
 	}
+}
+
+const awgDeviceLeaseCheckPath = "/v3/checkAWGDeviceLease"
+
+func checkAWGDeviceLease(w http.ResponseWriter, r *http.Request, raw []byte, scopes [2]awgDevicesBinding, a *amneziawg.Adapter) {
+	fields, err := readAWGDevicesObjectOptional(raw, []string{"profileId", "bindingId", "bindingDigest", "nonce"})
+	profile, binding := decodeAWGDeviceUUID(fields["profileId"]), decodeAWGDeviceUUID(fields["bindingId"])
+	var digest string
+	if err != nil || !utf8.Valid(raw) || profile == uuid.Nil || binding == uuid.Nil || decodeAWGDeviceUUID(fields["nonce"]) == uuid.Nil || json.Unmarshal(fields["bindingDigest"], &digest) != nil || !validAWGBindingDigest(digest) {
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "invalid lease check")
+		return
+	}
+	wanted := awgDevicesBinding{profileID: profile, bindingID: binding}
+	if wanted != scopes[0] && wanted != scopes[1] {
+		writeError(w, http.StatusForbidden, "INVALID_SCOPE", "invalid lease scope")
+		return
+	}
+	if a.CheckBindingDeviceLease(r.Context(), binding.String(), digest) != nil {
+		writeError(w, http.StatusConflict, "LEASE_UNAVAILABLE", "lease readiness not confirmed")
+		return
+	}
+	sum := sha256.Sum256(raw)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "digest": hex.EncodeToString(sum[:])})
 }
 
 func decodeAWGDevices(body []byte) (awgDevicesCommand, error) {

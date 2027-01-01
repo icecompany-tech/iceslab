@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -19,6 +20,7 @@ type AWGDevicesConfig struct {
 	BindingID uuid.UUID
 	adapter   *amneziawg.Adapter
 	second    awgDevicesBinding
+	leased    bool
 }
 
 type awgDevicesBinding struct {
@@ -57,7 +59,7 @@ func NewAWGDevicesConfig(profileID, bindingID uuid.UUID, cfg amneziawg.Config, l
 // WithSecondBinding returns a copy admitting a second, disjoint pair on the same adapter.
 func (c *AWGDevicesConfig) WithSecondBinding(profileID, bindingID uuid.UUID) (*AWGDevicesConfig, error) {
 	second := awgDevicesBinding{profileID: profileID, bindingID: bindingID}
-	if c == nil || c.second != (awgDevicesBinding{}) || !second.valid() {
+	if c == nil || c.leased || c.second != (awgDevicesBinding{}) || !second.valid() {
 		return nil, errAWGDevicesOptIn
 	}
 	next := *c
@@ -65,6 +67,54 @@ func (c *AWGDevicesConfig) WithSecondBinding(profileID, bindingID uuid.UUID) (*A
 	if !next.valid() {
 		return nil, errAWGDevicesOptIn
 	}
+	return &next, nil
+}
+
+// WithManagedDeviceLeases selects only the v3 route. The adapter installs
+// the empty filter at the actual start decision, including a deferred first
+// push. Until enrollment finishes every lease request is refused.
+func (c *AWGDevicesConfig) WithManagedDeviceLeases(iface, digest string) (*AWGDevicesConfig, error) {
+	if c == nil || !c.valid() || c.leased {
+		return nil, errAWGDevicesOptIn
+	}
+	if c.second.valid() {
+		if iface != "awg0,awg3" || c.adapter.EnableDualManagedDeviceLeases(c.BindingID.String(), c.second.bindingID.String(), digest) != nil {
+			return nil, errAWGDevicesOptIn
+		}
+	} else if c.adapter.EnableManagedDeviceLeases(c.BindingID.String(), iface, digest) != nil {
+		return nil, errAWGDevicesOptIn
+	}
+	next := *c
+	next.leased = true
+	return &next, nil
+}
+
+// WithDeviceLeases enrolls exactly one dedicated binding before the
+// server accepts requests. A failed close or missing driver aborts setup.
+// Enrollment mutates the shared adapter. Never reuse the old configuration.
+func (c *AWGDevicesConfig) WithDeviceLeases(ctx context.Context, gate amneziawg.DeviceFence) (*AWGDevicesConfig, error) {
+	if c == nil || !c.valid() || c.leased || c.second != (awgDevicesBinding{}) || gate == nil {
+		return nil, errAWGDevicesOptIn
+	}
+	if err := c.adapter.EnrollDeviceFence(ctx, c.BindingID.String(), gate); err != nil {
+		return nil, errAWGDevicesOptIn
+	}
+	next := *c
+	next.leased = true
+	return &next, nil
+}
+
+// WithDualDeviceLeases binds two already configured interfaces to their
+// respective drivers before serving. Discard the adapter on any error.
+func (c *AWGDevicesConfig) WithDualDeviceLeases(ctx context.Context, gate0, gate3 amneziawg.DeviceFence) (*AWGDevicesConfig, error) {
+	if c == nil || !c.valid() || c.leased || !c.second.valid() || gate0 == nil || gate3 == nil {
+		return nil, errAWGDevicesOptIn
+	}
+	if err := c.adapter.EnrollDualDeviceFences(ctx, c.BindingID.String(), c.second.bindingID.String(), gate0, gate3); err != nil {
+		return nil, errAWGDevicesOptIn
+	}
+	next := *c
+	next.leased = true
 	return &next, nil
 }
 
@@ -94,6 +144,10 @@ func (s *Server) configureAWGDevices(cfg AWGDevicesConfig) error {
 	if !registered {
 		return errAWGDevicesOptIn
 	}
-	s.awgDevices = s.awgDevicesReconcileHandler(cfg.bindings(), cfg.adapter)
+	if cfg.leased {
+		s.awgDeviceLease = s.awgDeviceHandler(cfg.bindings(), cfg.adapter, true)
+	} else {
+		s.awgDevices = s.awgDevicesReconcileHandler(cfg.bindings(), cfg.adapter)
+	}
 	return nil
 }
