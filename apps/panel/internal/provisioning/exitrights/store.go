@@ -17,6 +17,139 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights/sqlcgen"
 )
 
+// ReadDedicatedPreview requires one repeatable-read snapshot for the
+// inventory, NAT collisions, lease catalog and both routing journals.
+func ReadDedicatedPreview(ctx context.Context, tx pgx.Tx, node uuid.UUID, now time.Time) (DedicatedPreview, bool, error) {
+	inv, found, err := addressinventory.New(tx).Read(ctx, node, now)
+	if err != nil {
+		return DedicatedPreview{}, false, fmt.Errorf("read dedicated inventory: %w", err)
+	}
+	if !found {
+		return DedicatedPreview{}, false, nil
+	}
+	preview, err := dedicatedConflicts(ctx, tx, node, inv)
+	return preview, err == nil, err
+}
+
+func dedicatedConflicts(ctx context.Context, tx pgx.Tx, node uuid.UUID, inv addressinventory.Inventory) (DedicatedPreview, error) {
+	ips := confirmedDedicatedIPs(inv)
+	conflicts, err := sqlcgen.New(tx).ReadDedicatedConflicts(ctx, sqlcgen.ReadDedicatedConflictsParams{
+		NodeID: node, PublicIps: ips,
+	})
+	if err != nil {
+		return DedicatedPreview{}, fmt.Errorf("read dedicated conflicts: %w", err)
+	}
+	return DedicatedPreview{
+		InventoryStatus: inv.Status, ConfirmedIPs: len(ips),
+		SharedAddresses: conflicts.SharedAddresses, OtherLeases: conflicts.OtherLeases,
+		DedicatedLeases: conflicts.DedicatedLeases, Cascades: conflicts.Cascades, NativeLinks: conflicts.NativeLinks, OrdinaryBindings: conflicts.OrdinaryBindings,
+	}, nil
+}
+
+// ReserveDedicatedInTx is the operator boundary. The caller must hold the
+// product and membership locks in a serializable transaction, check the
+// live product grant and write the assignment before committing.
+func (s *Store) ReserveDedicatedInTx(ctx context.Context, tx pgx.Tx, owner DedicatedOwner, version, productVersion int64, node uuid.UUID, ttl, quarantine time.Duration) (Lease, error) {
+	if tx == nil || !owner.valid() || version <= 0 || productVersion <= 0 || node == uuid.Nil || ttl <= 0 || quarantine <= 0 {
+		return Lease{}, ErrInvalidRequest
+	}
+	input := owner.request(version, productVersion, node, ttl, quarantine)
+	lease, err := s.reserveTx(ctx, tx, input, true)
+	if err != nil {
+		return Lease{}, err
+	}
+	if lease.State != LeaseReserved || lease.Version != 1 {
+		return Lease{}, ErrLeaseConflict
+	}
+	return lease, nil
+}
+
+// Recheck the same inventory and lease after any waits for the assignment,
+// membership queue or audit. These are time limits even under row locks.
+func (s *Store) CheckDedicatedCommit(ctx context.Context, tx pgx.Tx, l Lease) error {
+	if tx == nil || l.resource.Scope != ScopeDedicated || l.State != LeaseReserved {
+		return ErrLeaseConflict
+	}
+	inv, err := lockedDedicatedInventory(ctx, tx, l.resource.NodeID, true)
+	if err != nil {
+		return err
+	}
+	_, err = s.projectDedicated(l, inv)
+	return err
+}
+
+// DedicatedAssignmentState reports no state for a non-dedicated source.
+// A private reference to someone else's dedicated lease is a conflict.
+func DedicatedAssignmentState(ctx context.Context, tx pgx.Tx, o DedicatedOwner, id uuid.UUID) (LeaseState, int64, error) {
+	if !o.valid() || id == uuid.Nil || tx == nil {
+		return "", 0, ErrInvalidRequest
+	}
+	rows, err := DedicatedAssignments(ctx, tx, map[uuid.UUID]DedicatedOwner{id: o})
+	if err != nil {
+		return "", 0, err
+	}
+	return rows[id].State, rows[id].Version, nil
+}
+
+type DedicatedAssignment struct {
+	State   LeaseState
+	Version int64
+}
+
+// DedicatedAssignments classifies all private sources in one operator
+// snapshot. A linked lease alone is not proof of a delivered service.
+func DedicatedAssignments(ctx context.Context, tx pgx.Tx, owners map[uuid.UUID]DedicatedOwner) (map[uuid.UUID]DedicatedAssignment, error) {
+	if len(owners) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(owners))
+	for id, owner := range owners {
+		if !owner.valid() || id == uuid.Nil || tx == nil {
+			return nil, ErrInvalidRequest
+		}
+		ids = append(ids, id)
+	}
+	rows, err := sqlcgen.New(tx).ReadDedicatedAssignments(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read dedicated assignments: %w", err)
+	}
+	result := make(map[uuid.UUID]DedicatedAssignment, len(rows))
+	for _, row := range rows {
+		o, ok := owners[row.ID]
+		if !ok || row.OperationKey != o.operation() || row.Product != o.Product.String() || row.UserID != o.User.String() || row.OwnerID != row.UserID || row.Version < 1 {
+			return nil, ErrLeaseConflict
+		}
+		result[row.ID] = DedicatedAssignment{State: LeaseState(row.State), Version: row.Version}
+	}
+	return result, nil
+}
+
+// WithdrawDedicatedInTx revokes a linked lease without making any address
+// available for resale. Cleanup still needs receipts from both sides.
+func WithdrawDedicatedInTx(ctx context.Context, tx pgx.Tx, o DedicatedOwner, id uuid.UUID, version int64) (int64, error) {
+	if !o.valid() || id == uuid.Nil || tx == nil || version < 1 {
+		return 0, ErrInvalidRequest
+	}
+	before, err := loadLease(ctx, tx, id)
+	if err != nil {
+		return 0, err
+	}
+	if before.resource.Scope != ScopeDedicated || before.OperationKey != o.operation() || before.Product != o.Product.String() || before.UserID != o.User.String() || before.resource.OwnerID != before.UserID || before.Version != uint64(version) {
+		return 0, ErrLeaseConflict
+	}
+	m := managerForLease(before)
+	after, err := m.Revoke(LeaseAction{LeaseID: before.ID, OperationKey: before.OperationKey, Version: before.Version})
+	if err != nil {
+		return 0, err
+	}
+	if after.Version != before.Version {
+		if err := persistLeaseChange(ctx, tx, before, after); err != nil {
+			return 0, err
+		}
+	}
+	return int64(after.Version), nil
+}
+
 // Store is the durable boundary for the side-effect-free lease model. It does
 // not register HTTP handlers or publish subscriptions.
 type Store struct {
@@ -70,11 +203,31 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 
 func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) {
+	return s.reserve(ctx, input, false)
+}
+
+func (s *Store) reserve(ctx context.Context, input LeaseRequest, fromInventory bool) (Lease, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return Lease{}, fmt.Errorf("begin exit lease reserve: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	lease, err := s.reserveTx(ctx, tx, input, fromInventory)
+	if err != nil {
+		return Lease{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if isReservationConflict(err) {
+			return Lease{}, ErrLeaseConflict
+		}
+		return Lease{}, fmt.Errorf("commit exit lease reserve: %w", err)
+	}
+	return lease, nil
+}
+
+// The caller owns the serializable transaction. Both a new claim and a
+// replay must remain rollbackable until its assignment and audit commit.
+func (s *Store) reserveTx(ctx context.Context, tx pgx.Tx, input LeaseRequest, fromInventory bool) (Lease, error) {
 	queries := sqlcgen.New(tx)
 	// The shared-catalog writer takes UPDATE on the same singleton row. Reserve
 	// takes a compatible shared lock before its first read, so a configuration
@@ -85,6 +238,7 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 		}
 		return Lease{}, fmt.Errorf("lock shared exit catalog: %w", err)
 	}
+	var observed time.Time
 	row, err := queries.GetExitLeaseByOperation(ctx, input.OperationKey)
 	if err == nil {
 		if row.PairedLeaseID != uuid.Nil {
@@ -94,6 +248,11 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 		if loadErr != nil {
 			return Lease{}, loadErr
 		}
+		if fromInventory {
+			if observed, err = s.resolveDedicated(ctx, tx, &input, &lease); err != nil {
+				return Lease{}, err
+			}
+		}
 		// Read the clock after FOR UPDATE. A caller can tighten expiry, never defer it.
 		if now := s.now().UTC(); now.After(input.Now) {
 			input.Now = now
@@ -101,8 +260,10 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 		if err := validateLeaseReplay(input, lease); err != nil {
 			return Lease{}, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return Lease{}, fmt.Errorf("commit exit lease replay: %w", err)
+		if fromInventory {
+			if err := s.checkDedicatedDeadlines(observed, lease.ExpiresAt); err != nil {
+				return Lease{}, err
+			}
 		}
 		return lease, nil
 	}
@@ -111,6 +272,11 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 			return Lease{}, ErrLeaseConflict
 		}
 		return Lease{}, fmt.Errorf("read exit lease operation: %w", err)
+	}
+	if fromInventory {
+		if observed, err = s.resolveDedicated(ctx, tx, &input, nil); err != nil {
+			return Lease{}, err
+		}
 	}
 	if input.Now.IsZero() {
 		input.Now = s.now().UTC()
@@ -123,6 +289,9 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 	if lease.resource.Scope != ScopePersonal && lease.resource.Scope != ScopeDedicated {
 		return Lease{}, ErrDurableScope
 	}
+	if fromInventory {
+		lease.ExpiresAt = lease.ExpiresAt.Truncate(time.Microsecond)
+	}
 	ip, err := lockExitResource(ctx, queries, lease)
 	if err != nil {
 		return Lease{}, err
@@ -130,13 +299,104 @@ func (s *Store) Reserve(ctx context.Context, input LeaseRequest) (Lease, error) 
 	if err := insertReservation(ctx, queries, lease, ip, uuid.Nil); err != nil {
 		return Lease{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		if isReservationConflict(err) {
-			return Lease{}, ErrLeaseConflict
+	if fromInventory {
+		if err := s.checkDedicatedDeadlines(observed, lease.ExpiresAt); err != nil {
+			return Lease{}, err
 		}
-		return Lease{}, fmt.Errorf("commit exit lease reserve: %w", err)
 	}
 	return lease, nil
+}
+
+func (s *Store) resolveDedicated(ctx context.Context, tx pgx.Tx, input *LeaseRequest, prior *Lease) (time.Time, error) {
+	c := &input.Candidate
+	id, ip := c.ID, c.PublicIP
+	if prior != nil {
+		if prior.resource.Scope != ScopeDedicated || c.NodeID != prior.resource.NodeID ||
+			(id != "" && id != prior.CandidateID) || (ip != "" && ip != prior.PublicIP) ||
+			requestFingerprint(input.Request) != prior.requestDigest {
+			return time.Time{}, ErrLeaseConflict
+		}
+		id, ip = prior.CandidateID, prior.PublicIP
+	}
+	inv, err := lockedDedicatedInventory(ctx, tx, c.NodeID, prior != nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	primary, err := selectDedicatedAddress(inv, id, ip)
+	if err != nil {
+		return time.Time{}, err
+	}
+	c.ID, c.PublicIP = primary.ID, primary.PublicIP
+	c.State, c.Healthy, c.Confirmed = AddressConfirmed, true, true
+	input.Now = s.now().UTC()
+	observed, err := time.Parse(time.RFC3339Nano, inv.ObservedAt)
+	if err != nil {
+		return time.Time{}, ErrUnconfirmed
+	}
+	return observed, nil
+}
+
+func lockedDedicatedInventory(ctx context.Context, tx pgx.Tx, raw string, existing bool) (addressinventory.Inventory, error) {
+	var empty addressinventory.Inventory
+	node, err := uuid.Parse(raw)
+	if err != nil || node == uuid.Nil || node.String() != raw {
+		return empty, ErrInvalidRequest
+	}
+	inv, found, err := addressinventory.ReadLocked(ctx, tx, node)
+	if err != nil {
+		return empty, fmt.Errorf("read locked dedicated inventory: %w", err)
+	}
+	if !found || inv.Status != "ready" || inv.NodeID != raw {
+		return empty, ErrUnconfirmed
+	}
+	seen, err := dedicatedConflicts(ctx, tx, node, inv)
+	if err != nil {
+		return empty, err
+	}
+	// On replay our own row must be the sole unreleased claim, including
+	// matches on a different node behind an identical public NAT.
+	var own int64
+	if existing {
+		own = 1
+	}
+	if seen.DedicatedLeases != own || seen.OtherLeases != 0 || seen.SharedAddresses != 0 ||
+		seen.Cascades != 0 || seen.NativeLinks != 0 || seen.OrdinaryBindings != 0 {
+		return empty, ErrLeaseConflict
+	}
+	return inv, nil
+}
+
+// DedicatedAddresses projects a single reservation onto the latest measured
+// hosts. Ownership comes from the node claim, including for new and unmeasured
+// interfaces. Only confirmed hosts are shown. This grants no traffic rights.
+func (s *Store) DedicatedAddresses(ctx context.Context, action LeaseAction, request Request) ([]DedicatedAddress, error) {
+	id, err := uuid.Parse(action.LeaseID)
+	if err != nil || id == uuid.Nil || id.String() != action.LeaseID {
+		return nil, ErrLeaseStale
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return nil, fmt.Errorf("begin dedicated inventory: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	l, err := loadLease(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if l.OperationKey != action.OperationKey || l.Version != action.Version {
+		return nil, ErrLeaseStale
+	}
+	if l.resource.Scope != ScopeDedicated || !replayableLeaseState(l.State) {
+		return nil, ErrLeaseState
+	}
+	if _, ok := request.priority(l.resource); !ok || request.UserID != l.UserID || requestFingerprint(request) != l.requestDigest {
+		return nil, ErrNoAccess
+	}
+	inv, err := lockedDedicatedInventory(ctx, tx, l.resource.NodeID, true)
+	if err != nil {
+		return nil, err
+	}
+	return s.projectDedicated(l, inv)
 }
 
 // ReservePair is an explicit two-grant sale. Both requests come from the
@@ -268,7 +528,7 @@ func lockExitResource(ctx context.Context, queries *sqlcgen.Queries, lease Lease
 		return netip.Addr{}, fmt.Errorf("lock exit lease IP: %w", err)
 	}
 	if lease.resource.NodeID != "" {
-		if lockErr := queries.LockExitLeaseNodeAdvisory(ctx, &lease.resource.NodeID); lockErr != nil {
+		if lockErr := queries.LockExitLeaseNodeAdvisory(ctx, lease.resource.NodeID); lockErr != nil {
 			return netip.Addr{}, fmt.Errorf("lock exit lease node anchor: %w", lockErr)
 		}
 		nodeLocks, lockErr := queries.LockExitLeaseNode(ctx, lease.resource.NodeID)
@@ -348,6 +608,17 @@ func (s *Store) Resume(ctx context.Context, action LeaseAction, now time.Time) (
 
 func (s *Store) Renew(ctx context.Context, action LeaseAction, ttl time.Duration, now time.Time) (Lease, error) {
 	return s.mutate(ctx, action.LeaseID, action.OperationKey, action.Version, func(m *LeaseManager) (Lease, error) { return m.Renew(action, ttl, now) })
+}
+
+// ExpireDueDedicated starts withdrawal for one bounded batch using the
+// database clock. The scheduler never supplies a deadline or a receipt.
+// Concurrent renewals and withdrawals are reconsidered on the next tick.
+func (s *Store) ExpireDueDedicated(ctx context.Context) (int64, error) {
+	n, err := sqlcgen.New(s.pool).ExpireDueDedicated(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("expire dedicated leases: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) Expire(ctx context.Context, action LeaseAction, now time.Time) (Lease, error) {
@@ -494,7 +765,7 @@ func managerForLease(lease Lease) *LeaseManager {
 	m.byKey[lease.OperationKey] = lease.ID
 	m.resources[lease.PublicIP] = map[string]struct{}{lease.ID: {}}
 	if lease.resource.NodeID != "" {
-		m.nodes[lease.resource.NodeID] = map[string]struct{}{lease.ID: {}}
+		m.nodes[nodeConflictKey(lease.resource.NodeID)] = map[string]struct{}{lease.ID: {}}
 	}
 	return m
 }
@@ -563,6 +834,17 @@ func persistLeaseChange(ctx context.Context, tx pgx.Tx, before, current Lease) e
 		}
 	}
 	return nil
+}
+
+func pairedLeaseID(ctx context.Context, tx pgx.Tx, key string) (uuid.UUID, error) {
+	row, err := sqlcgen.New(tx).GetExitLeaseByOperation(ctx, key)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("read paired lease: %w", err)
+	}
+	if row.PairedLeaseID == uuid.Nil {
+		return uuid.Nil, ErrLeaseConflict
+	}
+	return row.PairedLeaseID, nil
 }
 
 func loadLease(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Lease, error) {
@@ -759,6 +1041,11 @@ func SharedSourceProof(ctx context.Context, tx pgx.Tx, productID, userID, nodeID
 	}
 	parsedPublicIP, err := netip.ParseAddr(publicIP)
 	if err != nil || !parsedPublicIP.Is4() || parsedPublicIP.Is4In6() {
+		return SharedProof{}, ErrNoAccess
+	}
+	if candidate.DedicatedConflict {
+		// This is a definitive policy denial. Withdraw the old receipt
+		// instead of treating the address as a transient delivery failure.
 		return SharedProof{}, ErrNoAccess
 	}
 	if !candidate.Healthy {

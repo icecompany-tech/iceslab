@@ -186,8 +186,9 @@ func (m *LeaseManager) Reserve(input LeaseRequest) (Lease, error) {
 			return Lease{}, ErrLeaseConflict
 		}
 	}
-	if input.Candidate.NodeID != "" {
-		nodeOwners := m.nodes[input.Candidate.NodeID]
+	nodeKey := nodeConflictKey(input.Candidate.NodeID)
+	if nodeKey != "" {
+		nodeOwners := m.nodes[nodeKey]
 		if input.Candidate.Scope == ScopeDedicated && len(nodeOwners) != 0 {
 			return Lease{}, ErrLeaseConflict
 		}
@@ -214,11 +215,11 @@ func (m *LeaseManager) Reserve(input LeaseRequest) (Lease, error) {
 		m.resources[resourceKey] = owners
 	}
 	owners[lease.ID] = struct{}{}
-	if input.Candidate.NodeID != "" {
-		nodeOwners := m.nodes[input.Candidate.NodeID]
+	if nodeKey != "" {
+		nodeOwners := m.nodes[nodeKey]
 		if nodeOwners == nil {
 			nodeOwners = make(map[string]struct{})
-			m.nodes[input.Candidate.NodeID] = nodeOwners
+			m.nodes[nodeKey] = nodeOwners
 		}
 		nodeOwners[lease.ID] = struct{}{}
 	}
@@ -529,6 +530,32 @@ func sameCleanupReceipt(left, right CleanupReceipt) bool {
 	return left.LeaseID == right.LeaseID && left.OperationKey == right.OperationKey && left.Version == right.Version && left.Side == right.Side && left.PublicIP == right.PublicIP && left.SessionsClosed == right.SessionsClosed && left.ForwardsClosed == right.ForwardsClosed
 }
 
+// A store reload can rebuild the map from two incomplete or outdated
+// rows. Only receipts for this withdrawal authorize freeing the resource.
+func (l Lease) releaseDeadline() (time.Time, error) {
+	if l.State != LeaseQuarantine || l.Version < 2 || len(l.Cleaned) != 2 || l.quarantine <= 0 || l.QuarantineUntil.IsZero() {
+		return time.Time{}, ErrCleanupIncomplete
+	}
+	deadline := l.QuarantineUntil
+	for _, side := range []LeaseSide{LeaseSideEntry, LeaseSideExit} {
+		r, ok := l.Cleaned[side]
+		if !ok || r.Side != side || r.LeaseID != l.ID || r.OperationKey != l.OperationKey ||
+			r.Version != l.Version-1 || r.PublicIP != l.PublicIP || !r.SessionsClosed || !r.ForwardsClosed || r.At.IsZero() {
+			return time.Time{}, ErrCleanupIncomplete
+		}
+		due := r.At.Add(l.quarantine)
+		// PostgreSQL stores timestamps at microsecond precision. If a
+		// fractional interval was truncated, still wait its full duration.
+		if l.QuarantineUntil.Before(due.Truncate(time.Microsecond)) {
+			return time.Time{}, ErrCleanupIncomplete
+		}
+		if due.After(deadline) {
+			deadline = due
+		}
+	}
+	return deadline, nil
+}
+
 func (m *LeaseManager) Release(action LeaseAction) (Lease, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -536,21 +563,22 @@ func (m *LeaseManager) Release(action LeaseAction) (Lease, error) {
 	if err != nil {
 		return Lease{}, err
 	}
-	if lease.State != LeaseQuarantine || len(lease.Cleaned) != 2 {
-		return Lease{}, ErrCleanupIncomplete
+	deadline, err := lease.releaseDeadline()
+	if err != nil {
+		return Lease{}, err
 	}
 	now := action.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	if now.Before(lease.QuarantineUntil) {
+	if now.Before(deadline) {
 		return Lease{}, ErrLeaseState
 	}
 	lease.Version++
 	lease.State = LeaseReleased
 	delete(m.resources[lease.PublicIP], lease.ID)
 	if lease.resource.NodeID != "" {
-		delete(m.nodes[lease.resource.NodeID], lease.ID)
+		delete(m.nodes[nodeConflictKey(lease.resource.NodeID)], lease.ID)
 	}
 	m.leases[lease.ID] = lease
 	return cloneLease(lease), nil

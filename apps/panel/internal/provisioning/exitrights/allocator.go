@@ -35,6 +35,8 @@ type Candidate struct {
 	Healthy   bool
 	Confirmed bool
 	State     AddressState
+	// Derived exclusively from the current store snapshot. Never an operator input.
+	DedicatedConflict bool `json:"-"`
 }
 
 type ACL struct {
@@ -158,10 +160,40 @@ func withSharedLimits(catalog []Candidate, pool string, defaults SharedLimits, o
 	return updated, nil
 }
 
+// nodeConflictKey mirrors panel.exit_node_key. PostgreSQL accepts braces
+// and optional hyphens after groups of four hex digits. Preserve every other
+// legacy name verbatim. Only use this for exclusion, never for ACL lookups.
+func nodeConflictKey(raw string) string {
+	if len(raw) < 32 || len(raw) > 41 {
+		return raw
+	}
+	s := raw
+	if s[0] == '{' && s[len(s)-1] == '}' {
+		s = s[1 : len(s)-1]
+	}
+	if len(s) == 36 {
+		if id, err := uuid.Parse(s); err == nil {
+			return id.String()
+		}
+	}
+	for part := range strings.SplitSeq(s, "-") {
+		if len(part) == 0 || len(part)%4 != 0 {
+			return raw
+		}
+	}
+	compact := strings.ReplaceAll(s, "-", "")
+	if len(compact) == 32 {
+		if id, err := uuid.Parse(compact); err == nil {
+			return id.String()
+		}
+	}
+	return raw
+}
+
 func NewAllocator(candidates []Candidate) (*Allocator, error) {
 	a := &Allocator{candidates: make(map[string]Candidate, len(candidates)), assignments: make(map[string]Assignment), loads: make(map[string]int)}
 	publicIPs := make(map[string]string, len(candidates))
-	dedicatedNodes := make(map[string]string)
+	occupiedNodes := make(map[string]bool)
 	for _, candidate := range candidates {
 		if candidate.ID == "" || candidate.PoolID == "" || candidate.PublicIP == "" || candidate.Capacity <= 0 || candidate.Weight <= 0 {
 			return nil, fmt.Errorf("%w: invalid candidate %q", ErrConflict, candidate.ID)
@@ -188,17 +220,12 @@ func NewAllocator(candidates []Candidate) (*Allocator, error) {
 			return nil, fmt.Errorf("%w: public IP %s is already candidate %s", ErrConflict, canonicalIP, previous)
 		}
 		if candidate.NodeID != "" {
-			if previous, dedicated := dedicatedNodes[candidate.NodeID]; dedicated {
-				return nil, fmt.Errorf("%w: node %s overlaps dedicated candidate %s", ErrConflict, candidate.NodeID, previous)
+			node := nodeConflictKey(candidate.NodeID)
+			dedicated := candidate.Scope == ScopeDedicated
+			if previousDedicated, taken := occupiedNodes[node]; taken && (previousDedicated || dedicated) {
+				return nil, fmt.Errorf("%w: overlapping dedicated node for candidate %s", ErrConflict, candidate.ID)
 			}
-		}
-		if candidate.Scope == ScopeDedicated {
-			for _, existing := range a.candidates {
-				if existing.NodeID == candidate.NodeID {
-					return nil, fmt.Errorf("%w: dedicated node %s overlaps candidate %s", ErrConflict, candidate.NodeID, existing.ID)
-				}
-			}
-			dedicatedNodes[candidate.NodeID] = candidate.ID
+			occupiedNodes[node] = dedicated
 		}
 		publicIPs[canonicalIP] = candidate.ID
 		a.candidates[candidate.ID] = candidate

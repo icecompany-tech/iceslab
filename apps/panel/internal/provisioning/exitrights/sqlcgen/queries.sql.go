@@ -37,14 +37,114 @@ func (q *Queries) AdvanceSharedPool(ctx context.Context, arg AdvanceSharedPoolPa
 	return result.RowsAffected(), nil
 }
 
-const clearSharedAssignments = `-- name: ClearSharedAssignments :exec
-DELETE FROM panel.shared_exit_assignments
-WHERE pool_id = $1::text
+const blockedRegionalCascades = `-- name: BlockedRegionalCascades :many
+WITH managed AS (
+    SELECT r.cascade_id,r.node_id FROM panel.shared_exit_region_claims r
+), affected AS (
+    SELECT cascade_id,node_id FROM managed
+    UNION
+    SELECT p.cascade_id,n.node_id FROM cascade_positions p
+    JOIN cascade_position_nodes n ON n.position_id=p.id
+    WHERE p.cascade_id IN (SELECT cascade_id FROM managed)
+    UNION
+    SELECT d.cascade_id,n.node_id FROM cascade_directions d
+    JOIN cascade_direction_nodes n ON n.direction_id=d.id
+    WHERE d.cascade_id IN (SELECT cascade_id FROM managed)
+)
+SELECT d.cascade_id FROM panel.shared_exit_region_claims r
+JOIN cascade_direction_nodes dn ON dn.node_id=r.node_id
+JOIN cascade_directions d ON d.id=dn.direction_id
+JOIN nodes n ON n.id=r.node_id
+WHERE r.conflicted OR r.direction_id<>dn.direction_id OR n.region_id IS DISTINCT FROM r.region_id
+   OR n.deleted_at IS NOT NULL OR n.status<>'online'
+UNION
+SELECT r.cascade_id FROM panel.shared_exit_region_claims r
+WHERE NOT EXISTS (SELECT FROM cascade_directions d
+                  WHERE d.id=r.direction_id AND d.cascade_id=r.cascade_id AND d.tag=r.direction_tag)
+UNION
+SELECT a.cascade_id FROM affected a LEFT JOIN nodes n ON n.id=a.node_id
+WHERE n.id IS NULL OR n.deleted_at IS NOT NULL OR n.desired_revision<=0
+   OR n.applied_revision<>n.desired_revision OR n.last_inbound_sync_at IS NULL
+   OR n.last_inbound_sync_error IS NOT NULL
+ORDER BY 1
 `
 
-func (q *Queries) ClearSharedAssignments(ctx context.Context, poolID string) error {
-	_, err := q.db.Exec(ctx, clearSharedAssignments, poolID)
-	return err
+// An entry can still use Auto, so suppress it as a whole while a
+// conflicted member is present or an affected node lacks its revision.
+func (q *Queries) BlockedRegionalCascades(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, blockedRegionalCascades)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var cascade_id uuid.UUID
+		if err := rows.Scan(&cascade_id); err != nil {
+			return nil, err
+		}
+		items = append(items, cascade_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const canDetachRegionalConflict = `-- name: CanDetachRegionalConflict :one
+SELECT EXISTS (
+    SELECT FROM panel.shared_exit_region_claims r
+    WHERE r.conflicted AND r.node_id=$1::uuid
+      AND r.direction_id=$2::uuid AND r.region_id=$3::uuid
+      AND NOT EXISTS (SELECT FROM panel.exit_leases l
+          WHERE l.state<>'released' AND panel.exit_node_key(l.node_id)=r.node_id::text)
+)::boolean AS allowed
+`
+
+type CanDetachRegionalConflictParams struct {
+	NodeID      uuid.UUID
+	DirectionID uuid.UUID
+	RegionID    uuid.UUID
+}
+
+// A foreign dedicated NAT claim can only authorize removal of an already
+// quarantined member, never admission or bypass of a local VPS lease.
+func (q *Queries) CanDetachRegionalConflict(ctx context.Context, arg CanDetachRegionalConflictParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canDetachRegionalConflict, arg.NodeID, arg.DirectionID, arg.RegionID)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
+const claimRegionalExit = `-- name: ClaimRegionalExit :execrows
+INSERT INTO panel.shared_exit_region_claims(node_id,region_id,direction_id,public_ip,cascade_id,direction_tag)
+SELECT $1::uuid, $2::uuid, $3::uuid,
+       host($4::text::inet)::inet,d.cascade_id,d.tag
+FROM cascade_directions d JOIN cascade_direction_nodes dn ON dn.direction_id=d.id
+WHERE d.id=$3::uuid AND dn.node_id=$1::uuid
+ON CONFLICT(node_id) DO UPDATE SET region_id=EXCLUDED.region_id,
+    cascade_id=EXCLUDED.cascade_id,direction_tag=EXCLUDED.direction_tag,
+    direction_id=EXCLUDED.direction_id, public_ip=EXCLUDED.public_ip
+`
+
+type ClaimRegionalExitParams struct {
+	NodeID      uuid.UUID
+	RegionID    uuid.UUID
+	DirectionID uuid.UUID
+	PublicIp    string
+}
+
+func (q *Queries) ClaimRegionalExit(ctx context.Context, arg ClaimRegionalExitParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimRegionalExit,
+		arg.NodeID,
+		arg.RegionID,
+		arg.DirectionID,
+		arg.PublicIp,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const clearSharedCandidates = `-- name: ClearSharedCandidates :exec
@@ -54,6 +154,18 @@ WHERE pool_id = $1::text
 
 func (q *Queries) ClearSharedCandidates(ctx context.Context, poolID string) error {
 	_, err := q.db.Exec(ctx, clearSharedCandidates, poolID)
+	return err
+}
+
+const clearUnusedSharedCandidates = `-- name: ClearUnusedSharedCandidates :exec
+DELETE FROM panel.shared_exit_candidates AS c
+WHERE c.pool_id = $1::text
+  AND NOT EXISTS (SELECT FROM panel.shared_exit_assignments a
+                  WHERE a.pool_id=c.pool_id AND a.candidate_id=c.candidate_id)
+`
+
+func (q *Queries) ClearUnusedSharedCandidates(ctx context.Context, poolID string) error {
+	_, err := q.db.Exec(ctx, clearUnusedSharedCandidates, poolID)
 	return err
 }
 
@@ -137,6 +249,51 @@ func (q *Queries) DeleteExitLeaseReceipts(ctx context.Context, leaseID uuid.UUID
 	return err
 }
 
+const deleteRevokedSharedAssignments = `-- name: DeleteRevokedSharedAssignments :execrows
+DELETE FROM panel.shared_exit_assignments
+WHERE pool_id = $1::text AND user_id = ANY($2::text[])
+`
+
+type DeleteRevokedSharedAssignmentsParams struct {
+	PoolID  string
+	UserIds []string
+}
+
+func (q *Queries) DeleteRevokedSharedAssignments(ctx context.Context, arg DeleteRevokedSharedAssignmentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRevokedSharedAssignments, arg.PoolID, arg.UserIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const expireDueDedicated = `-- name: ExpireDueDedicated :execrows
+WITH due AS (
+    SELECT l.id, l.version
+    FROM panel.exit_leases l
+    WHERE l.resource_scope = 'dedicated_node'
+      AND l.state IN ('reserved', 'applying', 'active', 'paused')
+      AND l.expires_at <= statement_timestamp()
+    ORDER BY l.expires_at, l.id
+    LIMIT 128
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE panel.exit_leases AS lease
+SET state = 'withdrawing', version = lease.version + 1, updated_at = clock_timestamp()
+FROM due
+WHERE lease.id = due.id AND lease.version = due.version
+`
+
+// Match LeaseManager.Expire. Ownership, both receipts and all address
+// claims stay in place until a separately verified cleanup and release.
+func (q *Queries) ExpireDueDedicated(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, expireDueDedicated)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const fenceExitCatalog = `-- name: FenceExitCatalog :execrows
 UPDATE panel.shared_exit_catalog_fence
 SET touched_at = clock_timestamp()
@@ -186,11 +343,13 @@ WHERE l.id = $1 AND l.version = $2 AND l.product = $3 AND l.user_id = $4
   AND l.candidate_healthy AND l.candidate_confirmed AND l.candidate_state = 'confirmed'
   AND masklen(l.public_ip) = CASE WHEN family(l.public_ip) = 4 THEN 32 ELSE 128 END
   AND l.external_ip = l.public_ip AND a.public_ip = l.public_ip AND b.public_ip = l.public_ip
+  AND NOT EXISTS (SELECT FROM panel.exit_lease_address_claims claim
+                  WHERE claim.public_ip = l.public_ip AND claim.lease_id <> l.id)
   AND a.version = b.version AND a.version < l.version
   AND n.dedicated = (l.resource_scope = 'dedicated_node')
   AND NOT EXISTS (
       SELECT FROM panel.exit_lease_node_locks other
-      WHERE other.node_id = l.node_id AND other.lease_id <> l.id
+      WHERE panel.exit_node_key(other.node_id) = panel.exit_node_key(l.node_id) AND other.lease_id <> l.id
         AND (other.dedicated OR n.dedicated)
   )
   AND NOT EXISTS (SELECT FROM panel.exit_lease_cleanups c WHERE c.lease_id = l.id)
@@ -386,13 +545,36 @@ func (q *Queries) GetExitLeaseByOperation(ctx context.Context, operationKey stri
 	return i, err
 }
 
+const hasRegionalExitClaim = `-- name: HasRegionalExitClaim :one
+SELECT EXISTS (
+    SELECT FROM panel.shared_exit_region_claims r
+    JOIN cascade_directions d ON d.id=r.direction_id AND d.cascade_id=r.cascade_id AND d.tag=r.direction_tag
+    WHERE r.node_id=$1::uuid AND r.direction_id=$2::uuid
+      AND r.region_id=$3::uuid
+)::boolean AS pinned
+`
+
+type HasRegionalExitClaimParams struct {
+	NodeID      uuid.UUID
+	DirectionID uuid.UUID
+	RegionID    uuid.UUID
+}
+
+// A first removal must still leave a durable link to the old exit.
+func (q *Queries) HasRegionalExitClaim(ctx context.Context, arg HasRegionalExitClaimParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRegionalExitClaim, arg.NodeID, arg.DirectionID, arg.RegionID)
+	var pinned bool
+	err := row.Scan(&pinned)
+	return pinned, err
+}
+
 const hasSharedExitConflict = `-- name: HasSharedExitConflict :one
 SELECT EXISTS (
     SELECT FROM panel.shared_exit_candidates
     WHERE public_ip = host($1::text::inet)::inet
        OR (
            $2::text = 'dedicated_node'
-           AND node_id = $3::text
+           AND panel.exit_node_key(node_id) = panel.exit_node_key($3::text)
        )
 ) AS conflict
 `
@@ -563,7 +745,7 @@ WHERE NOT EXISTS (
     WHERE l.state <> 'released'
       AND (
           l.public_ip = host($4::text::inet)::inet
-          OR (l.resource_scope = 'dedicated_node' AND l.node_id = $3::text)
+          OR (l.resource_scope = 'dedicated_node' AND panel.exit_node_key(l.node_id) = panel.exit_node_key($3::text))
       )
 )
 `
@@ -760,23 +942,26 @@ func (q *Queries) ListSharedAssignments(ctx context.Context, poolID string) ([]P
 
 const listSharedCandidates = `-- name: ListSharedCandidates :many
 SELECT pool_id, candidate_id, node_id, host(public_ip)::text AS public_ip,
-       group_id, weight, capacity, soft_limit, healthy, confirmed
-FROM panel.shared_exit_candidates
+       group_id, weight, capacity, soft_limit, healthy, confirmed,
+       EXISTS (SELECT FROM panel.exit_lease_address_claims claim
+           WHERE claim.public_ip=host(c.public_ip)::inet)::boolean AS dedicated_conflict
+FROM panel.shared_exit_candidates c
 WHERE pool_id = $1::text
 ORDER BY candidate_id
 `
 
 type ListSharedCandidatesRow struct {
-	PoolID      string
-	CandidateID string
-	NodeID      string
-	PublicIp    string
-	GroupID     string
-	Weight      int32
-	Capacity    int32
-	SoftLimit   int32
-	Healthy     bool
-	Confirmed   bool
+	PoolID            string
+	CandidateID       string
+	NodeID            string
+	PublicIp          string
+	GroupID           string
+	Weight            int32
+	Capacity          int32
+	SoftLimit         int32
+	Healthy           bool
+	Confirmed         bool
+	DedicatedConflict bool
 }
 
 func (q *Queries) ListSharedCandidates(ctx context.Context, poolID string) ([]ListSharedCandidatesRow, error) {
@@ -799,10 +984,37 @@ func (q *Queries) ListSharedCandidates(ctx context.Context, poolID string) ([]Li
 			&i.SoftLimit,
 			&i.Healthy,
 			&i.Confirmed,
+			&i.DedicatedConflict,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockDedicatedSharedConflict = `-- name: LockDedicatedSharedConflict :many
+SELECT lease_id FROM panel.exit_lease_address_claims
+WHERE public_ip=host($1::text::inet)::inet
+ORDER BY lease_id FOR SHARE
+`
+
+func (q *Queries) LockDedicatedSharedConflict(ctx context.Context, publicIp string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockDedicatedSharedConflict, publicIp)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var lease_id uuid.UUID
+		if err := rows.Scan(&lease_id); err != nil {
+			return nil, err
+		}
+		items = append(items, lease_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -825,7 +1037,8 @@ func (q *Queries) LockExitCatalogForReserve(ctx context.Context) (bool, error) {
 }
 
 const lockExitLeaseNode = `-- name: LockExitLeaseNode :many
-SELECT lease_id, dedicated FROM panel.exit_lease_node_locks WHERE node_id = $1 FOR UPDATE
+SELECT lease_id, dedicated FROM panel.exit_lease_node_locks
+WHERE panel.exit_node_key(node_id) = panel.exit_node_key($1::text) FOR UPDATE
 `
 
 type LockExitLeaseNodeRow struct {
@@ -854,11 +1067,11 @@ func (q *Queries) LockExitLeaseNode(ctx context.Context, nodeID string) ([]LockE
 }
 
 const lockExitLeaseNodeAdvisory = `-- name: LockExitLeaseNodeAdvisory :exec
-SELECT pg_advisory_xact_lock(hashtextextended('iceslab.exit_lease.node.' || $1, 0))
+SELECT pg_advisory_xact_lock(hashtextextended('iceslab.exit_lease.node.' || panel.exit_node_key($1::text), 0))
 `
 
-func (q *Queries) LockExitLeaseNodeAdvisory(ctx context.Context, dollar_1 *string) error {
-	_, err := q.db.Exec(ctx, lockExitLeaseNodeAdvisory, dollar_1)
+func (q *Queries) LockExitLeaseNodeAdvisory(ctx context.Context, nodeID string) error {
+	_, err := q.db.Exec(ctx, lockExitLeaseNodeAdvisory, nodeID)
 	return err
 }
 
@@ -908,6 +1121,31 @@ func (q *Queries) LockSharedPool(ctx context.Context, poolID string) (PanelShare
 	return i, err
 }
 
+const managedRegionalDirections = `-- name: ManagedRegionalDirections :many
+SELECT DISTINCT direction_id FROM panel.shared_exit_region_claims
+WHERE cascade_id=$1::uuid ORDER BY direction_id
+`
+
+func (q *Queries) ManagedRegionalDirections(ctx context.Context, cascadeID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, managedRegionalDirections, cascadeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var direction_id uuid.UUID
+		if err := rows.Scan(&direction_id); err != nil {
+			return nil, err
+		}
+		items = append(items, direction_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markSharedCandidateUnhealthy = `-- name: MarkSharedCandidateUnhealthy :execrows
 UPDATE panel.shared_exit_candidates
 SET healthy = false
@@ -928,6 +1166,34 @@ func (q *Queries) MarkSharedCandidateUnhealthy(ctx context.Context, arg MarkShar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const otherRegionalClaim = `-- name: OtherRegionalClaim :one
+SELECT EXISTS (
+    SELECT FROM panel.shared_exit_region_claims r
+    WHERE (r.node_id = $1::uuid OR r.public_ip = host($2::text::inet)::inet)
+      AND (r.conflicted OR r.node_id <> $1::uuid OR r.region_id <> $3::uuid
+           OR r.direction_id <> $4::uuid OR r.public_ip <> host($2::text::inet)::inet)
+)::boolean AS taken
+`
+
+type OtherRegionalClaimParams struct {
+	NodeID      uuid.UUID
+	PublicIp    string
+	RegionID    uuid.UUID
+	DirectionID uuid.UUID
+}
+
+func (q *Queries) OtherRegionalClaim(ctx context.Context, arg OtherRegionalClaimParams) (bool, error) {
+	row := q.db.QueryRow(ctx, otherRegionalClaim,
+		arg.NodeID,
+		arg.PublicIp,
+		arg.RegionID,
+		arg.DirectionID,
+	)
+	var taken bool
+	err := row.Scan(&taken)
+	return taken, err
 }
 
 const putSharedAssignment = `-- name: PutSharedAssignment :exec
@@ -1007,6 +1273,99 @@ func (q *Queries) ReadAWGPeerGrant(ctx context.Context, deviceID uuid.UUID) (Pan
 		&i.LeaseVersion,
 		&i.Version,
 		&i.Revoked,
+	)
+	return i, err
+}
+
+const readDedicatedAssignments = `-- name: ReadDedicatedAssignments :many
+SELECT id, operation_key, version, state, user_id, owner_id, product
+FROM panel.exit_leases WHERE id=ANY($1::uuid[]) AND resource_scope='dedicated_node'
+`
+
+type ReadDedicatedAssignmentsRow struct {
+	ID           uuid.UUID
+	OperationKey string
+	Version      int64
+	State        string
+	UserID       string
+	OwnerID      string
+	Product      string
+}
+
+// The assignment links to an opaque private lease. Expose only lifecycle
+// state after checking the server-issued operation key and both owners.
+func (q *Queries) ReadDedicatedAssignments(ctx context.Context, ids []uuid.UUID) ([]ReadDedicatedAssignmentsRow, error) {
+	rows, err := q.db.Query(ctx, readDedicatedAssignments, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadDedicatedAssignmentsRow
+	for rows.Next() {
+		var i ReadDedicatedAssignmentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OperationKey,
+			&i.Version,
+			&i.State,
+			&i.UserID,
+			&i.OwnerID,
+			&i.Product,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readDedicatedConflicts = `-- name: ReadDedicatedConflicts :one
+SELECT (SELECT count(*) FROM panel.shared_exit_candidates sc
+        WHERE panel.dedicated_node_uuid(sc.node_id) = $1::uuid
+           OR host(sc.public_ip) = ANY($2::text[]))::bigint AS shared_addresses,
+       count(*) FILTER (WHERE l.resource_scope <> 'dedicated_node')::bigint AS other_leases,
+       count(*) FILTER (WHERE l.resource_scope = 'dedicated_node')::bigint AS dedicated_leases,
+       panel.dedicated_cascade_count($1::uuid)::bigint AS cascades,
+       panel.dedicated_native_count($1::uuid)::bigint AS native_links,
+       (SELECT count(*) FROM public.profile_node_bindings b
+        WHERE b.node_id = $1::uuid AND b.enabled)::bigint AS ordinary_bindings
+FROM panel.exit_leases l
+WHERE l.state <> 'released'
+  AND (panel.dedicated_node_uuid(l.node_id) = $1::uuid
+       OR host(l.public_ip) = ANY($2::text[])
+       OR EXISTS (SELECT FROM panel.exit_lease_address_claims c
+                  WHERE c.lease_id = l.id AND host(c.public_ip) = ANY($2::text[])))
+`
+
+type ReadDedicatedConflictsParams struct {
+	NodeID    uuid.UUID
+	PublicIps []string
+}
+
+type ReadDedicatedConflictsRow struct {
+	SharedAddresses  int64
+	OtherLeases      int64
+	DedicatedLeases  int64
+	Cascades         int64
+	NativeLinks      int64
+	OrdinaryBindings int64
+}
+
+// Report each resource once, even if both its node and its public address match.
+// Timeouts and quarantine do not release a claim.
+func (q *Queries) ReadDedicatedConflicts(ctx context.Context, arg ReadDedicatedConflictsParams) (ReadDedicatedConflictsRow, error) {
+	row := q.db.QueryRow(ctx, readDedicatedConflicts, arg.NodeID, arg.PublicIps)
+	var i ReadDedicatedConflictsRow
+	err := row.Scan(
+		&i.SharedAddresses,
+		&i.OtherLeases,
+		&i.DedicatedLeases,
+		&i.Cascades,
+		&i.NativeLinks,
+		&i.OrdinaryBindings,
 	)
 	return i, err
 }
@@ -1170,6 +1529,50 @@ func (q *Queries) UpdateExitLeaseCAS(ctx context.Context, arg UpdateExitLeaseCAS
 		arg.RequestDigest,
 		arg.Version_2,
 		arg.OperationKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateOccupiedSharedCandidate = `-- name: UpdateOccupiedSharedCandidate :execrows
+UPDATE panel.shared_exit_candidates c
+SET weight=$1::integer, capacity=$2::integer,
+    soft_limit=$3::integer, confirmed=$4::boolean,
+    healthy=$5::boolean
+WHERE c.pool_id=$6::text AND c.candidate_id=$7::text
+  AND c.node_id=$8::text AND c.group_id=$9::text
+  AND c.public_ip=host($10::text::inet)::inet
+  AND EXISTS (SELECT FROM panel.shared_exit_assignments a
+              WHERE a.pool_id=c.pool_id AND a.candidate_id=c.candidate_id)
+`
+
+type UpdateOccupiedSharedCandidateParams struct {
+	Weight      int32
+	Capacity    int32
+	SoftLimit   int32
+	Confirmed   bool
+	Healthy     bool
+	PoolID      string
+	CandidateID string
+	NodeID      string
+	GroupID     string
+	PublicIp    string
+}
+
+func (q *Queries) UpdateOccupiedSharedCandidate(ctx context.Context, arg UpdateOccupiedSharedCandidateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateOccupiedSharedCandidate,
+		arg.Weight,
+		arg.Capacity,
+		arg.SoftLimit,
+		arg.Confirmed,
+		arg.Healthy,
+		arg.PoolID,
+		arg.CandidateID,
+		arg.NodeID,
+		arg.GroupID,
+		arg.PublicIp,
 	)
 	if err != nil {
 		return 0, err
