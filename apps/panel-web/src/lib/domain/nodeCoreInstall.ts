@@ -22,6 +22,7 @@ const operation = obj({
   createdAt: str, updatedAt: str, confirmedByAgent: maybe(bool), agentReachable: nullable(bool),
 })
 export type CoreInstallOperation = ReturnType<typeof operation>
+const startResponse = obj({ operation })
 export const activeInstall = (op: CoreInstallOperation) => op.status === 'queued' || op.status === 'running'
 export const targetOf = (op: CoreInstallOperation): InstallTarget | undefined => {
   if (op.recipe) return { engine: op.engine, recipe: op.recipe }
@@ -31,9 +32,8 @@ export const operationsKey = (nodeId: string) => ['node-core-installations', nod
 const path = (id: string) => '/api/nodes/' + encodeURIComponent(id) + '/core-installations'
 export const getOperations = (id: string) => request(path(id), obj({ operations: arr(operation) }))
 export const getOperation = (id: string, operationId: string) => request(path(id) + '/' + encodeURIComponent(operationId), operation)
-export const startInstall = (id: string, requestId: string, target: InstallTarget) => request(path(id), operation, {
-  method: 'POST', body: { ...target, requestId, confirmed: true },
-})
+export const startInstall = async (id: string, requestId: string, target: InstallTarget) =>
+  (await request(path(id), startResponse, { method: 'POST', body: { ...target, requestId, confirmed: true } })).operation
 
 const features = obj({ id: str, name: str, capabilities: maybe(obj({ versions: bool, recipe: maybe(bool) })) })
 export const installInventoryKey = (locale: Locale) => ['core-inventory', locale, 'installation'] as const
