@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -269,6 +269,19 @@ describe('HostFormPage', () => {
     page()
     await waitFor(() => expect((screen.getByRole('button', { name: 'Удалить хост' }) as HTMLButtonElement).disabled).toBe(false))
     expect(screen.queryByText(/Не могу проверить сквады/)).toBeNull()
+  })
+
+  it('U2: a server deletion refusal names every affected squad', async () => {
+    const s = server({
+      'DELETE /api/hosts/h1': { status: 409, body: { error: 'HOST_SELECTION_REQUIRED', message: 'Update the affected squads first.', squadIds: ['s1', 's2'] } },
+    })
+    page()
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Удалить хост' }) as HTMLButtonElement).disabled).toBe(false))
+    await userEvent.click(screen.getByRole('button', { name: 'Удалить хост' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить хост' }))
+    await screen.findByText(/premium.*s2/)
+    expect(s.writes()).toHaveLength(1)
   })
 
   it('a new host goes in a second request to the squads, read fresh; All is closed', async () => {

@@ -17,6 +17,7 @@ import { fmtNumber } from '@/lib/format'
 import { useNow } from '@/lib/clock'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
+import { hostSelectionRequired } from '@/lib/net/removalRefusal'
 import { hostPortPayload, profileNotOnNode, type Host, type HostPortMove } from '@/lib/old/hosts'
 import { portRefusalOf, type PortOwner } from '@/lib/net/portCheck'
 import { profileTransport } from '@/lib/old/profileTransport'
@@ -98,6 +99,7 @@ function HostForm({ host }: { host: Host | null }) {
   const [portOwners, setPortOwners] = useState<PortOwner[] | null>(null)
   const [sniExpected, setSniExpected] = useState<string[] | null>(null)
   const [asking, setAsking] = useState(false)
+  const [removeRefusal, setRemoveRefusal] = useState<string | null>(null)
   const patch = (next: Partial<HostDraft>) => {
     setDraft((d) => ({ ...d, ...next }))
     setRefusal(null)
@@ -478,14 +480,22 @@ function HostForm({ host }: { host: Host | null }) {
         <Confirm
           title={words.deleteTitle(host.remark)}
           labels={{ confirm: words.delete, cancel: words.cancel }}
-          state={{ busy: remove.isPending, error: remove.error ? failureText(remove.error, locale) : deleteLock }}
-          onClose={() => setAsking(false)}
+          state={{ busy: remove.isPending, error: removeRefusal ?? (remove.error ? failureText(remove.error, locale) : deleteLock) }}
+          onClose={() => { if (!remove.isPending) { setRemoveRefusal(null); setAsking(false) } }}
           onConfirm={() => {
             if (deleteLock !== null) return
+            setRemoveRefusal(null)
             remove.mutate(host.id, {
               onSuccess: () => {
                 toast.show(words.deleted(host.remark))
                 void navigate('/hosts')
+              },
+              onError: (err) => {
+                const affected = hostSelectionRequired(err)
+                if (affected) {
+                  const labels = affected.map((id) => squads.data?.squads.find((squad) => squad.id === id)?.name ?? id).join(', ')
+                  setRemoveRefusal(words.deleteLocked(labels))
+                }
               },
             })
           }}

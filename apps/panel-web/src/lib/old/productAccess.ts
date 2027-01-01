@@ -18,6 +18,7 @@ export interface ProductAccessAssignment {
   userId?: string
   squadId?: string
   leaseVerified?: boolean
+  dedicatedSource?: boolean
   sharedSource?: boolean
   denied: boolean
   revoked: boolean
@@ -36,6 +37,8 @@ export interface SharedPoolCandidate {
   healthy: boolean
   confirmed: boolean
   assigned: number
+  /** True only when the reserved address conflicts with a VPS lease. */
+  dedicatedConflict?: boolean
 }
 
 export interface SharedPoolAssignment {
@@ -138,7 +141,7 @@ function record(value: unknown, name: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function parsedSnapshot(value: unknown): ProductAccessSnapshot {
+function parsedSnapshot(value: unknown, allowDedicatedSource: boolean): ProductAccessSnapshot {
   try {
     const root = record(value, 'product access response')
     const parseProduct = (item: unknown): ProductAccessProduct => {
@@ -153,6 +156,8 @@ function parsedSnapshot(value: unknown): ProductAccessSnapshot {
       if (hasUser === hasSquad) fail('assignment must target exactly one user or squad')
       if (typeof assignment.denied !== 'boolean' || typeof assignment.revoked !== 'boolean') fail('assignment denied/revoked must be boolean')
       if (assignment.leaseVerified !== undefined && typeof assignment.leaseVerified !== 'boolean') fail('assignment leaseVerified must be boolean')
+      if (assignment.dedicatedSource !== undefined && !allowDedicatedSource) fail('assignment dedicatedSource is not present on the legacy snapshot')
+      if (assignment.dedicatedSource !== undefined && typeof assignment.dedicatedSource !== 'boolean') fail('assignment dedicatedSource must be boolean')
       if (assignment.sharedSource !== undefined && typeof assignment.sharedSource !== 'boolean') fail('assignment sharedSource must be boolean')
       return {
         id: uuid(String(assignment.id), 'assignment id'),
@@ -160,6 +165,7 @@ function parsedSnapshot(value: unknown): ProductAccessSnapshot {
         productId: uuid(String(assignment.productId), 'assignment productId'),
         ...(hasUser ? { userId: uuid(assignment.userId as string, 'assignment userId') } : { squadId: uuid(assignment.squadId as string, 'assignment squadId') }),
       ...(assignment.leaseVerified === undefined ? {} : { leaseVerified: assignment.leaseVerified }),
+      ...(assignment.dedicatedSource === undefined ? {} : { dedicatedSource: assignment.dedicatedSource }),
       ...(assignment.sharedSource === undefined ? {} : { sharedSource: assignment.sharedSource }),
         denied: assignment.denied,
         revoked: assignment.revoked,
@@ -205,6 +211,7 @@ function parsedSharedPool(value: unknown): SharedPoolSnapshot {
     const candidates = root.candidates.map((item) => {
       const candidate = record(item, 'shared pool candidate')
       if (typeof candidate.healthy !== 'boolean' || typeof candidate.confirmed !== 'boolean') fail('shared pool candidate health flags must be boolean')
+      if (candidate.dedicatedConflict !== undefined && typeof candidate.dedicatedConflict !== 'boolean') fail('shared pool candidate dedicatedConflict must be boolean')
       return {
         addressId: uuid(String(candidate.addressId), 'addressId'),
         weight: limit(candidate.weight, 'weight', 1000),
@@ -213,6 +220,7 @@ function parsedSharedPool(value: unknown): SharedPoolSnapshot {
         healthy: candidate.healthy,
         confirmed: candidate.confirmed,
         assigned: version(candidate.assigned, 'assigned'),
+        ...(candidate.dedicatedConflict === undefined ? {} : { dedicatedConflict: candidate.dedicatedConflict }),
       }
     })
     const assignments = root.assignments.map((item) => {
@@ -238,6 +246,10 @@ function parsedSharedPool(value: unknown): SharedPoolSnapshot {
 
 function sharedPoolPath(id: string): string {
   return `/api/product-access/products/${encodeURIComponent(uuid(id, 'product id'))}/shared-pool`
+}
+
+function sharedPoolAvailabilityPath(id: string): string {
+  return `${sharedPoolPath(id)}/availability`
 }
 
 function recoveryPath(id: string): string {
@@ -344,12 +356,22 @@ function validateAssignment(input: UpdateProductAccessAssignmentInput) {
 
 /** GET is read-only; no retry or hidden fallback is performed here. */
 export async function getProductAccess(): Promise<ProductAccessSnapshot> {
-  return parsedSnapshot(await requestLoose('/api/product-access'))
+  return parsedSnapshot(await requestLoose('/api/product-access'), false)
+}
+
+/** Availability snapshot may expose dedicatedSource; the legacy endpoint intentionally does not. */
+export async function getProductAccessAvailability(): Promise<ProductAccessSnapshot> {
+  return parsedSnapshot(await requestLoose('/api/product-access/availability'), true)
 }
 
 /** Read-only shared address reserve for one eligible direct product. */
 export async function getSharedProductPool(productId: string): Promise<SharedPoolSnapshot> {
   return parsedSharedPool(await requestLoose(sharedPoolPath(productId)))
+}
+
+/** Availability extends the closed legacy snapshot with the optional dedicated-conflict marker. */
+export async function getSharedProductPoolAvailability(productId: string): Promise<SharedPoolSnapshot> {
+  return parsedSharedPool(await requestLoose(sharedPoolAvailabilityPath(productId)))
 }
 
 /** Shared-pool writes are explicit same-origin admin actions; 409 is not retried. */

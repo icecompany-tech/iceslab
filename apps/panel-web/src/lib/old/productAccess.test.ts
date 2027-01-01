@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stubServer } from '@/test/app'
-import { clearProductAccessProduct, getProductAccess, getSharedProductPool, isProductAccessConflict, productAccessBadResponse, recoverSharedProductPool, updateProductAccessAssignment, updateProductAccessPersonalSource, updateProductAccessProduct, updateSharedProductPool } from './productAccess'
+import { clearProductAccessProduct, getProductAccess, getProductAccessAvailability, getSharedProductPool, getSharedProductPoolAvailability, isProductAccessConflict, productAccessBadResponse, recoverSharedProductPool, updateProductAccessAssignment, updateProductAccessPersonalSource, updateProductAccessProduct, updateSharedProductPool } from './productAccess'
 import { isApiError } from '@/lib/net/errors'
 
 const product = '11111111-1111-4111-8111-111111111111'
@@ -41,6 +41,24 @@ describe('product access typed client', () => {
       products: [{ id: product, version: 1, bindingIds: [] }],
       assignments: [{ id: assignment, version: 2, productId: product, userId: user, sharedSource: 'yes', denied: false, revoked: false }],
     } } })
+    await expect(getProductAccess()).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
+  })
+
+  it('preserves the dedicated-source marker from the product access snapshot', async () => {
+    stubServer({ 'GET /api/product-access/availability': { body: {
+      products: [{ id: product, version: 1, bindingIds: [] }],
+      assignments: [{ id: assignment, version: 2, productId: product, userId: user, leaseVerified: false, dedicatedSource: true, denied: false, revoked: false }],
+    } } })
+    await expect(getProductAccessAvailability()).resolves.toMatchObject({ assignments: [{ dedicatedSource: true, leaseVerified: false }] })
+    stubServer({ 'GET /api/product-access/availability': { body: {
+      products: [{ id: product, version: 1, bindingIds: [] }],
+      assignments: [{ id: assignment, version: 2, productId: product, userId: user, dedicatedSource: 'yes', denied: false, revoked: false }],
+    } } })
+    await expect(getProductAccessAvailability()).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
+  })
+
+  it('keeps the legacy snapshot closed to dedicatedSource', async () => {
+    stubServer({ 'GET /api/product-access': { body: { products: [{ id: product, version: 1, bindingIds: [] }], assignments: [{ id: assignment, version: 2, productId: product, userId: user, dedicatedSource: true, denied: false, revoked: false }] } } })
     await expect(getProductAccess()).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
   })
 
@@ -121,6 +139,13 @@ describe('product access typed client', () => {
       { method: 'PUT', path: `/api/product-access/products/${product}/shared-pool`, body: { action: 'assign', expectedRevision: 1, userId: user, squadId: squad } },
       { method: 'PUT', path: `/api/product-access/products/${product}/shared-pool`, body: { action: 'revoke', expectedRevision: 2, userId: user } },
     ])
+  })
+
+  it('parses dedicatedConflict strictly and preserves the optional flag only on availability', async () => {
+    stubServer({ [`GET /api/product-access/products/${product}/shared-pool/availability`]: { body: { productId: product, nodeId: 'node-1', revision: 1, candidates: [{ addressId: address, weight: 1, softLimit: 50, hardLimit: 100, healthy: false, confirmed: true, assigned: 1, dedicatedConflict: true }], assignments: [] } } })
+    await expect(getSharedProductPoolAvailability(product)).resolves.toMatchObject({ candidates: [{ dedicatedConflict: true }] })
+    stubServer({ [`GET /api/product-access/products/${product}/shared-pool/availability`]: { body: { productId: product, nodeId: 'node-1', revision: 1, candidates: [{ addressId: address, weight: 1, softLimit: 50, hardLimit: 100, healthy: false, confirmed: true, assigned: 1, dedicatedConflict: 'yes' }], assignments: [] } } })
+    await expect(getSharedProductPoolAvailability(product)).rejects.toMatchObject({ code: 'BAD_RESPONSE' })
   })
 
   it('rejects unsafe shared-pool configuration before sending', async () => {
