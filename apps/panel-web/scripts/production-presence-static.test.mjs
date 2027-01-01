@@ -19,7 +19,9 @@ test('accepts only existing same-origin GET static files from dist', () => {
     writeFileSync(join(dist, 'assets', 'app-synthetic.js'), 'export {}')
     const origin = 'http://127.0.0.1:4173'
     assert.ok(staticFilePath(dist, '/assets/icons-synthetic.svg'))
-    assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/icons-synthetic.svg`, 'net::ERR_ABORTED'), origin, dist), true)
+    assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/icons-synthetic.svg`, 'net::ERR_ABORTED'), origin, dist), false)
+    assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/icons-synthetic.svg`, 'net::ERR_ABORTED'), origin, dist, new Set(['/assets/icons-synthetic.svg'])), true)
+    assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/icons-synthetic.svg`, 'net::ERR_ABORTED'), origin, dist, new Set(), true), true)
     assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/missing.svg`, 'net::ERR_ABORTED'), origin, dist), false)
     assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/icons-synthetic.svg`, 'net::ERR_FAILED'), origin, dist), false)
     assert.equal(isAbortedLocalIconGet(request('GET', `${origin}/assets/app-synthetic.js`, 'net::ERR_ABORTED'), origin, dist), false)

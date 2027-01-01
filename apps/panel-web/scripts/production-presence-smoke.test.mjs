@@ -36,6 +36,8 @@ test('presence smoke accepts an explicit shipped launcher while keeping Chromium
 
 test('presence smoke keeps API and mutating requests strict while allowing only shipped static GETs', () => {
   assert.match(script, /if \(method !== 'GET'\) return \[405/)
-  assert.match(script, /isAbortedLocalIconGet\(request, origin, dist\)/)
+  assert.match(script, /isAbortedLocalIconGet\(request, origin, dist, loadedIcons, page\.isClosed\(\)\)/)
   assert.match(script, /req\.method === 'GET' \? staticFilePath\(dist, pathname\) : null/)
+  assert.match(script, /loadedIcons, page\.isClosed\(\)/)
+  assert.match(script, /await response\.body\(\)/)
 })

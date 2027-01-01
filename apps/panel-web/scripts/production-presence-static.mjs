@@ -11,10 +11,11 @@ export function staticFilePath(dist, pathname) {
   try { return lstatSync(file).isFile() ? file : null } catch { return null }
 }
 
-export function isAbortedLocalIconGet(request, origin, dist) {
+export function isAbortedLocalIconGet(request, origin, dist, loadedIcons = new Set(), pageClosed = false) {
   if (request.method() !== 'GET') return false
   const url = new URL(request.url())
   if (url.origin !== origin || !/^\/assets\/icons-[\w.-]+\.svg$/.test(url.pathname)) return false
   if (request.failure?.()?.errorText !== 'net::ERR_ABORTED') return false
+  if (!pageClosed && !loadedIcons.has(url.pathname)) return false
   return staticFilePath(dist, url.pathname) !== null
 }

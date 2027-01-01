@@ -158,14 +158,19 @@ async function newPage(browser, origin, hidden = false) {
   page.setDefaultTimeout(10_000)
   const failures = []
   const httpErrors = []
+  const loadedIcons = new Set()
   page.on('requestfailed', (request) => {
     // A lazy local sprite can be aborted by page teardown after it was served.
     // It is not panel traffic. Keep API, external and mutating requests strict.
-    if (!isAbortedLocalIconGet(request, origin, dist)) failures.push(`${request.method()} ${new URL(request.url()).pathname}`)
+    if (!isAbortedLocalIconGet(request, origin, dist, loadedIcons, page.isClosed())) failures.push(`${request.method()} ${new URL(request.url()).pathname}`)
   })
   page.on('pageerror', (error) => failures.push(`PAGEERROR ${error.message}`))
-  page.on('response', (response) => {
+  page.on('response', async (response) => {
     if (response.status() >= 400) httpErrors.push(`${response.request().method()} ${new URL(response.url()).pathname}`)
+    const url = new URL(response.url())
+    if (response.status() === 200 && url.origin === origin && /^\/assets\/icons-[\w.-]+\.svg$/.test(url.pathname)) {
+      try { if ((await response.body()).length > 0) loadedIcons.add(url.pathname) } catch { /* the request failed and remains strict */ }
+    }
   })
   await page.clock.setFixedTime(state.now)
   await context.route('**/*', async (route) => {
