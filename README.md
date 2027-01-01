@@ -35,24 +35,55 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
   PANEL_DOMAIN=panel.example.com bash install-go.sh
 ```
 
+For a new `blackhole` installation, the default is `GO_IMAGE_SOURCE=ghcr`: the
+panel host pulls the three pinned GHCR images and never falls back to a local
+build. Pin the installer handover to a full SHA from the reviewed checkout.
+Run the optional GHCR login as the same `root` user; Docker prompts for the
+token, so do not put it in a command or environment variable.
+
+```bash
+export ICESLAB_RELEASE=blackhole
+export ICESLAB_REF_SHA=REPLACE_WITH_40_HEX_SHA
+set -euo pipefail
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/$ICESLAB_REF_SHA
+installer=$(mktemp)
+trap 'rm -f -- "$installer"' EXIT
+[[ $ICESLAB_REF_SHA =~ ^[0-9a-f]{40}$ ]] &&
+  curl -fsSL "$repo/scripts/install-go.sh" -o "$installer" &&
+  docker login ghcr.io &&
+  PANEL_DOMAIN=panel.example.com GO_IMAGE_SOURCE=ghcr \
+    ICESLAB_RELEASE="$ICESLAB_RELEASE" ICESLAB_REF_SHA="$ICESLAB_REF_SHA" \
+    bash "$installer"
+```
+
+To deliberately build locally, set `GO_IMAGE_SOURCE=build` explicitly. There
+is no automatic fallback. On a repeat, keep `GO_IMAGE_SOURCE=ghcr` only when
+`go.env` also has `GO_IMAGE_SHA` and full `@sha256:` values for
+`GO_PANEL_IMAGE`, `GO_WEB_IMAGE` and `GO_SUB_IMAGE`; a legacy `go.env` without
+`GO_IMAGE_SOURCE` is treated as the old `build` mode. The node image is not
+pulled on the panel host.
+
 Open your domain in a browser and sign in as `admin`. You’ll find the temporary password in `/opt/iceslab-go/first-admin` on the server. Change it after you sign in, then delete the file.
 
 For a Go RC1 upgrade, use the [deployment helper from RC2](scripts/ops/go-compose.md#обновление-из-терминала) to build the separate subscription image. [Read the release notes](.github/release-notes/v0.4.0-rc.2.md#what-changed).
 
 ## Which packages do I need?
 
-The `blackhole` installer builds the API, subscription service and interface from source. To use prebuilt images, [verify the GHCR digests](scripts/ops/go-images.md) against one commit. Earlier releases use different image names or commands.
+The `blackhole` installer uses the GHCR images by default; set
+`GO_IMAGE_SOURCE=build` for an intentional local build. To use prebuilt images,
+[verify the GHCR digests](scripts/ops/go-images.md) against one commit. Earlier
+releases use different image names or commands.
 
-| Component | `blackhole` | 0.4.0 RC 1 | 0.3.1 |
-| --- | --- | --- | --- |
-| API, migrations and workers | `iceslab-backend` | `iceslab-panel` | `iceslab-backend` |
-| Web interface | `iceslab-frontend` | `iceslab-panel-web` | `iceslab-frontend` |
-| Subscriptions | `iceslab-sub` | `iceslab-panel` | `iceslab-backend` |
-| Node agent | `iceslab-node` | `iceslab-node` | `iceslab-node` |
+| Current role | Image |
+| --- | --- |
+| API, migrations and workers | `iceslab-backend` |
+| Web interface | `iceslab-frontend` |
+| Subscriptions | `iceslab-sub` |
+| Node agent (separate VPN host) | `iceslab-node` |
 
-The `0.3.1` and `blackhole` backend tags run different applications. Preserve the old digests for rollback.
-
-Use matching version tags across components. The node agent runs on each VPN server.
+Historical rollback references are the RC1 `iceslab-panel` / `iceslab-panel-web`
+names and the 0.3.1 Fastify layout. The current installer does not pull those
+names. Preserve their old digests for rollback.
 
 ## How it works
 

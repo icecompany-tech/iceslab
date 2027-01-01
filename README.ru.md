@@ -35,24 +35,56 @@ curl -fsSL "$repo/scripts/install-go.sh" -o install-go.sh &&
   PANEL_DOMAIN=panel.example.com bash install-go.sh
 ```
 
+Новая установка `blackhole` по умолчанию использует `GO_IMAGE_SOURCE=ghcr`:
+панельный сервер получает три закреплённых образа GHCR и не переключается на
+локальную сборку при ошибке. Закрепите передачу установщику полным SHA из
+проверенного checkout. Если GHCR приватный, выполните вход под тем же
+пользователем `root`; Docker сам запросит токен, поэтому не передавайте его в
+команде или переменной окружения.
+
+```bash
+export ICESLAB_RELEASE=blackhole
+export ICESLAB_REF_SHA=REPLACE_WITH_40_HEX_SHA
+set -euo pipefail
+repo=https://raw.githubusercontent.com/icecompany-tech/iceslab/$ICESLAB_REF_SHA
+installer=$(mktemp)
+trap 'rm -f -- "$installer"' EXIT
+[[ $ICESLAB_REF_SHA =~ ^[0-9a-f]{40}$ ]] &&
+  curl -fsSL "$repo/scripts/install-go.sh" -o "$installer" &&
+  docker login ghcr.io &&
+  PANEL_DOMAIN=panel.example.com GO_IMAGE_SOURCE=ghcr \
+    ICESLAB_RELEASE="$ICESLAB_RELEASE" ICESLAB_REF_SHA="$ICESLAB_REF_SHA" \
+    bash "$installer"
+```
+
+Для намеренной локальной сборки укажите `GO_IMAGE_SOURCE=build` явно. Fallback
+на сборку отсутствует. При повторном запуске режим `ghcr` сохраняется только
+если в `go.env` есть `GO_IMAGE_SHA` и полные значения `@sha256:` для
+`GO_PANEL_IMAGE`, `GO_WEB_IMAGE` и `GO_SUB_IMAGE`; старый `go.env` без
+`GO_IMAGE_SOURCE` считается режимом `build`. Образ ноды на панельном сервере
+не загружается.
+
 Откройте свой домен в браузере и войдите в панель под именем `admin`. Временный пароль хранится на сервере в файле `/opt/iceslab-go/first-admin`. После входа смените пароль и удалите файл.
 
 Для перехода с Go RC1 используйте [скрипт обновления из RC2](scripts/ops/go-compose.md#обновление-из-терминала), который собирает отдельный образ подписок. [Что изменилось в этой версии](.github/release-notes/v0.4.0-rc.2.md).
 
 ## Какие образы нужны
 
-Установщик ветки `blackhole` собирает API, сервис подписок и интерфейс из исходников. Для готовых образов [сверьте digest в GHCR](scripts/ops/go-images.md) с одной ревизией проекта.
+Установщик ветки `blackhole` по умолчанию использует образы GHCR; для
+намеренной локальной сборки укажите `GO_IMAGE_SOURCE=build`. Для готовых
+образов [сверьте digest в GHCR](scripts/ops/go-images.md) с одной ревизией
+проекта.
 
-| Компонент | `blackhole` | 0.4.0 RC 1 | 0.3.1 |
-| --- | --- | --- | --- |
-| API, миграции и фоновые задачи | `iceslab-backend` | `iceslab-panel` | `iceslab-backend` |
-| Веб-интерфейс | `iceslab-frontend` | `iceslab-panel-web` | `iceslab-frontend` |
-| Выдача подписок | `iceslab-sub` | `iceslab-panel` | `iceslab-backend` |
-| Агент ноды | `iceslab-node` | `iceslab-node` | `iceslab-node` |
+| Текущая роль | Образ |
+| --- | --- |
+| API, миграции и фоновые задачи | `iceslab-backend` |
+| Веб-интерфейс | `iceslab-frontend` |
+| Выдача подписок | `iceslab-sub` |
+| Агент ноды (отдельный VPN-сервер) | `iceslab-node` |
 
-Под именем `iceslab-backend` в версии 0.3.1 поставлялся Fastify. В `blackhole` это Go. Сохраните digest старых образов для отката.
-
-Используйте один тег версии для всех компонентов. Агент устанавливается на каждый VPN-сервер.
+Исторические имена для отката: RC1 `iceslab-panel` / `iceslab-panel-web` и
+Fastify-схема 0.3.1. Текущий установщик их не загружает. Сохраните digest
+старых образов для отката.
 
 ## Как это работает
 
