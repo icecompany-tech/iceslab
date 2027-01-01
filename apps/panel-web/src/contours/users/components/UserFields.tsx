@@ -6,6 +6,7 @@ import { expireFromParts, termLeft } from '@/contours/users/lib/term'
 import { deviceLimitValid, limitError, STRATEGIES, type LimitUnit, type UserDraft } from '@/contours/users/lib/userBody'
 import { useNow } from '@/lib/clock'
 import type { Squad } from '@/lib/domain/squads'
+import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 import { useDict, useLocale } from '@/lib/i18n'
 import { LazyDateTimeField } from '@/ui/DateTimeField/LazyDateTimeField'
 import { Field, Input } from '@/ui/Field/Field'
@@ -25,7 +26,7 @@ export interface FieldsProps {
   storedLimit?: string
 }
 
-export function SquadField({ squads, value, onChange, error, failed }: { squads: readonly Squad[]; value: readonly string[]; onChange: (next: string[]) => void; error?: string; failed: boolean }) {
+export function SquadField({ squads, value, onChange, error, failed, showFallbackWhenFailed = false }: { squads: readonly Squad[]; value: readonly string[]; onChange: (next: string[]) => void; error?: string; failed: boolean; showFallbackWhenFailed?: boolean }) {
   const words = useDict(DICT)
   const { locale } = useLocale()
   const texts: SquadSelectTexts = {
@@ -40,10 +41,12 @@ export function SquadField({ squads, value, onChange, error, failed }: { squads:
     selectedFooter: words.squadFooter,
     foundFooter: words.squadFound,
   }
-  if (failed) return <div role="alert" className={styles.formError}>{words.squadsFailed}</div>
+  if (failed && !showFallbackWhenFailed) return <div role="alert" className={styles.formError}>{words.squadsFailed}</div>
+  const options = failed ? [{ id: ALL_SQUAD_ID, name: 'All', description: null, profileIds: [], hostIds: [], memberCount: 0, hwidDeviceLimit: null, routingPreset: null, customRoutingPresetId: null }] : squads
   return (
     <div>
-      <LazySquadSelect locale={locale} label={words.squads} options={squads.map((s) => ({ id: s.id, name: s.name }))} value={value} onChange={onChange} texts={texts} />
+      <LazySquadSelect locale={locale} label={words.squads} options={options.map((s) => ({ id: s.id, name: s.name }))} value={value} onChange={onChange} texts={texts} />
+      {failed && <div role="alert" className={styles.formError}>{words.squadsFailed}</div>}
       {error && <div role="alert" className={styles.formError}>{error}</div>}
     </div>
   )

@@ -91,6 +91,8 @@ export function NewUserWindow({ squads, squadsFailed, nodes, onClose }: NewUserW
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [asking, setAsking] = useState<null | { next: boolean }>(null)
+  const allSquadMissing = !squads.some((squad) => squad.id === ALL_SQUAD_ID)
+  const squadOptions = allSquadMissing ? [{ id: ALL_SQUAD_ID, name: 'All', description: null, profileIds: [], hostIds: [], memberCount: 0, hwidDeviceLimit: null, routingPreset: null, customRoutingPresetId: null }, ...squads] : squads
   const patch = (next: Partial<UserDraft>) => setDraft((d) => ({ ...d, ...next }))
   const errors = refusal?.fields ?? {}
   const limitBad = limitError(draft, true, words.limitBad) !== undefined
@@ -187,12 +189,12 @@ export function NewUserWindow({ squads, squadsFailed, nodes, onClose }: NewUserW
             )}
           </Field>
           <NameField value={username} onChange={setUsername} error={errors.username} />
-          <SquadField squads={squads} value={draft.groupIds} failed={squadsFailed} error={errors.groups} onChange={(groupIds) => patch({ groupIds })} />
+          <SquadField squads={squadOptions} value={draft.groupIds} failed={squadsFailed} showFallbackWhenFailed error={errors.groups} onChange={(groupIds) => patch({ groupIds })} />
           <TrafficField draft={draft} onChange={patch} errors={errors} limitTouched />
           <TermField draft={draft} onChange={patch} errors={errors} limitTouched />
         </div>
         <div className={styles.windowRight}>
-          <EstimateBlock picked={draft.groupIds} squads={squads} nodes={nodes} />
+          <EstimateBlock picked={draft.groupIds} squads={squads} nodes={nodes} allSquadMissing={allSquadMissing} />
         </div>
       </div>
       <section className={styles.block}>
@@ -215,7 +217,7 @@ export function NewUserWindow({ squads, squadsFailed, nodes, onClose }: NewUserW
       {savingPreset && <SavePresetWindow summary={presetSummary} taken={(name) => presets.some((p) => p.name === name)} onSave={savePreset} onClose={() => setSavingPreset(false)} />}
       {asking && widen && (
         <Confirm
-          title={words.emptySquadWidenTitle}
+          title={words.wideSquadWidenTitle}
           labels={{ confirm: words.saveAnyway, cancel: words.cancel }}
           tone="warn"
           onClose={() => setAsking(null)}
@@ -224,7 +226,7 @@ export function NewUserWindow({ squads, squadsFailed, nodes, onClose }: NewUserW
             setAsking(null)
           }}
         >
-          {words.emptySquadWiden(widen.empty.name, widen.narrowed.map((s) => s.name).join(', '))}
+          {words.wideSquadWiden(widen.wide.name, widen.narrowed.map((s) => s.name).join(', '))}
         </Confirm>
       )}
     </Dialog>

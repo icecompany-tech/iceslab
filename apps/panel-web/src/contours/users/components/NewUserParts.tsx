@@ -6,6 +6,7 @@ import { estimateConfigs } from '@/contours/users/lib/estimate'
 import { PRESET_NAME_MAX } from '@/contours/users/lib/presets'
 import type { NodeRow } from '@/lib/domain/nodes'
 import type { Squad } from '@/lib/domain/squads'
+import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
 import { Button } from '@/ui/Button/Button'
@@ -18,10 +19,11 @@ export interface EstimateBlockProps {
   picked: readonly string[]
   squads: readonly Squad[]
   nodes: ReadonlyMap<string, NodeRow>
+  allSquadMissing?: boolean
 }
 
 /** Right side of the new user window: the configs this user would get, said to be a guess. */
-export function EstimateBlock({ picked, squads, nodes }: EstimateBlockProps) {
+export function EstimateBlock({ picked, squads, nodes, allSquadMissing = false }: EstimateBlockProps) {
   const words = useDict(DICT)
   const { locale } = useLocale()
   const { profiles, bindings, hosts } = useEstimateSources()
@@ -50,7 +52,7 @@ export function EstimateBlock({ picked, squads, nodes }: EstimateBlockProps) {
         </QueryFailedLine>
       )}
       {!failed && !ready && <QueryLoading label={words.estimateLoading} />}
-      {ready && !failed && rows.length === 0 && <div className={styles.grayLine}>{words.estimateEmpty}</div>}
+      {ready && !failed && picked.length > 0 && !allSquadMissing && rows.length === 0 && <div className={styles.grayLine}>{words.estimateEmpty}</div>}
       {ready && !failed && rows.length > 0 && (
         <>
           <div className={styles.configCount}>{words.configsCount(words.configsWord(rows.length), words.nodesWord(nodeCount), words.protocolsWord(protocolCount))}</div>
@@ -82,6 +84,7 @@ export function EstimateBlock({ picked, squads, nodes }: EstimateBlockProps) {
         </>
       )}
       {ready && !failed && <div className={styles.routingRow}><span>{words.routing}</span><span>{routing}</span></div>}
+      {(picked.length === 0 || (allSquadMissing && picked.includes(ALL_SQUAD_ID))) && <div className={styles.grayLine}>{allSquadMissing ? words.estimateAllUnknown : words.estimateAllFallback}</div>}
       <div className={styles.estimateNote}>{words.newConfigsNote}</div>
     </section>
   )

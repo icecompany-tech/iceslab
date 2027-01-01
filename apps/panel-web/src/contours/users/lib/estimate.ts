@@ -1,5 +1,6 @@
 // A user who does not exist yet has no id to ask the server about, so the configs are guessed from
 // squads, profiles, bindings and hosts. The window says it is a guess, never a fact.
+import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 
 export interface EstimateInput {
   picked: readonly string[]
@@ -24,11 +25,12 @@ export interface EstimateRow {
  * without hosts hands out every binding of its profiles. The user gets the union of their squads.
  */
 export function estimateConfigs(input: EstimateInput): EstimateRow[] {
+  const picked = input.picked.length > 0 ? input.picked : [ALL_SQUAD_ID]
   const protocolOf = new Map(input.profiles.map((p) => [p.id, p.protocol]))
   const hostsOf = new Map<string, string[]>()
   for (const host of input.hosts) hostsOf.set(host.bindingId, [...(hostsOf.get(host.bindingId) ?? []), host.id])
   const allowed = new Set<string>()
-  for (const squad of input.squads.filter((s) => input.picked.includes(s.id))) {
+  for (const squad of input.squads.filter((s) => picked.includes(s.id))) {
     const narrowed = new Set(squad.hostIds)
     for (const binding of input.bindings) {
       if (!binding.enabled || !squad.profileIds.includes(binding.profileId)) continue
