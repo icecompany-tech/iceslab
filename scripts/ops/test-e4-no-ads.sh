@@ -188,8 +188,15 @@ PANEL
     for i in "${!expected_held[@]}"; do
       [[ ${observed_held[i]-} == "HELD_UDP_CHECKED ${expected_held[i]}" ]] || rc=1
     done
-    if ((rc)) || grep -Eq "FAIL|SKIP" "$d/queue.log"; then
+    if ((rc)); then
       echo "queued agent or client proof failed" >&2
+      grep -Eho "no_ads_[a-z_]+_test.go:[0-9]+: [A-Za-z0-9 .-]+" "$d/queue.log" >&2 || true
+      exit 1
+    fi
+    fail_scan=0
+    grep -E "FAIL|SKIP" "$d/queue.log" >/dev/null || fail_scan=$?
+    if ((fail_scan != 1)); then
+      echo "queued agent or client proof contains FAIL/SKIP or could not be read" >&2
       grep -Eho "no_ads_[a-z_]+_test.go:[0-9]+: [A-Za-z0-9 .-]+" "$d/queue.log" >&2 || true
       exit 1
     fi

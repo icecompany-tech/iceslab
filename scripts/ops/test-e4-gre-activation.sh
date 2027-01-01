@@ -4,10 +4,10 @@ set -euo pipefail
 umask 077
 [[ $EUID != 0 && $# == 1 && $1 == /* && -x $1 ]]
 [[ $(ip -o link show | wc -l) == 1 ]]
-ip -o link show dev lo | grep -Eq '<[^>]*UP'
+ip -o link show dev lo | grep -E '<[^>]*UP' >/dev/null
 [[ -z $(ip -4 route show default) && -z $(ip -6 route show default) ]]
 for octet in 11 12 13 14 15 16 17; do
-  ip -4 -o addr show dev lo | awk '{print $4}' | grep -Fxq "192.0.2.$octet/32"
+  ip -4 -o addr show dev lo | awk '{print $4}' | grep -Fx "192.0.2.$octet/32" >/dev/null
 done
 [[ $(ip -4 -o addr show dev lo | wc -l) == 8 ]]
 for key in "${!PG@}" "${!ICESLAB_@}"; do unset "$key"; done
