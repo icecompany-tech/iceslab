@@ -95,27 +95,35 @@ func (q *Queries) ExistingTicket(ctx context.Context, installationID uuid.UUID) 
 }
 
 const findRequest = `-- name: FindRequest :one
-SELECT id,node_id,engine,intent,status
-FROM node_core_installations WHERE id=$1::uuid FOR UPDATE
+SELECT id,node_id,operator_id,engine,status,
+       (intent=$1::jsonb)::boolean AS intent_matches
+FROM node_core_installations WHERE id=$2::uuid
 `
 
-type FindRequestRow struct {
-	ID     uuid.UUID
-	NodeID uuid.UUID
-	Engine string
-	Intent []byte
-	Status string
+type FindRequestParams struct {
+	Intent    []byte
+	RequestID uuid.UUID
 }
 
-func (q *Queries) FindRequest(ctx context.Context, requestID uuid.UUID) (FindRequestRow, error) {
-	row := q.db.QueryRow(ctx, findRequest, requestID)
+type FindRequestRow struct {
+	ID            uuid.UUID
+	NodeID        uuid.UUID
+	OperatorID    uuid.UUID
+	Engine        string
+	Status        string
+	IntentMatches bool
+}
+
+func (q *Queries) FindRequest(ctx context.Context, arg FindRequestParams) (FindRequestRow, error) {
+	row := q.db.QueryRow(ctx, findRequest, arg.Intent, arg.RequestID)
 	var i FindRequestRow
 	err := row.Scan(
 		&i.ID,
 		&i.NodeID,
+		&i.OperatorID,
 		&i.Engine,
-		&i.Intent,
 		&i.Status,
+		&i.IntentMatches,
 	)
 	return i, err
 }

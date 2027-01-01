@@ -34,8 +34,9 @@ WHERE id=sqlc.arg(installation_id)::uuid AND status=sqlc.arg(expected_status)::t
 RETURNING id;
 
 -- name: FindRequest :one
-SELECT id,node_id,engine,intent,status
-FROM node_core_installations WHERE id=sqlc.arg(request_id)::uuid FOR UPDATE;
+SELECT id,node_id,operator_id,engine,status,
+       (intent=sqlc.arg(intent)::jsonb)::boolean AS intent_matches
+FROM node_core_installations WHERE id=sqlc.arg(request_id)::uuid;
 
 -- name: EnsureNodeAvailable :one
 SELECT EXISTS(SELECT 1 FROM node_core_installations

@@ -13,6 +13,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/coreinstall/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/corereleases"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -172,25 +173,24 @@ func (s *Store) CreateBinary(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 	if s == nil || s.db == nil || nodes == nil || resolver == nil || in.RequestID == uuid.Nil || in.NodeID == uuid.Nil || in.OperatorID == uuid.Nil || in.Engine == "" || in.Release == "" || in.Arch == "" {
 		return BinaryCreateResult{}, errors.New("incomplete binary installation request")
 	}
-	intent, err := json.Marshal(map[string]string{"engine": in.Engine, "release": in.Release})
+	intent, err := installationIntent(in, nil)
 	if err != nil {
 		return BinaryCreateResult{}, fmt.Errorf("encode binary installation intent: %w", err)
 	}
 	var out BinaryCreateResult
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		if existing, err := FindRequest(ctx, tx, in.RequestID, in.NodeID, intent); err != nil {
-			return fmt.Errorf("find binary installation request: %w", err)
-		} else if existing != nil {
-			ticket, err := sqlcgen.New(tx).ExistingTicket(ctx, in.RequestID)
-			if err != nil {
-				return fmt.Errorf("read existing binary installation: %w", err)
-			}
-			out.Ticket, out.ExpiresAt = ticket.Ticket, ticket.ExpiresAt
-			return nil
+		if existing, err := existingInstallation(ctx, tx, in, intent); err != nil || existing.Existing {
+			out = existing
+			return err
 		}
 		target, err := nodes.LockCoreInstallTarget(ctx, tx, in.NodeID, in.Address)
 		if err != nil {
 			return fmt.Errorf("lock core installation target: %w", err)
+		}
+		// A concurrent request on this node may have committed while we waited.
+		if existing, err := existingInstallation(ctx, tx, in, intent); err != nil || existing.Existing {
+			out = existing
+			return err
 		}
 		if err := EnsureNodeAvailable(ctx, tx, target.ID); err != nil {
 			return fmt.Errorf("check node availability: %w", err)
@@ -205,16 +205,13 @@ func (s *Store) CreateBinary(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 			return err
 		}
 		if err := sqlcgen.New(tx).InsertInstallation(ctx, sqlcgen.InsertInstallationParams{ID: in.RequestID, NodeID: target.ID, OperatorID: in.OperatorID, Engine: in.Engine, Intent: intent, Ticket: ticket, ExpiresAt: expiresAt}); err != nil {
-			return fmt.Errorf("insert core installation: %w", err)
+			return installationInsertError(err)
 		}
 		out = BinaryCreateResult{ID: in.RequestID, NodeID: target.ID, Engine: in.Engine, Status: Queued, Ticket: ticket, ExpiresAt: expiresAt, ExpectedVersion: selection.Version}
 		return nil
 	})
 	if err != nil {
 		return BinaryCreateResult{}, fmt.Errorf("create binary installation transaction: %w", err)
-	}
-	if out.ID == uuid.Nil {
-		out.ID, out.NodeID, out.Engine, out.Status, out.Existing = in.RequestID, in.NodeID, in.Engine, Queued, true
 	}
 	return out, nil
 }
@@ -225,25 +222,24 @@ func (s *Store) CreateRecipe(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 	if s == nil || s.db == nil || nodes == nil || len(recipe) == 0 || in.RequestID == uuid.Nil || in.NodeID == uuid.Nil || in.OperatorID == uuid.Nil || in.Engine == "" || in.Address == "" {
 		return BinaryCreateResult{}, errors.New("incomplete recipe installation request")
 	}
-	intent, err := json.Marshal(map[string]any{"engine": in.Engine, "recipe": json.RawMessage(recipe)})
+	intent, err := installationIntent(in, recipe)
 	if err != nil {
 		return BinaryCreateResult{}, fmt.Errorf("encode recipe installation intent: %w", err)
 	}
 	var out BinaryCreateResult
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		if existing, e := FindRequest(ctx, tx, in.RequestID, in.NodeID, intent); e != nil {
-			return fmt.Errorf("find recipe installation request: %w", e)
-		} else if existing != nil {
-			ticket, e := sqlcgen.New(tx).ExistingTicket(ctx, in.RequestID)
-			if e != nil {
-				return fmt.Errorf("read existing recipe installation: %w", e)
-			}
-			out.Ticket, out.ExpiresAt = ticket.Ticket, ticket.ExpiresAt
-			return nil
+		if existing, err := existingInstallation(ctx, tx, in, intent); err != nil || existing.Existing {
+			out = existing
+			return err
 		}
 		target, e := nodes.LockCoreInstallTarget(ctx, tx, in.NodeID, in.Address)
 		if e != nil {
 			return fmt.Errorf("lock recipe installation target: %w", e)
+		}
+		// A concurrent request on this node may have committed while we waited.
+		if existing, err := existingInstallation(ctx, tx, in, intent); err != nil || existing.Existing {
+			out = existing
+			return err
 		}
 		if e = EnsureNodeAvailable(ctx, tx, target.ID); e != nil {
 			return fmt.Errorf("check node availability: %w", e)
@@ -259,7 +255,7 @@ func (s *Store) CreateRecipe(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 		}
 		ticket := base64.RawURLEncoding.EncodeToString(body)
 		if e = sqlcgen.New(tx).InsertInstallation(ctx, sqlcgen.InsertInstallationParams{ID: in.RequestID, NodeID: target.ID, OperatorID: in.OperatorID, Engine: in.Engine, Intent: intent, Ticket: ticket, ExpiresAt: expires}); e != nil {
-			return fmt.Errorf("insert core installation: %w", e)
+			return installationInsertError(e)
 		}
 		out = BinaryCreateResult{ID: in.RequestID, NodeID: target.ID, Engine: in.Engine, Status: Queued, Ticket: ticket, ExpiresAt: expires}
 		return nil
@@ -267,26 +263,84 @@ func (s *Store) CreateRecipe(ctx context.Context, nodes *fleet.Nodes, in BinaryC
 	if err != nil {
 		return BinaryCreateResult{}, fmt.Errorf("create recipe installation transaction: %w", err)
 	}
-	if out.ID == uuid.Nil {
-		out.ID, out.NodeID, out.Engine, out.Status, out.Existing = in.RequestID, in.NodeID, in.Engine, Queued, true
-	}
 	return out, nil
 }
 
-// FindRequest locks an existing request row. A nil result means the requestId
-// is new. A mismatched node or intent is a Fastify-compatible conflict.
-func FindRequest(ctx context.Context, tx pgx.Tx, requestID, nodeID uuid.UUID, intent json.RawMessage) (*ExistingRequest, error) {
-	row, err := sqlcgen.New(tx).FindRequest(ctx, requestID)
+// Replay returns the current record of an accepted request without contacting
+// the agent. The caller must already have authorized writes to the node.
+func (s *Store) Replay(ctx context.Context, in BinaryCreateInput, recipe json.RawMessage) (Record, bool, error) {
+	if s == nil || s.db == nil || in.RequestID == uuid.Nil || in.NodeID == uuid.Nil || in.OperatorID == uuid.Nil {
+		return Record{}, false, errors.New("incomplete core installation replay")
+	}
+	intent, err := installationIntent(in, recipe)
+	if err != nil {
+		return Record{}, false, err
+	}
+	if _, found, err := findRequest(ctx, sqlcgen.New(s.db), in, intent); err != nil || !found {
+		return Record{}, false, err
+	}
+	record, found, err := s.Get(ctx, in.NodeID, in.RequestID)
+	if err == nil && !found {
+		return Record{}, false, fleet.ErrCoreInstallNodeNotFound
+	}
+	return record, found, err
+}
+
+func installationIntent(in BinaryCreateInput, recipe json.RawMessage) (json.RawMessage, error) {
+	intent := map[string]any{"engine": in.Engine}
+	if len(recipe) != 0 {
+		intent["recipe"] = recipe
+	} else {
+		intent["release"] = in.Release
+	}
+	raw, err := json.Marshal(intent)
+	if err != nil {
+		return nil, fmt.Errorf("encode core installation intent: %w", err)
+	}
+	return raw, nil
+}
+
+func existingInstallation(ctx context.Context, tx pgx.Tx, in BinaryCreateInput, intent json.RawMessage) (BinaryCreateResult, error) {
+	q := sqlcgen.New(tx)
+	row, found, err := findRequest(ctx, q, in, intent)
+	if err != nil || !found {
+		return BinaryCreateResult{}, err
+	}
+	ticket, err := q.ExistingTicket(ctx, in.RequestID)
+	if err != nil {
+		return BinaryCreateResult{}, fmt.Errorf("read core installation ticket: %w", err)
+	}
+	return BinaryCreateResult{
+		ID: row.ID, NodeID: row.NodeID, Engine: row.Engine, Status: row.Status,
+		Ticket: ticket.Ticket, ExpiresAt: ticket.ExpiresAt, Existing: true,
+	}, nil
+}
+
+func findRequest(ctx context.Context, q *sqlcgen.Queries, in BinaryCreateInput, intent json.RawMessage) (sqlcgen.FindRequestRow, bool, error) {
+	row, err := q.FindRequest(ctx, sqlcgen.FindRequestParams{RequestID: in.RequestID, Intent: intent})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return sqlcgen.FindRequestRow{}, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read core installation request: %w", err)
+		return sqlcgen.FindRequestRow{}, false, fmt.Errorf("read core installation request: %w", err)
 	}
-	if row.NodeID != nodeID || !sameJSON(row.Intent, intent) {
-		return nil, ErrInstallIDConflict
+	if row.NodeID != in.NodeID || row.OperatorID != in.OperatorID || row.Engine != in.Engine || !row.IntentMatches {
+		return sqlcgen.FindRequestRow{}, false, ErrInstallIDConflict
 	}
-	return &ExistingRequest{ID: row.ID, NodeID: row.NodeID, Engine: row.Engine, Intent: row.Intent, Status: row.Status}, nil
+	return row, true, nil
+}
+
+func installationInsertError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		switch pgErr.ConstraintName {
+		case "node_core_installations_pkey":
+			return ErrInstallIDConflict
+		case "node_core_installations_one_active":
+			return ErrInstallBusy
+		}
+	}
+	return fmt.Errorf("insert core installation: %w", err)
 }
 
 // EnsureNodeAvailable serializes active installations per node. The caller
