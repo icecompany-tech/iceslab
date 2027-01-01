@@ -93,6 +93,10 @@ func decodeOne(r io.Reader, target any) error {
 // Run maintains one POST in flight and retries an unconfirmed prefix. A
 // broken link leaves the public request path free to serve the current mirror.
 func (q *Queue) Run(ctx context.Context, client *http.Client, endpoint string) error {
+	return q.run(ctx, client, endpoint, func(seq int64) error { q.confirm(seq); return nil })
+}
+
+func (q *Queue) run(ctx context.Context, client *http.Client, endpoint string, confirm func(int64) error) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != Path || u.RawQuery != "" || u.Fragment != "" || client == nil {
 		return errors.New("invalid internal journal endpoint")
@@ -134,7 +138,9 @@ func (q *Queue) Run(ctx context.Context, client *http.Client, endpoint string) e
 				delay = min(delay*2, 30*time.Second)
 			}
 			delay = time.Second
-			q.confirm(b.Events[len(b.Events)-1].Sequence)
+			if err := confirm(b.Events[len(b.Events)-1].Sequence); err != nil {
+				return err
+			}
 		}
 	}
 }

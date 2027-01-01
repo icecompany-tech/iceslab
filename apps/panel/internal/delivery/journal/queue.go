@@ -142,6 +142,10 @@ func (q *Queue) peek() batch {
 func (q *Queue) confirm(seq int64) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.confirmLocked(seq)
+}
+
+func (q *Queue) confirmLocked(seq int64) {
 	for q.count > 0 && q.ring[q.first].Sequence <= seq {
 		q.ring[q.first] = event{}
 		q.first = (q.first + 1) % len(q.ring)
