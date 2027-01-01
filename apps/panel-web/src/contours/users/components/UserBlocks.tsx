@@ -2,6 +2,7 @@
 // on its own, its neighbours keep working (F-K1).
 import { HWID_DEVICE_RETENTION_DAYS } from '@iceslab/shared'
 import { useEffect, useMemo, useState } from 'react'
+import { SubscriptionCard } from '@/contours/users/components/SubscriptionCard'
 import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import { useDelivery, useDevices, useEndpoints, useResetDevices, useUpdateUser } from '@/contours/users/hooks/useUsers'
@@ -171,6 +172,9 @@ export function SubscriptionBlock({ user, url, onRevoke }: { user: User; url: st
                 {showQr ? words.hideQr : words.showQr}
               </Button>
               {qr && <SubscriptionQr text={qr} label={words.qrLabel} />}
+              {user.status === 'active' && link.startsWith('https://') && (
+                <SubscriptionCard key={currentQrKey} user={user} link={link} protocol={protocol} />
+              )}
             </>
           )}
           <div className={styles.twoButtons}>
