@@ -28,14 +28,22 @@ func writeProductAccess(ctx context.Context, pool *pgxpool.Pool, p Parts, writer
 	var version int64
 	var opts pgx.TxOptions
 	denying := change.assignment != nil && change.assignment.Denied && !change.assignment.Revoked
-	if change.personal != nil || denying {
+	if change.personal != nil || change.dedicated != nil || denying {
 		// Denials also compete with AWG grants for this product.
 		// Competing assignments can touch different rows while reserving
 		// the same personal slot. Reject a stale read of either assignment.
 		opts.IsoLevel = pgx.Serializable
 	}
 	err = pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
-		if err := productaccess.Lock(ctx, tx); err != nil {
+		if change.dedicated != nil {
+			locked, err := productaccess.TryLock(ctx, tx)
+			if err != nil {
+				return fmt.Errorf("lock dedicated policy: %w", err)
+			}
+			if !locked {
+				return productaccess.ErrConflict
+			}
+		} else if err := productaccess.Lock(ctx, tx); err != nil {
 			return fmt.Errorf("lock product access: %w", err)
 		}
 		before, err := productaccess.Load(ctx, tx)
@@ -44,7 +52,13 @@ func writeProductAccess(ctx context.Context, pool *pgxpool.Pool, p Parts, writer
 		}
 		affected := productAccessEffects{nodes: make(map[uuid.UUID]bool)}
 		label, changed := "product access product", "productAccess.products"
-		if change.personal != nil {
+		var reserved exitrights.Lease
+		if change.dedicated != nil {
+			label, changed = "dedicated node", "productAccess.dedicatedNode"
+			var owner uuid.UUID
+			version, owner, reserved, err = writeDedicatedChange(ctx, tx, before, change, exitrights.NewStore(pool))
+			affected.users = []uuid.UUID{owner}
+		} else if change.personal != nil {
 			label, changed = "personal source", "productAccess.personalSource"
 			var owner uuid.UUID
 			version, owner, err = writePersonalChange(ctx, tx, before, change, clock.Now())
@@ -90,6 +104,9 @@ func writeProductAccess(ctx context.Context, pool *pgxpool.Pool, p Parts, writer
 			Target: journal.Party{Kind: "settings", ID: &change.id, Label: label},
 		}); err != nil {
 			return fmt.Errorf("audit product access: %w", err)
+		}
+		if change.dedicated != nil && !change.dedicated.revoke {
+			return exitrights.NewStore(pool).CheckDedicatedCommit(ctx, tx, reserved)
 		}
 		return nil
 	})

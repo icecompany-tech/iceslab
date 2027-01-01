@@ -11,11 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights"
 	subscribers "github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
 )
 
 type personalChange struct {
+	pair          *exitrights.PairChange
 	leaseID       uuid.UUID
 	leaseVersion  int64
 	revoke        bool
@@ -46,6 +48,11 @@ func parsePersonalChange(in *productAccessInput) (productAccessChange, bool) {
 	case "attachShared":
 		if len(f) != 4 || !readSharedPoolID(f["addressId"], &p.sharedAddress) ||
 			json.Unmarshal(f["expectedRevision"], &p.poolRevision) != nil || p.poolRevision <= 0 {
+			return productAccessChange{}, false
+		}
+	case "pausePair", "renewPausedPair", "resumePair":
+		p.pair = parsePairChange(action, f)
+		if p.pair == nil {
 			return productAccessChange{}, false
 		}
 	case "revoke":
@@ -82,9 +89,26 @@ func writePersonalChange(ctx context.Context, tx pgx.Tx, before *productaccess.P
 		return 0, uuid.Nil, fmt.Errorf("lock source owner: %w", err)
 	}
 	p := change.personal
-	if p.revoke {
+	if p.pair != nil {
+		next, err := changePairedSource(ctx, tx, current, *p.pair)
+		if err != nil {
+			return 0, uuid.Nil, err
+		}
+		current.LeaseVersion = next
+		p.leaseID, p.leaseVersion = current.LeaseID, next
+	} else if p.revoke {
 		if current.LeaseID == uuid.Nil || current.LeaseVersion <= 0 {
 			return 0, uuid.Nil, productaccess.ErrConflict
+		}
+		// Revoking only the assignment would orphan an exclusive VPS claim.
+		if !productaccess.IsSharedTicket(current.LeaseID) {
+			state, _, err := exitrights.DedicatedAssignmentState(ctx, tx, dedicatedOwner(current), current.LeaseID)
+			if err != nil {
+				return 0, uuid.Nil, dedicatedFailure(err)
+			}
+			if state != "" {
+				return 0, uuid.Nil, productaccess.ErrConflict
+			}
 		}
 		current.Revoked = true
 	} else {
@@ -111,7 +135,7 @@ func writePersonalChange(ctx context.Context, tx pgx.Tx, before *productaccess.P
 	if err != nil {
 		return 0, uuid.Nil, fmt.Errorf("write personal source assignment: %w", err)
 	}
-	if p.revoke {
+	if p.revoke || (p.pair != nil && p.pair.Action != "resumePair") {
 		return version, current.UserID, nil
 	}
 	// Verify the tentative assignment in this transaction. No network call or
@@ -136,6 +160,9 @@ func personalChangeSchema() *huma.RequestBody {
 			"action":          {Type: "string", Enum: []any{action}},
 			"expectedVersion": {Type: "integer", Format: "int64", Minimum: new(1.0)},
 		}, Required: []string{"action", "expectedVersion"}}
+		if action == "pausePair" || action == "renewPausedPair" || action == "resumePair" {
+			pairChangeFields(obj, action)
+		}
 		if action == "attach" {
 			obj.Properties["leaseId"] = &huma.Schema{Type: "string", Format: "uuid"}
 			obj.Properties["leaseVersion"] = &huma.Schema{Type: "integer", Format: "int64", Minimum: new(1.0)}
@@ -148,6 +175,6 @@ func personalChangeSchema() *huma.RequestBody {
 		}
 		return obj
 	}
-	schema := &huma.Schema{OneOf: []*huma.Schema{shape("attach"), shape("attachShared"), shape("revoke")}}
+	schema := &huma.Schema{OneOf: []*huma.Schema{shape("attach"), shape("attachShared"), shape("revoke"), shape("pausePair"), shape("renewPausedPair"), shape("resumePair")}}
 	return &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{"application/json": {Schema: schema}}}
 }

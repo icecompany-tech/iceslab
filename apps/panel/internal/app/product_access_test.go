@@ -21,6 +21,7 @@ func TestProductAccessSessionAndStrictBody(t *testing.T) {
 	const id = "d0f46715-c137-40ce-b43c-08e945b83a71"
 	const product = "/api/product-access/products/" + id
 	const assignment = "/api/product-access/assignments/" + id
+	const dedicated = assignment + "/dedicated-node"
 	admin := kernel.Principal{AdminID: id, AdminLabel: "fixture", Role: "admin"}
 	token := admin
 	token.Token = &kernel.TokenGrant{Scopes: []string{"*"}}
@@ -29,7 +30,13 @@ func TestProductAccessSessionAndStrictBody(t *testing.T) {
 		status           int
 	}{
 		{"token", "/api/product-access", "", 403},
+		{"token availability", "/api/product-access/availability", "", 403},
 		{"token write", product, "{}", 403},
+		{"token dedicated", dedicated, "{}", 403},
+		{"token dedicated get", dedicated, "", 403},
+		{"dedicated extra", dedicated, `{"action":"revoke","expectedVersion":1,"userId":"fixture-marker"}`, 400},
+		{"dedicated invalid", dedicated, `{"action":"reserve","expectedVersion":1,"expectedProductVersion":1,"nodeId":"` + id + `","ttlSeconds":0,"quarantineSeconds":60}`, 400},
+		{"dedicated duplicate", dedicated, `{"action":"revoke","expectedVersion":2,"expectedVersion":1}`, 400},
 		{"operator", assignment, "{}", 403},
 		{"missing cookie", "/api/product-access", "", 403},
 		{"bearer and cookie", product, "{}", 403},

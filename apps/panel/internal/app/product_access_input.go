@@ -25,6 +25,7 @@ type productAccessChange struct {
 	bindingIDs []uuid.UUID
 	assignment *productaccess.Assignment
 	personal   *personalChange
+	dedicated  *dedicatedChange
 }
 
 func productAccessID(raw string) (uuid.UUID, bool) {

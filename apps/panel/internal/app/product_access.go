@@ -28,7 +28,8 @@ type productAccessProduct struct {
 	BindingIDs []uuid.UUID `json:"bindingIds"`
 }
 
-type productAccessAssignment struct {
+// ProductAccessAssignment is the closed legacy wire shape shared by both operator views.
+type ProductAccessAssignment struct {
 	ID            uuid.UUID  `json:"id"`
 	Version       int64      `json:"version"`
 	ProductID     uuid.UUID  `json:"productId"`
@@ -42,7 +43,65 @@ type productAccessAssignment struct {
 
 type productAccessView struct {
 	Products    []productAccessProduct    `json:"products"`
-	Assignments []productAccessAssignment `json:"assignments"`
+	Assignments []ProductAccessAssignment `json:"assignments"`
+}
+
+type availableProductAssignment struct {
+	ProductAccessAssignment
+	DedicatedSource bool `json:"dedicatedSource,omitempty"`
+}
+
+type productAvailabilityView struct {
+	Products    []productAccessProduct       `json:"products"`
+	Assignments []availableProductAssignment `json:"assignments"`
+}
+
+// The published product-access schema is closed. Only the new read exposes
+// the source kind. Both use a single snapshot, including private lease state.
+func loadProductAvailability(ctx context.Context, pool *pgxpool.Pool, clock kernel.Clock) (productAccessView, map[uuid.UUID]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var view productAccessView
+	marked := make(map[uuid.UUID]bool)
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		policy, err := productaccess.Load(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("read product access: %w", err)
+		}
+		private := make(map[uuid.UUID]exitrights.DedicatedOwner)
+		for _, a := range policy.Assignments {
+			if a.LeaseID != uuid.Nil && a.UserID != uuid.Nil && !productaccess.IsSharedTicket(a.LeaseID) {
+				private[a.LeaseID] = dedicatedOwner(a)
+			}
+		}
+		dedicated, err := exitrights.DedicatedAssignments(ctx, tx, private)
+		if err != nil {
+			return fmt.Errorf("classify dedicated assignments: %w", err)
+		}
+		for _, a := range policy.Assignments {
+			if _, ok := dedicated[a.LeaseID]; !ok {
+				continue
+			}
+			if private[a.LeaseID] != dedicatedOwner(a) {
+				return productaccess.ErrConflict
+			}
+			marked[a.ID] = true
+		}
+		view, err = readProductAccess(ctx, tx, policy, clock)
+		if err != nil {
+			return err
+		}
+		for i := range view.Assignments {
+			if marked[view.Assignments[i].ID] {
+				view.Assignments[i].LeaseVerified = new(false)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return productAccessView{}, nil, fmt.Errorf("read product availability: %w", err)
+	}
+	return view, marked, nil
 }
 
 type productAccessResult struct {
@@ -50,7 +109,7 @@ type productAccessResult struct {
 	Status  string `json:"status" enum:"queued"`
 }
 
-func registerProductAccess(api huma.API, p Parts, pool *pgxpool.Pool, writers *operatorWriters, origin string, clock kernel.Clock) {
+func operatorChangeGroup(api huma.API, p Parts, origin string) *huma.Group {
 	private := huma.NewGroup(api)
 	private.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
 		ctx.SetHeader("Cache-Control", "private, no-store")
@@ -58,28 +117,49 @@ func registerProductAccess(api huma.API, p Parts, pool *pgxpool.Pool, writers *o
 	})
 	admin := authenticatedGroup(private, p.Auth, nil, coreReleaseAdmin)
 	admin.UseMiddleware(productAccessGuard(origin))
+	return admin
+}
+
+func registerProductAccess(api huma.API, p Parts, pool *pgxpool.Pool, writers *operatorWriters, origin string, clock kernel.Clock) {
+	admin := operatorChangeGroup(api, p, origin)
 	registerAWGPeerGrants(api, admin, p, pool, clock)
 	registerAWGPorts(api, admin, p, pool, clock)
 	registerNativeGREPairs(api, admin, p, pool, clock)
+	registerDedicatedPreview(admin, pool, clock)
+	registerDedicatedAssignments(api, admin, p, pool, writers, clock)
 	type readReply struct{ Body productAccessView }
 	huma.Register(admin, huma.Operation{
 		OperationID: "getProductAccess", Method: http.MethodGet, Path: "/api/product-access", Tags: []string{"product-access"},
 	}, func(ctx context.Context, _ *struct{}) (*readReply, error) {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		var out readReply
-		err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			policy, err := productaccess.Load(ctx, tx)
-			if err != nil {
-				return fmt.Errorf("read product access: %w", err)
-			}
-			out.Body, err = readProductAccess(ctx, tx, policy, clock)
-			return err
-		})
+		view, _, err := loadProductAvailability(ctx, pool, clock)
 		if err != nil {
 			return nil, productAccessError(err)
 		}
-		return &out, nil
+		return &readReply{Body: view}, nil
+	})
+	type availableReply struct{ Body productAvailabilityView }
+	huma.Register(admin, huma.Operation{
+		OperationID: "getProductAccessAvailability", Method: http.MethodGet, Path: "/api/product-access/availability", Tags: []string{"product-access"},
+		Summary:  "Read product assignments including dedicated exit reservations",
+		Security: []map[string][]string{{"OperatorCookie": {}}},
+		Responses: map[string]*huma.Response{
+			"401": dedicatedPreviewError("Session required"),
+			"403": dedicatedPreviewError("Administrator cookie session required"),
+			"409": dedicatedPreviewError("Product access changed", "PRODUCT_ACCESS_CHANGED"),
+			"429": dedicatedRateLimitError(),
+			"500": dedicatedPreviewError("Unable to read product availability", "INTERNAL_ERROR"),
+			"503": dedicatedPreviewError("Session check unavailable"),
+		},
+	}, func(ctx context.Context, _ *struct{}) (*availableReply, error) {
+		view, marked, err := loadProductAvailability(ctx, pool, clock)
+		if err != nil {
+			return nil, productAccessError(err)
+		}
+		items := make([]availableProductAssignment, 0, len(view.Assignments))
+		for _, a := range view.Assignments {
+			items = append(items, availableProductAssignment{ProductAccessAssignment: a, DedicatedSource: marked[a.ID]})
+		}
+		return &availableReply{Body: productAvailabilityView{Products: view.Products, Assignments: items}}, nil
 	})
 
 	type writeReply struct{ Body productAccessResult }
@@ -171,7 +251,7 @@ func readProductAccess(ctx context.Context, tx pgx.Tx, policy *productaccess.Pol
 			break
 		}
 	}
-	out := productAccessView{Products: []productAccessProduct{}, Assignments: []productAccessAssignment{}}
+	out := productAccessView{Products: []productAccessProduct{}, Assignments: []ProductAccessAssignment{}}
 	index := make(map[uuid.UUID]int)
 	for _, b := range policy.Bindings {
 		i, found := index[b.ProductID]
@@ -187,7 +267,7 @@ func readProductAccess(ctx context.Context, tx pgx.Tx, policy *productaccess.Pol
 		}
 	}
 	for _, a := range policy.Assignments {
-		item := productAccessAssignment{
+		item := ProductAccessAssignment{
 			ID: a.ID, Version: a.Version, ProductID: a.ProductID, Denied: a.Denied, Revoked: a.Revoked,
 		}
 		if a.UserID != uuid.Nil {

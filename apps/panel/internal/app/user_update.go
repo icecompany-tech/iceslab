@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,7 +63,11 @@ func (e userUpdateEffects) RecordUserAudit(ctx context.Context, tx pgx.Tx, event
 
 func (e userUpdateEffects) EnqueueUserUpdate(ctx context.Context, tx pgx.Tx, event users.UserUpdateEvent) error {
 	if event.ReconcileMembership {
-		if err := e.nodes.EnqueueMembership(ctx, tx, event.UserID); err != nil {
+		enqueue := e.nodes.EnqueueMembership
+		if slices.Contains(event.Changes, "credentials") {
+			enqueue = e.nodes.EnqueueCredentialChange
+		}
+		if err := enqueue(ctx, tx, event.UserID); err != nil {
 			return fmt.Errorf("schedule updated user on nodes: %w", err)
 		}
 	}
@@ -95,9 +100,15 @@ func RunUserUpdateStand(ctx context.Context, cfg settings.Settings, notify setti
 }
 
 func registerUserWrites(api huma.API, writer userManagementWriter, origins []string) {
-	// Changing this field invalidates the owner's AWG credentials. Authorize
-	// browser writes against the configured panel, never a forwarded Host.
-	// A scoped API token already passed the route's operation checks.
+	// Changing this field invalidates the owner's AWG credentials.
+	users.RegisterUpdate(originCheckedField(api, origins, "telegramId"), writer)
+	users.RegisterActions(api, writer)
+}
+
+// Authorize browser changes to a sensitive field against the configured
+// panel, never a forwarded Host. A scoped API token has already passed
+// operation checks. An explicit empty array also changes the grant.
+func originCheckedField(api huma.API, origins []string, protected ...string) *huma.Group {
 	trusted := make(map[string]bool)
 	for _, origin := range origins {
 		u, err := url.Parse(origin)
@@ -122,7 +133,10 @@ func registerUserWrites(api huma.API, writer userManagementWriter, origins []str
 	edits.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
 		body, _ := httpjson.ParsedBody(ctx.Context())
 		fields, _ := body.(map[string]any)
-		if _, linking := fields["telegramId"]; linking {
+		for _, field := range protected {
+			if _, present := fields[field]; !present {
+				continue
+			}
 			actor, ok := kernel.ActingPrincipal(ctx.Context())
 			req, w := humago.Unwrap(ctx)
 			values := req.Header.Values("Origin")
@@ -130,11 +144,11 @@ func registerUserWrites(api huma.API, writer userManagementWriter, origins []str
 				httpjson.Write(w, http.StatusForbidden, map[string]string{"error": "SAME_ORIGIN_REQUIRED"})
 				return
 			}
+			break
 		}
 		next(ctx)
 	})
-	users.RegisterUpdate(edits, writer)
-	users.RegisterActions(api, writer)
+	return edits
 }
 
 type operatorWriters struct {
