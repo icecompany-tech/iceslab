@@ -1089,7 +1089,8 @@ jobs:
     name: panel (Go)
     # Noble ships postgresql-client-16 for the migration rehearsal.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The full lint, SQL, operator, migration and build job is nearing the old 15-minute limit.
+    timeout-minutes: 22
     needs: [changes]
     if: needs.changes.outputs.panel == 'true'
     services:
