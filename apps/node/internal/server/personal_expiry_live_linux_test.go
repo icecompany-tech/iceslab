@@ -103,7 +103,7 @@ func (p *expiryProbe) ordinary(t *testing.T, client *http.Client) {
 // A live ordinary request must survive an unrelated personal lease renewal.
 // Read the second chunk on the same response past the old deadline.
 func (p *expiryProbe) renew(t *testing.T, s *Server, ordinary *http.Client, cmd *dto.PersonalSourceCommand) {
-	t.Helper()
+	// The isolated runner reports the line number only.
 	old := time.UnixMilli(cmd.ExpiresAt)
 	client := *ordinary
 	client.Timeout = 12 * time.Second

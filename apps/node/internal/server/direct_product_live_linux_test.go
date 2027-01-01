@@ -243,6 +243,11 @@ func TestLiveDirectProductBindingReconciliation(t *testing.T) {
 
 func directProductCore(t *testing.T) string {
 	t.Helper()
+	return isolatedProductCore(t, []string{"lo"})
+}
+
+func isolatedProductCore(t *testing.T, links []string) string {
+	t.Helper()
 	for _, kind := range []string{"user", "net"} {
 		parent := os.Getenv("ICESLAB_DIRECT_PRODUCT_PARENT_" + strings.ToUpper(kind) + "_NS")
 		active, err := os.Readlink("/proc/self/ns/" + kind)
@@ -256,8 +261,14 @@ func directProductCore(t *testing.T) string {
 		t.Fatal("the fixture requires a non-root host UID mapped to root in the namespace")
 	}
 	ifaces, err := net.Interfaces()
-	if err != nil || len(ifaces) != 1 || ifaces[0].Name != "lo" || ifaces[0].Flags&net.FlagUp == 0 {
-		t.Fatal("the fixture needs only an up loopback")
+	if err != nil || len(ifaces) != len(links) {
+		t.Fatal("unexpected fixture interfaces")
+	}
+	for _, name := range links {
+		i, err := net.InterfaceByName(name)
+		if err != nil || i.Flags&net.FlagUp == 0 {
+			t.Fatal("missing active fixture interface")
+		}
 	}
 	for _, family := range []string{"-4", "-6"} {
 		raw, err := exec.CommandContext(t.Context(), "ip", "-j", family, "route", "show", "table", "all", "default").Output()
