@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,7 +29,15 @@ import (
 // independent binding scopes and the 3.1 geometry before setup is signalled;
 // the node must then keep both sibling interfaces alive on one adapter.
 func runE4AWGDualMTLS(t *testing.T, d personalBridgeDir) {
-	t.Helper()
+	dualTunnel := os.Getenv("ICESLAB_E4_AWG_DUAL_TUNNEL") == "1"
+	if dualTunnel {
+		if os.Getenv("ICESLAB_E4_AWG_GENERATION") != "dual-lease" || os.Getenv("ICESLAB_E4_AWG_TUNNEL") != "1" || os.Getenv("ICESLAB_AWG_FENCE_LAB") != "1" || os.Getenv("ICESLAB_AWG_FENCE_DRIVER") != "1" {
+			t.Fatal("dual tunnel requires isolated lease runner")
+		}
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		checkAWGFenceDriverNamespace(t)
+	}
 	d.wait(t, "setup", 45*time.Second)
 	profile := uuid.MustParse(bridgeUUID(t, string(d.read(t, "profile.id"))))
 	binding := uuid.MustParse(bridgeUUID(t, string(d.read(t, "binding.id"))))
@@ -77,6 +86,18 @@ func runE4AWGDualMTLS(t *testing.T, d personalBridgeDir) {
 		t.Fatal("apply synthetic 3.1 inbound")
 	}
 
+	timed := os.Getenv("ICESLAB_E4_AWG_GENERATION") == "dual-lease"
+	gate0, gate3 := &dualLeaseFence{iface: "awg0"}, &dualLeaseFence{iface: "awg3"}
+	var first, second amneziawg.DeviceFence = gate0, gate3
+	if timed {
+		if dualTunnel {
+			first, second = realDualFence(t, gate0), realDualFence(t, gate3)
+		}
+		opt, err = opt.WithDualDeviceLeases(t.Context(), first, second)
+		if err != nil {
+			t.Fatal("register timed dual AWG bindings")
+		}
+	}
 	fixture := newServerWith(t, adapter)
 	config := d.serverTLS(t, fixture)
 	base := fixture.cfg
@@ -89,7 +110,13 @@ func runE4AWGDualMTLS(t *testing.T, d personalBridgeDir) {
 	if err != nil {
 		t.Fatal("listen on private dual AWG socket")
 	}
-	server := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+	handler := http.Handler(s.routes())
+	if dualTunnel {
+		socket := filepath.Join(filepath.Dir(string(d)), "tunnel.sock")
+		handler = liveTunnelReceipt(handler, configPath, socket)
+		handler = liveTunnelReceipt(handler, filepath.Join(filepath.Dir(configPath), "awg3.conf"), socket)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	defer func() {
 		if err := server.Close(); err != nil {
 			t.Error("close dual AWG fixture server")
@@ -104,19 +131,53 @@ func runE4AWGDualMTLS(t *testing.T, d personalBridgeDir) {
 	awgBridgeWrite(t, string(d), "server3.pub", base64.StdEncoding.EncodeToString(server3Key.PublicKey().Bytes()))
 	d.signal(t, "ready")
 
-	steps := []struct {
+	type checkpoint struct {
 		name string
 		one  []string
 		v3   []string
-	}{
+	}
+	steps := []checkpoint{
 		{name: "dual-first", one: []string{"10.66.66.2"}},
 		{name: "dual-both", one: []string{"10.66.66.2"}, v3: []string{"10.77.77.2"}},
 		{name: "dual-preserved", one: []string{"10.66.66.2"}, v3: []string{"10.77.77.2"}},
-		{name: "dual-v3", v3: []string{"10.77.77.2"}},
-		{name: "empty"},
 	}
+	if timed {
+		for _, phase := range []string{"dual-triple", "dual-moved", "dual-reduced"} {
+			roster := []string{"10.66.66.2", "10.66.66.3"}
+			if phase == "dual-reduced" {
+				roster = roster[:1]
+			}
+			steps = append(steps, checkpoint{name: phase, one: roster, v3: []string{"10.77.77.2"}})
+		}
+	}
+	steps = append(steps, checkpoint{name: "dual-v3", v3: []string{"10.77.77.2"}})
+	if timed {
+		steps = append(steps, checkpoint{name: "dual-clean"})
+	}
+	steps = append(steps, checkpoint{name: "empty"})
 	for _, step := range steps {
 		d.wait(t, step.name, 30*time.Second)
+		if timed {
+			for _, slot := range []struct {
+				gate *dualLeaseFence
+				live amneziawg.DeviceFence
+				ips  []string
+				name string
+			}{{gate0, first, step.one, "awg0"}, {gate3, second, step.v3, "awg3"}} {
+				until := dualLeaseDeadline(t, slot.gate, slot.ips)
+				if dualTunnel {
+					slot.gate.mu.Lock()
+					expected := append([]amneziawg.DeviceFenceLease{}, slot.gate.leases...)
+					slot.gate.mu.Unlock()
+					if slot.live.Check(t.Context(), slot.name, expected) != nil {
+						t.Fatal("kernel fence differs from dual delivery")
+					}
+				}
+				if strings.HasPrefix(step.name, "dual-") {
+					awgBridgeWrite(t, string(d), step.name+"-"+slot.name+".until", strconv.FormatInt(until, 10))
+				}
+			}
+		}
 		one, err := os.ReadFile(configPath)
 		if err != nil {
 			t.Fatal("read 1.x AWG config")
@@ -140,8 +201,41 @@ func runE4AWGDualMTLS(t *testing.T, d personalBridgeDir) {
 			sum := sha256.Sum256([]byte(public))
 			awgBridgeWrite(t, string(d), step.name+"-"+ip, hex.EncodeToString(sum[:]))
 		}
+		if dualTunnel {
+			switch step.name {
+			case "dual-triple", "dual-moved", "dual-reduced", "dual-v3", "dual-clean":
+				d.signal(t, step.name+".configured")
+				d.wait(t, step.name+".probed", 20*time.Second)
+			}
+		}
 		d.signal(t, step.name+".checked")
 	}
+}
+
+func dualLeaseDeadline(t *testing.T, gate *dualLeaseFence, ips []string) int64 {
+	t.Helper()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if len(gate.leases) != len(ips) {
+		t.Fatal("incorrect timed AWG roster size")
+	}
+	var until int64
+	for _, ip := range ips {
+		found := 0
+		for _, l := range gate.leases {
+			if l.IP.String() == ip {
+				found++
+				if l.Until.Unix() <= time.Now().Unix() || until != 0 && l.Until.Unix() != until {
+					t.Fatal("inconsistent AWG roster deadline")
+				}
+				until = l.Until.Unix()
+			}
+		}
+		if found != 1 {
+			t.Fatal("incorrect timed AWG peer")
+		}
+	}
+	return until
 }
 
 func checkE4AWGDualConfig(t *testing.T, conf, key, address string, port int, geometry map[string]string, step string, wantIPs []string) {
