@@ -63,7 +63,7 @@ func buildPolicyRules(rules []dto.NodePolicyRule) ([]any, error) {
 		// panel's entry gate); the rest go on down the list. Above the doors
 		// with no user, the rule took a squad the cascade was switched off
 		// for into it. Empty never reaches here (fitCascadeExits).
-		if r.Action.Kind == dto.PolicyActionCascade && len(r.Action.Users) > 0 {
+		if (r.Action.Kind == dto.PolicyActionCascade || r.Action.Kind == dto.PolicyActionBlockUsers) && len(r.Action.Users) > 0 {
 			rule["user"] = r.Action.Users
 		}
 		out = append(out, rule)
@@ -146,6 +146,16 @@ func policyOutboundTag(a dto.NodePolicyAction) (string, error) {
 	case dto.PolicyActionDirect:
 		return "direct", nil
 	case dto.PolicyActionBlock:
+		return "blocked", nil
+	case dto.PolicyActionBlockUsers:
+		if a.Exit != "" || len(a.Users) == 0 {
+			return "", errors.New("scoped denial needs users and no exit")
+		}
+		for _, user := range a.Users {
+			if !canonicalSourceUUID(user) {
+				return "", errors.New("scoped denial has invalid user")
+			}
+		}
 		return "blocked", nil
 	case dto.PolicyActionWarp:
 		return "warp", nil
@@ -601,9 +611,9 @@ var (
 // the legacy drawing, and the rule would point at an outbound the config does
 // not have: `xray -test` then refuses the whole push, the users' inbounds with
 // it. So the name the panel sent is kept when it is drawn, swapped for the
-// same direction's other name when that one is, and the rule is dropped when
-// neither is, as the panel drops a rule into a direction the node does not
-// dial. The other actions pass untouched.
+// same direction's other name when that one is. If neither is drawn,
+// keep an explicit user scope closed at this position in the rule list.
+// Legacy rules without a user list retain the original omission behaviour.
 //
 // It returns the rules it left out too (A-232): the render logs them and hands
 // them to the node's report from this one call, so the journal, the report and
@@ -640,6 +650,13 @@ func fitCascadeExits(rules []dto.NodePolicyRule, cascade *CascadeFragments) ([]d
 		if other == "" || !drawn[other] {
 			n, _ := strconv.Atoi(direction)
 			dropped = append(dropped, dto.PolicyNotDrawn{Exit: r.Action.Exit, Direction: n})
+			if len(r.Action.Users) > 0 {
+				// Retain the match and user gate. Changing the action kind to
+				// block would lose its user condition in buildPolicyRules.
+				// This local copy is for the current render only.
+				r.Action.Exit = "blocked"
+				out = append(out, r)
+			}
 			continue
 		}
 		r.Action.Exit = other
@@ -654,7 +671,7 @@ func logDroppedCascadeRules(dropped []dto.PolicyNotDrawn) {
 		// render knows the rule did not make it into the config. The render is
 		// pure and has no logger of its own; the default one lands in the
 		// agent's journal. The node's report carries the same list.
-		slog.Default().Warn("xray: node policy rule into a cascade way out this config does not draw is left out",
+		slog.Default().Warn("xray: requested cascade exit is missing from the current drawing",
 			"exit", d.Exit, "direction", d.Direction)
 	}
 }
@@ -993,6 +1010,18 @@ func renderMultiConfigInto(
 	policyRules, err := buildPolicyRules(kept)
 	if err != nil {
 		return nil, err
+	}
+	// Only VLESS carries route values. SOCKS-only configurations may
+	// include dormant copies of legacy cascade rules.
+	for _, in := range inboundCfgs {
+		if userInboundProtocol(in) != "vless" {
+			continue
+		}
+		policyRules, cascadeDoors, err = gateEntryPolicy(policyRules, narrowCascadeRules, cascadeDoors, drawnOutboundTags(cascade))
+		if err != nil {
+			return nil, err
+		}
+		break
 	}
 	rules = append(rules, policyRules...)
 	rules = append(rules, source.routes...)

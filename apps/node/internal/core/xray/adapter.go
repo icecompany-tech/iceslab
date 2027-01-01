@@ -170,7 +170,17 @@ type Adapter struct {
 
 	// restartMu serializes regenerateAndRestart so concurrent config changes
 	// can't race the subprocess swap. Never held together with mu across IO.
-	restartMu sync.Mutex
+	restartMu       sync.Mutex
+	configPublished bool // restartMu: the last full drawing completed without a publication error
+
+	// An interrupted entry can be stopped without waiting for restartMu.
+	// Serialize the last launch check through publication of the child.
+	entryLaunchMu         sync.Mutex
+	entryHalted           bool
+	profilePaths          profilePaths
+	profileHops           map[string]profileHop // restartMu
+	profileEpoch          uint64
+	profileRemovalPending map[string]bool // restartMu, until successful retry
 }
 
 // PolicyDrawn implements core.PolicyDrawnReporter (A-232): what the last render
@@ -641,6 +651,14 @@ func (a *Adapter) Idle(ctx context.Context) error {
 // config is left in place. Reads+clears the shared fields under a.mu, then does
 // the slow Shutdown/Stop with the lock released (a.mu is never held across IO).
 func (a *Adapter) Stop(ctx context.Context) error {
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	return a.stopLocked(ctx)
+}
+func (a *Adapter) stopLocked(ctx context.Context) error {
+	a.profileEpoch++
+	defer a.profilePaths.retireExcept(nil)
+	a.profilePaths = nil
 	a.mu.Lock()
 	a.started = false
 	proc := a.proc
@@ -797,30 +815,60 @@ func (a *Adapter) dormantLocked() bool {
 // RemoveUser drops the user. N1: tries a live remove (`xray api rmu`) first,
 // falling back to a restart. Idempotent: removing an unknown user is a no-op.
 func (a *Adapter) RemoveUser(userID string) error {
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	ctx := context.Background()
 	a.mu.Lock()
 	removed, ok := a.users[userID]
 	if !ok {
 		a.mu.Unlock()
+		if !a.profileRemovalPending[userID] {
+			return nil
+		}
+		// The old process was stopped, but the replacement config still
+		// needs to be validated and published before acknowledging retry.
+		if err := a.regenerateLocked(ctx); err != nil {
+			return err
+		}
+		delete(a.profileRemovalPending, userID)
 		return nil
 	}
 	if removed.SourceIPv4 != "" {
 		a.mu.Unlock()
-		a.restartMu.Lock()
-		defer a.restartMu.Unlock()
-		return a.withdrawSourceUserLocked(context.Background(), userID)
+		return a.withdrawSourceUserLocked(ctx, userID)
 	}
 	delete(a.users, userID)
 	dormant := a.dormantLocked()
 	a.mu.Unlock()
-	// Same as AddUser: with no inbound to serve, the removal is already done by
-	// dropping them from the cache.
-	if dormant {
+
+	// A failed render must not leave a previously accepted connection
+	// usable. Retire the credential before any preparation or API call.
+	a.entryLaunchMu.Lock()
+	protected := a.profileRemovalPending[userID]
+	for _, p := range a.profilePaths {
+		if p.owner == removed.Email {
+			protected = true
+			p.bind(xrayClient{})
+		}
+	}
+	a.entryLaunchMu.Unlock()
+	if !protected && dormant {
 		return nil
 	}
-	if a.liveUpdateUser(context.Background(), userChange{prev: &removed}) {
-		return nil
+	if !a.liveUpdateUserLocked(ctx, userChange{prev: &removed}) {
+		if err := a.regenerateLocked(ctx); err != nil {
+			if !protected {
+				return err
+			}
+			if a.profileRemovalPending == nil {
+				a.profileRemovalPending = make(map[string]bool)
+			}
+			a.profileRemovalPending[userID] = true
+			return errors.Join(err, a.Stop(ctx))
+		}
 	}
-	return a.regenerateAndRestart(context.Background())
+	delete(a.profileRemovalPending, userID)
+	return nil
 }
 
 type liveOp int
@@ -949,6 +997,10 @@ func buildAduInboundEntry(inbound InboundConfig, target xrayClient) map[string]a
 func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.liveUpdateUserLocked(ctx, change)
+}
+
+func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) bool {
 
 	a.mu.Lock()
 	if !a.sourceAllowsLiveUserChangeLocked(change) {
@@ -991,12 +1043,42 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 		return false
 	}
 
+	a.entryLaunchMu.Lock()
+	paths := a.profilePaths
+	a.entryLaunchMu.Unlock()
+	if len(paths) > 0 || cascadeDrawingOf(cascade) == dto.PolicyDrawingHandover {
+		candidate, next, e := a.profileTCPConfig(blob, paths)
+		if e != nil {
+			return false
+		}
+		defer next.retireExcept(paths)
+		if len(next) != len(paths) {
+			return false
+		}
+		for k, p := range next {
+			if paths[k] == nil || paths[k].profileTCP != p.profileTCP {
+				return false
+			}
+		}
+		blob = candidate
+	}
+
 	// The api port is install-time identity and identical across inbounds; the
 	// renderer emits one management inbound for the whole core.
 	cfg := inbounds[0].withDefaults()
 	cctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
 	defer cancel()
 	server := fmt.Sprintf("--server=127.0.0.1:%d", cfg.ApiPort)
+
+	// Close the previous credential before removing it in the core.
+	// A failed live operation can then only leave this path closed.
+	if change.prev != nil && change.next != nil && (change.next.ID != change.prev.ID || change.next.Inbounds != change.prev.Inbounds) {
+		for _, p := range paths {
+			if p.owner == change.prev.Email {
+				p.bind(xrayClient{})
+			}
+		}
+	}
 
 	// Two kinds of inbound, two ways to change who is on them. vless, trojan
 	// and vmess are user managers and take adu/rmu. socks and http are not
@@ -1051,6 +1133,9 @@ func (a *Adapter) liveUpdateUser(ctx context.Context, change userChange) bool {
 			return false
 		}
 	}
+	a.entryLaunchMu.Lock()
+	a.bindProfilePaths()
+	a.entryLaunchMu.Unlock()
 	return true
 }
 
@@ -1519,6 +1604,11 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 		return fmt.Errorf("xray ApplyInbound: realityPrivateKey is required for REALITY security")
 	}
 
+	// Serialize the candidate, its publication and any refusal rollback with
+	// other inbound changes. User and lease state are never rolled back here.
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+
 	// Wave-14 C1: port now flows from the panel binding into REALITY's
 	// listen port. Pre-wave port was install-time only and admin port
 	// changes from the UI were silently dropped. Fallback chain:
@@ -1639,7 +1729,7 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 	} else {
 		unchanged = unchanged && had && inboundEqual(prev, newInbound)
 	}
-	if unchanged {
+	if unchanged && a.configPublished && cascadeEqual(a.appliedEntry, a.cascade) {
 		a.mu.Unlock()
 		a.logger.Info("xray ApplyInbound: config unchanged, skipping restart")
 		return nil
@@ -1664,7 +1754,7 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 	// Use background context for the restart, the request that triggered
 	// this call may have a short deadline and we want xray to keep coming
 	// back up even if the caller times out.
-	err := a.regenerateAndRestart(context.Background())
+	err := a.regenerateLocked(context.Background())
 	if !isRefused(err) {
 		return err
 	}
@@ -1817,7 +1907,11 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 
 func (a *Adapter) regenerateLocked(ctx context.Context) error {
 	for {
-		if err := a.regenerateSourceSnapshot(ctx); err != errExpiredSourceDrawing {
+		err := a.regenerateSourceSnapshot(ctx)
+		if !isRefused(err) {
+			a.configPublished = err == nil && a.cfg.ConfigPath != ""
+		}
+		if err != errExpiredSourceDrawing {
 			return err
 		}
 		// At least one lease in the snapshot elapsed while rendering. Rebuild
@@ -1917,6 +2011,33 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 		return &refusedError{fmt.Errorf("render xray config: %w", err)}
 	}
 
+	a.entryLaunchMu.Lock()
+	prior, epoch := a.profilePaths, a.profileEpoch
+	a.entryLaunchMu.Unlock()
+	var paths profilePaths
+	if binPath != "" && cascadeDrawingOf(cascade) == dto.PolicyDrawingHandover {
+		blob, paths, err = a.profileTCPConfig(blob, prior)
+		if err != nil {
+			return &refusedError{err}
+		}
+	}
+	if len(paths)+len(prior) > 0 {
+		defer func() {
+			a.entryLaunchMu.Lock()
+			defer a.entryLaunchMu.Unlock()
+			if retErr != nil || epoch != a.profileEpoch || a.entryHalted {
+				paths.retireExcept(prior)
+				if retErr == nil {
+					retErr = errProfileTCP
+				}
+				return
+			}
+			a.profilePaths = paths
+			a.bindProfilePaths()
+			prior.retireExcept(paths)
+		}()
+	}
+
 	// Ask the core before replacing anything. A config it rejects is refused
 	// WHOLE, so writing one over a working config turns a serving node into a
 	// dark one, and the agent then burns its restart budget proving it. Failing
@@ -1940,8 +2061,10 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// to the running core, no restart, open connections keep going (A-134).
 	// adrules clears the old router first. During that window a personal
 	// client could take the default Direct route if the replacement failed.
-	if !sourceGrants {
-		if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo); err != nil {
+	// After an uncertain publication the file may already contain the new
+	// listeners while the live core still runs the old drawing.
+	if !sourceGrants && a.configPublished {
+		if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo, prior, paths); err != nil {
 			return err
 		} else if live {
 			a.mu.Lock()
@@ -2032,6 +2155,11 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	}
 	oldClock.stop()
 
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	if a.entryHalted || epoch != a.profileEpoch {
+		return errors.New("interrupted entry cannot launch")
+	}
 	proc := subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
 	if err := proc.Start(ctx); err != nil {
 		a.mu.Lock()
