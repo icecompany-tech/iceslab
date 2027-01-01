@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core/hysteria"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	wire "github.com/icecompany-tech/iceslab/apps/node/internal/grewire"
 )
@@ -67,7 +68,11 @@ func (s *greIntentService) authorizeDrawing(authority GREApplyAuthority) greDraw
 			!validGREPeerACK(identity, end.Peer, registered.wire, s.clock()) || proof.ValidUntil.After(*end.Peer.ExpiresAt) {
 			return greDrawingLease{}, chain.ErrGREUnverified
 		}
-		if err := checkGREEngineDrawing(req.Chain.Config, material, end.Terminal, s.multiProtocol); err != nil {
+		handoff, err := greHysteriaHandoff(req, end.Terminal)
+		if err != nil {
+			return greDrawingLease{}, err
+		}
+		if err := checkGREEngineDrawingForHandoff(req.Chain.Config, material, end.Terminal, s.multiProtocol, handoff); err != nil {
 			return greDrawingLease{}, err
 		}
 		verify := func(ctx context.Context) error {
@@ -119,6 +124,38 @@ type greEngineEndpoint struct {
 // checkGREEngineDrawing only accepts a single GRE peer or an explicitly
 // authorized terminal exit. Additional protocols require checked runtime support.
 func checkGREEngineDrawing(raw []byte, m wire.ChainGRETunnel, terminal, multiProtocol bool) error {
+	return checkGREEngineDrawingForHandoff(raw, m, terminal, multiProtocol, nil)
+}
+
+// The engine check sees only sing-box. Bind Hysteria's separate handoff to
+// the same drawing before either engine can take the push.
+func greHysteriaHandoff(req dto.ApplyInboundsRequest, terminal bool) (*dto.ChainUserCoreSocks, error) {
+	userCore := req.Chain.UserCore
+	if userCore == nil || userCore.Engine != dto.EngineHysteria {
+		if !terminal {
+			for _, inbound := range req.Inbounds {
+				if inbound.ResolvedEngine() == dto.EngineHysteria {
+					return nil, chain.ErrGREInvalid
+				}
+			}
+		}
+		return nil, nil
+	}
+	if terminal || len(req.Chain.Socks) != 1 || req.Chain.Socks[0].Tag <= 0 {
+		return nil, chain.ErrGREInvalid
+	}
+	if _, err := userCore.Payload(); err != nil {
+		return nil, chain.ErrGREInvalid
+	}
+	socks := userCore.Socks
+	handoff := hysteria.ChainHandoff{Port: socks.Port, Username: socks.Username, Password: socks.Password}
+	if socks.Port != req.Chain.Socks[0].Port || handoff.Validate() != nil {
+		return nil, chain.ErrGREInvalid
+	}
+	return socks, nil
+}
+
+func checkGREEngineDrawingForHandoff(raw []byte, m wire.ChainGRETunnel, terminal, multiProtocol bool, handoff *dto.ChainUserCoreSocks) error {
 	if len(raw) == 0 || len(raw) > 128<<10 || !validGREJSON(json.NewDecoder(bytes.NewReader(raw)), 0, true) {
 		return chain.ErrGREInvalid
 	}
@@ -169,10 +206,20 @@ func checkGREEngineDrawing(raw []byte, m wire.ChainGRETunnel, terminal, multiPro
 		out.Server != m.RemoteInner || out.ServerPort < 1 || out.ServerPort > 65535 || out.Device != m.Iface || out.Source != local.Addr().String() {
 		return chain.ErrGREInvalid
 	}
+	var matchingUsers int
 	for _, user := range in.Users {
 		if user.Password == "" || user.Username == "" || user.Name != "" || user.UUID != nil {
 			return chain.ErrGREInvalid
 		}
+		if handoff != nil && user.Username == handoff.Username {
+			if user.Password != handoff.Password {
+				return chain.ErrGREInvalid
+			}
+			matchingUsers++
+		}
+	}
+	if handoff != nil && (in.ListenPort != handoff.Port || matchingUsers != 1) {
+		return chain.ErrGREInvalid
 	}
 	if out.Type != "shadowsocks" {
 		if multiProtocol && validGRETLSLeg(out, false) {

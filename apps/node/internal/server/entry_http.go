@@ -83,6 +83,9 @@ func (s *Server) entryRoster() (string, bool, error) {
 	var generation int64
 	if st != nil {
 		generation = st.Entry.Generation
+		if st.Entry.Interrupted {
+			return entryDigest(map[string]any{"process": s.revisions.process, "interrupted": st.Entry.Revision}), true, nil
+		}
 	}
 	return entryDigest(map[string]any{"process": s.revisions.process, "generation": generation}), st != nil, nil
 }
@@ -126,6 +129,10 @@ func (s *Server) handleReleaseEntry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	next := *st.Entry
+	if next.Watched {
+		entryConflict(w)
+		return
+	}
 	next.Phase = "released"
 	st.Entry = &next
 	if err := writeStored(s.cfg.InboundsStorePath, st); err != nil {
@@ -217,8 +224,18 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 		entryConflict(w)
 		return
 	}
+	watch, watched := w.(*profileResponse)
+	_, hasProfiles := q.Drawing.withoutProfiles()
+	if watched && !hasProfiles {
+		entryConflict(w)
+		return
+	}
 	signature := entryDigest(map[string]any{"userId": q.UserID, "add": q.Add, "drawingDigest": q.Digest})
 	fence := v.st.Entry
+	if hasProfiles && !watched || fence != nil && fence.Interrupted && q.Revision <= fence.Revision {
+		entryConflict(w)
+		return
+	}
 	if user.Revision > q.Revision || user.Revision == q.Revision && user.Digest != signature ||
 		fence != nil && (fence.Revision > q.Revision || fence.Revision == q.Revision && (fence.Request != signature || fence.Phase == "released")) ||
 		q.Drawing.Mode != v.drawing.Mode || q.Drawing.BaseDigest != v.drawing.BaseDigest {
@@ -246,8 +263,17 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ack := func() {
+		if watched {
+			watch.revision = q.Revision
+			s.replaceProfileWatch(watch, v.engine)
+		} else {
+			s.replaceProfileWatch(nil, nil)
+		}
 		if !s.markAWGReceipt(w, r, q.Add) {
 			return
+		}
+		if watched {
+			watch.acknowledged = true
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "userId": q.UserID, "revision": q.Revision, "drawingDigest": q.Digest})
 	}
@@ -280,7 +306,7 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 	if fence != nil && fence.Phase != "released" {
 		generation = fence.Generation
 	}
-	next.Entry = &entryFence{Generation: generation, UserID: q.UserID, Revision: q.Revision, Request: signature, Phase: "pending"}
+	next.Entry = &entryFence{Watched: watched, Generation: generation, UserID: q.UserID, Revision: q.Revision, Request: signature, Phase: "pending"}
 	u := userRevision{Revision: q.Revision, Digest: signature}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pushTimeout)
 	defer cancel()
@@ -290,7 +316,18 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 		entryUnavailable(w)
 		return
 	}
-	stage := func() error { return writeStored(s.cfg.InboundsStorePath, next) }
+	stage := func() error {
+		if err := writeStored(s.cfg.InboundsStorePath, next); err != nil {
+			return err
+		}
+		if watched {
+			// From this point the candidate may become live even if a later
+			// user update or durable receipt fails. Arm before rendering it.
+			watch.revision = q.Revision
+			s.replaceProfileWatch(watch, v.engine)
+		}
+		return nil
+	}
 	_, _, already := v.engine.EntryDrawingProof(raw, q.Drawing.Policy, false)
 	if already && q.Digest == entryDigest(v.drawing) {
 		err = stage()
@@ -303,6 +340,7 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 		// protective revoke below invalidates even that apparent success.
 		store.resetEpoch()
 		_ = s.setRevisionUser(s.revisionAccess(q.UserID, nil), true)
+		s.checkProfileOwner(ctx, v.engine)
 		entryUnavailable(w)
 	}
 	if err != nil {
@@ -337,6 +375,14 @@ func (s *Server) handleEntryUser(w http.ResponseWriter, r *http.Request) {
 // Consulted under pushMu. A missing store is a new legacy installation, while
 // unreadable state cannot prove that an enrolled writer was released.
 func (s *Server) storedEntryOwner() (*storeFile, error) {
+	st, err := s.readEntryPush()
+	if err != nil || st == nil || st.Entry == nil || st.Entry.Phase == "released" {
+		return nil, err
+	}
+	return st, nil
+}
+
+func (s *Server) readEntryPush() (*storeFile, error) {
 	if s.cfg.InboundsStorePath == "" {
 		return nil, nil
 	}
@@ -348,16 +394,14 @@ func (s *Server) storedEntryOwner() (*storeFile, error) {
 		return nil, err
 	}
 	if st.Entry == nil {
-		return nil, nil
+		return &st, nil
 	}
 	f := st.Entry
 	if !f.valid() {
 		return nil, errors.New("invalid entry fence")
 	}
 	switch f.Phase {
-	case "released":
-		return nil, nil
-	case "pending", "active":
+	case "released", "pending", "active":
 		return &st, nil
 	default:
 		return nil, errors.New("invalid entry fence phase")
@@ -383,12 +427,19 @@ func (s *Server) legacyUsers(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) allowEntryPush(w http.ResponseWriter, req dto.ApplyInboundsRequest) (ownedDrawing, allowed bool) {
-	owned, err := s.storedEntryOwner()
+	owned, err := s.readEntryPush()
 	if err != nil {
 		entryUnavailable(w)
 		return false, false
 	}
 	if owned == nil {
+		return false, true
+	}
+	if owned.Entry == nil || owned.Entry.Phase == "released" {
+		if !preservesEntryTags(owned.ApplyInboundsRequest, req) {
+			entryConflict(w)
+			return false, false
+		}
 		return false, true
 	}
 	// Every serving engine must remain compatible. A change to the inbound set,

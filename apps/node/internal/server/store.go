@@ -42,6 +42,9 @@ func readPushStore(path string) (dto.ApplyInboundsRequest, error) {
 // contract: the wire never carries the two maps.
 type storeFile struct {
 	dto.ApplyInboundsRequest
+	// An empty accepted subset of a rejected update is not a request to
+	// stop services on reboot. Persist the operator's explicit intent.
+	RetireDaemons        bool            `json:"retireDaemons,omitempty"`
 	AWGRetirementPending bool            `json:"awgRetirementPending,omitempty"`
 	AWGRetiringBindings  map[string]bool `json:"awgRetiringBindings,omitempty"`
 	Entry                *entryFence     `json:"entryFence,omitempty"`
@@ -122,6 +125,7 @@ func (s *Server) persistAccepted(req dto.ApplyInboundsRequest, o *pushOutcome) (
 		s.checkAWGRetirement(o)
 	}
 	out := storeFile{ApplyInboundsRequest: acceptedPush(prev.bootPush(), req, *o), Entry: prev.Entry, AWGRetirementPending: o.awgRetirementPending}
+	out.RetireDaemons = req.Inbounds != nil && len(req.Inbounds) == 0 && !o.chainRefused && !o.userCoreRefused
 	out.Policy, out.PolicyByCore = acceptedBlock(prev.Policy, prev.PolicyByCore, req.Policy, o.policyRefusedBy, o.policyTaken)
 	out.Dns, out.DnsByCore = acceptedBlock(prev.Dns, prev.DnsByCore, req.Dns, o.dnsRefusedBy, o.dnsTaken)
 	if err := writeStored(s.cfg.InboundsStorePath, out); err != nil {

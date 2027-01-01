@@ -25,11 +25,13 @@ type entryDrawing struct {
 // The high-water mark stays in the accepted push even after handback.
 // Phase pending stores the complete checked candidate for recovery after a crash.
 type entryFence struct {
-	Generation int64  `json:"generation"`
-	UserID     string `json:"userId"`
-	Revision   int64  `json:"revision"`
-	Request    string `json:"request"`
-	Phase      string `json:"phase"`
+	Generation  int64  `json:"generation"`
+	UserID      string `json:"userId"`
+	Revision    int64  `json:"revision"`
+	Request     string `json:"request"`
+	Phase       string `json:"phase"`
+	Watched     bool   `json:"watched,omitempty"`
+	Interrupted bool   `json:"interrupted,omitempty"`
 }
 
 func (f *entryFence) valid() bool {
@@ -73,29 +75,132 @@ func entryObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	return obj, nil
 }
 
-// The narrow writer accepts the renderer's closed v4 gate. A granting rule
-// names a finite set of users and routes. Its final trap must cover the
-// previous route values as well: an old profile must not fall through when
-// an ordinal disappears from a new panel snapshot.
-func (d entryDrawing) closes(previous entryDrawing) bool {
+func (d entryDrawing) trapTags() map[string]bool {
 	if len(d.RoutingRules) == 0 {
-		return false
+		return nil
 	}
 	var trap map[string]json.RawMessage
 	if json.Unmarshal(d.RoutingRules[len(d.RoutingRules)-1], &trap) != nil || len(trap) != 3 {
-		return false
+		return nil
 	}
 	var tagList, kind, target string
 	if json.Unmarshal(trap["type"], &kind) != nil || kind != "field" || json.Unmarshal(trap["outboundTag"], &target) != nil || target != "blocked" || json.Unmarshal(trap["vlessRoute"], &tagList) != nil {
-		return false
+		return nil
 	}
 	covered := map[string]bool{}
 	for _, tag := range strings.Split(tagList, ",") {
 		n, err := strconv.ParseUint(tag, 10, 16)
 		if err != nil || strconv.FormatUint(n, 10) != tag {
-			return false
+			return nil
 		}
 		covered[tag] = true
+	}
+	return covered
+}
+
+// A full push may change the geometry, but cannot turn a previously
+// closed route value into an unrestricted profile while still serving
+// VLESS. Complete listener retirement must remain possible.
+func preservesEntryTags(previous, next dto.ApplyInboundsRequest) bool {
+	if !servesVLESS(previous) || !servesVLESS(next) {
+		return true
+	}
+	before := pushDrawing(previous)
+	old := before.trapTags()
+	requireBlock := before.blocksQUIC()
+	if len(old) == 0 && !requireBlock {
+		return true
+	}
+	after := pushDrawing(next)
+	if requireBlock && (len(after.RoutingRules) == 0 || !isGlobalQUICBlock(after.RoutingRules[0])) {
+		return false
+	}
+	current := after.trapTags()
+	for tag := range old {
+		if !current[tag] {
+			return false
+		}
+	}
+	return true
+}
+
+func servesVLESS(req dto.ApplyInboundsRequest) bool {
+	for _, in := range req.Inbounds {
+		if in.Protocol != "xray" || in.ResolvedEngine() != dto.EngineXray {
+			continue
+		}
+		var cfg struct{ Subprotocol string }
+		if json.Unmarshal(in.Config, &cfg) != nil {
+			return true
+		}
+		switch cfg.Subprotocol {
+		case "vmess", "trojan", "socks", "http":
+			continue
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func entryTagsForPush(req dto.ApplyInboundsRequest) map[string]bool {
+	return pushDrawing(req).trapTags()
+}
+
+func pushDrawing(req dto.ApplyInboundsRequest) entryDrawing {
+	mode := dto.PolicyDrawingLegacy
+	if req.Chain != nil {
+		mode = dto.PolicyDrawingHandover
+	}
+	d, _, err := drawingFromStore(storeFile{ApplyInboundsRequest: req}, "xray@xray", mode)
+	if err != nil {
+		return entryDrawing{}
+	}
+	return d
+}
+
+// The global UDP/443 block belongs to the entry, not to an individual
+// grant. Preserve it across owner handback and across drawing modes.
+func (d entryDrawing) blocksQUIC() bool {
+	for _, raw := range d.RoutingRules {
+		if isGlobalQUICBlock(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// Older full drawings may encode port 443 as a string and block both
+// networks together. A domain, IP or principal qualifier is not global.
+func isGlobalQUICBlock(raw json.RawMessage) bool {
+	fields, err := entryObject(raw)
+	if err != nil || string(fields["type"]) != `"field"` || string(fields["outboundTag"]) != `"blocked"` {
+		return false
+	}
+	switch string(fields["port"]) {
+	case "443", `"443"`:
+	default:
+		return false
+	}
+	if _, specified := fields["network"]; !specified {
+		return len(fields) == 3
+	}
+	switch string(fields["network"]) {
+	case `"udp"`, `"tcp,udp"`, `"udp,tcp"`:
+		return len(fields) == 4
+	default:
+		return false
+	}
+}
+
+// The narrow writer accepts the renderer's closed v4 gate. A granting rule
+// names a finite set of users and routes. Its final trap must cover the
+// previous route values as well: an old profile must not fall through when
+// an ordinal disappears from a new panel snapshot.
+func (d entryDrawing) closes(previous entryDrawing) bool {
+	covered := d.trapTags()
+	if len(covered) == 0 {
+		return false
 	}
 	checkTags := func(list string) bool {
 		for _, tag := range strings.Split(list, ",") {
@@ -113,22 +218,26 @@ func (d entryDrawing) closes(previous entryDrawing) bool {
 		Network     string
 		Port        json.RawMessage
 	}
+	// Membership updates may introduce the global QUIC block, but cannot
+	// narrow it, drop it or put a granting rule ahead of it. Older entries
+	// with no such rule still accept ordinary membership changes.
+	requireBlock := previous.blocksQUIC()
 	for _, raw := range previous.RoutingRules {
 		var old struct{ VlessRoute string }
 		if json.Unmarshal(raw, &old) != nil || old.VlessRoute != "" && !checkTags(old.VlessRoute) {
 			return false
 		}
 	}
-	for _, raw := range d.RoutingRules[:len(d.RoutingRules)-1] {
+	for i, raw := range d.RoutingRules[:len(d.RoutingRules)-1] {
 		var r gateRule
 		if err := json.Unmarshal(raw, &r); err != nil || r.Type != "field" {
 			return false
 		}
 		if r.VlessRoute == "" {
-			// The ordinary renderer's global QUIC block cannot widen a grant.
-			if !(r.OutboundTag == "blocked" && r.Network == "udp" && string(r.Port) == "443") {
+			if i != 0 || r.Network != "udp" || string(r.Port) != "443" || !isGlobalQUICBlock(raw) {
 				return false
 			}
+			requireBlock = false
 		} else {
 			if !checkTags(r.VlessRoute) || len(r.User) == 0 {
 				return false
@@ -140,7 +249,7 @@ func (d entryDrawing) closes(previous entryDrawing) bool {
 			}
 		}
 	}
-	return true
+	return !requireBlock
 }
 
 type entryView struct {
