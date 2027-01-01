@@ -139,6 +139,11 @@ FROM nodes AS n CROSS JOIN keygen_ca AS ca
 WHERE n.id = @node_id AND n.deleted_at IS NULL AND n.status <> 'disabled'
   AND ca.id = 1;
 
+-- name: LockPortCleanupTarget :one
+SELECT n.id FROM nodes n CROSS JOIN keygen_ca ca
+WHERE n.id = @node_id AND ca.id=1 AND n.deleted_at IS NULL AND n.status<>'disabled'
+FOR SHARE OF n,ca NOWAIT;
+
 -- name: RecordInboundChain :exec
 UPDATE nodes SET chain_sent_at = sqlc.narg(sent_at)::timestamptz
 WHERE id = sqlc.arg(node_id)::uuid;

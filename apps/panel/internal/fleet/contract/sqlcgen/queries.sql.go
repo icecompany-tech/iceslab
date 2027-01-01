@@ -793,6 +793,19 @@ func (q *Queries) LockNodeEdit(ctx context.Context, id uuid.UUID) (LockNodeEditR
 	return i, err
 }
 
+const lockPortCleanupTarget = `-- name: LockPortCleanupTarget :one
+SELECT n.id FROM nodes n CROSS JOIN keygen_ca ca
+WHERE n.id = $1 AND ca.id=1 AND n.deleted_at IS NULL AND n.status<>'disabled'
+FOR SHARE OF n,ca NOWAIT
+`
+
+func (q *Queries) LockPortCleanupTarget(ctx context.Context, nodeID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockPortCleanupTarget, nodeID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const membershipNodes = `-- name: MembershipNodes :many
 SELECT id, (last_inbound_sync_at IS NOT NULL)::boolean AS configured
 FROM nodes WHERE deleted_at IS NULL AND status <> 'disabled'
