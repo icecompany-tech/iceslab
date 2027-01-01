@@ -26,21 +26,47 @@ func withE4SubscriptionRuntime(t *testing.T, run func(productAccessOperator)) {
 
 func withE4SubAndScheduler(t *testing.T, awgScheduler bool, run func(productAccessOperator)) {
 	t.Helper()
+	withE4SubConfiguration(t, awgScheduler, nil, run)
+}
+
+func withE4SubConfiguration(t *testing.T, awgScheduler bool, migration *settings.HappMigration, run func(productAccessOperator)) {
+	t.Helper()
 	serverCert, clientCert := e4SubscriptionTLS(t)
 	snapshotListen := e4FreeAddress(t)
 	subListen := e4FreeAddress(t)
 	options := &productAccessOperatorOptions{
 		awgScheduler: awgScheduler,
+		restartAB:    awgScheduler && os.Getenv("ICESLAB_E4_AWG_AB_RESTART") == "1",
 		snapshot: settings.SnapshotListener{
 			Listen: snapshotListen, CertFile: serverCert.cert, KeyFile: serverCert.key, ClientCAFile: serverCert.ca,
 		},
 		sub: settings.Sub{
+			HappMigration:        migration,
 			RequireProductAccess: true, JournalCapacity: 100, TrustProxyHops: 0, RateLimitIP: 1000, RateLimitToken: 1000,
 			Listen: subListen, SnapshotURL: "https://" + snapshotListen + "/snapshot", CertFile: clientCert.cert, KeyFile: clientCert.key, CAFile: clientCert.ca,
 			PublicOrigin: "http://" + subListen, PathPrefix: "/sub",
 		},
 	}
+	if os.Getenv("ICESLAB_NO_ADS_PEAK") == "1" {
+		if t.Name() != "TestE4NoAdsSquadPostgres" || os.Getenv("ICESLAB_NO_ADS_QUEUE_DIR") == "" {
+			t.Fatal("peak requires the isolated queue fixture")
+		}
+		// Two synthetic tokens and one loopback IP share the entire arrival stream.
+		options.sub.RateLimitIP, options.sub.RateLimitToken = 20000, 20000
+		options.sub.JournalCapacity = settings.DefaultJournalCapacity
+		// TMPDIR is an in-memory mount for test certificates. Keep the
+		// journal on the runner's private, filesystem-backed volume.
+		root := os.Getenv("ICESLAB_NO_ADS_SQUAD_DIR")
+		if !filepath.IsAbs(root) || filepath.Join(root, "queue") != os.Getenv("ICESLAB_NO_ADS_QUEUE_DIR") {
+			t.Fatal("peak fixture root")
+		}
+		options.sub.FetchJournalDir = filepath.Join(root, "peak-history")
+	}
 	withProductAccessOperatorOptions(t, options, func(f productAccessOperator) {
+		if f.abPanel != nil {
+			run(f)
+			return
+		}
 		ctx, cancel := context.WithCancel(f.ctx)
 		done := make(chan error, 1)
 		go func() {

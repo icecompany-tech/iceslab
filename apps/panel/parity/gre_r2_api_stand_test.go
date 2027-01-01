@@ -51,14 +51,15 @@ func TestGREP2APIStandRejectsUnappliedGRE(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), log); err != nil {
-		t.Fatal("bootstrap stand schema: ", err)
-	}
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal("open GRE R2 database: ", err)
 	}
 	t.Cleanup(db.Close)
+	greR2AssertPreBootstrap(t, ctx, db)
+	if err := schema.BootstrapStand(ctx, dsn, os.DirFS(filepath.Join("..", "db", "migrations")), log); err != nil {
+		t.Fatal("bootstrap stand schema: ", err)
+	}
 	greR2AssertFresh(t, ctx, db)
 
 	pki := greR2NewPKI(t)
@@ -157,7 +158,7 @@ func TestGREP2APIStandRejectsUnappliedGRE(t *testing.T) {
 				t.Fatalf("node capability found=%v greTunnelV1=%v want=%v", found, capability, node.want)
 			}
 			if strings.Contains(string(body), `"greApplyV1":true`) {
-				t.Fatal("GRE apply capability was advertised while server-side apply is disabled")
+				t.Fatal("GRE apply was advertised for a node without renewal support")
 			}
 			status, body = call(http.MethodGet, "/api/nodes/"+node.id.String(), token, "")
 			if status != http.StatusOK {
@@ -176,51 +177,61 @@ func TestGREP2APIStandRejectsUnappliedGRE(t *testing.T) {
 	greBody := greR2CascadeBody("gre-r2-reject", ready.node, legacy.node, "gre")
 	status, body := call(http.MethodPost, "/api/cascades", token, greBody)
 	if status != http.StatusConflict || greR2Error(body) != "LINK_UNDERLAY_NOT_ON_NODE" {
-		t.Fatalf("GRE missing-capability POST: status=%d error=%q body=%s", status, greR2Error(body), body)
+		t.Fatalf("GRE missing-capability POST: status=%d error=%q", status, greR2Error(body))
 	}
-	greR2AssertNoCascadeEffects(t, ctx, db, "gre-r2-reject", []uuid.UUID{ready.node, legacy.node})
+	greR2AssertNoCascadeEffects(t, ctx, db, "gre-r2-reject", []uuid.UUID{ready.node, readyPeer.node, legacy.node})
 
+	// R2 peers advertise only the tunnel. Current admission also requires
+	// application and renewal, so the request stops before material allocation.
 	greBody = greR2CascadeBody("gre-r2-material-blocked", ready.node, readyPeer.node, "gre")
 	status, body = call(http.MethodPost, "/api/cascades", token, greBody)
-	if status != http.StatusConflict || greR2Error(body) != "GRE_MATERIAL_UNAVAILABLE" {
-		t.Fatalf("GRE two-capability POST: status=%d error=%q body=%s", status, greR2Error(body), body)
+	if status != http.StatusConflict || greR2Error(body) != "LINK_UNDERLAY_NOT_ON_NODE" {
+		t.Fatalf("GRE two tunnel-only peers POST: status=%d error=%q", status, greR2Error(body))
 	}
-	greR2AssertNoCascadeEffects(t, ctx, db, "gre-r2-material-blocked", []uuid.UUID{ready.node, readyPeer.node})
+	greR2AssertNoCascadeEffects(t, ctx, db, "gre-r2-material-blocked", []uuid.UUID{ready.node, readyPeer.node, legacy.node})
 
 	directName := "gre-r2-direct-control"
 	directBody := greR2CascadeBody(directName, ready.node, readyPeer.node, "direct")
-	status, body = call(http.MethodPost, "/api/cascades", token, directBody)
+	status, directResponse := call(http.MethodPost, "/api/cascades", token, directBody)
 	if status != http.StatusCreated {
-		t.Fatalf("Direct control POST: status=%d body=%s", status, body)
+		t.Fatalf("Direct control POST: status=%d error=%q", status, greR2Error(directResponse))
 	}
-	status, body = call(http.MethodPost, "/api/cascades", token, greR2CascadeBody("gre-r2-awg-control", ready.node, readyPeer.node, "awg"))
-	if status != http.StatusCreated {
-		t.Fatalf("AWG control POST: status=%d body=%s", status, body)
+	var directResponseFields struct {
+		ID string `json:"id"`
 	}
-	var directID string
-	if err := json.Unmarshal(body, &map[string]any{}); err != nil {
-		t.Fatal("invalid Direct response: ", err)
-	}
-	var response map[string]any
-	if err := json.Unmarshal(body, &response); err != nil {
-		t.Fatal(err)
-	}
-	if value, ok := response["id"].(string); ok {
-		directID = value
-	}
-	if directID == "" {
+	if err := json.Unmarshal(directResponse, &directResponseFields); err != nil || directResponseFields.ID == "" {
 		t.Fatal("Direct response omitted cascade id")
 	}
+	directID := directResponseFields.ID
+	status, awgResponse := call(http.MethodPost, "/api/cascades", token, greR2CascadeBody("gre-r2-awg-control", ready.node, readyPeer.node, "awg"))
+	if status != http.StatusCreated {
+		t.Fatalf("AWG control POST: status=%d error=%q", status, greR2Error(awgResponse))
+	}
+	var awgResponseFields struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(awgResponse, &awgResponseFields); err != nil || awgResponseFields.ID == "" {
+		t.Fatal("AWG response omitted cascade id")
+	}
+	awgID := awgResponseFields.ID
+	if awgID == directID {
+		t.Fatal("Direct and AWG controls must be separate cascades")
+	}
 	beforeDigest := greR2CascadeDigest(t, ctx, db, directID)
-	beforeJobs := greR2JobCount(t, ctx, db, []uuid.UUID{ready.node, readyPeer.node})
+	beforeAWGDigest := greR2CascadeDigest(t, ctx, db, awgID)
+	allNodes := []uuid.UUID{ready.node, readyPeer.node, legacy.node}
+	beforeJobs := greR2JobCount(t, ctx, db, allNodes)
 	status, body = call(http.MethodPut, "/api/cascades/"+directID, token, greR2CascadeBody(directName, ready.node, readyPeer.node, "gre"))
-	if status != http.StatusConflict || greR2Error(body) != "GRE_MATERIAL_UNAVAILABLE" {
-		t.Fatalf("GRE update of Direct cascade: status=%d error=%q body=%s", status, greR2Error(body), body)
+	if status != http.StatusConflict || greR2Error(body) != "LINK_UNDERLAY_NOT_ON_NODE" {
+		t.Fatalf("GRE update of Direct cascade: status=%d error=%q", status, greR2Error(body))
 	}
 	if after := greR2CascadeDigest(t, ctx, db, directID); after != beforeDigest {
 		t.Fatal("GRE refusal changed the existing Direct topology")
 	}
-	if after := greR2JobCount(t, ctx, db, []uuid.UUID{ready.node, readyPeer.node}); after != beforeJobs {
+	if after := greR2CascadeDigest(t, ctx, db, awgID); after != beforeAWGDigest {
+		t.Fatal("GRE refusal changed the existing AWG topology")
+	}
+	if after := greR2JobCount(t, ctx, db, allNodes); after != beforeJobs {
 		t.Fatalf("GRE refusal changed sync jobs: before=%d after=%d", beforeJobs, after)
 	}
 }
@@ -253,7 +264,7 @@ func greR2NewPKI(t *testing.T) greR2PKI {
 	return greR2PKI{ca: ca, panel: greR2IssueCertificate(t, &ca, x509.ExtKeyUsageClientAuth), agent: greR2IssueCertificate(t, &ca, x509.ExtKeyUsageServerAuth)}
 }
 
-func greR2IssueCertificate(t *testing.T, issuer *greR2Certificate, usage x509.ExtKeyUsage) greR2Certificate {
+func greR2IssueCertificate(t *testing.T, issuer *greR2Certificate, usage x509.ExtKeyUsage, extra ...x509.ExtKeyUsage) greR2Certificate {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -271,9 +282,9 @@ func greR2IssueCertificate(t *testing.T, issuer *greR2Certificate, usage x509.Ex
 		certificate.KeyUsage |= x509.KeyUsageCertSign
 	} else {
 		parent, signer = issuer.cert, issuer.key
-		certificate.ExtKeyUsage = []x509.ExtKeyUsage{usage}
+		certificate.ExtKeyUsage = append([]x509.ExtKeyUsage{usage}, extra...)
 		if usage == x509.ExtKeyUsageServerAuth {
-			certificate.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.11"), net.ParseIP("192.0.2.12"), net.ParseIP("192.0.2.13"), net.ParseIP("192.0.2.14"), net.ParseIP("192.0.2.15")}
+			certificate.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.11"), net.ParseIP("192.0.2.12"), net.ParseIP("192.0.2.13"), net.ParseIP("192.0.2.14"), net.ParseIP("192.0.2.15"), net.ParseIP("192.0.2.16"), net.ParseIP("192.0.2.17")}
 		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, certificate, parent, public, signer)
@@ -366,6 +377,22 @@ func greR2AssertFresh(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	var fresh bool
 	if err := db.QueryRow(ctx, `SELECT current_database()='iceslab_gre_r2_test' AND NOT EXISTS(SELECT FROM keygen_ca) AND NOT EXISTS(SELECT FROM nodes) AND NOT EXISTS(SELECT FROM cascades) AND NOT EXISTS(SELECT FROM admin_users) AND NOT EXISTS(SELECT FROM api_tokens)`).Scan(&fresh); err != nil || !fresh {
 		t.Fatal("GRE R2 fixture must be a fresh migrated database")
+	}
+}
+
+func greR2AssertPreBootstrap(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
+	t.Helper()
+	var safe bool
+	if err := db.QueryRow(ctx, `SELECT current_database() = 'iceslab_gre_r2_test'
+		AND inet_server_addr() IS NOT NULL
+		AND (inet_server_addr() = '127.0.0.1'::inet OR inet_server_addr() = '::1'::inet)
+		AND to_regnamespace('panel') IS NULL
+		AND NOT EXISTS (
+			SELECT FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public'
+		)`).Scan(&safe); err != nil || !safe {
+		t.Fatal("GRE R2 database must be a fresh loopback database before bootstrap")
 	}
 }
 
@@ -475,9 +502,7 @@ func greR2AssertNoCascadeEffects(t *testing.T, ctx context.Context, db *pgxpool.
 	if err := db.QueryRow(ctx, "SELECT count(*) FROM cascades WHERE name=$1", name).Scan(&cascades); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(ctx, "SELECT count(*) FROM panel.river_job WHERE args->>'nodeId'=ANY($1::text[])", []string{nodes[0].String()}).Scan(&jobs); err != nil {
-		t.Fatal(err)
-	}
+	jobs = greR2JobCount(t, ctx, db, nodes)
 	if cascades != 0 || jobs != 0 {
 		t.Fatalf("GRE refusal left effects: cascades=%d jobs=%d", cascades, jobs)
 	}

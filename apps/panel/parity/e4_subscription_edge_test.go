@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,12 @@ func legacyEdgeAllowed(alias string, oldOwner uuid.UUID, token string, currentOw
 }
 
 func legacyEdgeCaddy(t *testing.T, upstream string, aliases []string) string {
+	t.Helper()
+	base, _ := startLegacyEdge(t, upstream, aliases)
+	return base
+}
+
+func startLegacyEdge(t *testing.T, upstream string, aliases []string) (string, func()) {
 	t.Helper()
 	bin := os.Getenv("ICESLAB_E4_CADDY_BIN")
 	info, err := os.Lstat(bin)
@@ -80,16 +87,17 @@ http://%s {
 		cancel()
 		t.Fatal("Caddy could not start")
 	}
-	t.Cleanup(func() { cancel(); _ = cmd.Wait() })
+	stop := sync.OnceFunc(func() { cancel(); _ = cmd.Wait() })
+	t.Cleanup(stop)
 	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(25 * time.Millisecond) {
 		conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
 		if err == nil {
 			_ = conn.Close()
-			return "http://" + addr
+			return "http://" + addr, stop
 		}
 	}
 	t.Fatal("Caddy did not become ready")
-	return ""
+	return "", nil
 }
 
 func checkLegacyEdge(t *testing.T, f productAccessOperator, fixture productAccessFixture, tokenA, tokenB string) {

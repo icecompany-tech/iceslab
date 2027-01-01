@@ -30,6 +30,13 @@ func seedMinimalVerifiedGeoFixtures(t testing.TB, pool *pgxpool.Pool) (uuid.UUID
 		t.Fatal("refusing geo seed: expected empty iceslab_cascade_apply_test")
 	}
 
+	return seedVerifiedGeoRows(t, pool)
+}
+
+// Both callers check their own named disposable database before this step.
+func seedVerifiedGeoRows(t testing.TB, pool *pgxpool.Pool) (uuid.UUID, uuid.UUID, func()) {
+	t.Helper()
+	ctx := context.Background()
 	type fixture struct {
 		id, version           uuid.UUID
 		name, kind, sourceTag string

@@ -380,6 +380,8 @@ func seedProductAccessFixture(t *testing.T, f productAccessOperator) productAcce
 }
 
 type productAccessOperator struct {
+	abPanel      *abPanelRuntime
+	lookupCLI    *portLookupLifecycle
 	advanceCache func(time.Duration)
 	redisURL     string
 	origin       string
@@ -398,6 +400,7 @@ func withProductAccessOperator(t *testing.T, run func(productAccessOperator)) {
 }
 
 type productAccessOperatorOptions struct {
+	restartAB    bool
 	awgScheduler bool
 	snapshot     settings.SnapshotListener
 	sub          settings.Sub
@@ -413,8 +416,15 @@ func withProductAccessOperatorOptions(t *testing.T, options *productAccessOperat
 		t.Fatal("product-access fixture requires a dedicated 127.0.0.1/iceslab_product_access_test URL without query")
 	}
 	budget := 75 * time.Second
+	if os.Getenv("ICESLAB_NO_ADS_QUEUE_DIR") != "" {
+		// The opt-in queue rehearsal waits for the production one-minute snooze.
+		budget += 90 * time.Second
+	}
 	if options != nil && options.awgScheduler {
 		budget = 140 * time.Second
+		if os.Getenv("ICESLAB_E4_AWG_GENERATION") == "lease" && os.Getenv("ICESLAB_E4_AWG_OUTAGE") == "1" {
+			budget = 235 * time.Second
+		}
 	}
 	ctx, stop := context.WithTimeout(t.Context(), budget)
 	defer stop()
@@ -478,7 +488,16 @@ func withProductAccessOperatorOptions(t *testing.T, options *productAccessOperat
 	}
 	runner, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- app.RunAPIStand(runner, cfg, settings.Notifications{}, "product-access-test", log) }()
+	defer cancel()
+	var panel *abPanelRuntime
+	if options != nil && options.restartAB {
+		panel = newABPanel(t, env, options.sub)
+		defer panel.stop(t)
+		panel.start(t, ctx, &panel.api)
+		panel.start(t, ctx, &panel.sub)
+	} else {
+		go func() { done <- app.RunAPIStand(runner, cfg, settings.Notifications{}, "product-access-test", log) }()
+	}
 	client, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -507,6 +526,9 @@ func withProductAccessOperatorOptions(t *testing.T, options *productAccessOperat
 			clean[i]()
 		}
 		cancel()
+		if panel != nil {
+			return
+		}
 		select {
 		case err := <-done:
 			if err != nil {
@@ -516,7 +538,7 @@ func withProductAccessOperatorOptions(t *testing.T, options *productAccessOperat
 			t.Error("product-access stand did not stop")
 		}
 	}()
-	operator := productAccessOperator{advanceCache: cache.FastForward, redisURL: env["ICESLAB_STAND_REDIS_URL"], origin: origin, ctx: ctx, pool: pool, admin: admin, client: httpClient, anon: noCookieClient, cleanup: func(fn func()) { clean = append(clean, fn) }, exec: exec}
+	operator := productAccessOperator{abPanel: panel, advanceCache: cache.FastForward, redisURL: env["ICESLAB_STAND_REDIS_URL"], origin: origin, ctx: ctx, pool: pool, admin: admin, client: httpClient, anon: noCookieClient, cleanup: func(fn func()) { clean = append(clean, fn) }, exec: exec}
 	if options != nil {
 		operator.sub = options.sub
 	}
