@@ -56,6 +56,7 @@ func TestNativeGREPostgresStore(t *testing.T) {
 	pool := openNativeGREPostgres(t)
 	ctx := t.Context()
 	store := NewPostgresStore(pool)
+	checkDedicatedNodeAdmission(t, pool)
 	t.Run("session lock and committed journal during agent call", func(t *testing.T) {
 		f := postgresFixture(t, store, 41)
 		observed := false

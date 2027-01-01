@@ -68,7 +68,7 @@ func (s *awgPeerSweep) run(ctx context.Context) error {
 
 // ReconcileAWGPeerRoutes runs one bounded page with the supplied transport.
 // The periodic worker retains its cursor and uses registered mTLS endpoints.
-func ReconcileAWGPeerRoutes(ctx context.Context, pool *pgxpool.Pool, agent nativegre.AgentTransport) error {
+func ReconcileAWGPeerRoutes(ctx context.Context, pool *pgxpool.Pool, agent nativegre.InventoryTransport) error {
 	if pool == nil || agent == nil {
 		return errAWGSweep
 	}

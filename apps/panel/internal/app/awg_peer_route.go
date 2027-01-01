@@ -235,7 +235,7 @@ func resolveAWGSourcePolicy(ctx context.Context, tx pgx.Tx, w AWGPeerRoute, now 
 	if err := checkAWGPeerGrant(ctx, tx, w, now); err != nil {
 		return err
 	}
-	peer, err := awgdevices.CheckPeerContinuity(ctx, tx, w.Peer)
+	peer, err := awgdevices.CheckPeerContinuityUntil(ctx, tx, w.Peer, w.ValidUntil)
 	transitioning := errors.Is(err, awgdevices.ErrPeerRevision)
 	if err != nil && !transitioning {
 		return fmt.Errorf("check AWG receipt: %w", err)

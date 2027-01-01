@@ -70,7 +70,7 @@ func recoverJournal(ctx context.Context, j Journal, linkID uuid.UUID, now func()
 	return withdraw(ctx, j, &record, agent)
 }
 
-func registeredRevoker(j postgresJournal) (revokeEndpoint, func()) {
+func registeredRevoker(j postgresJournal) (awgRouteAgent, func()) {
 	agents := fleet.NewUserTransport(fleet.NewNodes(j.conn))
 	return fleet.NativeGRETransport{Agents: agents}, agents.CloseIdleConnections
 }

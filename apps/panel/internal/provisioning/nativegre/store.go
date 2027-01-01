@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/nativegre/sqlcgen"
@@ -208,6 +209,10 @@ func (j postgresJournal) Save(ctx context.Context, r Record) error {
 		EntryProbe: entry, ExitProbe: exit, EntryRevoked: r.EntryRevoked, ExitRevoked: r.ExitRevoked,
 	})
 	if err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "dedicated_node_native_gre_conflict" {
+			return wire.ErrNativeGREConflict
+		}
 		return fmt.Errorf("save native GRE journal: %w", err)
 	}
 	if count != 1 {
@@ -371,12 +376,48 @@ func (j postgresJournal) readAWG(ctx context.Context, r Record) (AWGBinding, err
 	return b, nil
 }
 
+// AWGLeaseRetired checks all non-retired claims at the exit, including
+// partial installs and withdrawals. Expiry or a revoked grant alone does
+// not prove that both endpoints acknowledged the withdrawal.
+func AWGLeaseRetired(ctx context.Context, tx pgx.Tx, exit, lease uuid.UUID) (bool, error) {
+	if tx == nil || exit == uuid.Nil || lease == uuid.Nil {
+		return false, wire.ErrNativeGREInvalid
+	}
+	q := sqlcgen.New(tx)
+	rows, err := q.ListNativeGREAllocationClaims(ctx, sqlcgen.ListNativeGREAllocationClaimsParams{
+		FirstNode: exit.String(), SecondNode: exit.String(),
+	})
+	if err != nil {
+		return false, fmt.Errorf("read pending AWG routes: %w", err)
+	}
+	for _, row := range rows {
+		record, err := decodeJournalPlan(row)
+		if err != nil {
+			return false, err
+		}
+		if record.Plan.Exit.NodeID != exit {
+			continue
+		}
+		b, err := (postgresJournal{q: q, linkID: record.Plan.LinkID}).readAWG(ctx, record)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} // Not an AWG route.
+		if err != nil {
+			return false, err
+		}
+		if b.LeaseID == lease {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // AWGGuard has no install operation. It reloads the latest record under the
 // link lock, so a candidate from an earlier scan cannot revoke by old revision.
 type AWGGuard struct {
 	*PostgresStore
 	Check func(context.Context, pgx.Tx, wire.NativeGREPlan, AWGBinding) bool
-	Agent revokeEndpoint
+	Agent awgRouteAgent
 }
 
 func (g AWGGuard) ListActiveAWG(ctx context.Context, after uuid.UUID, limit int32) ([]uuid.UUID, error) {
@@ -406,17 +447,14 @@ func (g AWGGuard) CheckActiveAWG(ctx context.Context, link uuid.UUID) error {
 		if err != nil && !errors.Is(err, errAWGBindingStale) {
 			return err
 		}
+		var keep bool
 		if err == nil && time.Now().Before(r.Plan.ValidUntil) {
-			var keep bool
 			err = pgx.BeginTxFunc(ctx, j.conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 				keep = g.Check(ctx, tx, r.Plan, binding)
 				return nil
 			})
 			if err != nil {
 				return fmt.Errorf("read GRE peer authority: %w", err)
-			}
-			if keep && time.Now().Before(r.Plan.ValidUntil) {
-				return nil
 			}
 		}
 		// No SQL transaction spans RPC. Use this session for registered
@@ -426,6 +464,12 @@ func (g AWGGuard) CheckActiveAWG(ctx context.Context, link uuid.UUID) error {
 			transport, closeAgents := registeredRevoker(j)
 			defer closeAgents()
 			agent = transport
+		}
+		if keep && time.Now().Before(r.Plan.ValidUntil) {
+			closed, checkErr := awgRouteClosed(ctx, agent, r, time.Now)
+			if !closed && time.Now().Before(r.Plan.ValidUntil) {
+				return checkErr
+			}
 		}
 		return withdraw(ctx, j, &r, agent)
 	})
