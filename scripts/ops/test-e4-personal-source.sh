@@ -29,7 +29,7 @@ fail_test() {
   exit "$code"
 }
 
-unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE
+unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY
 if (( $# == 0 )); then
   mode=handoff
   panel_test=TestE4SubscriptionSourcePostgres
@@ -41,6 +41,11 @@ elif (( $# == 1 )) && [[ "$1" = --bridge || "$1" = --shared-bridge ]]; then
   if [[ "$1" = --shared-bridge ]]; then
     panel_test=TestE4SharedDeliveryPostgres
   fi
+  node_test=TestLivePersonalDeliveryBridge
+  test_timeout=180s
+elif (( $# == 1 )) && [[ "$1" = --dedicated-recovery ]]; then
+  mode=dedicated-recovery
+  panel_test=TestE4DedicatedCascadePostgres
   node_test=TestLivePersonalDeliveryBridge
   test_timeout=180s
 else
@@ -64,6 +69,7 @@ esac
 test -f "$LOCAL_XRAY_ZIP" || die 'xray-zip-file'
 
 readonly EXPECTED_XRAY_ZIP_SHA=23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae
+readonly EXPECTED_XRAY_BINARY_SHA=8255dd939c34cf966cc91517b6324dd3c8d0bcf49ffac8beca049a38c46845ed
 test "$(sha256sum "$LOCAL_XRAY_ZIP" | awk '{print $1}')" = "$EXPECTED_XRAY_ZIP_SHA" \
   || die 'xray-zip-sha'
 
@@ -74,15 +80,21 @@ node_pid=''
 cleanup() {
   rc=$?
   trap - EXIT INT TERM
-  if [[ -n "$panel_pid" ]] && kill -0 "$panel_pid" 2>/dev/null; then
-    kill "$panel_pid" 2>/dev/null || true
-    wait "$panel_pid" 2>/dev/null || true
-  fi
-  if [[ -n "$node_pid" ]] && kill -0 "$node_pid" 2>/dev/null; then
-    kill "$node_pid" 2>/dev/null || true
-    wait "$node_pid" 2>/dev/null || true
-  fi
   cleanup_ok=1
+  stop_child() {
+    local label=$1 pid=$2
+    [[ -n "$pid" ]] || return 0
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      if kill -0 "$pid" 2>/dev/null; then
+        printf '%s\n' "T08 FAIL stage=cleanup-child code=1 child=$label" >&2
+        return 1
+      fi
+    fi
+  }
+  stop_child panel "$panel_pid" || cleanup_ok=0
+  stop_child node "$node_pid" || cleanup_ok=0
   if [[ "$pg_started" = 1 ]]; then
     if ! "$pg_bin/pg_ctl" -D "$pgdata" -m fast -w stop >"$tmp/pg-stop.log" 2>&1; then
       cleanup_ok=0
@@ -146,12 +158,16 @@ personal_dsn="postgres://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/iceslab_per
 product_dsn="postgres://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/iceslab_product_access_test"
 export ICESLAB_PERSONAL_SOURCE_TEST_DATABASE_URL="$personal_dsn"
 export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$product_dsn"
-if [[ "$mode" = bridge ]]; then
+if [[ "$mode" != handoff ]]; then
   bridge=$tmp/bridge
   mkdir -m 0700 -- "$bridge" || die 'bridge-directory'
   export ICESLAB_E4_BRIDGE_DIR="$bridge"
   if [[ "$panel_test" = TestE4SharedDeliveryPostgres ]]; then
     export ICESLAB_E4_SHARED_BRIDGE_DIR="$bridge"
+  fi
+  if [[ "$mode" = dedicated-recovery ]]; then
+    # The panel and the node inherit this only in the dedicated recovery mode.
+    export ICESLAB_E4_DEDICATED_RECOVERY=1
   fi
 else
   handoff=$tmp/transfer.json
@@ -178,6 +194,8 @@ chmod 0755 "$tmp/xray"
 test -x "$tmp/xray"
 test "$(sha256sum "$tmp/xray" | awk '{print $1}')" = "$zip_binary_sha" \
   || die 'xray-binary-sha'
+test "$zip_binary_sha" = "$EXPECTED_XRAY_BINARY_SHA" \
+  || die 'xray-binary-pinned-sha'
 
 build_log=$tmp/build.log
 (
@@ -208,7 +226,7 @@ fi
 panel_pid=$!
 
 panel_ready() {
-  if [[ "$mode" = bridge ]]; then
+  if [[ "$mode" != handoff ]]; then
     test -f "$bridge/setup"
   else
     test -s "$handoff"
@@ -238,9 +256,9 @@ cd apps/node/internal/server
 
 node_status=0
 unshare -Urn --pid --fork --kill-child \
-  bash -eu -s -- "$parent_user" "$parent_net" "$tmp/node.test" "$node_test" "$tmp/xray" "$zip_binary_sha" "$test_timeout" \
+  bash -eu -s -- "$parent_user" "$parent_net" "$tmp/node.test" "$node_test" "$tmp/xray" "$zip_binary_sha" "$test_timeout" "$mode" \
   >"$tmp/node.log" 2>&1 <<'INNER' &
-parent_user=$1 parent_net=$2 test_bin=$3 node_test=$4 xray_bin=$5 xray_sha=$6 test_timeout=$7
+parent_user=$1 parent_net=$2 test_bin=$3 node_test=$4 xray_bin=$5 xray_sha=$6 test_timeout=$7 mode=$8
 active_user=$(readlink /proc/self/ns/user)
 active_net=$(readlink /proc/self/ns/net)
 test "$active_user" != "$parent_user" -a "$active_net" != "$parent_net"
@@ -252,6 +270,15 @@ test -z "$(ip -4 route show default)"
 test -z "$(ip -6 route show default)"
 ip link set lo up
 ip addr add 10.77.0.11/32 dev lo
+if [[ "$mode" = dedicated-recovery ]]; then
+  ip addr add 10.77.0.12/32 dev lo
+fi
+expected_ipv4='127.0.0.1/8
+10.77.0.11/32'
+if [[ "$mode" = dedicated-recovery ]]; then
+  expected_ipv4+=$'\n10.77.0.12/32'
+fi
+test "$(printf '%s\n' "$expected_ipv4" | sort | paste -sd, -)" = "$(ip -o -4 addr show dev lo | awk '{print $4}' | sort | paste -sd, -)"
 test -x "$xray_bin"
 export ICESLAB_DIRECT_PRODUCT_LIVE=1
 export ICESLAB_DIRECT_PRODUCT_PARENT_USER_NS="$parent_user"
@@ -260,9 +287,14 @@ export XRAY_BIN="$xray_bin"
 export ICESLAB_DIRECT_PRODUCT_XRAY_SHA256="$xray_sha"
 "$test_bin" -test.v -test.run "^${node_test}$" -test.timeout="$test_timeout"
 if [[ "$node_test" = TestLivePersonalDeliveryBridge ]]; then
-  # New client, credentials and Xray process. The previous grant was
-  # withdrawn explicitly; here the agent must stop a live stream by itself.
   unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR
+  if [[ "$mode" = dedicated-recovery ]]; then
+    # The bridge is finished. Use a fresh node store and ordinary client
+    # to prove that an empty push stops the last listener across restart.
+    "$test_bin" -test.v -test.run '^TestLiveDedicatedOrdinaryRetirement$' -test.timeout=45s
+  fi
+  unset ICESLAB_E4_DEDICATED_RECOVERY
+  # Expiry uses an independent grant and must stop its own live stream.
   ICESLAB_E4_LIVE_EXPIRY=1 "$test_bin" -test.v -test.run '^TestLivePersonalExpiryDuringPush$' -test.timeout=45s
 fi
 INNER
@@ -283,10 +315,16 @@ if kill -0 "$panel_pid" 2>/dev/null; then
   fail_test 'panel-timeout' 1 "$panel_test" "$tmp/panel.log"
 fi
 test "$panel_status" = 0 || fail_test 'run-panel' "$panel_status" "$panel_test" "$tmp/panel.log"
-if [[ "$mode" = bridge ]]; then
-  for marker in ready client.uri connected revoked done; do
-    test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
-  done
+if [[ "$mode" != handoff ]]; then
+  if [[ "$mode" = dedicated-recovery ]]; then
+    for marker in ready client.uri connected isolated isolated.checked recovered recovered.checked revoked done; do
+      test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
+    done
+  else
+    for marker in ready client.uri connected revoked done; do
+      test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
+    done
+  fi
 else
   test -s "$handoff.applied" || die 'handoff-applied-marker'
   test -s "$handoff.withdraw" || die 'handoff-withdraw-marker'
@@ -303,12 +341,16 @@ assert_exact_pass() {
 assert_exact_pass "$tmp/exitrights.log" TestResolvePersonalSourcePostgres
 assert_exact_pass "$tmp/panel.log" "$panel_test"
 assert_exact_pass "$tmp/node.log" "$node_test"
+if [[ "$mode" = dedicated-recovery ]]; then
+  assert_exact_pass "$tmp/node.log" TestLiveDedicatedOrdinaryRetirement
+  echo 'PASS: T09 ordinary listener and live stream retired across restart'
+fi
 if [[ "$mode" = handoff && ( -n ${ICESLAB_E4_CADDY_BIN:-} || -n ${ICESLAB_E4_CADDY_SHA256:-} ) ]]; then
   count=$(awk -v needle="--- PASS: $panel_test/legacy_edge (" 'index($0, needle) { n++ } END { print n + 0 }' "$tmp/panel.log")
   test "$count" = 1 || fail_test 'legacy-edge' 1 "$panel_test" "$tmp/panel.log"
   echo 'PASS: T20 Caddy legacy paths, owners and query handling'
 fi
-if [[ "$mode" = bridge ]]; then
+if [[ "$mode" != handoff ]]; then
   assert_exact_pass "$tmp/node.log" TestLivePersonalExpiryDuringPush
   echo "PASS: T08 live expiry under push lock"
 fi
