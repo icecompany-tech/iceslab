@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -1511,5 +1512,401 @@ func (t *UserTransport) ReconcileAWGDevices(ctx context.Context, nodeID uuid.UUI
 		ack.Digest != digest {
 		return ErrAgentUnconfirmed
 	}
+	return nil
+}
+
+// ReconcileAWGDeviceLease sends one scoped, time-bounded AWG command. An
+// unsupported agent or an uncertain acknowledgement never falls back to v2.
+func (t *UserTransport) ReconcileAWGDeviceLease(ctx context.Context, nodeID uuid.UUID, cmd wire.AWGDeviceLease) error {
+	if nodeID == uuid.Nil {
+		return wire.ErrInvalidAWGDeviceSnapshot
+	}
+	if err := cmd.ValidateDelivery(time.Now().UTC()); err != nil {
+		return fmt.Errorf("validate AWG device lease: %w", err)
+	}
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		return wire.ErrInvalidAWGDeviceSnapshot
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := t.leaseTarget(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	resp, err := t.postAWGDeviceLease(ctx, target, wire.AWGDeviceLeasePath, raw)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return ErrAgentAWGDevicesUnsupported
+	case http.StatusConflict:
+		return ErrAgentAWGDevicesStale
+	default:
+		return ErrAgentUnconfirmed
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	if ctx.Err() != nil {
+		return fmt.Errorf("reconcile AWG device lease: %w", ctx.Err())
+	}
+	if readErr != nil || len(body) > maxUserAckBytes {
+		return ErrAgentUnconfirmed
+	}
+	fields, ok := agentFields(body, true, "ok", "userId", "profileId", "bindingId", "version", "digest", "expiresAt")
+	if !ok {
+		return ErrAgentUnconfirmed
+	}
+	for _, value := range fields {
+		if string(value) == "null" {
+			return ErrAgentUnconfirmed
+		}
+	}
+	var ack wire.AWGDeviceLeaseACK
+	if json.Unmarshal(body, &ack) != nil || !ack.Matches(cmd, raw, time.Now().UTC()) {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+func (t *UserTransport) CheckAWGDeviceLease(ctx context.Context, node, profile, binding uuid.UUID, digest string) (LeaseTargetCheck, error) {
+	if node == uuid.Nil || profile == uuid.Nil || binding == uuid.Nil || !validEntryDigest(digest) {
+		return nil, ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := t.leaseTarget(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(map[string]string{"profileId": profile.String(), "bindingId": binding.String(), "bindingDigest": digest, "nonce": uuid.NewString()})
+	if err != nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	resp, err := t.postAWGDeviceLease(ctx, target, "/v3/checkAWGDeviceLease", raw)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	if err != nil || len(body) > maxUserAckBytes || ctx.Err() != nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	fields, ok := agentFields(body, true, "ok", "digest")
+	var receipt string
+	if !ok || string(fields["ok"]) != "true" || json.Unmarshal(fields["digest"], &receipt) != nil || receipt != wire.AWGDeviceSnapshotDigest(raw) {
+		return nil, ErrAgentUnconfirmed
+	}
+	return func(ctx context.Context, nodes *Nodes) error {
+		current, err := nodes.transportTarget(ctx, node, nil)
+		if err != nil || *current != *target {
+			return ErrAgentUnconfirmed
+		}
+		return nil
+	}, nil
+}
+
+func (t *UserTransport) postAWGDeviceLease(ctx context.Context, target *inboundAgentTarget, path string, raw []byte) (*http.Response, error) {
+	return t.postAWG(ctx, target, path, raw, nil)
+}
+
+func (t *UserTransport) postAWG(ctx context.Context, target *inboundAgentTarget, path string, raw []byte, leaf *[32]byte) (*http.Response, error) {
+	client, err := t.httpClient(target.material)
+	if err != nil {
+		return nil, err
+	}
+	base, ok := client.Transport.(*http.Transport)
+	if !ok {
+		return nil, ErrAgentUnavailable
+	}
+	// A fresh HTTP/1 connection prevents net/http from retrying a POST on a
+	// stale idle connection, even if the request body has not been sent yet.
+	transport := base.Clone()
+	if leaf != nil {
+		if transport.TLSClientConfig == nil || transport.TLSClientConfig.InsecureSkipVerify {
+			return nil, ErrAgentUnavailable
+		}
+		// Normal CA and hostname checks still run. Do not send a request to
+		// another valid certificate for the same address.
+		previous := transport.TLSClientConfig.VerifyConnection
+		transport.TLSClientConfig.VerifyConnection = func(s tls.ConnectionState) error {
+			if len(s.VerifiedChains) == 0 || len(s.PeerCertificates) == 0 || s.PeerCertificates[0].IsCA || sha256.Sum256(s.PeerCertificates[0].Raw) != *leaf {
+				return ErrAgentUnconfirmed
+			}
+			if previous != nil {
+				return previous(s)
+			}
+			return nil
+		}
+	}
+	transport.DisableKeepAlives = true
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	transport.Protocols = &protocols
+	one := &http.Client{Transport: transport, CheckRedirect: client.CheckRedirect, Timeout: client.Timeout}
+	endpoint := url.URL{Scheme: "https", Host: target.host, Path: path}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(raw))
+	if err != nil {
+		return nil, ErrAgentUnavailable
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := one.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("reconcile AWG device lease: %w", ctx.Err())
+		}
+		return nil, ErrAgentUnconfirmed
+	}
+	return resp, nil
+}
+
+// FetchPortCleanup asks only for a fresh readback. Never resend an install
+// or a revoke after losing a receipt.
+func (t *UserTransport) FetchPortCleanup(ctx context.Context, node, generation, installation, reservation uuid.UUID, withdrawal int64, scope, leaf [32]byte) (PortCleanupProof, LeaseTargetCheck, error) {
+	var none PortCleanupProof
+	if node == uuid.Nil || generation == uuid.Nil || installation == uuid.Nil || reservation == uuid.Nil || (withdrawal != 3 && withdrawal != 4) || scope == [32]byte{} || leaf == [32]byte{} {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	nonce, err := uuid.NewRandom()
+	if err != nil {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	raw, err := json.Marshal(portCleanupQuery{installation, node, generation, reservation, withdrawal, hex.EncodeToString(scope[:]), nonce})
+	if err != nil {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := t.leaseTarget(ctx, node)
+	if err != nil {
+		return none, nil, err
+	}
+	resp, err := t.postAWG(ctx, target, portCleanupPath, raw, &leaf)
+	if err != nil {
+		return none, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusConflict && withdrawal == 3 && resp.Header.Get("Content-Type") == "application/json" {
+		data, e := io.ReadAll(io.LimitReader(resp.Body, 513))
+		var hint portPreparedReply
+		if e == nil && len(data) <= 512 && json.Unmarshal(data, &hint) == nil && ctx.Err() == nil {
+			val, e := hex.DecodeString(hint.Prepared)
+			want, _ := json.Marshal(portPreparedReply{fmt.Sprintf("%x", sha256.Sum256(raw)), hex.EncodeToString(val)})
+			if e == nil && len(val) == 32 && [32]byte(val) != [32]byte{} && bytes.Equal(want, data) {
+				return PortCleanupProof{Intent: [32]byte(val)}, verifyPortTarget(node, target), ErrPortPrepared
+			}
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+	var reply portCleanupReply
+	if err != nil || len(body) > maxUserAckBytes || ctx.Err() != nil || json.Unmarshal(body, &reply) != nil || !reply.OK ||
+		reply.Attempt == uuid.Nil || reply.Digest != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	canonical, err := json.Marshal(reply)
+	intent, e := hex.DecodeString(reply.Intent)
+	if err != nil || !bytes.Equal(body, canonical) || e != nil || len(intent) != 32 || [32]byte(intent) == [32]byte{} || hex.EncodeToString(intent) != reply.Intent {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	sum := sha256.Sum256(append(intent, reply.Attempt[:]...))
+	if reply.Record != hex.EncodeToString(sum[:]) {
+		return none, nil, ErrAgentUnconfirmed
+	}
+	return PortCleanupProof{[32]byte(intent), sum, reply.Attempt}, verifyPortTarget(node, target), nil
+}
+
+// CheckPortPermit confirms the installed kernel permit at one instant.
+// This neither authorizes a dispatch nor verifies external reachability.
+func (t *UserTransport) CheckPortPermit(ctx context.Context, node, generation, installation, reservation uuid.UUID, scope, intent, leaf [32]byte) (LeaseTargetCheck, error) {
+	if node == uuid.Nil || generation == uuid.Nil || installation == uuid.Nil || reservation == uuid.Nil || scope == [32]byte{} || intent == [32]byte{} || leaf == [32]byte{} {
+		return nil, ErrAgentUnconfirmed
+	}
+	nonce, err := uuid.NewRandom()
+	if err != nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	raw, err := json.Marshal(portPermitQuery{installation, node, generation, reservation, hex.EncodeToString(scope[:]), hex.EncodeToString(intent[:]), nonce})
+	if err != nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := t.leaseTarget(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := t.postAWG(ctx, target, portPermitPath, raw, &leaf)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+
+	expected, e := json.Marshal(portPermitReply{true, fmt.Sprintf("%x", sha256.Sum256(raw))})
+	if err != nil || e != nil || !bytes.Equal(body, expected) || ctx.Err() != nil {
+		return nil, ErrAgentUnconfirmed
+	}
+	return verifyPortTarget(node, target), nil
+}
+
+// WithdrawPort is one idempotent attempt against the original pinned exit.
+// The ACK never grants permission to free a slot. FetchPortCleanup independently
+// verifies the detailed receipt and the target again at commit.
+func (t *UserTransport) WithdrawPort(ctx context.Context, node, generation, installation, reservation uuid.UUID, withdrawal int64, scope, intent, leaf [32]byte) error {
+	if withdrawal != 3 && withdrawal != 4 || node == uuid.Nil || generation == uuid.Nil || installation == uuid.Nil || reservation == uuid.Nil || scope == [32]byte{} || intent == [32]byte{} || leaf == [32]byte{} {
+		return ErrAgentUnconfirmed
+	}
+	nonce, err := uuid.NewRandom()
+	if err != nil {
+		return ErrAgentUnconfirmed
+	}
+	raw, err := json.Marshal(portWithdrawalQuery{portCleanupQuery{installation, node, generation, reservation, withdrawal, hex.EncodeToString(scope[:]), nonce}, hex.EncodeToString(intent[:])})
+	if err != nil {
+		return ErrAgentUnconfirmed
+	}
+	ctx, cancel := context.WithTimeout(ctx, userAgentTimeout)
+	defer cancel()
+	target, err := t.leaseTarget(ctx, node)
+	if err != nil {
+		return err
+	}
+	resp, err := t.postAWG(ctx, target, portWithdrawalPath, raw, &leaf)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ErrAgentUnconfirmed
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+
+	expected, e := json.Marshal(portWithdrawalReply{true, fmt.Sprintf("%x", sha256.Sum256(raw))})
+	if err != nil || e != nil || !bytes.Equal(body, expected) || ctx.Err() != nil {
+		return ErrAgentUnconfirmed
+	}
+	return nil
+}
+
+// The first line carries the normal mTLS command or receipt. After
+// that a single pulse may be outstanding. No application data or keys
+// are sent on the pulse channel. Never retry via an older agent route.
+func (t *UserTransport) watchEntry(ctx, lifetime context.Context, node uuid.UUID, cmd reconcileUserCommand, entry reconcileEntryCommand, digest string) error {
+	frame, err := json.Marshal(entry)
+	if err != nil || len(frame) > 1<<20 {
+		return errInvalidUserCommand
+	}
+	path := "/reconcileEntryUserWatchedProfiled"
+	if cmd.Add.Credentials.AmneziaWGAllowedIP != "" || cmd.Add.Credentials.AmneziaWGAllowedIP3 != "" {
+		path = "/v2" + path
+	}
+	stream, cancel := context.WithCancel(lifetime)
+	stop := context.AfterFunc(ctx, cancel)
+	timer := time.AfterFunc(userAgentTimeout, cancel)
+	reader, writer := io.Pipe()
+	// An older HTTP/1 peer may wait for EOF before returning a refusal.
+	// Cancelling a request does not unblock an io.Pipe read on its own.
+	context.AfterFunc(stream, func() {
+		_ = writer.CloseWithError(stream.Err())
+		_ = reader.CloseWithError(stream.Err())
+	})
+	attached := false
+	defer func() {
+		if !attached {
+			stop()
+			timer.Stop()
+			cancel()
+			_ = reader.Close()
+			_ = writer.Close()
+		}
+	}()
+	go func() {
+		if _, e := writer.Write(append(frame, '\n')); e != nil {
+			cancel()
+		}
+	}()
+	resp, err := t.requestAgent(stream, node, http.MethodPost, path, reader)
+	if err != nil {
+		return ErrAgentUnconfirmed
+	}
+	defer func() {
+		if !attached {
+			cancel()
+			_ = resp.Body.Close()
+		}
+	}()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
+		if strings.HasPrefix(path, "/v2/") {
+			return ErrAgentAWGUnsupported
+		}
+		return ErrAgentUnsupported
+	}
+	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusServiceUnavailable {
+		_ = writer.Close()
+		data, e := io.ReadAll(io.LimitReader(resp.Body, maxUserAckBytes+1))
+		if e == nil && len(data) <= maxUserAckBytes {
+			fields, valid := agentFields(data, false, "error")
+			if valid && resp.StatusCode == http.StatusConflict && agentString(fields["error"]) == "ENTRY_STATE_CONFLICT" {
+				return ErrAgentEntryStateConflict
+			}
+			if valid && resp.StatusCode == http.StatusServiceUnavailable && agentString(fields["error"]) == "AWG_CHECK_UNAVAILABLE" {
+				return ErrAgentAWGCheckUnavailable
+			}
+		}
+	}
+	if resp.StatusCode != http.StatusOK || !profileReceipt(path, resp.Header) {
+		return ErrAgentUnconfirmed
+	}
+	markers := resp.Header.Values("X-IceSlab-AWG-Check")
+	if len(markers) != 1 || markers[0] != "1" {
+		return ErrAgentUnconfirmed
+	}
+	b := bufio.NewReaderSize(resp.Body, maxUserAckBytes+1)
+	line, e := b.ReadSlice('\n')
+	if e != nil || len(line) > maxUserAckBytes || !userAcknowledged(line, cmd, digest) {
+		return ErrAgentUnconfirmed
+	}
+	pulse := func() bool {
+		if _, err := writer.Write([]byte{'.'}); err != nil {
+			return false
+		}
+		v, err := b.ReadByte()
+		return err == nil && v == '.'
+	}
+	if !pulse() || !timer.Stop() || !stop() || stream.Err() != nil {
+		return ErrAgentUnconfirmed
+	}
+	attached = true
+	go func() {
+		defer cancel()
+		defer func() { _ = resp.Body.Close() }()
+		defer func() { _ = writer.Close() }()
+		defer func() { _ = reader.Close() }()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stream.Done():
+				return
+			case <-tick.C:
+			}
+			limit := time.AfterFunc(5*time.Second, cancel)
+			ok := pulse()
+			if !limit.Stop() || !ok {
+				return
+			}
+		}
+	}()
 	return nil
 }
