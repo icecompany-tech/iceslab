@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isAbortedLocalIconGet, staticFilePath } from './production-presence-static.mjs'
 
 // Portable, loopback-only regression for the six Presence-4 Users scenarios.
 // It intentionally exercises the built panel and a synthetic API only.
@@ -91,6 +92,7 @@ function apiReply(req) {
   const url = new URL(req.url(), 'http://127.0.0.1')
   const route = url.pathname
   const method = req.method()
+  if (method !== 'GET') return [405, { error: 'METHOD_NOT_ALLOWED' }]
   if (method === 'GET' && route === '/api/users') {
     state.requests.push({ method, route })
     return [200, listBody(url)]
@@ -123,9 +125,9 @@ const server = createServer((req, res) => {
     res.end(index.replace('__CSP_NONCE__', nonce))
     return
   }
-  if (/^\/(?:assets\/[\w.-]+|favicon\.svg)$/.test(pathname)) {
-    const file = join(dist, pathname)
-    if (existsSync(file)) { res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream'); res.end(readFileSync(file)); return }
+  const file = req.method === 'GET' ? staticFilePath(dist, pathname) : null
+  if (file) {
+    res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream'); res.end(readFileSync(file)); return
   }
   res.writeHead(404).end()
 })
@@ -156,7 +158,11 @@ async function newPage(browser, origin, hidden = false) {
   page.setDefaultTimeout(10_000)
   const failures = []
   const httpErrors = []
-  page.on('requestfailed', (request) => failures.push(`${request.method()} ${new URL(request.url()).pathname}`))
+  page.on('requestfailed', (request) => {
+    // A lazy local sprite can be aborted by page teardown after it was served.
+    // It is not panel traffic. Keep API, external and mutating requests strict.
+    if (!isAbortedLocalIconGet(request, origin, dist)) failures.push(`${request.method()} ${new URL(request.url()).pathname}`)
+  })
   page.on('pageerror', (error) => failures.push(`PAGEERROR ${error.message}`))
   page.on('response', (response) => {
     if (response.status() >= 400) httpErrors.push(`${response.request().method()} ${new URL(response.url()).pathname}`)
