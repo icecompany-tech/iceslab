@@ -78,7 +78,7 @@ func post(ctx context.Context, client *http.Client, addr, action string, body an
 	}
 	wantStatus := http.StatusOK
 	switch action {
-	case "owner-version", "reserve", "issue":
+	case "owner-version", "reserve", "issue", string(RouterPorts):
 	case "revoke":
 		wantStatus = http.StatusAccepted
 	default:

@@ -16,6 +16,7 @@ type Result struct {
 	Revision         int64
 	DeliveryRevision int64
 	issued           *issuance
+	ports            *portExport
 }
 
 type issuance struct {
@@ -31,6 +32,8 @@ func (r Result) GoString() string { return r.String() }
 func (c *Client) result(a *approval, raw []byte) (Result, error) {
 	r := Result{Action: a.prompt.Action, OperationID: a.operation, DeviceID: a.device.ID}
 	switch r.Action {
+	case RouterPorts:
+		return c.portResult(a, raw)
 	case Reserve:
 		rev, err := positiveField(raw, "revision")
 		if err != nil {

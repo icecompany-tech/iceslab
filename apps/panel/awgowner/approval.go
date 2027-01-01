@@ -15,13 +15,22 @@ import (
 // Prompt describes what the bot must show before asking for a button press.
 // Only CallbackData belongs in the button. No ID is parsed from a callback.
 type Prompt struct {
-	Action      Action
-	DeviceID    uuid.UUID
-	OperationID uuid.UUID
-	BindingID   uuid.UUID
-	Generation  int
-	ExpiresAt   time.Time
-	token       string
+	Action           Action
+	DeliveryRevision int64
+	DeviceID         uuid.UUID
+	OperationID      uuid.UUID
+	BindingID        uuid.UUID
+	Generation       int
+	ExpiresAt        time.Time
+	token            string
+}
+
+// The panel accepts an assertion for exactly 60 Unix seconds. Keep the
+// local monotonic deadline too: a backward wall step cannot extend a click.
+func (p Prompt) issuedAt() int64 { return p.ExpiresAt.Unix() - 60 }
+
+func (p Prompt) validAt(now time.Time) bool {
+	return now.Before(p.ExpiresAt) && now.Unix() >= p.issuedAt() && now.Unix() < p.ExpiresAt.Unix()
 }
 
 func (p Prompt) CallbackData() string { return p.token }
@@ -82,7 +91,7 @@ func (c *Client) Close() {
 
 func validIntent(actor Account, action Action, d Device) bool {
 	if actor.OwnerID == uuid.Nil || actor.TelegramID <= 0 || d.ID == uuid.Nil ||
-		(action != Reserve && action != Issue && action != Revoke) ||
+		(action != Reserve && action != Issue && action != Revoke && action != RouterPorts) ||
 		(action == Reserve && d.Revision != 0) || (action != Reserve && d.Revision <= 0) ||
 		len(d.PublicKey) != 44 || (d.PSKSHA256 != "" && !wire.ValidAWGPSKDigest(d.PSKSHA256)) {
 		return false
@@ -113,7 +122,11 @@ func (c *Client) version(ctx context.Context, actor Account) (int64, error) {
 // Prepare performs a read only. Keep device IDs stable across retries. A
 // reservation, issuance and revocation each need their own explicit approval.
 func (c *Client) Prepare(ctx context.Context, actor Account, action Action, d Device) (Prompt, error) {
-	if c == nil || c.pending == nil || !validIntent(actor, action, d) {
+	return c.prepare(ctx, actor, action, d, 0)
+}
+
+func (c *Client) prepare(ctx context.Context, actor Account, action Action, d Device, delivery int64) (Prompt, error) {
+	if c == nil || c.pending == nil || !validIntent(actor, action, d) || (action == RouterPorts) != (delivery > 0) {
 		return Prompt{}, ErrInvalid
 	}
 	q := c.pending
@@ -124,7 +137,7 @@ func (c *Client) Prepare(ctx context.Context, actor Account, action Action, d De
 	}
 	now := time.Now()
 	for token, a := range q.buttons {
-		if !now.Before(a.prompt.ExpiresAt) {
+		if !a.prompt.validAt(now) {
 			delete(q.buttons, token)
 			delete(q.devices, a.device.ID)
 		}
@@ -151,7 +164,7 @@ func (c *Client) Prepare(ctx context.Context, actor Account, action Action, d De
 		delete(q.devices, d.ID)
 		return Prompt{}, ErrBusy
 	}
-	a.prompt = Prompt{Action: action, DeviceID: d.ID, BindingID: c.cfg.BindingID, Generation: c.generation(),
+	a.prompt = Prompt{Action: action, DeliveryRevision: delivery, DeviceID: d.ID, BindingID: c.cfg.BindingID, Generation: c.generation(),
 		ExpiresAt: time.Now().Add(time.Minute), token: token}
 	a.version = version
 	a.operation = uuid.New()
@@ -174,7 +187,7 @@ func (c *Client) take(actor Account, token string) *approval {
 		return nil
 	}
 	delete(q.buttons, token)
-	if !time.Now().Before(a.prompt.ExpiresAt) {
+	if !a.prompt.validAt(time.Now()) {
 		delete(q.devices, a.device.ID)
 		return nil
 	}
@@ -213,17 +226,20 @@ func (c *Client) Confirm(ctx context.Context, actor Account, token string) (Resu
 	if version != a.version {
 		return Result{}, ErrConflict
 	}
-	if ctx.Err() != nil || !time.Now().Before(a.prompt.ExpiresAt) {
+	if ctx.Err() != nil || !a.prompt.validAt(time.Now()) {
 		return Result{}, ErrApproval
 	}
 	body := c.pair(actor)
 	body["ownerVersion"] = a.version
 	body["operationId"] = a.operation
-	body["issuedAt"] = a.prompt.ExpiresAt.Unix() - 60
+	body["issuedAt"] = a.prompt.issuedAt()
 	body["deviceId"] = a.device.ID
 	body["publicKey"] = a.device.PublicKey
 	if a.device.PSKSHA256 != "" {
 		body["pskSha256"] = a.device.PSKSHA256
+	}
+	if a.prompt.Action == RouterPorts {
+		body["deliveryRevision"] = a.prompt.DeliveryRevision
 	}
 	if a.prompt.Action != Reserve {
 		body["expectedRevision"] = a.device.Revision
@@ -235,6 +251,11 @@ func (c *Client) Confirm(ctx context.Context, actor Account, token string) (Resu
 	result, err := c.result(a, raw)
 	if err != nil {
 		return Result{}, errors.Join(ErrOutcomeUnknown, err)
+	}
+	// A write may have reached the panel. Never return late credentials
+	// or retry the action after the confirmation window closes.
+	if ctx.Err() != nil || !a.prompt.validAt(time.Now()) {
+		return Result{}, errors.Join(ErrOutcomeUnknown, ErrResponse)
 	}
 	return result, nil
 }
