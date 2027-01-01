@@ -60,7 +60,9 @@ func (r userEndpointReader) Endpoints(ctx context.Context, id uuid.UUID) (contra
 		if err != nil {
 			return contract.EndpointList{}, fmt.Errorf("load endpoint squads: %w", err)
 		}
-		data, err := snapshot.OperatorCatalog(ctx, tx, id, u, groups)
+		data, err := snapshot.OperatorCatalog(ctx, tx, id, u, groups, func(hosts []snapshot.DirectHost) ([]snapshot.DirectHost, error) {
+			return filterRegionalHosts(ctx, tx, hosts)
+		})
 		if err != nil {
 			return contract.EndpointList{}, fmt.Errorf("build endpoint catalog: %w", err)
 		}

@@ -52,7 +52,7 @@ func TestManagedProductPostgresOperatorCatalog(t *testing.T) {
 
 	check := func(host string) {
 		t.Helper()
-		catalog, err := snapshot.OperatorCatalog(ctx, tx, user, account, groups)
+		catalog, err := snapshot.OperatorCatalog(ctx, tx, user, account, groups, func(hosts []snapshot.DirectHost) ([]snapshot.DirectHost, error) { return hosts, nil })
 		if err != nil {
 			t.Fatal(err)
 		}

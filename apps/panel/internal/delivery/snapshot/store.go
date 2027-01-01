@@ -189,7 +189,7 @@ func readDirectHosts(ctx context.Context, db sqlcgen.DBTX, userID pgtype.UUID) (
 // OperatorCatalog builds only the catalog needed by the user's card. Its
 // queries share the transaction that read the account and memberships. An
 // operator endpoint list does not use client templates or response rules.
-func OperatorCatalog(ctx context.Context, db sqlcgen.DBTX, id uuid.UUID, user contract.UserRecord, groups []contract.SquadRecord) (Snapshot, error) {
+func OperatorCatalog(ctx context.Context, db sqlcgen.DBTX, id uuid.UUID, user contract.UserRecord, groups []contract.SquadRecord, filter func([]DirectHost) ([]DirectHost, error)) (Snapshot, error) {
 	policy, err := productaccess.Load(ctx, db)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read operator product access: %w", err)
@@ -202,6 +202,14 @@ func OperatorCatalog(ctx context.Context, db sqlcgen.DBTX, id uuid.UUID, user co
 	s.DirectSettings.Full = &FullSettings{JSONCatalog: true}
 	target := pgtype.UUID{Bytes: id, Valid: true}
 	s.DirectHosts, err = readDirectHosts(ctx, db, target)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	// Resolve peers and route variants only for publishable entries.
+	if filter == nil {
+		return Snapshot{}, fmt.Errorf("missing operator host filter")
+	}
+	s.DirectHosts, err = filter(s.DirectHosts)
 	if err != nil {
 		return Snapshot{}, err
 	}

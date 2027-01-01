@@ -66,6 +66,27 @@ func TestXHTTPBindingAliasesReachSubscription(t *testing.T) {
 			if err := m.Apply("fixture", s, nil); err != nil {
 				t.Fatal(err)
 			}
+			baseline := make(map[string]string)
+			for _, format := range []string{"raw", "plain", "xrayjson", "xrayjson-array", "mihomo", "stash"} {
+				baseline[format], err = m.DirectBody(token, format)
+				if err != nil || baseline[format] == "" {
+					t.Fatal("missing baseline", format)
+				}
+			}
+			exec(`UPDATE profile_node_bindings SET overrides=overrides - 'tcpUserTimeout' - 'tcpKeepAliveIdle' - 'tcpKeepAliveInterval' WHERE id=$1`, binding)
+			s.DirectHosts, err = snapshot.ReadDirectHosts(ctx, tx)
+			if err != nil || len(s.DirectHosts) != 1 {
+				t.Fatal("cannot project cleared options")
+			}
+			fresh := mirror.New(clock)
+			if err := fresh.Apply("cleared", s, nil); err != nil {
+				t.Fatal(err)
+			}
+			for format, want := range baseline {
+				if changed, err := fresh.DirectBody(token, format); err != nil || changed != want {
+					t.Errorf("server socket options affected %s client material", format)
+				}
+			}
 			raw, err := m.DirectBody(token, "raw")
 			if err != nil {
 				t.Fatal(err)
