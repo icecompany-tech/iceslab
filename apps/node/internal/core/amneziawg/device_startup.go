@@ -29,9 +29,27 @@ func DeviceScopePresent(configPath string) bool {
 }
 
 type deviceScope struct {
-	Journal   string
-	Interface string
-	Profiles  map[string]string
+	Journal        string
+	Interface      string
+	Profiles       map[string]string
+	LeaseBinding   string `json:",omitempty"`
+	LeaseInterface string `json:",omitempty"`
+	LeaseBinding3  string `json:",omitempty"`
+}
+
+// Adding a second slot may not change the generation of a pinned binding.
+func (s deviceScope) preservesLeases(prior deviceScope) bool {
+	if prior.LeaseBinding == "" {
+		return prior.LeaseInterface == "" && prior.LeaseBinding3 == ""
+	}
+	if prior.Profiles[prior.LeaseBinding] == "" {
+		return false
+	}
+	same := s.LeaseBinding == prior.LeaseBinding && s.LeaseInterface == prior.LeaseInterface
+	if prior.LeaseBinding3 != "" {
+		return same && prior.LeaseInterface == "awg0" && len(prior.Profiles) == 2 && prior.LeaseBinding3 == s.LeaseBinding3
+	}
+	return len(prior.Profiles) == 1 && (same || prior.LeaseInterface == V3Interface && prior.LeaseBinding == s.LeaseBinding3)
 }
 
 // PrepareDeviceStartup runs once after loading both slots and before Start.
@@ -49,7 +67,7 @@ func (a *Adapter) PrepareDeviceStartup(profiles map[string]string) error {
 			return errDeviceStartup
 		}
 		for _, slot := range a.both() {
-			if slot.deviceJournal != "" {
+			if slot.deviceJournal != "" || slot.requiresDeviceLease() {
 				return errDeviceStartup
 			}
 		}
@@ -59,9 +77,26 @@ func (a *Adapter) PrepareDeviceStartup(profiles map[string]string) error {
 		return errDeviceStartup
 	}
 	scope := deviceScope{Interface: a.cfg.Inbound.Interface, Profiles: profiles}
+	if v := a.deviceLaunch; v != nil {
+		if other := a.v3.deviceLaunch; other != nil && other.binding != v.binding {
+			if len(profiles) != 2 || v.iface != "awg0" || other.iface != V3Interface || profiles[other.binding] == "" || profiles[other.binding] == profiles[v.binding] {
+				return errDeviceStartup
+			}
+			scope.LeaseBinding3 = other.binding
+		} else if len(profiles) != 1 {
+			return errDeviceStartup
+		}
+		if profiles[v.binding] == "" {
+			return errDeviceStartup
+		}
+		scope.LeaseBinding, scope.LeaseInterface = v.binding, v.iface
+	}
 	if raw != nil {
 		var prior deviceScope
 		if json.Unmarshal(raw, &prior) != nil || prior.Interface != scope.Interface || prior.Journal == "" || len(prior.Profiles) == 0 {
+			return errDeviceStartup
+		}
+		if !scope.preservesLeases(prior) {
 			return errDeviceStartup
 		}
 		for binding, profile := range prior.Profiles {
@@ -72,6 +107,12 @@ func (a *Adapter) PrepareDeviceStartup(profiles map[string]string) error {
 		scope.Journal = prior.Journal
 	}
 	for _, slot := range a.both() {
+		if slot.deviceLaunch != nil && !deviceLinkAbsent(slot.cfg.Inbound.Interface) {
+			return errDeviceStartup
+		}
+		if slot.deviceLeaseBinding != "" && slot.deviceLeases == nil && slot.deviceLaunch == nil {
+			return errDeviceStartup
+		}
 		if (slot.cfg.AwgQuickBin != "" && !slot.privateUnit(context.Background(), slot.cfg.Inbound.Interface)) || !slot.validStartupSlot(scope.Journal, profiles) {
 			return errDeviceStartup
 		}
@@ -98,15 +139,22 @@ func (a *Adapter) PrepareDeviceStartup(profiles map[string]string) error {
 	if err != nil {
 		return errDeviceStartup
 	}
-	if string(next) == string(raw) {
-		return nil
+	if string(next) != string(raw) {
+		if err := atomicfile.Write(path, next, 0600); err != nil {
+			return err
+		}
 	}
-	return atomicfile.Write(path, next, 0600)
+	for _, slot := range a.both() {
+		if slot.deviceLaunch != nil {
+			slot.deviceLaunch.prepared = true
+		}
+	}
+	return nil
 }
 
 func (a *Adapter) validStartupSlot(journal string, profiles map[string]string) bool {
 	raw, err := readRetiredFile(a.statePath())
-	if err != nil || a.deviceJournal != journal {
+	if err != nil || a.deviceJournal != journal || a.deviceLeaseMismatch {
 		return false
 	}
 	if raw == nil {

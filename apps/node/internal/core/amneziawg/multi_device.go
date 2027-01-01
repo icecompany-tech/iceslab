@@ -62,7 +62,7 @@ func (a *Adapter) syncUserDevices(set UserDeviceSet, allowVersionGaps bool) erro
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	bound := a.inboundID != ""
+	bound := a.inboundID != "" || a.requiresDeviceLease()
 	a.mu.Unlock()
 	if bound {
 		return ErrMultiDeviceConflict
@@ -72,6 +72,12 @@ func (a *Adapter) syncUserDevices(set UserDeviceSet, allowVersionGaps bool) erro
 
 // Called with restartMu held through the snapshot, write and retry record.
 func (a *Adapter) syncDevicesLocked(set UserDeviceSet, allowVersionGaps bool) error {
+	return a.syncDevicesWithReceipt(set, allowVersionGaps, [32]byte{})
+}
+
+// Persist an empty v3 request together with its version before sync. If
+// the reply is lost, a subsequent retirement can still identify its retry.
+func (a *Adapter) syncDevicesWithReceipt(set UserDeviceSet, allowVersionGaps bool, receipt [32]byte) error {
 	if !a.cfg.MultiDevice {
 		return ErrMultiDeviceDisabled
 	}
@@ -173,6 +179,15 @@ func (a *Adapter) syncDevicesLocked(set UserDeviceSet, allowVersionGaps bool) er
 	if a.multiVersions == nil {
 		a.multiVersions = make(map[string]uint64)
 	}
+	oldReceipt := a.retiredLeaseRequests[set.UserID]
+	if receipt != [32]byte{} && len(set.Devices) == 0 {
+		if a.retiredLeaseRequests == nil {
+			a.retiredLeaseRequests = make(map[string][32]byte)
+		}
+		a.retiredLeaseRequests[set.UserID] = receipt
+	} else {
+		delete(a.retiredLeaseRequests, set.UserID)
+	}
 	a.multiVersions[set.UserID] = set.Version
 	inbound := a.cfg.Inbound
 	peers := a.sortedConfiguredPeersLocked()
@@ -206,6 +221,9 @@ func (a *Adapter) syncDevicesLocked(set UserDeviceSet, allowVersionGaps bool) er
 		a.mu.Lock()
 		a.multiPeers = oldPeers
 		a.multiVersions = oldVersions
+		if oldReceipt != [32]byte{} {
+			a.retiredLeaseRequests[set.UserID] = oldReceipt
+		}
 		a.mu.Unlock()
 		// A missing neighbor's key stopped rendering before any write.
 		// There is no live change to roll back or mark unconfirmed.
@@ -289,7 +307,7 @@ func (a *Adapter) RevokeUserDevice(userID, deviceID string, version uint64) erro
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	if a.inboundID != "" {
+	if a.inboundID != "" || a.requiresDeviceLease() {
 		a.mu.Unlock()
 		return ErrMultiDeviceConflict
 	}
@@ -397,6 +415,9 @@ func (a *Adapter) prepareMultiDevicesLocked(set UserDeviceSet) (map[string]Peer,
 			}
 		}
 		key := set.UserID + "\x00" + device.DeviceID
+		if a.peerRetirementConflictLocked(key, peer) {
+			return nil, ErrMultiDeviceConflict
+		}
 		if err := peerConflict(occupied, key, peer); err != nil {
 			return nil, ErrMultiDeviceConflict
 		}

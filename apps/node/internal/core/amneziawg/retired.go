@@ -107,17 +107,26 @@ func (a *Adapter) reconcileRetiredPeer(id string, checkOnly bool) error {
 	// A failed write can land its rename before fsync returns an error.
 	// Only the exact in-flight deletion can explain a different disk roster.
 	if !maps.Equal(savedPeers, a.allPeersLocked()) {
-		if a.pendingRetiredPeer == "" {
+		expected := a.allPeersLocked()
+		switch {
+		case a.pendingRetiredPeer != "":
+			delete(expected, a.pendingRetiredPeer)
+		case id == "" && saved.InboundID == "" && len(saved.PeerRetirements) == 0 && len(a.peerRetirements) != 0:
+			// Retry a whole-binding retirement whose rename landed before
+			// directory fsync failed.
+			for owner := range a.peerRetirements {
+				delete(expected, owner)
+			}
+		default:
 			return errRetiredState
 		}
-		expected := maps.Clone(a.allPeersLocked())
-		delete(expected, a.pendingRetiredPeer)
 		if !maps.Equal(expected, savedPeers) {
 			return errRetiredState
 		}
 	}
 	peer, had := saved.Peers[id]
-	if had && (checkOnly || sharedPeerKey(savedPeers, id, peer.PublicKey)) {
+	_, debt := saved.PeerRetirements[id]
+	if checkOnly && debt || had && (checkOnly || sharedPeerKey(savedPeers, id, peer.PublicKey)) {
 		return errRetiredState
 	}
 	if config != nil {
@@ -138,24 +147,38 @@ func (a *Adapter) reconcileRetiredPeer(id string, checkOnly bool) error {
 	if a.pendingRetiredPeer != "" {
 		a.peers = maps.Clone(saved.Peers)
 		a.multiPeers = cloneMultiPeers(saved.MultiPeers)
+		a.peerRetirements = maps.Clone(saved.PeerRetirements)
+		if a.peerRetirements == nil {
+			a.peerRetirements = make(map[string]peerRetirement)
+		}
 		a.pendingRetiredPeer = ""
 	}
-	if id == "" && saved.InboundID != "" {
+	if id == "" && (saved.InboundID != "" || len(saved.PeerRetirements) != 0 || len(a.peerRetirements) != 0) {
 		saved.InboundID = ""
+		// The link and its launch file are both gone. Unconfirmed desired
+		// grants must not carry over to a different binding on this slot.
+		for owner := range saved.PeerRetirements {
+			delete(saved.Peers, owner)
+		}
+		saved.PeerRetirements = nil
 		if err := a.writeState(saved); err != nil {
 			return err
 		}
+		a.peers = maps.Clone(saved.Peers)
+		clear(a.peerRetirements)
 	}
 	if id == "" {
 		a.inboundID = ""
 	}
-	if had {
+	if had || debt {
 		delete(saved.Peers, id)
+		delete(saved.PeerRetirements, id)
 		a.pendingRetiredPeer = id
 		if err := a.writeState(saved); err != nil {
 			return err
 		}
 		delete(a.peers, id)
+		delete(a.peerRetirements, id)
 		a.pendingRetiredPeer = ""
 	}
 	return a.denyUnconfiguredLocked(id, checkOnly)

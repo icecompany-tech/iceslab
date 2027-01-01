@@ -42,7 +42,7 @@ func (a *Adapter) BindingDigestForBinding(bindingID string) (string, error) {
 	if bindingID == "" || strings.IndexByte(bindingID, 0) >= 0 {
 		return "", ErrMultiDeviceInvalid
 	}
-	interfaces := a.both()
+	interfaces := a.deviceSlots(bindingID)
 	for _, iface := range interfaces {
 		iface.restartMu.Lock()
 		defer iface.restartMu.Unlock()
@@ -85,7 +85,39 @@ func (a *Adapter) applyBindingDeviceSnapshot(bindingID string, set UserDeviceSet
 	if len(set.Devices) == 0 && supplied != "" {
 		return ErrBindingDigestInvalid
 	}
-	interfaces := a.both()
+	return a.withDeviceBinding(bindingID, supplied, protect && len(set.Devices) > 0, func(target *Adapter) error {
+		if target.requiresDeviceLease() {
+			return ErrMultiDeviceConflict
+		}
+		return target.syncDevicesLocked(set, true)
+	})
+}
+
+// Managed dual bindings are immutable after startup. A slow read-back
+// on one interface must not hold the other interface's renewal lock.
+// Ordinary bindings can move, so a lookup still locks both generations.
+func (a *Adapter) deviceSlots(binding string) []*Adapter {
+	if a.deviceLaunch == nil || a.v3 == nil || a.v3.deviceLaunch == nil || a.deviceLaunch.binding == a.v3.deviceLaunch.binding {
+		return a.both()
+	}
+	switch binding {
+	case a.deviceLaunch.binding:
+		return []*Adapter{a}
+	case a.v3.deviceLaunch.binding:
+		return []*Adapter{a.v3}
+	default:
+		return nil
+	}
+}
+
+func (a *Adapter) withDeviceBinding(bindingID, supplied string, protect bool, fn func(*Adapter) error) error {
+	if !a.cfg.MultiDevice {
+		return ErrMultiDeviceDisabled
+	}
+	if bindingID == "" || strings.IndexByte(bindingID, 0) >= 0 {
+		return ErrMultiDeviceInvalid
+	}
+	interfaces := a.deviceSlots(bindingID)
 	for _, iface := range interfaces {
 		iface.restartMu.Lock()
 		defer iface.restartMu.Unlock()
@@ -104,7 +136,7 @@ func (a *Adapter) applyBindingDeviceSnapshot(bindingID string, set UserDeviceSet
 			return ErrMultiDeviceConflict
 		}
 		target = iface
-		if protect && len(set.Devices) > 0 {
+		if protect {
 			if !validBindingDigest(supplied) {
 				return ErrBindingDigestInvalid
 			}
@@ -120,7 +152,7 @@ func (a *Adapter) applyBindingDeviceSnapshot(bindingID string, set UserDeviceSet
 	if target == nil {
 		return ErrMultiDeviceNotFound
 	}
-	return target.syncDevicesLocked(set, true)
+	return fn(target)
 }
 
 func validBindingDigest(raw string) bool {

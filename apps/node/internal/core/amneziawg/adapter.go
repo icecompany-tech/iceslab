@@ -83,17 +83,23 @@ type Adapter struct {
 	// guards only the in-memory state below and is NEVER held across a CLI
 	// fork. Lock order is always restartMu -> mu; no path upgrades mu to
 	// restartMu, so the two can't deadlock (AWG#10).
-	restartMu          sync.Mutex
-	statsMu            sync.Mutex // serializes dump and delta calculation without holding mu over I/O
-	mu                 sync.Mutex
-	peers              map[string]Peer // key: userId
-	multiPeers         map[string]map[string]Peer
-	deviceJournal      string
-	multiVersions      map[string]uint64
-	dormantVersions    map[string]map[string]uint64
-	multiPending       map[string]UserDeviceSet
-	multiPendingRevoke map[string]string
-	multiStateDirty    bool
+	restartMu            sync.Mutex
+	statsMu              sync.Mutex // serializes dump and delta calculation without holding mu over I/O
+	mu                   sync.Mutex
+	peers                map[string]Peer // key: userId
+	peerRetirements      map[string]peerRetirement
+	multiPeers           map[string]map[string]Peer
+	deviceJournal        string
+	multiVersions        map[string]uint64
+	deviceLeases         *deviceLeases
+	deviceLaunch         *deviceLaunch
+	retiredLeaseRequests map[string][32]byte
+	deviceLeaseBinding   string
+	deviceLeaseMismatch  bool
+	dormantVersions      map[string]map[string]uint64
+	multiPending         map[string]UserDeviceSet
+	multiPendingRevoke   map[string]string
+	multiStateDirty      bool
 	// A full account withdrawal has a different revision domain from
 	// device reservations. No device-set version can reopen this fence.
 	multiBlocked   map[string]bool
@@ -184,9 +190,11 @@ func newOne(cfg Config, logger *slog.Logger) *Adapter {
 		multiPendingRevoke: make(map[string]string),
 		lastStats:          make(map[string]peerCounters),
 	}
+	a.peerRetirements = make(map[string]peerRetirement)
 	// Before Start and before the first push: the interface the kernel kept
 	// up is matched by what the previous agent applied to it (A-114).
 	a.loadState()
+	a.checkDeviceLeaseMarker()
 	return a
 }
 
@@ -281,7 +289,26 @@ func (a *Adapter) StartWithBindings(ctx context.Context, keep []string) error {
 func (a *Adapter) startOne(ctx context.Context) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	if a.deviceLeaseMismatch {
+		return ErrMultiDeviceUnconfirmed
+	}
+	if a.deviceLaunch != nil && a.cfg.Inbound.PrivateKey != "" {
+		if a.inboundUnconfirmed || a.inboundID != a.deviceLaunch.binding {
+			return ErrMultiDeviceUnconfirmed
+		}
+		return a.launchClosed(ctx, func() error { return a.startConfigured(ctx) })
+	}
+	if a.deviceLeaseBinding != "" && a.cfg.Inbound.PrivateKey != "" {
+		l := a.deviceLeases
+		if l == nil || !l.ready || len(l.owners) != 0 || l.fence.Check(ctx, l.iface, []DeviceFenceLease{}) != nil {
+			return ErrMultiDeviceUnconfirmed
+		}
+	}
 
+	return a.startConfigured(ctx)
+}
+
+func (a *Adapter) startConfigured(ctx context.Context) error {
 	a.mu.Lock()
 	if a.cfg.Inbound.PrivateKey == "" {
 		iface := a.cfg.Inbound.Interface
@@ -302,6 +329,10 @@ func (a *Adapter) startOne(ctx context.Context) error {
 	}
 	inbound := a.cfg.Inbound
 	peers := a.sortedConfiguredPeersLocked()
+	if !a.validPeerRetirements(inbound, peers) {
+		a.mu.Unlock()
+		return errPeerRetirementUnconfirmed
+	}
 	pendingDeviceWithdrawals := a.pendingDeviceWithdrawalsLocked()
 	// A terminal account fence prevents new grants, but the running interface
 	// may still hold its old peers until the pending removal is synchronized.
@@ -314,6 +345,11 @@ func (a *Adapter) startOne(ctx context.Context) error {
 	managed := a.cfg.AwgQuickBin != ""
 	a.mu.Unlock()
 
+	if len(a.peerRetirements) != 0 {
+		if !managed || a.cfg.AwgBin == "" || a.verifyPeerDeviceBound(inbound, peers, true, true, a.retirementPeerTables(inbound)...) != nil {
+			return errPeerRetirementUnconfirmed
+		}
+	}
 	var err error
 	if len(pendingWithdrawals) != 0 {
 		// This also covers a retry in the same process after a failed save.
@@ -348,7 +384,7 @@ func (a *Adapter) startOne(ctx context.Context) error {
 		if out, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "up", inbound.Interface); err != nil {
 			// awg-quick up is idempotent-ish, failing because the iface is
 			// already up is fine. Anything else is a real error.
-			if !strings.Contains(strings.ToLower(string(out)), "already exists") {
+			if a.deviceLaunch != nil || !strings.Contains(strings.ToLower(string(out)), "already exists") {
 				return awgCommandError("awg-quick up", err)
 			}
 			alreadyUp = true
@@ -370,6 +406,9 @@ func (a *Adapter) startOne(ctx context.Context) error {
 		}
 	}
 
+	if err := a.restorePeerRetirements(ctx, inbound, peers); err != nil {
+		return err
+	}
 	a.setStarted(true)
 	a.logger.Info("amneziawg adapter started",
 		"interface", inbound.Interface,
@@ -410,7 +449,10 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		x.mu.Lock()
 		id := x.inboundID
 		retired := x.cfg.Inbound.PrivateKey == "" && x.retiredConfigDigest != ""
-		if id == "" && !retired || kept[id] {
+		// A failed managed launch can have created a link and file before
+		// rolling back the inbound ID. Require proven cleanup for that slot.
+		pending := x.deviceLaunch != nil && x.pendingBinding != ""
+		if !pending && (id == "" && !retired || kept[id]) {
 			x.mu.Unlock()
 			continue
 		}
@@ -430,6 +472,12 @@ func (a *Adapter) idleOne(ctx context.Context) error {
 
 // finishRetirement runs with restartMu held throughout the disk and device operations.
 func (a *Adapter) finishRetirement(ctx context.Context) error {
+	if a.deviceLaunch != nil && a.deviceLaunch.gate == nil && !deviceLinkAbsent(a.cfg.Inbound.Interface) {
+		return ErrMultiDeviceUnconfirmed
+	}
+	if err := a.closeDeviceLeases(ctx); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	if a.cfg.Inbound.PrivateKey == "" && !a.started && a.retiredConfigDigest == "" {
 		a.mu.Unlock()
@@ -442,7 +490,11 @@ func (a *Adapter) finishRetirement(ctx context.Context) error {
 	managed := a.cfg.AwgQuickBin != ""
 	iface := a.cfg.Inbound.Interface
 	a.mu.Unlock()
-	if managed && !peerInterfaceAbsent(iface) {
+	if a.deviceLaunch != nil {
+		if err := a.stopManagedLink(ctx); err != nil {
+			return err
+		}
+	} else if managed && !peerInterfaceAbsent(iface) {
 		if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", iface); err != nil {
 			a.logger.Warn("awg-quick down returned non-zero (often safe)", "err", awgCommandError("awg-quick down", err))
 		}
@@ -456,17 +508,19 @@ func (a *Adapter) finishRetirement(ctx context.Context) error {
 
 // Stop tears both interfaces down. Safe to call multiple times.
 func (a *Adapter) Stop(ctx context.Context) error {
+	// Losing one link must not leave its sibling serving on shutdown.
+	var failures []error
 	for _, x := range a.both() {
 		// A 3.1 interface this node never had is not taken down: there is
 		// nothing to take, and awg-quick would only complain about it.
-		if x != a && !x.inUse() {
+		if x != a && x.deviceLaunch == nil && !x.inUse() {
 			continue
 		}
 		if err := x.stopOne(ctx); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // inUse: the interface has a config or came up.
@@ -479,6 +533,22 @@ func (a *Adapter) inUse() bool {
 func (a *Adapter) stopOne(ctx context.Context) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	if v := a.deviceLaunch; v != nil {
+		if v.gate == nil {
+			if v.lost || !deviceLinkAbsent(a.cfg.Inbound.Interface) {
+				return ErrMultiDeviceUnconfirmed
+			}
+			return nil
+		}
+		if err := a.closeDeviceLeases(ctx); err != nil {
+			v.lost = true
+			return errors.Join(err, v.release())
+		}
+		return a.stopManagedLink(ctx)
+	}
+	if err := a.closeDeviceLeases(ctx); err != nil {
+		return err
+	}
 
 	a.mu.Lock()
 	a.started = false
@@ -539,8 +609,14 @@ func (a *Adapter) addPeer(user core.User) error {
 		return fmt.Errorf("amneziawg AddUser %s: %w", user.UserID, err)
 	}
 
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
 	a.mu.Lock()
-	if _, versioned := a.multiVersions[user.UserID]; versioned {
+	if _, pending := a.peerRetirements[user.UserID]; pending || a.peerRetirementConflictLocked(user.UserID, desired) {
+		a.mu.Unlock()
+		return errPeerRetirementUnconfirmed
+	}
+	if _, versioned := a.multiVersions[user.UserID]; versioned || a.requiresDeviceLease() {
 		a.mu.Unlock()
 		return ErrMultiDeviceConflict
 	}
@@ -563,11 +639,9 @@ func (a *Adapter) addPeer(user core.User) error {
 		a.mu.Unlock()
 		return nil
 	}
+	inbound, peers := a.cfg.Inbound, a.sortedConfiguredPeersLocked()
 	a.mu.Unlock()
-
-	// IO runs under restartMu (not mu), re-snapshotting the latest peer set so
-	// concurrent Add/Remove calls converge on the final config.
-	return a.syncConfigState(context.Background())
+	return a.syncFromSnapshot(context.Background(), inbound, peers)
 }
 
 // RemoveUser drops the peer and reloads the interface, on both (t07-6).
@@ -614,7 +688,15 @@ func (a *Adapter) AddUserOn(user core.User, inboundIDs []string) error {
 func (a *Adapter) removeOne(userID string) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	if err := a.closeDeviceOwner(userID); err != nil {
+		return err
+	}
 	a.mu.Lock()
+	if _, pending := a.peerRetirements[userID]; pending {
+		a.mu.Unlock()
+		_, err := a.reconcilePeerLocked(core.User{UserID: userID}, nil, true, false)
+		return err
+	}
 	_, legacy := a.peers[userID]
 	if a.cfg.Inbound.PrivateKey == "" && (a.retiredConfigDigest != "" || a.cfg.MultiDevice && !legacy) {
 		a.mu.Unlock()
@@ -959,6 +1041,19 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
 
+	var sibling InboundConfig
+	if v := a.deviceLaunch; v != nil && v.sibling != nil {
+		v.pushMu.Lock()
+		defer v.pushMu.Unlock()
+		v.sibling.mu.Lock()
+		sibling = v.sibling.cfg.Inbound
+		v.sibling.mu.Unlock()
+		// Retirement clears the private key before PostDown and link
+		// deletion. A keyless sibling can still own routes in the kernel.
+		if sibling.PrivateKey == "" && !deviceLinkAbsent(sibling.Interface) {
+			return ErrMultiDeviceUnconfirmed
+		}
+	}
 	a.mu.Lock()
 	// Slice 50: prefer the panel-pushed port over install-time fallback.
 	// Pre-slice-50 panel paths still work because port=0 falls through to
@@ -995,6 +1090,20 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 		}
 	}
 	kind := classifyDiff(prior, newInbound)
+	if len(a.peerRetirements) != 0 && (priorID != wire.InboundID || kind != diffNone || a.inboundUnconfirmed) {
+		a.mu.Unlock()
+		return errPeerRetirementUnconfirmed
+	}
+	launch := a.deviceLaunch
+	if launch != nil && (!independentLeaseNetworks(newInbound, sibling) || launch.iface != newInbound.Interface || launch.binding != wire.InboundID || !launch.prepared ||
+		a.deviceLeases != nil && !a.deviceLeases.ready || a.deviceLeases == nil && (prior.PrivateKey != "" || a.inboundUnconfirmed || priorID != "")) {
+		a.mu.Unlock()
+		return ErrMultiDeviceConflict
+	}
+	if a.deviceLeaseMismatch || a.deviceLeaseBinding != "" && (kind != diffNone || priorID != wire.InboundID || a.inboundUnconfirmed) {
+		a.mu.Unlock()
+		return ErrMultiDeviceConflict
+	}
 	if kind == diffSubnet && len(a.allPeersLocked()) > 0 && prior.Address != "" {
 		n := len(a.allPeersLocked())
 		a.mu.Unlock()
@@ -1031,6 +1140,14 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) (applyErr error
 			}
 		}
 	}()
+	if launch != nil && a.deviceLeases == nil {
+		a.cfg.Inbound = newInbound
+		a.mu.Unlock()
+		ctx := context.Background()
+		return a.launchClosed(ctx, func() error {
+			return a.restartInterfaceFrom(ctx, newInbound, nil, nil)
+		})
+	}
 	switch kind {
 	case diffNone:
 		a.mu.Unlock()
@@ -1116,10 +1233,12 @@ func (a *Adapter) restartInterfaceWithConfig(parent context.Context, inbound Inb
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
-	if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", inbound.Interface); err != nil {
-		// "iface not running" is fine, we're about to bring it up.
-		a.logger.Warn("awg-quick down returned non-zero (often safe)",
-			"err", awgCommandError("awg-quick down", err))
+	if a.deviceLaunch == nil {
+		if _, err := a.cfg.command(ctx, a.cfg.AwgQuickBin, "down", inbound.Interface); err != nil {
+			// "iface not running" is fine, we're about to bring it up.
+			a.logger.Warn("awg-quick down returned non-zero (often safe)",
+				"err", awgCommandError("awg-quick down", err))
+		}
 	}
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return err
@@ -1146,19 +1265,13 @@ func (a *Adapter) restartInterfaceWithConfig(parent context.Context, inbound Inb
 	return nil
 }
 
-// syncConfigState serializes config IO under restartMu, then snapshots the
-// CURRENT peer set + inbound under mu and writes + reloads without mu held.
-// Used by AddUser/RemoveUser. Concurrent callers converge: whoever runs the IO
-// re-reads the latest peers, so no peer is dropped to a stale snapshot.
+// syncConfigState reloads the currently desired roster under restartMu.
 func (a *Adapter) syncConfigState(ctx context.Context) error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
-
 	a.mu.Lock()
-	inbound := a.cfg.Inbound
-	peers := a.sortedConfiguredPeersLocked()
+	inbound, peers := a.cfg.Inbound, a.sortedConfiguredPeersLocked()
 	a.mu.Unlock()
-
 	return a.syncFromSnapshot(ctx, inbound, peers)
 }
 
@@ -1194,6 +1307,10 @@ func (a *Adapter) syncWrittenConfig(ctx context.Context, inbound InboundConfig, 
 	}
 
 	if err := a.syncconf(ctx, inbound.Interface); err != nil {
+		if a.requiresDeviceLease() || len(a.peerRetirements) != 0 {
+			// A device fence or pending retirement prohibits a fallback bounce.
+			return err
+		}
 		a.logger.Warn("awg syncconf failed; falling back to systemctl restart", "err", err)
 		if err := a.restartViaSystemctl(ctx, inbound.Interface); err != nil {
 			return err
@@ -1292,6 +1409,10 @@ func (a *Adapter) applyCascadeOne(next *ChainTProxy) error {
 	if chainEqual(prev, next) {
 		a.mu.Unlock()
 		return nil
+	}
+	if a.requiresDeviceLease() {
+		a.mu.Unlock()
+		return ErrMultiDeviceConflict
 	}
 	if a.cfg.Inbound.PrivateKey == "" {
 		a.cfg.Inbound.Chain = next
@@ -1556,7 +1677,17 @@ func awgCommandError(operation string, err error) error {
 	}
 }
 
-func (a *Adapter) syncconf(parent context.Context, iface string) error {
+func (a *Adapter) syncconf(parent context.Context, iface string, baseline ...[]Peer) error {
+	if len(a.peerRetirements) != 0 {
+		a.mu.Lock()
+		in, desired := a.cfg.Inbound, a.sortedConfiguredPeersLocked()
+		a.mu.Unlock()
+		tables := append(a.retirementPeerTables(in), baseline...)
+		if in.withDefaults().Interface != iface || !a.validPeerRetirements(in, desired) ||
+			a.verifyPeerDeviceBound(in, desired, true, false, tables...) != nil {
+			return errPeerRetirementUnconfirmed
+		}
+	}
 	ctx, cancel := context.WithTimeout(parent, a.cfg.SyncTimeout)
 	defer cancel()
 

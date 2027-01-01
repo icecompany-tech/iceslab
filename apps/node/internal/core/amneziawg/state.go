@@ -33,19 +33,22 @@ the update, and that restart still comes up with no peers, as before.
 */
 
 type savedState struct {
-	DeviceJournal       string                       `json:"deviceJournal,omitempty"`
-	RetiredConfigDigest string                       `json:"retiredConfigDigest,omitempty"`
-	PendingBinding      string                       `json:"pendingBinding,omitempty"`
-	InboundUnconfirmed  bool                         `json:"inboundUnconfirmed,omitempty"`
-	Inbound             InboundConfig                `json:"inbound"`
-	InboundID           string                       `json:"inboundId,omitempty"`
-	Peers               map[string]Peer              `json:"peers"`
-	MultiPeers          map[string]map[string]Peer   `json:"multiPeers,omitempty"`
-	RemovalOnly         map[string]uint64            `json:"removalOnly,omitempty"`
-	RemovalPending      map[string]bool              `json:"removalPending,omitempty"`
-	MultiBlocked        map[string]bool              `json:"multiBlocked,omitempty"`
-	DormantVersions     map[string]map[string]uint64 `json:"dormantVersions,omitempty"`
-	MultiVersions       map[string]uint64            `json:"multiVersions,omitempty"`
+	RetiredLeaseRequests map[string][32]byte          `json:"retiredLeaseRequests,omitempty"`
+	DeviceLeaseBinding   string                       `json:"deviceLeaseBinding,omitempty"`
+	DeviceJournal        string                       `json:"deviceJournal,omitempty"`
+	RetiredConfigDigest  string                       `json:"retiredConfigDigest,omitempty"`
+	PendingBinding       string                       `json:"pendingBinding,omitempty"`
+	InboundUnconfirmed   bool                         `json:"inboundUnconfirmed,omitempty"`
+	Inbound              InboundConfig                `json:"inbound"`
+	InboundID            string                       `json:"inboundId,omitempty"`
+	Peers                map[string]Peer              `json:"peers"`
+	PeerRetirements      map[string]peerRetirement    `json:"peerRetirements,omitempty"`
+	MultiPeers           map[string]map[string]Peer   `json:"multiPeers,omitempty"`
+	RemovalOnly          map[string]uint64            `json:"removalOnly,omitempty"`
+	RemovalPending       map[string]bool              `json:"removalPending,omitempty"`
+	MultiBlocked         map[string]bool              `json:"multiBlocked,omitempty"`
+	DormantVersions      map[string]map[string]uint64 `json:"dormantVersions,omitempty"`
+	MultiVersions        map[string]uint64            `json:"multiVersions,omitempty"`
 }
 
 // statePath sits beside the config, under a name awg-quick does not read
@@ -88,18 +91,21 @@ func (a *Adapter) confirmRemoval(id string) error {
 
 func (a *Adapter) stateLocked() savedState {
 	st := savedState{
-		DeviceJournal:      a.deviceJournal,
-		Inbound:            a.cfg.Inbound,
-		InboundID:          a.inboundID,
-		PendingBinding:     a.pendingBinding,
-		InboundUnconfirmed: a.inboundUnconfirmed,
-		Peers:              make(map[string]Peer, len(a.peers)),
-		MultiPeers:         cloneMultiPeers(a.multiPeers),
-		MultiBlocked:       maps.Clone(a.multiBlocked),
-		RemovalPending:     maps.Clone(a.removalPending),
-		RemovalOnly:        maps.Clone(a.removalOnly),
-		DormantVersions:    maps.Clone(a.dormantVersions),
-		MultiVersions:      make(map[string]uint64, len(a.multiVersions)),
+		RetiredLeaseRequests: maps.Clone(a.retiredLeaseRequests),
+		DeviceJournal:        a.deviceJournal,
+		DeviceLeaseBinding:   a.deviceLeaseBinding,
+		Inbound:              a.cfg.Inbound,
+		InboundID:            a.inboundID,
+		PendingBinding:       a.pendingBinding,
+		InboundUnconfirmed:   a.inboundUnconfirmed,
+		Peers:                make(map[string]Peer, len(a.peers)),
+		PeerRetirements:      maps.Clone(a.peerRetirements),
+		MultiPeers:           cloneMultiPeers(a.multiPeers),
+		MultiBlocked:         maps.Clone(a.multiBlocked),
+		RemovalPending:       maps.Clone(a.removalPending),
+		RemovalOnly:          maps.Clone(a.removalOnly),
+		DormantVersions:      maps.Clone(a.dormantVersions),
+		MultiVersions:        make(map[string]uint64, len(a.multiVersions)),
 	}
 	for id, p := range a.peers {
 		st.Peers[id] = p
@@ -166,12 +172,15 @@ func (a *Adapter) loadState() {
 		peers[id] = p
 	}
 	a.deviceJournal = st.DeviceJournal
+	a.deviceLeaseBinding = st.DeviceLeaseBinding
 	a.cfg.Inbound = inbound
 	a.retiredConfigDigest = st.RetiredConfigDigest
+	a.retiredLeaseRequests = st.RetiredLeaseRequests
 	a.inboundID = st.InboundID
 	a.pendingBinding = st.PendingBinding
 	a.inboundUnconfirmed = st.InboundUnconfirmed
 	a.peers = peers
+	maps.Copy(a.peerRetirements, st.PeerRetirements)
 	a.multiPeers = make(map[string]map[string]Peer)
 	a.multiVersions = make(map[string]uint64)
 	a.dormantVersions = st.DormantVersions
