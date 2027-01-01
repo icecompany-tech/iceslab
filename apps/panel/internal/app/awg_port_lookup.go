@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -98,7 +99,7 @@ func lookupPort(ctx context.Context, tx pgx.Tx, q portLookupRequest, leaf [32]by
 	var empty portLookupResponse
 	p, until, e := awgports.LookupDispatch(ctx, tx, q.Reservation, q.Node, q.Generation, leaf)
 	if e != nil {
-		return empty, e
+		return empty, fmt.Errorf("lookup AWG port dispatch: %w", e)
 	}
 	r := p.Request
 	ref, e := awgdevices.ResolveDeviceTarget(ctx, tx, r.DeviceID)
@@ -111,13 +112,13 @@ func lookupPort(ctx context.Context, tx pgx.Tx, q portLookupRequest, leaf [32]by
 	}
 	deadline, e := subscribers.CheckAWGDeviceAccessDeadline(ctx, tx, ref.OwnerID, ref.ProfileID, ref.BindingID, ref.NodeID)
 	if e != nil {
-		return empty, e
+		return empty, fmt.Errorf("check AWG device access deadline: %w", e)
 	}
 	current := awgports.Application{Publication: p}
 	if e = current.CheckAuthority(ctx, tx, func(ctx context.Context, tx pgx.Tx, now time.Time) (awgports.Proof, error) {
 		return authorizeAWGPorts(ctx, tx, link, ref, r, now)
 	}); e != nil {
-		return empty, e
+		return empty, fmt.Errorf("check AWG port authority: %w", e)
 	}
 	plan, _, e := nativegre.ReadActiveAWGRoute(ctx, tx, link, time.Now().UTC())
 	if e != nil || plan.Exit.Generation != q.Generation || plan.ValidUntil.After(until) || deadline != nil && plan.ValidUntil.After(*deadline) {

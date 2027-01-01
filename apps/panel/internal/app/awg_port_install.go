@@ -49,9 +49,13 @@ func lockPortInstall(ctx context.Context, tx pgx.Tx, p awgports.Publication, int
 	if e = current.CheckAuthority(ctx, tx, func(ctx context.Context, tx pgx.Tx, now time.Time) (awgports.Proof, error) {
 		return authorizeAWGPorts(ctx, tx, link, ref, p.Request, now)
 	}); e != nil {
-		return zero, e
+		return zero, fmt.Errorf("check AWG port authority: %w", e)
 	}
-	return p.LockDispatch(ctx, tx, intent)
+	leaf, e := p.LockDispatch(ctx, tx, intent)
+	if e != nil {
+		return zero, fmt.Errorf("lock AWG port dispatch: %w", e)
+	}
+	return leaf, nil
 }
 
 // PrepareAWGPortInstall contacts the exit only after the dispatch committed.
@@ -67,7 +71,7 @@ func PrepareAWGPortInstall(ctx context.Context, pool *pgxpool.Pool, p awgports.P
 		return e
 	})
 	if err != nil {
-		return PreparedPort{}, err
+		return PreparedPort{}, fmt.Errorf("prepare AWG port install transaction: %w", err)
 	}
 	t := fleet.NewUserTransport(fleet.NewNodes(pool))
 	defer t.CloseIdleConnections()
@@ -125,7 +129,7 @@ func (a PreparedPort) arm(ctx context.Context, pool *pgxpool.Pool) (bool, error)
 		}
 		return awgports.PinIntent(ctx, tx, p, a.intent)
 	}); err != nil {
-		return false, err
+		return false, fmt.Errorf("pin AWG port install intent: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -151,7 +155,7 @@ func (a PreparedPort) arm(ctx context.Context, pool *pgxpool.Pool) (bool, error)
 		nonce = staged
 		return verify(ctx, nodes)
 	}); err != nil {
-		return false, err
+		return false, fmt.Errorf("stage AWG port install: %w", err)
 	}
 	command.CommitOf = nonce
 	// The exit has verified the issuer six times by the time this call
@@ -177,7 +181,7 @@ func (a PreparedPort) arm(ctx context.Context, pool *pgxpool.Pool) (bool, error)
 		confirmation = id
 		return verify(ctx, nodes)
 	}); err != nil {
-		return false, err
+		return false, fmt.Errorf("confirm AWG port install: %w", err)
 	}
 	command.OpenOf = confirmation
 	attempted := false
@@ -205,5 +209,8 @@ func (a PreparedPort) arm(ctx context.Context, pool *pgxpool.Pool) (bool, error)
 		}
 		return verify(ctx, nodes)
 	})
-	return attempted, err
+	if err != nil {
+		return attempted, fmt.Errorf("install AWG port: %w", err)
+	}
+	return attempted, nil
 }

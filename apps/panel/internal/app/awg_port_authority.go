@@ -104,7 +104,7 @@ func BeginAWGPortApplication(ctx context.Context, tx pgx.Tx, device, id uuid.UUI
 	}
 	p := awgports.Publication{Request: request, Proof: proof, Generation: plan.Exit.Generation, RouteDigest: digest, Installation: installation}
 	if err = awgports.Dispatch(ctx, tx, p); err != nil {
-		return awgports.Publication{}, err
+		return awgports.Publication{}, fmt.Errorf("dispatch AWG port: %w", err)
 	}
 	return p, nil
 }

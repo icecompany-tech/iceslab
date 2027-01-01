@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -54,7 +55,7 @@ func (w *portCleanupWorker) Work(ctx context.Context, _ *river.Job[portCleanupAr
 	}
 	for range portCleanupLimit {
 		if err := ctx.Err(); err != nil {
-			return err
+			return fmt.Errorf("AWG port cleanup canceled: %w", err)
 		}
 		// A slow exit must not leave the next reservation with a fraction
 		// of its RPC budget on every pass. Leave it first in line instead.

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 func RunAWGPortLookup(ctx context.Context, lookup func(string) (string, bool)) error {
 	cfg, e := settings.AWGPortLookupFromEnv(lookup)
 	if e != nil {
-		return e
+		return fmt.Errorf("read AWG port lookup settings: %w", e)
 	}
 	link, e := mtls.Server(cfg.CertFile, cfg.KeyFile, cfg.ClientCAFile)
 	if e != nil {

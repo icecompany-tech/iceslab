@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -93,7 +94,7 @@ func (e AWGOwnerEndpoint) routerPorts(ctx context.Context, o awgdevices.OwnerIss
 		}
 		rows, err := awgports.LockRouterGrants(ctx, tx, o.DeviceID)
 		if err != nil {
-			return err
+			return fmt.Errorf("lock AWG router grants: %w", err)
 		}
 		first := rows[0]
 		ref, err := lockDevicePortAccess(ctx, tx, first.Request)
@@ -119,7 +120,7 @@ func (e AWGOwnerEndpoint) routerPorts(ctx context.Context, o awgdevices.OwnerIss
 			if err = row.CheckAuthority(ctx, tx, func(ctx context.Context, tx pgx.Tx, now time.Time) (awgports.Proof, error) {
 				return authorizeAWGPorts(ctx, tx, link, ref, r, now)
 			}); err != nil {
-				return err
+				return fmt.Errorf("check AWG port authority: %w", err)
 			}
 			if before != nil {
 				if err = checks[i](ctx, fleet.NewNodes(tx)); err != nil {
@@ -132,7 +133,7 @@ func (e AWGOwnerEndpoint) routerPorts(ctx context.Context, o awgdevices.OwnerIss
 			return awgports.ErrChanged
 		}
 		if err = o.CheckPortOwner(ctx, tx, ref, before == nil); err != nil {
-			return err
+			return fmt.Errorf("check AWG port owner: %w", err)
 		}
 		if before == nil {
 			before = rows
@@ -150,7 +151,7 @@ func (e AWGOwnerEndpoint) routerPorts(ctx context.Context, o awgdevices.OwnerIss
 	}
 	opts := pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 	if err := pgx.BeginTxFunc(ctx, e.portPool, opts, snapshot); err != nil {
-		return awgprofile.PortReply{}, err
+		return awgprofile.PortReply{}, fmt.Errorf("snapshot AWG router ports: %w", err)
 	}
 	// Run the first round without holding database locks. A delayed
 	// positive response cannot replace the final transaction's check.
@@ -164,7 +165,7 @@ func (e AWGOwnerEndpoint) routerPorts(ctx context.Context, o awgdevices.OwnerIss
 		checks = append(checks, verify)
 	}
 	if err := pgx.BeginTxFunc(ctx, e.portPool, opts, snapshot); err != nil {
-		return awgprofile.PortReply{}, err
+		return awgprofile.PortReply{}, fmt.Errorf("recheck AWG router ports: %w", err)
 	}
 	return reply, nil
 }

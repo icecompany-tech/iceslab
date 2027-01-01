@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -135,7 +136,7 @@ func RegisterAWGPortInstallWorker(pool *pgxpool.Pool, workers *river.Workers, qu
 		return awgports.ErrChanged
 	}
 	if e := river.AddWorkerSafely(workers, &portInstallWorker{pool: pool, observe: observe, withdraw: os.Getenv("ICESLAB_AWG_PORT_WITHDRAW") == "1"}); e != nil {
-		return e
+		return fmt.Errorf("register AWG port install worker: %w", e)
 	}
 	queues[portInstallQueue] = river.QueueConfig{MaxWorkers: 2}
 	return nil

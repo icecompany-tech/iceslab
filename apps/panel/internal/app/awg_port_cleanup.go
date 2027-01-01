@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,14 +33,23 @@ func readPortWithdrawal(ctx context.Context, pool *pgxpool.Pool, device, id uuid
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var e error
 		pending, e = awgports.ReadWithdrawal(ctx, tx, device, id, withdrawal)
-		return e
+		if e != nil {
+			return fmt.Errorf("read AWG port withdrawal: %w", e)
+		}
+		return nil
 	})
-	return pending, err
+	if err != nil {
+		return pending, fmt.Errorf("begin AWG port withdrawal read: %w", err)
+	}
+	return pending, nil
 }
 
 func requestPortClosure(ctx context.Context, t *fleet.UserTransport, pending awgports.Withdrawal, version int64) error {
 	p := pending.Publication
-	return t.WithdrawPort(ctx, p.Proof.ExitNodeID, p.Generation, p.Installation, p.Request.ID, version, p.CleanupScope(), pending.Intent, pending.Leaf)
+	if err := t.WithdrawPort(ctx, p.Proof.ExitNodeID, p.Generation, p.Installation, p.Request.ID, version, p.CleanupScope(), pending.Intent, pending.Leaf); err != nil {
+		return fmt.Errorf("withdraw AWG port: %w", err)
+	}
+	return nil
 }
 
 // Only the installer that won the withdrawal CAS may request an early
@@ -96,12 +106,12 @@ func reconcileAWGPortCleanup(ctx context.Context, pool *pgxpool.Pool, device, id
 			return awgports.RecoverWithdrawalIntent(ctx, tx, p, proof.Intent)
 		})
 		if e != nil {
-			return awgports.Status{}, e
+			return awgports.Status{}, fmt.Errorf("recover AWG port withdrawal intent: %w", e)
 		}
 		return awgports.Status{}, fleet.ErrPortPrepared
 	}
 	if err != nil {
-		return awgports.Status{}, err
+		return awgports.Status{}, fmt.Errorf("fetch AWG port cleanup: %w", err)
 	}
 	if intent != [32]byte{} && intent != proof.Intent {
 		return awgports.Status{}, awgports.ErrChanged
@@ -111,22 +121,22 @@ func reconcileAWGPortCleanup(ctx context.Context, pool *pgxpool.Pool, device, id
 	err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		current, err := awgports.LockWithdrawal(ctx, tx, pending, withdrawal)
 		if err != nil {
-			return err
+			return fmt.Errorf("lock AWG port withdrawal: %w", err)
 		}
 		if current.Intent == [32]byte{} {
 			if e := awgports.RecoverWithdrawalIntent(ctx, tx, p, proof.Intent); e != nil {
-				return e
+				return fmt.Errorf("recover AWG port cleanup intent: %w", e)
 			}
 		}
 		var e error
 		status, e = awgports.ConfirmCleanup(ctx, tx, p, ack)
 		if e != nil {
-			return e
+			return fmt.Errorf("confirm AWG port cleanup: %w", e)
 		}
 		return verify(ctx, fleet.NewNodes(tx))
 	})
 	if err != nil {
-		return awgports.Status{}, err
+		return awgports.Status{}, fmt.Errorf("commit AWG port cleanup: %w", err)
 	}
 	return status, nil
 }
