@@ -36,78 +36,6 @@ BEGIN
 END
 $_$;
 
-CREATE TABLE "admin_audit_events" (
-    "id" bigint NOT NULL,
-    "at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    "actor_kind" character varying(16) NOT NULL,
-    "actor_id" uuid,
-    "actor_label" character varying(64) NOT NULL,
-    "action" character varying(64) NOT NULL,
-    "target_kind" character varying(32) NOT NULL,
-    "target_id" uuid,
-    "target_label" character varying(128) NOT NULL,
-    "outcome" character varying(16) NOT NULL,
-    "refusal" character varying(64),
-    "detail" jsonb,
-    "source_network" character varying(64)
-);
-
-CREATE SEQUENCE public.admin_audit_events_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-ALTER SEQUENCE public.admin_audit_events_id_seq OWNED BY public.admin_audit_events.id;
-
-CREATE TABLE "admin_users" (
-    "id" uuid NOT NULL,
-    "username" character varying(64) NOT NULL,
-    "password_hash" character varying(128) NOT NULL,
-    "role" character varying(32) DEFAULT 'admin'::character varying NOT NULL,
-    "totp_secret" character varying(64),
-    "totp_enabled" boolean DEFAULT false NOT NULL,
-    "totp_last_used_step" integer,
-    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    "updated_at" timestamptz(6) NOT NULL,
-    "deleted_at" timestamptz(6)
-);
-
-CREATE TABLE "amneziawg_peers" (
-    "id" uuid NOT NULL,
-    "profile_id" uuid NOT NULL,
-    "user_id" uuid NOT NULL,
-    "ip" character varying(45) NOT NULL,
-    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
-CREATE TABLE "api_tokens" (
-    "id" uuid NOT NULL,
-    "name" character varying(64) NOT NULL,
-    "token_hash" character varying(255) NOT NULL,
-    "scopes" jsonb DEFAULT '[]'::jsonb NOT NULL,
-    "operations" jsonb,
-    "revision" integer DEFAULT 1 NOT NULL,
-    "last_used_at" timestamptz(6),
-    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    "created_by_admin_id" uuid,
-    CONSTRAINT api_tokens_operations_array CHECK (((operations IS NULL) OR (jsonb_typeof(operations) = 'array'::text)))
-);
-
-CREATE TABLE "app_settings" (
-    "key" text NOT NULL,
-    "value" jsonb NOT NULL,
-    "is_public" boolean DEFAULT false NOT NULL,
-    "updated_at" timestamptz(6) NOT NULL
-);
-
-CREATE TABLE "binding_public_port_a150_backup" (
-    "binding_id" uuid NOT NULL,
-    "public_port" integer NOT NULL,
-    "saved_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
-
 CREATE TABLE "cascade_direction_nodes" (
     "direction_id" uuid NOT NULL,
     "node_id" uuid NOT NULL
@@ -185,6 +113,78 @@ CREATE TABLE "cascades" (
     "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updated_at" timestamptz(6) NOT NULL,
     "next_direction_tag" integer DEFAULT 1 NOT NULL
+);
+
+CREATE TABLE "admin_audit_events" (
+    "id" bigint NOT NULL,
+    "at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    "actor_kind" character varying(16) NOT NULL,
+    "actor_id" uuid,
+    "actor_label" character varying(64) NOT NULL,
+    "action" character varying(64) NOT NULL,
+    "target_kind" character varying(32) NOT NULL,
+    "target_id" uuid,
+    "target_label" character varying(128) NOT NULL,
+    "outcome" character varying(16) NOT NULL,
+    "refusal" character varying(64),
+    "detail" jsonb,
+    "source_network" character varying(64)
+);
+
+CREATE SEQUENCE public.admin_audit_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE public.admin_audit_events_id_seq OWNED BY public.admin_audit_events.id;
+
+CREATE TABLE "admin_users" (
+    "id" uuid NOT NULL,
+    "username" character varying(64) NOT NULL,
+    "password_hash" character varying(128) NOT NULL,
+    "role" character varying(32) DEFAULT 'admin'::character varying NOT NULL,
+    "totp_secret" character varying(64),
+    "totp_enabled" boolean DEFAULT false NOT NULL,
+    "totp_last_used_step" integer,
+    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    "updated_at" timestamptz(6) NOT NULL,
+    "deleted_at" timestamptz(6)
+);
+
+CREATE TABLE "amneziawg_peers" (
+    "id" uuid NOT NULL,
+    "profile_id" uuid NOT NULL,
+    "user_id" uuid NOT NULL,
+    "ip" character varying(45) NOT NULL,
+    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE TABLE "api_tokens" (
+    "id" uuid NOT NULL,
+    "name" character varying(64) NOT NULL,
+    "token_hash" character varying(255) NOT NULL,
+    "scopes" jsonb DEFAULT '[]'::jsonb NOT NULL,
+    "operations" jsonb,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "last_used_at" timestamptz(6),
+    "created_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    "created_by_admin_id" uuid,
+    CONSTRAINT api_tokens_operations_array CHECK (((operations IS NULL) OR (jsonb_typeof(operations) = 'array'::text)))
+);
+
+CREATE TABLE "app_settings" (
+    "key" text NOT NULL,
+    "value" jsonb NOT NULL,
+    "is_public" boolean DEFAULT false NOT NULL,
+    "updated_at" timestamptz(6) NOT NULL
+);
+
+CREATE TABLE "binding_public_port_a150_backup" (
+    "binding_id" uuid NOT NULL,
+    "public_port" integer NOT NULL,
+    "saved_at" timestamptz(6) DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
 CREATE TABLE "catalog_releases" (
@@ -1275,6 +1275,24 @@ CREATE TRIGGER iceslab_awg_listener AFTER INSERT OR UPDATE OF profile_id, node_i
 CREATE TRIGGER iceslab_awg_listener AFTER UPDATE OF protocol ON public.profiles FOR EACH ROW EXECUTE FUNCTION panel.guard_awg_port_listener();
 
 CREATE TRIGGER iceslab_awg_owner_epoch AFTER DELETE OR UPDATE OF telegram_id, id ON public.users FOR EACH ROW EXECUTE FUNCTION panel.bump_awg_owner_epoch();
+
+CREATE TRIGGER iceslab_dedicated_binding AFTER INSERT OR UPDATE OF node_id, enabled ON public.profile_node_bindings FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_bindings();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF node_id, direction_id ON public.cascade_direction_nodes FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER UPDATE OF cascade_id ON public.cascade_directions FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF node_id, cascade_id, link_config ON public.cascade_hops FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF from_node_id, to_node_id, cascade_id ON public.cascade_links FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF node_id, position_id ON public.cascade_position_nodes FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER UPDATE OF cascade_id ON public.cascade_positions FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER INSERT OR UPDATE OF from_node_id, to_node_id, cascade_id ON public.cascade_tunnels FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
+
+CREATE TRIGGER iceslab_dedicated_cascade AFTER UPDATE OF enabled ON public.cascades FOR EACH ROW EXECUTE FUNCTION panel.guard_dedicated_cascades();
 
 ALTER TABLE ONLY public.admin_audit_events
     ADD CONSTRAINT admin_audit_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.admin_users(id) ON UPDATE CASCADE ON DELETE SET NULL;

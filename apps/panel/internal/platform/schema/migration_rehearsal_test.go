@@ -81,6 +81,7 @@ func TestGoMigrationRehearsal(t *testing.T) {
 		t.Fatalf("resume after checksum repair: %v", err)
 	}
 	wantState := seedRehearsalState(t, ctx, previous)
+	awgHistory := seedRehearsalAWGHistory(t, ctx, previous)
 
 	// Capture database N before committing the synthetic N+1 tail. The source
 	// database must retain that tail after the old health check rejects it.
@@ -110,14 +111,18 @@ func TestGoMigrationRehearsal(t *testing.T) {
 	assertHistory(t, ctx, restored, len(files))
 	assertProbe(t, ctx, restored, "upgrade-probe")
 	assertNoTable(t, ctx, restored, "migration_rehearsal_additive")
+	assertRehearsalAWGHistory(t, ctx, restored, awgHistory)
 	if _, err := VerifyPublic(ctx, restored, root); err != nil {
 		t.Fatalf("old verifier rejected restored N: %v", err)
 	}
 	assertRehearsalState(t, ctx, restored, wantState)
+	exerciseRehearsalAWGRotation(t, ctx, restored, awgHistory)
+	assertRehearsalAWGHistory(t, ctx, restored, awgHistory)
 	if _, err := VerifyPublic(ctx, restored, root); err != nil {
 		t.Fatalf("repeat verifier rejected restored N: %v", err)
 	}
 	assertRehearsalStateStable(t, ctx, restored, wantState)
+	assertRehearsalAWGHistory(t, ctx, restored, awgHistory)
 }
 
 type rehearsalState struct {
