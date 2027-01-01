@@ -1,7 +1,8 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseBulkReport, parseDelivery, parseDevices, parseEndpoints, parseUser, parseUsersPage, type User } from '@/contours/users/lib/users'
 import type { UserBodyFields } from '@/contours/users/lib/userBody'
 import { OVERVIEW_KEY } from '@/lib/domain/overview'
+import { isApiError, NO_ANSWER } from '@/lib/net/errors'
 import { request, requestVoid } from '@/lib/net/client'
 import { arr, nullable, obj, optional, str } from '@/lib/net/parse'
 import { listHosts } from '@/lib/old/hosts'
@@ -33,6 +34,18 @@ export function useUserTags() {
 }
 
 const parseStatus = obj({ panel: optional(obj({ publicUrl: optional(nullable(str)), subscriptionPathPrefix: optional(nullable(str)) })) })
+
+/** Recheck both authorities just before an operator exports a personal card. */
+export async function readCardSnapshot(id: string, protocol: string | null) {
+  const opts = { cache: 'no-store', timeoutMs: 8000 } as const
+  const base = '/api/users/' + encodeURIComponent(id)
+  const [user, status, endpoints] = await Promise.all([
+    request(base, parseUser, opts),
+    request('/api/auth/status', parseStatus, opts),
+    protocol === null ? null : request(base + '/endpoints', parseEndpoints, opts),
+  ])
+  return { user, panel: status.panel, endpoints: endpoints?.endpoints }
+}
 
 export function usePanelAddress() {
   return useQuery({ queryKey: ['auth', 'status', 'panel'], queryFn: () => request('/api/auth/status', parseStatus).then((r) => r.panel), staleTime: 300_000 })
@@ -82,10 +95,51 @@ export function useCreateUser() {
 
 export type UserAction = 'reset-traffic' | 'revoke' | 'rotate-subscription' | 'reissue-credentials'
 
+// Store IDs only. An unrelated list refresh or closing a dialog cannot
+// resolve an unknown write. The operator must read that account again.
+const REVIEW_KEY = ['subscription-review'] as const
+
+export function useSubscriptionReview() {
+  const { data = [] } = useQuery<string[]>({ queryKey: REVIEW_KEY, queryFn: skipToken, gcTime: Infinity })
+  return data
+}
+
+export function useReadSubscription() {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: async (id: string) => {
+      const current = await request('/api/users/' + encodeURIComponent(id), parseUser, { cache: 'no-store', timeoutMs: 8000 })
+      if (current.id !== id || !current.subscriptionToken) throw new Error('User readback failed')
+      const lists = { queryKey: [...USERS_KEY, 'list'] }
+      await client.cancelQueries(lists)
+      client.setQueriesData<ReturnType<typeof parseUsersPage>>(lists, (page) =>
+        page && { ...page, users: page.users.map((row) => row.id === id ? current : row) },
+      )
+      client.setQueryData<string[]>(REVIEW_KEY, (ids) => ids?.filter((value) => value !== id))
+      void client.invalidateQueries({ queryKey: [...USERS_KEY, id] })
+    },
+  })
+}
+
 export function useUserAction() {
+  const client = useQueryClient()
   const refresh = useRefresh()
   return useMutation({
-    mutationFn: ({ user, action }: { user: Pick<User, 'id'>; action: UserAction }) => request(`/api/users/${user.id}/${action}`, parseUser, { method: 'POST' }),
+    retry: false,
+    mutationFn: async ({ user, action }: { user: Pick<User, 'id'>; action: UserAction }) => {
+      const subscription = action !== 'reset-traffic'
+      const result = await request(`/api/users/${user.id}/${action}`, parseUser,
+        { method: 'POST', timeoutMs: subscription ? 15000 : undefined })
+      if (result.id !== user.id) throw new Error('User mismatch')
+      return result
+    },
+    onError: (error, { user, action }) => {
+      if (action === 'reset-traffic') return
+      if (isApiError(error) && error.status !== NO_ANSWER && error.status < 500
+        && error.status !== 408 && error.code !== 'BAD_RESPONSE') return
+      client.setQueryData<string[]>(REVIEW_KEY, (ids = []) => ids.includes(user.id) ? ids : [...ids, user.id])
+    },
     onSuccess: refresh,
   })
 }

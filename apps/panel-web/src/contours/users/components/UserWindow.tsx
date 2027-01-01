@@ -12,7 +12,7 @@ import { accessOutcome, subscriptionUrl, type User } from '@/contours/users/lib/
 import { widenedBy } from '@/contours/users/lib/widen'
 import { useNow } from '@/lib/clock'
 import type { NodeRow } from '@/lib/domain/nodes'
-import type { Squad } from '@/lib/domain/squads'
+import { ALL_SQUAD_ID, type Squad } from '@/lib/domain/squads'
 import { fmtBytes } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
@@ -59,7 +59,7 @@ export function UserWindow({ user, squads, squadsFailed, nodes, panel, onClose }
   const [refusal, setRefusal] = useState<SaveRefusal | null>(null)
   const [advanced, setAdvanced] = useState(true)
   const [dialog, setDialog] = useState<DialogKind | null>(null)
-  const [widenAsk, setWidenAsk] = useState<{ empty: Squad; narrowed: Squad[] } | null>(null)
+  const [widenAsk, setWidenAsk] = useState<{ wide: Squad; narrowed: Squad[] } | null>(null)
   const patch = (next: Partial<UserDraft>) => {
     setDraft((d) => ({ ...d, ...next }))
     setRefusal(null)
@@ -161,7 +161,7 @@ export function UserWindow({ user, squads, squadsFailed, nodes, panel, onClose }
       )}
       {widenAsk && (
         <Confirm
-          title={words.emptySquadWidenTitle}
+          title={words.wideSquadWidenTitle}
           labels={{ confirm: words.saveAnyway, cancel: words.cancel }}
           tone="warn"
           onClose={() => setWidenAsk(null)}
@@ -170,7 +170,7 @@ export function UserWindow({ user, squads, squadsFailed, nodes, panel, onClose }
             save()
           }}
         >
-          {words.emptySquadWiden(widenAsk.empty.name, widenAsk.narrowed.map((s) => s.name).join(', '))}
+          {widenAsk.wide.id === ALL_SQUAD_ID ? words.allSquadWiden(widenAsk.narrowed.map((s) => s.name).join(', ')) : words.wideSquadWiden(widenAsk.wide.name, widenAsk.narrowed.map((s) => s.name).join(', '))}
         </Confirm>
       )}
     </Dialog>

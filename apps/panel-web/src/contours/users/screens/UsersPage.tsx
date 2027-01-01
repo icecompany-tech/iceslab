@@ -8,7 +8,7 @@ import { UserWindow } from '@/contours/users/components/UserWindow'
 import styles from '@/contours/users/components/users.module.css'
 import { DICT } from '@/contours/users/dict'
 import { PAGE_SIZES, useListState, type StatusFilter } from '@/contours/users/hooks/useListState'
-import { useBulkAccess, usePanelAddress, useUpdateUser, useUsersList } from '@/contours/users/hooks/useUsers'
+import { useBulkAccess, usePanelAddress, useSubscriptionReview, useUpdateUser, useUsersList } from '@/contours/users/hooks/useUsers'
 import { COLUMN_VIEW_KEY, COLUMNS, DENSITY_KEY, loadColumnView, loadDensity, visibleColumns, type ColumnView } from '@/contours/users/lib/columns'
 import type { BulkReport, User } from '@/contours/users/lib/users'
 import { useAllNodes } from '@/lib/domain/nodes'
@@ -141,7 +141,9 @@ export default function UsersPage() {
   const byStatus = overview.data?.users.byStatus
   // Owner 10.11: a status the answer leaves out is a grey 0; with no answer yet no number at all (F-K1).
   const countOf = (value: StatusFilter) => (value === 'all' ? overview.data?.users.total : byStatus && (byStatus[value] ?? 0))
-  const data = users.data
+  const review = useSubscriptionReview()
+  const safeLink = (user: User) => review.includes(user.id) ? { ...user, subscriptionToken: '' } : user
+  const data = users.data && review.length ? { ...users.data, users: users.data.users.map(safeLink) } : users.data
   const total = data?.total ?? 0
   const first = total === 0 ? 0 : (list.page - 1) * list.limit + 1
   const last = Math.min(list.page * list.limit, total)
@@ -330,7 +332,7 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {openUser && <UserWindow key={openUser.id} user={data?.users.find((u) => u.id === openUser.id) ?? openUser} squads={squads.data ?? []} squadsFailed={squads.isError} nodes={nodeMap} panel={panel.data} onClose={() => setOpenUser(null)} />}
+      {openUser && <UserWindow key={openUser.id} user={data?.users.find((u) => u.id === openUser.id) ?? safeLink(openUser)} squads={squads.data ?? []} squadsFailed={squads.isError} nodes={nodeMap} panel={panel.data} onClose={() => setOpenUser(null)} />}
       {creating && <NewUserWindow squads={squads.data ?? []} squadsFailed={squads.isError} nodes={nodeMap} onClose={() => setCreating(false)} />}
       {dialog && <ActionDialog dialog={dialog} onClose={() => setDialog(null)} />}
       {enabling && <EnableRow key={enabling.id} user={enabling} onDone={() => setEnabling(null)} />}

@@ -1,7 +1,7 @@
 import { DELETED_USER_RETENTION_DAYS } from '@iceslab/shared'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { DICT } from '@/contours/users/dict'
-import { useDeleteUser, useUpdateUser, useUserAction } from '@/contours/users/hooks/useUsers'
+import { useDeleteUser, useReadSubscription, useSubscriptionReview, useUpdateUser, useUserAction } from '@/contours/users/hooks/useUsers'
 import { daysBetween, extendFrom, termLeft } from '@/contours/users/lib/term'
 import type { User } from '@/contours/users/lib/users'
 import { useNow } from '@/lib/clock'
@@ -95,6 +95,10 @@ function ConfirmAction({ dialog, onClose, onDone }: { dialog: UserDialog; onClos
   const { user, kind } = dialog
   const update = useUpdateUser(user.id)
   const action = useUserAction()
+  const read = useReadSubscription()
+  const needsRead = useSubscriptionReview().includes(user.id)
+  const subscription = kind === 'rotate' || kind === 'reissue' || kind === 'revoke'
+  const sending = useRef(false)
   const remove = useDeleteUser()
   const name = user.username
   const done = (message: string) => () => {
@@ -103,6 +107,10 @@ function ConfirmAction({ dialog, onClose, onDone }: { dialog: UserDialog; onClos
     onClose()
   }
   const run = () => {
+    if (subscription) {
+      if (sending.current || needsRead) return
+      sending.current = true
+    }
     switch (kind) {
       case 'disable':
         update.mutate({ status: 'disabled' }, { onSuccess: done(words.disabled(name)) })
@@ -111,13 +119,13 @@ function ConfirmAction({ dialog, onClose, onDone }: { dialog: UserDialog; onClos
         action.mutate({ user, action: 'reset-traffic' }, { onSuccess: done(words.resetDone(name)) })
         return
       case 'rotate':
-        action.mutate({ user, action: 'rotate-subscription' }, { onSuccess: done(words.rotateDone(name)) })
+        action.mutate({ user, action: 'rotate-subscription' }, { onSuccess: done(words.rotateDone(name)), onSettled: unlock })
         return
       case 'revoke':
-        action.mutate({ user, action: 'revoke' }, { onSuccess: done(words.revokeDone(name)) })
+        action.mutate({ user, action: 'revoke' }, { onSuccess: done(words.revokeDone(name)), onSettled: unlock })
         return
       case 'reissue':
-        action.mutate({ user, action: 'reissue-credentials' }, { onSuccess: done(words.reissueDone(name)) })
+        action.mutate({ user, action: 'reissue-credentials' }, { onSuccess: done(words.reissueDone(name)), onSettled: unlock })
         return
       case 'remove':
         remove.mutate(user.id, { onSuccess: done(words.removeDone(name)) })
@@ -144,10 +152,29 @@ function ConfirmAction({ dialog, onClose, onDone }: { dialog: UserDialog; onClos
         return { title: '', body: '', label: '', tone: 'warn' }
     }
   }
+  const unlock = () => { sending.current = false }
+  if (subscription && needsRead) {
+    return (
+      <Confirm
+        title={words.reviewTitle(name)}
+        labels={{ confirm: words.checkResult, cancel: words.cancel }}
+        tone="warn"
+        state={{ busy: read.isPending, error: read.isError ? words.checkFailed : words.outcomeUnknown }}
+        onConfirm={() => {
+          if (sending.current) return
+          sending.current = true
+          read.mutate(user.id, { onSuccess: () => { toast.show(words.checkDone); onClose() }, onSettled: unlock })
+        }}
+        onClose={() => { if (!sending.current) onClose() }}
+      >
+        {words.reviewBody}
+      </Confirm>
+    )
+  }
   const t = text()
   const failed = update.error ?? action.error ?? remove.error
   return (
-    <Confirm title={t.title} labels={{ confirm: t.label, cancel: words.cancel }} tone={t.tone} state={{ busy: update.isPending || action.isPending || remove.isPending, error: failed ? failureText(failed, locale) : null }} onConfirm={run} onClose={onClose}>
+    <Confirm title={t.title} labels={{ confirm: t.label, cancel: words.cancel }} tone={t.tone} state={{ busy: update.isPending || action.isPending || remove.isPending, error: failed ? failureText(failed, locale) : null }} onConfirm={run} onClose={() => { if (!sending.current) onClose() }}>
       {t.body}
     </Confirm>
   )

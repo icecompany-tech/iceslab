@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '@/contours/users/screens/UsersPage'
+import * as cards from '@/contours/users/lib/subscriptionCard'
 import { qrSvg } from '@/lib/qr'
 import { ALL_SQUAD_ID } from '@/lib/domain/squads'
 import { renderApp, stubServer, NOW } from '@/test/app'
@@ -290,6 +291,59 @@ describe('UsersPage', () => {
     expect(s.writes()).toEqual([])
   })
 
+  it.each(['rotate-subscription', 'reissue-credentials'])('lost reply to %s requires a user read, even after close', async (operation) => {
+    let reads = 0
+    let changed = false
+    const current = () => user({ subscriptionToken: changed ? 'second_12345' : 'initial_12345' })
+    const s = server({
+      'GET /api/users': () => ({ body: { users: [current()], total: 1 } }),
+      'GET /api/users/u1': () => {
+        reads++
+        if (reads === 1) return { status: 503 }
+        if (reads === 2) return { body: user({ id: 'u2' }) }
+        return { body: current() }
+      },
+      [`POST /api/users/u1/${operation}`]: () => {
+        changed = true
+        throw new TypeError('lost reply')
+      },
+    })
+    page()
+    const rotate = operation === 'rotate-subscription'
+    if (!rotate) await userEvent.click(await screen.findByText('kate_m'))
+    async function open() {
+      if (rotate) {
+        await openMenu()
+        await userEvent.click(screen.getByRole('menuitem', { name: 'Перевыпустить ссылку' }))
+      } else {
+        await userEvent.click(screen.getByRole('button', { name: 'Перевыпустить' }))
+      }
+      return within(screen.getAllByRole('dialog').at(-1)!)
+    }
+    const dialog = await open()
+    const confirm = dialog.getByRole('button', { name: 'Перевыпустить' })
+    act(() => { confirm.click(); confirm.click() })
+    expect((await dialog.findByRole('alert')).textContent).toContain('Результат неизвестен')
+    expect(s.writes()).toHaveLength(1)
+    expect(reads).toBe(0)
+    await userEvent.click(dialog.getByRole('button', { name: 'Отмена' }))
+    const again = await open()
+    expect(again.queryByRole('button', { name: 'Перевыпустить' })).toBeNull()
+    for (const attempt of [1, 2]) {
+      await userEvent.click(again.getByRole('button', { name: 'Проверить результат' }))
+      await again.findByText(/Не удалось проверить/)
+      expect(reads).toBe(attempt)
+      expect(s.writes()).toHaveLength(1)
+    }
+    await userEvent.click(again.getByRole('button', { name: 'Проверить результат' }))
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(rotate ? 0 : 1))
+    expect(reads).toBe(3)
+    expect(s.writes()).toEqual([{ method: 'POST', path: `/api/users/u1/${operation}`, body: undefined }])
+    expect(screen.queryByText(/новая ссылка выпущена|ключи выпущены/)).toBeNull()
+    if (rotate) await userEvent.click(screen.getByText('kate_m'))
+    await screen.findByText(/second_12345/)
+  })
+
   it('a link reissue does not promise dead configs (F-18)', async () => {
     server()
     page()
@@ -416,6 +470,47 @@ describe('UsersPage', () => {
     await within(dialog).findByText('proxy-all, умолчание панели')
   })
 
+  it('exports only after a fresh read of the same active owner, address and credential', async () => {
+    const original = user({ subscriptionToken: 'synthetic_123' })
+    let latest: object = original
+    let origin = 'https://next.example.test'
+    const s = server({
+      'GET /api/auth/status': () => ({ body: { panel: { publicUrl: origin, subscriptionPathPrefix: '/profiles' } } }),
+      'GET /api/users': { body: { users: [original], total: 1 } },
+      'GET /api/users/u1': () => ({ body: latest }),
+    })
+    const save = vi.spyOn(cards, 'downloadSubscriptionCard').mockImplementation(() => undefined)
+    try {
+      page()
+      await userEvent.click(await screen.findByText('kate_m'))
+      const dialog = within(await screen.findByRole('dialog'))
+      await userEvent.click(await dialog.findByRole('button', { name: 'Подготовить карточку перехода' }))
+      const button = dialog.getByRole('button', { name: 'Проверить и скачать' }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(s.sent.filter((r) => r.path === '/api/users/u1')).toHaveLength(0)
+      fireEvent.change(dialog.getByLabelText('Дата отключения прежнего адреса'), { target: { value: '2027-01-15' } })
+      for (const change of [{ id: 'u2' }, { username: 'other' }, { subscriptionToken: 'rotated_12345' }, { subRevokedAt: iso(-1) }, { status: 'disabled' }, { expireAt: iso(-1) }, { trafficUsedBytes: 50 * GiB }]) {
+        latest = { ...original, ...change }
+        await userEvent.click(button)
+        await dialog.findByText(/Не удалось подтвердить адрес/)
+        expect(save).not.toHaveBeenCalled()
+      }
+      latest = original
+      origin = 'https://other.example.test'
+      await userEvent.click(button)
+      await dialog.findByText(/Не удалось подтвердить адрес/)
+      expect(save).not.toHaveBeenCalled()
+      origin = 'https://next.example.test'
+      await userEvent.click(button)
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+      expect(s.sent.filter((r) => r.path === '/api/users/u1')).toHaveLength(9)
+      expect(save.mock.calls[0]?.[0]).toBe(cards.subscriptionCard(origin + '/profiles/synthetic_123', '2027-01-15', 'ru'))
+      expect(s.writes()).toEqual([])
+    } finally {
+      save.mockRestore()
+    }
+  })
+
   it('shows the requested QR for the exact link and selected protocol, but never for a revoked link', async () => {
     server({ 'GET /api/users/u1/endpoints': { body: { endpoints: [{ protocol: 'xray', label: 'xray', nodeId: 'n1', host: 'node.test', port: 443, uri: 'xray://synthetic' }] } } })
     const rendered = page()
@@ -438,6 +533,7 @@ describe('UsersPage', () => {
     const revoked = await screen.findByRole('dialog')
     expect(within(revoked).queryByRole('button', { name: 'Показать QR-код' })).toBeNull()
     expect(within(revoked).queryByRole('img', { name: 'QR-код подписки' })).toBeNull()
+    expect(within(revoked).queryByRole('button', { name: 'Подготовить карточку перехода' })).toBeNull()
   })
 
   it('refreshes the copied subscription address after the effective public domain changes', async () => {
@@ -476,12 +572,32 @@ describe('UsersPage', () => {
 
   it('a user in a narrowed squad and a wide one is told the narrowing does not apply', async () => {
     server({
-      'GET /api/users': { body: { users: [user({ groupIds: ['n', ALL_SQUAD_ID] })], total: 1 } },
-      'GET /api/squads': { body: { squads: [squad(ALL_SQUAD_ID, 'All', [], ['p']), squad('n', 'premium', ['h'], ['p'])] } },
+      'GET /api/users': { body: { users: [user({ groupIds: ['n', 'w', ALL_SQUAD_ID] })], total: 1 } },
+      'GET /api/squads': { body: { squads: [squad(ALL_SQUAD_ID, 'All', [], ['p']), squad('n', 'premium', ['h'], ['p']), squad('w', 'wide', [], ['p'])] } },
     })
     page()
     await userEvent.click(await screen.findByText('kate_m'))
-    await within(await screen.findByRole('dialog')).findByText(/Сужение на этого юзера не действует.*All/)
+    await within(await screen.findByRole('dialog')).findByText(/Сужение на этого юзера не действует.*wide/)
+  })
+
+  it('confirms that clearing all memberships assigns All and lifts the old narrowing', async () => {
+    const s = server({
+      'GET /api/users': { body: { users: [user({ groupIds: ['n'] })], total: 1 } },
+      'GET /api/squads': { body: { squads: [squad(ALL_SQUAD_ID, 'All', [], ['p']), squad('n', 'premium', ['h'], ['p'])] } },
+      'PUT /api/users/u1': { body: user({ groupIds: [] }) },
+    })
+    page()
+    await userEvent.click(await screen.findByText('kate_m'))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /Сквады/ })).toBeTruthy())
+    await userEvent.click(within(dialog).getByRole('button', { name: /Сквады, premium/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Снять все' }))
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    const confirm = (await screen.findAllByRole('dialog')).at(-1) as HTMLElement
+    expect(confirm.textContent).toMatch(/сервер назначит All.*прежнее сужение.*premium/i)
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes()[0]?.body).toEqual({ groupIds: [] }))
   })
 
   it('an old preset can only be cleared, and clearing sends both nulls', async () => {
@@ -520,6 +636,61 @@ describe('UsersPage', () => {
     expect(within(dialog).getByText(/из 2 онлайн/)).toBeTruthy()
     expect(within(dialog).getByText('de-01')).toBeTruthy()
     expect(within(dialog).getByText(/Точный список появится после сохранения/)).toBeTruthy()
+  })
+
+  it('a new user: clearing the last squad estimates server-assigned All and explains the fallback', async () => {
+    server({
+      'GET /api/squads': { body: { squads: [squad(ALL_SQUAD_ID, 'All', [], ['p'])] } },
+      'GET /api/nodes': { body: { nodes: [{ id: 'de', name: 'de-01', address: '1.1.1.1', status: 'online', countryCode: 'de', lastStatusChange: null, lastStatusMessage: null }], total: 1 } },
+      'GET /api/profiles': { body: { profiles: [{ id: 'p', name: 'vless', protocol: 'xray' }] } },
+      'GET /api/bindings': { body: { bindings: [{ id: 'b-de', profileId: 'p', nodeId: 'de', port: 443, enabled: true }] } },
+      'GET /api/hosts': { body: { hosts: [{ id: 'h-de', bindingId: 'b-de' }] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('de-01')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /Сквады/ })).toBeTruthy())
+    await userEvent.click(within(dialog).getByRole('button', { name: /Сквады/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Снять все' }))
+    await userEvent.keyboard('{Escape}')
+    expect(within(dialog).getByText(/сервер назначит All/i)).toBeTruthy()
+    expect(within(dialog).getByText('de-01')).toBeTruthy()
+    expect(within(dialog).getByText(/При сохранении сервер назначит All/i)).toBeTruthy()
+  })
+
+  it('a new user keeps the assignable All choice when the squad catalog omits it and marks the estimate unknown', async () => {
+    server({
+      'GET /api/squads': { body: { squads: [] } },
+      'GET /api/profiles': { body: { profiles: [] } },
+      'GET /api/bindings': { body: { bindings: [] } },
+      'GET /api/hosts': { body: { hosts: [] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /Сквады/ })).toBeTruthy())
+    expect(within(dialog).getByRole('button', { name: 'Сквады, All' })).toBeTruthy()
+    await within(dialog).findByText(/системный сквад не пришёл/i)
+    expect(within(dialog).queryByText(/конфигов не выходит/i)).toBeNull()
+  })
+
+  it('a new user: an estimate failure after clearing squads never says that All has no configs', async () => {
+    server({
+      'GET /api/profiles': { status: 500, body: {} },
+      'GET /api/bindings': { body: { bindings: [] } },
+      'GET /api/hosts': { body: { hosts: [] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /Сквады/ })).toBeTruthy())
+    await userEvent.click(within(dialog).getByRole('button', { name: /Сквады/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Снять все' }))
+    await userEvent.keyboard('{Escape}')
+    await within(dialog).findByText(/Прикидка не посчиталась/)
+    expect(within(dialog).getByText(/При сохранении сервер назначит All/i)).toBeTruthy()
+    expect(within(dialog).queryByText(/конфигов не выходит/)).toBeNull()
   })
 
   it('a new user: a list the estimate needs did not come, said instead of «no configs»', async () => {
