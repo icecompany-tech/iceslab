@@ -23,6 +23,8 @@ Makefile    text eol=lf
 *.go        text eol=lf
 apps/panel-web/src/lib/net/operator.d.ts text eol=lf
 *.json      text
+# The parity test compares the encoded matrix byte for byte, including LF.
+apps/panel/parity/p1_contract_matrix.golden.json text eol=lf
 *.md        text
 *.css       text
 *.html      text

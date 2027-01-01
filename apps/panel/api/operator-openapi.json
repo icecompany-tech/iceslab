@@ -218,6 +218,50 @@
         ],
         "type": "object"
       },
+      "AvailableProductAssignment": {
+        "additionalProperties": false,
+        "properties": {
+          "dedicatedSource": {
+            "type": "boolean"
+          },
+          "denied": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "leaseVerified": {
+            "type": "boolean"
+          },
+          "productId": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "sharedSource": {
+            "type": "boolean"
+          },
+          "squadId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "productId",
+          "denied",
+          "revoked"
+        ],
+        "type": "object"
+      },
       "AwgPeerGrantView": {
         "additionalProperties": false,
         "properties": {
@@ -1385,6 +1429,61 @@
           "awgProtocol",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "DedicatedAssignmentResult": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "reserved",
+              "withdrawing"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DedicatedAssignmentView": {
+        "additionalProperties": false,
+        "properties": {
+          "leaseVersion": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "unassigned",
+              "reserved",
+              "applying",
+              "active",
+              "paused",
+              "withdrawing",
+              "quarantine",
+              "released"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leaseVersion",
+          "version",
+          "status"
         ],
         "type": "object"
       },
@@ -2921,6 +3020,34 @@
         ],
         "type": "object"
       },
+      "ProductAvailabilityView": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableProductAssignment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductAccessProduct"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "products",
+          "assignments"
+        ],
+        "type": "object"
+      },
       "ProfileConnectResult": {
         "additionalProperties": false,
         "properties": {
@@ -3054,6 +3181,66 @@
         "required": [
           "version",
           "status"
+        ],
+        "type": "object"
+      },
+      "ProvisioningExitrightsDedicatedPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "cascades": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmedIPs": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dedicatedLeases": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inventoryStatus": {
+            "enum": [
+              "ready",
+              "stale",
+              "unsupported",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "nativeLinks": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ordinaryBindings": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "otherLeases": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sharedAddresses": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inventoryStatus",
+          "confirmedIPs",
+          "sharedAddresses",
+          "otherLeases",
+          "dedicatedLeases",
+          "cascades",
+          "nativeLinks",
+          "ordinaryBindings"
         ],
         "type": "object"
       },
@@ -3575,6 +3762,87 @@
           "userId",
           "squadId",
           "addressId"
+        ],
+        "type": "object"
+      },
+      "SharedPoolAvailabilityCandidateView": {
+        "additionalProperties": false,
+        "properties": {
+          "addressId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "assigned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "dedicatedConflict": {
+            "type": "boolean"
+          },
+          "hardLimit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "healthy": {
+            "type": "boolean"
+          },
+          "softLimit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "weight": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addressId",
+          "weight",
+          "softLimit",
+          "hardLimit",
+          "healthy",
+          "confirmed",
+          "assigned"
+        ],
+        "type": "object"
+      },
+      "SharedPoolAvailabilityView": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/SharedPoolAssignmentView"
+            },
+            "type": "array"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/SharedPoolAvailabilityCandidateView"
+            },
+            "type": "array"
+          },
+          "nodeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "productId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "productId",
+          "nodeId",
+          "revision",
+          "candidates",
+          "assignments"
         ],
         "type": "object"
       },
@@ -7821,11 +8089,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "dependentRequired": {
-                  "operations": [
-                    "scopes"
-                  ]
-                },
                 "properties": {
                   "name": {
                     "description": "The trimmed name must contain 1 to 64 UTF-16 code units.",
@@ -7916,7 +8179,8 @@
                   }
                 },
                 "required": [
-                  "name"
+                  "name",
+                  "scopes"
                 ],
                 "type": "object"
               }
@@ -9869,6 +10133,509 @@
           }
         },
         "summary": "Update a cascade",
+        "tags": [
+          "cascades"
+        ]
+      }
+    },
+    "/api/cascades/{id}/regional-pool": {
+      "post": {
+        "description": "Administrator session and matching Origin required. Apply the exact preview digest once. Queued means synchronization is pending. On conflict refresh the cascade before previewing again.",
+        "operationId": "changeRegionalPool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "add",
+                          "remove"
+                        ],
+                        "type": "string"
+                      },
+                      "directionId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "preview"
+                        ],
+                        "type": "string"
+                      },
+                      "nodeId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      "regionId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "action",
+                      "directionId",
+                      "regionId",
+                      "nodeId"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "add",
+                          "remove"
+                        ],
+                        "type": "string"
+                      },
+                      "directionId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      "expectedDigest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "apply"
+                        ],
+                        "type": "string"
+                      },
+                      "nodeId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      "regionId": {
+                        "description": "Canonical nonzero lowercase UUID",
+                        "format": "uuid",
+                        "not": {
+                          "enum": [
+                            "00000000-0000-0000-0000-000000000000"
+                          ]
+                        },
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "action",
+                      "directionId",
+                      "regionId",
+                      "nodeId",
+                      "expectedDigest"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "after": {
+                          "items": {
+                            "description": "Canonical nonzero lowercase UUID",
+                            "format": "uuid",
+                            "not": {
+                              "enum": [
+                                "00000000-0000-0000-0000-000000000000"
+                              ]
+                            },
+                            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "before": {
+                          "items": {
+                            "description": "Canonical nonzero lowercase UUID",
+                            "format": "uuid",
+                            "not": {
+                              "enum": [
+                                "00000000-0000-0000-0000-000000000000"
+                              ]
+                            },
+                            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "digest": {
+                          "pattern": "^[0-9a-f]{64}$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "preview"
+                          ],
+                          "type": "string"
+                        },
+                        "syncNodes": {
+                          "items": {
+                            "description": "Canonical nonzero lowercase UUID",
+                            "format": "uuid",
+                            "not": {
+                              "enum": [
+                                "00000000-0000-0000-0000-000000000000"
+                              ]
+                            },
+                            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array",
+                          "uniqueItems": true
+                        },
+                        "tag": {
+                          "maximum": 255,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "tag",
+                        "before",
+                        "after",
+                        "syncNodes",
+                        "digest"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "status": {
+                          "enum": [
+                            "queued"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Current proposal or queued change"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INVALID_REGIONAL_POOL"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid regional pool request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator session and matching origin required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown cascade"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "REGIONAL_POOL_CHANGED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Stale or unavailable pool"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Request too large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "JSON_REQUIRED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "JSON required"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unable to change regional pool"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Preview or queue a regional exit pool change",
         "tags": [
           "cascades"
         ]
@@ -17209,6 +17976,578 @@
         ]
       }
     },
+    "/api/product-access/assignments/{id}/dedicated-node": {
+      "get": {
+        "description": "Administrator session only. A reserved node does not authorize traffic.",
+        "operationId": "getDedicatedAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedicatedAssignmentView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INVALID_PRODUCT_ACCESS"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid assignment or request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator cookie session and same origin required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown assignment"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "PRODUCT_ACCESS_CHANGED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Assignment, product, source or node unavailable"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unable to access the dedicated reservation"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Read the dedicated node reservation of a user assignment",
+        "tags": [
+          "product-access"
+        ]
+      },
+      "put": {
+        "description": "Administrator session and matching Origin required. Reserving narrows the current grant immediately. Withdrawal requires the exact assignment and lease versions returned by GET. It retains the address claim until cleanup and quarantine are complete.",
+        "operationId": "putDedicatedAssignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "reserve"
+                        ],
+                        "type": "string"
+                      },
+                      "expectedProductVersion": {
+                        "format": "int64",
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedVersion": {
+                        "format": "int64",
+                        "maximum": 9007199254740990,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "nodeId": {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      "quarantineSeconds": {
+                        "format": "int64",
+                        "maximum": 9223372036,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "ttlSeconds": {
+                        "format": "int64",
+                        "maximum": 9223372036,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "expectedVersion",
+                      "nodeId",
+                      "expectedProductVersion",
+                      "ttlSeconds",
+                      "quarantineSeconds"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "revoke"
+                        ],
+                        "type": "string"
+                      },
+                      "expectedLeaseVersion": {
+                        "format": "int64",
+                        "maximum": 9007199254740990,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedVersion": {
+                        "format": "int64",
+                        "maximum": 9007199254740990,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "expectedVersion",
+                      "expectedLeaseVersion"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedicatedAssignmentResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INVALID_PRODUCT_ACCESS"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid assignment or request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator cookie session and same origin required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown assignment"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "PRODUCT_ACCESS_CHANGED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Assignment, product, source or node unavailable"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "JSON_REQUIRED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "JSON required"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unable to access the dedicated reservation"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Reserve an exclusive exit or begin its withdrawal",
+        "tags": [
+          "product-access"
+        ]
+      }
+    },
     "/api/product-access/assignments/{id}/personal-source": {
       "put": {
         "operationId": "putProductPersonalSource",
@@ -17311,6 +18650,112 @@
                       "expectedVersion"
                     ],
                     "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "pausePair"
+                        ],
+                        "type": "string"
+                      },
+                      "expectedAWGLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "expectedVersion",
+                      "expectedLeaseVersion",
+                      "expectedAWGLeaseVersion"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "renewPausedPair"
+                        ],
+                        "type": "string"
+                      },
+                      "expectedAWGLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "extendSeconds": {
+                        "format": "int64",
+                        "maximum": 9223372036,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "expectedVersion",
+                      "expectedLeaseVersion",
+                      "expectedAWGLeaseVersion",
+                      "extendSeconds"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "resumePair"
+                        ],
+                        "type": "string"
+                      },
+                      "expectedAWGLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedLeaseVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "expectedVersion": {
+                        "format": "int64",
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "expectedVersion",
+                      "expectedLeaseVersion",
+                      "expectedAWGLeaseVersion"
+                    ],
+                    "type": "object"
                   }
                 ]
               }
@@ -17340,6 +18785,178 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "product-access"
+        ]
+      }
+    },
+    "/api/product-access/availability": {
+      "get": {
+        "operationId": "getProductAccessAvailability",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductAvailabilityView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator cookie session required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "PRODUCT_ACCESS_CHANGED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Product access changed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unable to read product availability"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Read product assignments including dedicated exit reservations",
         "tags": [
           "product-access"
         ]
@@ -17712,6 +19329,213 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "product-access"
+        ]
+      }
+    },
+    "/api/product-access/dedicated-nodes/{id}/preview": {
+      "get": {
+        "description": "Requires an administrator cookie session. Counts describe one snapshot and cannot authorize a reservation. Without a ready inventory, only resources on this node can be matched.",
+        "operationId": "getDedicatedNodePreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisioningExitrightsDedicatedPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INVALID_PRODUCT_ACCESS"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid node identifier"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator cookie session required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown or deleted node"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Cannot read the inventory or resource claims"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Inspect current address and route conflicts without reserving a node",
         "tags": [
           "product-access"
         ]
@@ -18340,6 +20164,225 @@
           }
         },
         "summary": "Configure, reserve or revoke a shared address slot",
+        "tags": [
+          "product-access"
+        ]
+      }
+    },
+    "/api/product-access/products/{id}/shared-pool/availability": {
+      "get": {
+        "description": "Requires an administrator cookie session. Reports address conflicts in the current shared pool.",
+        "operationId": "getProductSharedPoolAvailability",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPoolAvailabilityView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INVALID_SHARED_POOL"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid shared pool request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "UNAUTHORIZED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "ADMIN_SESSION_REQUIRED",
+                        "FORBIDDEN"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Administrator cookie session required or shared pool access denied"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "SHARED_POOL_CHANGED",
+                        "SHARED_POOL_UNAVAILABLE"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Shared pool changed or a reservation is unavailable"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "RATE_LIMITED"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Cannot read the shared pool"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "enum": [
+                        "AUTH_UNAVAILABLE",
+                        "GATE_UNAVAILABLE"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session or rate limit check unavailable"
+          }
+        },
+        "security": [
+          {
+            "OperatorCookie": []
+          }
+        ],
+        "summary": "Read shared address reservation availability for a product",
         "tags": [
           "product-access"
         ]

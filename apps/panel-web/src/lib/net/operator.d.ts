@@ -326,6 +326,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cascades/{id}/regional-pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview or queue a regional exit pool change
+         * @description Administrator session and matching Origin required. Apply the exact preview digest once. Queued means synchronization is pending. On conflict refresh the cascade before previewing again.
+         */
+        post: operations["changeRegionalPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cascades/{id}/status": {
         parameters: {
             query?: never;
@@ -1569,6 +1589,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/product-access/assignments/{id}/dedicated-node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the dedicated node reservation of a user assignment
+         * @description Administrator session only. A reserved node does not authorize traffic.
+         */
+        get: operations["getDedicatedAssignment"];
+        /**
+         * Reserve an exclusive exit or begin its withdrawal
+         * @description Administrator session and matching Origin required. Reserving narrows the current grant immediately. Withdrawal requires the exact assignment and lease versions returned by GET. It retains the address claim until cleanup and quarantine are complete.
+         */
+        put: operations["putDedicatedAssignment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/product-access/assignments/{id}/personal-source": {
         parameters: {
             query?: never;
@@ -1578,6 +1622,23 @@ export interface paths {
         };
         get?: never;
         put: operations["putProductPersonalSource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read product assignments including dedicated exit reservations */
+        get: operations["getProductAccessAvailability"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1610,6 +1671,26 @@ export interface paths {
         };
         get: operations["getAWGPortReservation"];
         put: operations["putAWGPortReservation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/dedicated-nodes/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect current address and route conflicts without reserving a node
+         * @description Requires an administrator cookie session. Counts describe one snapshot and cannot authorize a reservation. Without a ready inventory, only resources on this node can be matched.
+         */
+        get: operations["getDedicatedNodePreview"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1666,6 +1747,26 @@ export interface paths {
          * @description Requires an interactive administrator session and a same-origin request. Reservations do not change traffic or subscriptions.
          */
         put: operations["putProductSharedPool"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-access/products/{id}/shared-pool/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read shared address reservation availability for a product
+         * @description Requires an administrator cookie session. Reports address conflicts in the current shared pool.
+         */
+        get: operations["getProductSharedPoolAvailability"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2956,6 +3057,19 @@ export interface components {
             generation: string;
             revision: string;
         };
+        AvailableProductAssignment: {
+            dedicatedSource?: boolean;
+            denied: boolean;
+            id: string;
+            leaseVerified?: boolean;
+            productId: string;
+            revoked: boolean;
+            sharedSource?: boolean;
+            squadId?: string;
+            userId?: string;
+            /** Format: int64 */
+            version: number;
+        };
         AwgPeerGrantView: {
             /** @enum {string} */
             status: "unassigned" | "assigned" | "revoked";
@@ -3228,6 +3342,20 @@ export interface components {
             status: string;
             updatedAt: string;
             warpEnabled: boolean;
+        };
+        DedicatedAssignmentResult: {
+            /** @enum {string} */
+            status: "reserved" | "withdrawing";
+            /** Format: int64 */
+            version: number;
+        };
+        DedicatedAssignmentView: {
+            /** Format: int64 */
+            leaseVersion: number;
+            /** @enum {string} */
+            status: "unassigned" | "reserved" | "applying" | "active" | "paused" | "withdrawing" | "quarantine" | "released";
+            /** Format: int64 */
+            version: number;
         };
         DeliveryContractEndpointList: {
             endpoints: components["schemas"]["DeliveryContractOperatorEndpoint"][] | null;
@@ -3621,6 +3749,10 @@ export interface components {
             assignments: components["schemas"]["ProductAccessAssignment"][] | null;
             products: components["schemas"]["ProductAccessProduct"][] | null;
         };
+        ProductAvailabilityView: {
+            assignments: components["schemas"]["AvailableProductAssignment"][] | null;
+            products: components["schemas"]["ProductAccessProduct"][] | null;
+        };
         ProfileConnectResult: {
             alpn?: string;
             bindingId: string;
@@ -3656,6 +3788,24 @@ export interface components {
             status: "reserved" | "applying" | "active" | "withdrawing" | "released";
             /** Format: int64 */
             version: number;
+        };
+        ProvisioningExitrightsDedicatedPreview: {
+            /** Format: int64 */
+            cascades: number;
+            /** Format: int64 */
+            confirmedIPs: number;
+            /** Format: int64 */
+            dedicatedLeases: number;
+            /** @enum {string} */
+            inventoryStatus: "ready" | "stale" | "unsupported" | "unknown";
+            /** Format: int64 */
+            nativeLinks: number;
+            /** Format: int64 */
+            ordinaryBindings: number;
+            /** Format: int64 */
+            otherLeases: number;
+            /** Format: int64 */
+            sharedAddresses: number;
         };
         ProvisioningRenderRuleNotDrawn: {
             reason: string;
@@ -3780,6 +3930,31 @@ export interface components {
             squadId: string;
             /** Format: uuid */
             userId: string;
+        };
+        SharedPoolAvailabilityCandidateView: {
+            /** Format: uuid */
+            addressId: string;
+            /** Format: int64 */
+            assigned: number;
+            confirmed: boolean;
+            dedicatedConflict?: boolean;
+            /** Format: int64 */
+            hardLimit: number;
+            healthy: boolean;
+            /** Format: int64 */
+            softLimit: number;
+            /** Format: int64 */
+            weight: number;
+        };
+        SharedPoolAvailabilityView: {
+            assignments: components["schemas"]["SharedPoolAssignmentView"][];
+            candidates: components["schemas"]["SharedPoolAvailabilityCandidateView"][];
+            /** Format: uuid */
+            nodeId: string;
+            /** Format: uuid */
+            productId: string;
+            /** Format: int64 */
+            revision: number;
         };
         SharedPoolCandidateView: {
             /** Format: uuid */
@@ -4787,7 +4962,7 @@ export interface operations {
                     /** @description The trimmed name must contain 1 to 64 UTF-16 code units. */
                     name: string;
                     operations?: ("GET /api/dashboard/overview" | "GET /api/dashboard/traffic-series" | "GET /api/dashboard/http-stats" | "GET /api/system/version" | "GET /api/users/tags" | "GET /api/users/:id/usage" | "GET /api/users/:id/delivery" | "GET /api/users/:userId/hwid-devices" | "DELETE /api/users/:id" | "DELETE /api/hwid-devices/:id" | "GET /api/squads" | "GET /api/squads/:id" | "POST /api/squads" | "PUT /api/squads/reorder" | "PUT /api/squads/:id" | "DELETE /api/squads/:id" | "GET /api/nodes" | "GET /api/nodes/:id" | "GET /api/nodes/:id/sync-status" | "GET /api/nodes/:id/policy-drawing" | "GET /api/nodes/:id/exposure" | "PUT /api/nodes/:id" | "DELETE /api/nodes/:id" | "GET /api/profiles/:id/key-impact" | "GET /api/profiles/:id/formats" | "DELETE /api/profiles/:id" | "GET /api/bindings/next-free-port" | "DELETE /api/bindings/:id" | "GET /api/hosts/:id/freshness" | "PUT /api/hosts/reorder" | "DELETE /api/hosts/:id" | "GET /api/cascades/:id/status" | "DELETE /api/cascades/:id" | "GET /api/srr" | "POST /api/srr" | "PUT /api/srr/reorder" | "PUT /api/srr/:id" | "DELETE /api/srr/:id" | "DELETE /api/subscription-templates/:id" | "GET /api/node-policies" | "GET /api/node-policies/:id" | "DELETE /api/node-policies/:id" | "GET /api/route-policies" | "DELETE /api/route-policies/:id" | "GET /api/routing-presets" | "DELETE /api/routing-presets/:id" | "DELETE /api/named-outbounds/:id" | "GET /api/geo-sets/:id/tags" | "DELETE /api/geo-sets/:id" | "DELETE /api/rule-sets/:id" | "GET /api/regions" | "POST /api/regions" | "PUT /api/regions/:id" | "DELETE /api/regions/:id" | "DELETE /api/recipes/mine/:id" | "GET /api/queues" | "GET /api/queues/:name/jobs")[] | null;
-                    scopes?: string[];
+                    scopes: string[];
                 };
             };
         };
@@ -5816,6 +5991,213 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    changeRegionalPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "add" | "remove";
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    directionId: string;
+                    /** @enum {string} */
+                    mode: "preview";
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    nodeId: string;
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    regionId: string;
+                } | {
+                    /** @enum {string} */
+                    action: "add" | "remove";
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    directionId: string;
+                    expectedDigest: string;
+                    /** @enum {string} */
+                    mode: "apply";
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    nodeId: string;
+                    /**
+                     * Format: uuid
+                     * @description Canonical nonzero lowercase UUID
+                     */
+                    regionId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Current proposal or queued change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        after: string[];
+                        before: string[];
+                        digest: string;
+                        /** @enum {string} */
+                        status: "preview";
+                        syncNodes: string[];
+                        tag: number;
+                    } | {
+                        /** @enum {string} */
+                        status: "queued";
+                    };
+                };
+            };
+            /** @description Invalid regional pool request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INVALID_REGIONAL_POOL";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator session and matching origin required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unknown cascade */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "NOT_FOUND";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Stale or unavailable pool */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "REGIONAL_POOL_CHANGED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description JSON required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "JSON_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Unable to change regional pool */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
                 };
             };
         };
@@ -9690,6 +10072,295 @@ export interface operations {
             };
         };
     };
+    getDedicatedAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedicatedAssignmentView"];
+                };
+            };
+            /** @description Invalid assignment or request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INVALID_PRODUCT_ACCESS";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator cookie session and same origin required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unknown assignment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "NOT_FOUND";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Assignment, product, source or node unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "PRODUCT_ACCESS_CHANGED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Unable to access the dedicated reservation */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    putDedicatedAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "reserve";
+                    /** Format: int64 */
+                    expectedProductVersion: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: uuid */
+                    nodeId: string;
+                    /** Format: int64 */
+                    quarantineSeconds: number;
+                    /** Format: int64 */
+                    ttlSeconds: number;
+                } | {
+                    /** @enum {string} */
+                    action: "revoke";
+                    /** Format: int64 */
+                    expectedLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DedicatedAssignmentResult"];
+                };
+            };
+            /** @description Invalid assignment or request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INVALID_PRODUCT_ACCESS";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator cookie session and same origin required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unknown assignment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "NOT_FOUND";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Assignment, product, source or node unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "PRODUCT_ACCESS_CHANGED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description JSON required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "JSON_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Unable to access the dedicated reservation */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     putProductPersonalSource: {
         parameters: {
             query?: never;
@@ -9724,6 +10395,35 @@ export interface operations {
                     action: "revoke";
                     /** Format: int64 */
                     expectedVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "pausePair";
+                    /** Format: int64 */
+                    expectedAWGLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                } | {
+                    /** @enum {string} */
+                    action: "renewPausedPair";
+                    /** Format: int64 */
+                    expectedAWGLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
+                    /** Format: int64 */
+                    extendSeconds: number;
+                } | {
+                    /** @enum {string} */
+                    action: "resumePair";
+                    /** Format: int64 */
+                    expectedAWGLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedLeaseVersion: number;
+                    /** Format: int64 */
+                    expectedVersion: number;
                 };
             };
         };
@@ -9744,6 +10444,104 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getProductAccessAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductAvailabilityView"];
+                };
+            };
+            /** @description Session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator cookie session required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Product access changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "PRODUCT_ACCESS_CHANGED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Unable to read product availability */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
                 };
             };
         };
@@ -9923,6 +10721,119 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getDedicatedNodePreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisioningExitrightsDedicatedPreview"];
+                };
+            };
+            /** @description Invalid node identifier */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INVALID_PRODUCT_ACCESS";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator cookie session required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unknown or deleted node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "NOT_FOUND";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Cannot read the inventory or resource claims */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                        message?: string;
+                    };
                 };
             };
         };
@@ -10268,6 +11179,122 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getProductSharedPoolAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPoolAvailabilityView"];
+                };
+            };
+            /** @description Invalid shared pool request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INVALID_SHARED_POOL";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "UNAUTHORIZED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Administrator cookie session required or shared pool access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "ADMIN_SESSION_REQUIRED" | "FORBIDDEN";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Shared pool changed or a reservation is unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "SHARED_POOL_CHANGED" | "SHARED_POOL_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "RATE_LIMITED";
+                        message?: string;
+                        retryAfterSeconds?: number;
+                    };
+                };
+            };
+            /** @description Cannot read the shared pool */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Session or rate limit check unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        error: "AUTH_UNAVAILABLE" | "GATE_UNAVAILABLE";
+                        message?: string;
+                    };
                 };
             };
         };

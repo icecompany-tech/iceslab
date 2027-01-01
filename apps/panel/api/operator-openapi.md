@@ -26,6 +26,24 @@ Huma provides the main and lookup route schemas. The session, heartbeat and boot
 - Middleware enforces operator sessions, API token scopes, selected operations and rate limits. A missing security annotation in a generated operation does not grant anonymous access.
 - Token-bearing bootstrap and preview URLs must stay out of logs and examples. Use synthetic data for contract testing.
 
+## Token creation and existing clients
+
+The proposed change to `POST /api/api-tokens` requires an explicit, nonempty `scopes` array. Missing or empty scopes return HTTP 400 with `VALIDATION_ERROR` before a credential is issued. A list of operations alone is insufficient. Request only the permissions the integration uses.
+
+```json
+{"name":"region-reader","scopes":["regions:read"],"operations":["GET /api/regions"]}
+```
+
+The example permits reading regions. An empty operations array denies every operation. Never infer `["*"]` from a missing selection or retry a rejected request with broader permissions. Existing credentials retain their rights. When renaming an existing token, send its `name` and `expectedRevision` and omit both rights fields to preserve them.
+
+Clients that omit scopes must change before this server update. Migrate token issuers first, test the explicit payload against the current server and check access to an allowed and a denied operation. Pause the rollout if any issuer still relies on implicit access. The required field is a breaking change under the compatibility check below. Contract approval and coordinated migration are still pending.
+
+## Dedicated node preview and binding conflicts
+
+`GET /api/product-access/dedicated-nodes/{id}/preview` is a new read-only operator action. Ship the panel and web assets together. The preview decoder requires all eight fields, including `ordinaryBindings`. A cached development bundle that expects seven fields will reject this response. Refresh that bundle and fetch the preview again. A missing field must never count as zero.
+
+The count includes every enabled profile binding on the node, even when a host is hidden or inventory is stale. Migration 23 refuses existing overlaps with unreleased dedicated leases. Inspect the affected node and confirm withdrawal of its ordinary traffic before retrying. Disabling a database row alone does not prove that the agent stopped a listener. An enabled binding and an unreleased dedicated lease cannot be created together. Operator writes that encounter this constraint return HTTP 409 with `DEDICATED_NODE_CONFLICT`. The bulk host response identifies the affected item by its zero-based index.
+
 ## Web request types
 
 After updating the operator document, run these commands from the workspace root with the workspace dependencies installed.

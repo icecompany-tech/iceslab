@@ -49,12 +49,52 @@ function requires(schema, path, method, names) {
 test('API token create and update bodies describe the forms used by panel-web', () => {
   const create = objectSchema('/api/api-tokens', 'post')
   hasProperties(create, '/api/api-tokens', 'post', ['name', 'scopes', 'operations'])
-  requires(create, '/api/api-tokens', 'post', ['name'])
-  assert.deepEqual(create.dependentRequired?.operations, ['scopes'], 'token operations require scopes')
+  requires(create, '/api/api-tokens', 'post', ['name', 'scopes'])
+  assert.equal(resolve(create.properties.scopes).minItems, 1, 'token creation requires explicit non-empty scopes')
 
   const update = objectSchema('/api/api-tokens/{id}', 'put')
   hasProperties(update, '/api/api-tokens/{id}', 'put', ['expectedRevision', 'name', 'scopes', 'operations'])
   requires(update, '/api/api-tokens/{id}', 'put', ['expectedRevision'])
+  assert.ok(!update.required.includes('scopes'), 'renaming a token preserves existing permissions')
+})
+
+test('dedicated availability extends only the new operator view and revoke requires two versions', () => {
+  const items = (path) => {
+    const op = operation(path, 'get')
+    const response = resolve(op.responses['200'])
+    const snapshot = resolve(response.content['application/json'].schema)
+    return resolve(resolve(snapshot.properties.assignments).items)
+  }
+  const previous = items('/api/product-access')
+  const current = items('/api/product-access/availability')
+  assert.ok(!('dedicatedSource' in previous.properties))
+  const { dedicatedSource, ...other } = current.properties
+  assert.equal(dedicatedSource.type, 'boolean')
+  assert.deepEqual(other, previous.properties)
+  assert.deepEqual(current.required, previous.required)
+  const path = '/api/product-access/assignments/{id}/dedicated-node'
+  const schemas = bodySchema(path, 'put').oneOf.map(resolve)
+  const revoke = schemas.find((item) => item.properties.action.enum[0] === 'revoke')
+  requires(revoke, path, 'put', ['action', 'expectedVersion', 'expectedLeaseVersion'])
+  assert.equal(revoke.additionalProperties, false)
+  const state = resolve(resolve(operation(path, 'get').responses['200']).content['application/json'].schema)
+  assert.deepEqual([...state.required].sort(), ['leaseVersion', 'status', 'version'])
+})
+
+test('dedicated operator snapshots and writes describe JSON errors', () => {
+  const assignment = '/api/product-access/assignments/{id}/dedicated-node'
+  for (const [path, method] of [['/api/product-access/availability', 'get'], [assignment, 'get'], [assignment, 'put']]) {
+    const { responses } = operation(path, method)
+    assert.ok(!responses.default, `${method} ${path} has an implicit error response`)
+    for (const code of ['401', '403', '409', '429', '500', '503']) {
+      const response = resolve(responses[code])
+      assert.deepEqual(Object.keys(response.content), ['application/json'])
+      const schema = resolve(response.content['application/json'].schema)
+      assert.ok(schema.required.includes('error'))
+      if (code === '409') assert.deepEqual(schema.properties.error.enum, ['PRODUCT_ACCESS_CHANGED'])
+      if (code === '429') assert.ok(response.headers['Retry-After'])
+    }
+  }
 })
 
 test('node port-check body includes the node form fields', () => {
