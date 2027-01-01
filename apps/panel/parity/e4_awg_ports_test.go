@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	panelapp "github.com/icecompany-tech/iceslab/apps/panel/internal/app"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/awgdevices"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/awgports"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -94,6 +96,28 @@ func reserveWithStaleAWGWriter(t *testing.T, f productAccessOperator, node uuid.
 		t.Fatal("stale port writer was not fenced")
 	}
 	return status, body
+}
+
+// A valid reservation may outlive the exit's health. Simulate that loss
+// in an uncommitted transaction and roll it back before the next probe.
+func checkAWGPortExitLoss(t *testing.T, f productAccessOperator, device, id, exit uuid.UUID) {
+	t.Helper()
+	tx, err := f.pool.BeginTx(f.ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		t.Fatal("begin AWG preparation health check")
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	tag, err := tx.Exec(f.ctx, "UPDATE nodes SET status='offline' WHERE id=$1 AND status IN ('online','degraded')", exit)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("simulate loss of the reserved exit")
+	}
+	request, proof, err := panelapp.ResolveAWGPortPreparation(f.ctx, tx, device, id, 1)
+	if err == nil || request != (awgports.Request{}) || proof != (awgports.Proof{}) {
+		t.Fatal("offline exit retained AWG port preparation authority")
+	}
+	if _, err := tx.Exec(f.ctx, "SELECT 1"); err != nil {
+		t.Fatal("AWG port preparation aborted the transaction instead of refusing an offline exit")
+	}
 }
 
 func checkAWGPortHostConflicts(t *testing.T, f productAccessOperator, route panelapp.AWGPeerRoute) {
@@ -192,7 +216,7 @@ func checkAWGPortDualTransport(t *testing.T, f productAccessOperator, node, devi
 	expectAWGPortStatus(t, f, true, http.MethodGet, path, nil, f.origin, http.StatusNotFound)
 }
 
-func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, route panelapp.AWGPeerRoute) {
+func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, route panelapp.AWGPeerRoute, foreign string) {
 	// Start this independent operator scenario in a new minute of the
 	// test Redis clock. Miniredis TTLs never advance automatically.
 	// The real HTTP limiter remains active; never retry a rejected write.
@@ -215,6 +239,10 @@ func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, r
 		"firstPort":        24011,
 		"lastPort":         24013,
 		"peerFirst":        24011,
+	}
+	if os.Getenv("ICESLAB_E4_PORT_BRIDGE") != "" {
+		checkPanelKernelPorts(t, f, d.DeviceID, payload)
+		return
 	}
 
 	expectAWGPortStatus(t, f, false, http.MethodGet, path, nil, f.origin, http.StatusUnauthorized)
@@ -252,6 +280,8 @@ func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, r
 	if got.Version != 1 || got.Status != "reserved" {
 		t.Fatalf("AWG port reserve version/status %d/%s want 1/reserved", got.Version, got.Status)
 	}
+	checkAWGPortPreparation(t, f, d.DeviceID, reservationID, false)
+	checkAWGPortExitLoss(t, f, d.DeviceID, reservationID, route.Exit.NodeID)
 	checkAWGPortHostConflicts(t, f, route)
 	status, body = f.request(t, true, http.MethodPut, path, payload, f.origin)
 	if status != http.StatusOK {
@@ -305,6 +335,7 @@ func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, r
 	if got.Version != 3 || got.Status != "released" {
 		t.Fatalf("AWG port revoke version/status %d/%s want 3/released", got.Version, got.Status)
 	}
+	checkAWGPortPreparation(t, f, d.DeviceID, reservationID, true)
 	status, body = f.request(t, true, http.MethodGet, path, nil, f.origin)
 	if status != http.StatusOK {
 		t.Fatalf("AWG released port GET status %d", status)
@@ -325,14 +356,7 @@ func checkAWGPorts(t *testing.T, f productAccessOperator, d awgdevices.Device, r
 	if got.Version != 1 || got.Status != "reserved" {
 		t.Fatal("new AWG reservation was not allowed after release")
 	}
-	status, body = f.request(t, true, http.MethodPut, replacementPath, revoke, f.origin)
-	if status != http.StatusOK {
-		t.Fatalf("AWG replacement revoke status %d", status)
-	}
-	got = readAWGPortSnapshot(t, body)
-	if got.Version != 3 || got.Status != "released" {
-		t.Fatal("AWG replacement revoke did not release")
-	}
+	checkSentAWGPort(t, f, d.DeviceID, replacementID, payload, foreign)
 
 	checkAWGPortDualTransport(t, f, route.Exit.NodeID, d.DeviceID, udp)
 	status, body = f.request(t, true, http.MethodPut, udpPath, revoke, f.origin)
