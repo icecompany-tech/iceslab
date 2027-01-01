@@ -114,11 +114,9 @@ if [[ ${1:-} == -I ]]; then
     *) exit 2 ;;
   esac
 fi
-if [[ ${1:-} == -c && ${2:-} == *'candidate has an invalid'* ]]; then
-  exec /usr/bin/python3 "$@"
-fi
-cat >/dev/null
-printf '0 0\n'
+# Use the production parsers, including the subscription drain check.
+[[ ${1:-} == -c ]] || exit 2
+exec /usr/bin/python3 "$@"
 MOCK_PYTHON
 chmod 700 "$mock_bin/python3"
 
@@ -126,6 +124,22 @@ cat >"$mock_bin/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 log() { printf '%s\n' "$*" >>"$MOCK_ACTIONS"; }
+if [[ ${1:-} == image && ${2:-} == inspect ]]; then
+  [[ ${3:-} == --format && ${4:-} == '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' ]]
+  rev=$MOCK_TARGET_SHA
+  case $5 in
+    iceslab-backend:*) service=migrate; id=1 ;;
+    iceslab-frontend:*) service=frontend; id=2 ;;
+    iceslab-sub:*) service=sub; id=3 ;;
+    *) exit 2 ;;
+  esac
+  if [[ $service == frontend ]]; then
+    if [[ $MOCK_SCENARIO == mixed-ui ]]; then rev="${rev:0:39}4"; fi
+    if [[ $MOCK_SCENARIO == changed-ui && -f "$MOCK_FIRST_STOP_DONE" ]]; then id=8; fi
+  fi
+  printf 'sha256:%064d %s %s\n' "$id" "$rev" "$service"
+  exit 0
+fi
 id_for() {
   local service=$1 phase=$2 slot
   case "$service" in api) slot=1;; sub) slot=2;; frontend) slot=3;; postgres) slot=4;; redis) slot=5;; memberships) slot=6;; scheduler) slot=7;; geo) slot=8;; notifications) slot=9;; *) slot=0;; esac
@@ -238,12 +252,22 @@ case "$op" in
       web=$(sed -n 's/^GO_WEB_IMAGE=//p' "$env_file")
       sub=$(sed -n 's/^GO_SUB_IMAGE=//p' "$env_file")
       [[ ${MOCK_SCENARIO:-} != sub-image-drift ]] || sub=$panel
-      printf '{"services":{"migrate":{"image":"%s"},"api":{"image":"%s"},"frontend":{"image":"%s"},"sub":{"image":"%s","command":["sub"],"build":{"target":"sub"}}}}\n' "$panel" "$panel" "$web" "$sub"
+      worker=$panel
+      [[ $MOCK_SCENARIO != worker-image-drift ]] || worker=$web
+      printf '{"services":{"migrate":{"image":"%s"},"api":{"image":"%s"},"frontend":{"image":"%s"},"sub":{"image":"%s","command":["sub"],"build":{"target":"sub"}},"geo":{"image":"%s"},"scheduler":{"image":"%s"},"memberships":{"image":"%s"},"notifications":{"image":"%s"}}}\n' "$panel" "$panel" "$web" "$sub" "$panel" "$panel" "$worker" "$panel"
     fi
     exit 0
     ;;
   start|pull) exit 0 ;;
   build)
+    [[ "$*" == *' -f - build '* ]]
+    service=${@: -1}
+    /usr/bin/python3 -c '
+import json,sys
+name, revision = sys.argv[1:]
+assert json.load(sys.stdin) == {"services": {name: {"build": {"labels": {
+    "org.opencontainers.image.revision": revision, "io.iceslab.service": name}}}}}
+' "$service" "$MOCK_TARGET_SHA"
     [[ ${MOCK_SCENARIO:-} != build-fail ]] || exit 38
     [[ ${MOCK_SCENARIO:-} != sub-build-fail || ${@: -1} != sub ]] || exit 38
     exit 0
@@ -296,7 +320,22 @@ case "$op" in
     ;;
   exec)
     command_line="$*"
-    if [[ $command_line == *'sub wget'* ]]; then printf '{"journalPending":0,"journalDropped":0}\n'
+    if [[ $command_line == *'sub wget'* ]]; then
+      case $MOCK_SCENARIO in
+        fetch-*)
+          pending=0; writing=0; uncertain=0; failed=false
+          case $MOCK_SCENARIO in
+            fetch-drain)
+              n=$(grep -c 'sub wget' "$MOCK_ACTIONS")
+              if [[ $n == 1 ]]; then writing=1; elif [[ $n == 2 ]]; then pending=1; fi ;;
+            fetch-uncertain) uncertain=1 ;;
+            fetch-failed) failed=true ;;
+            fetch-invalid) writing=true ;;
+            fetch-partial) printf '{"journalPending":0,"journalDropped":0,"fetchPending":0}\n'; exit 0 ;;
+          esac
+          printf '{"journalPending":0,"journalDropped":0,"fetchWrites":9,"fetchWriteErrors":0,"fetchRefused":0,"fetchPending":%s,"fetchWriting":%s,"fetchUncertain":%s,"fetchJournalFailed":%s}\n' "$pending" "$writing" "$uncertain" "$failed" ;;
+        *) printf '{"journalPending":0,"journalDropped":0}\n' ;;
+      esac
     elif [[ $command_line == *pg_dump* ]]; then
       if [[ ${MOCK_SCENARIO:-} == signal-during-backup ]]; then
         printf 'partial-pg-dump\n'
@@ -592,6 +631,42 @@ setup_case sub-build-fail; run_deploy; assert_status 38 sub-build-fail
 [[ $(<"$base/installed") == "$source_sha" ]]
 cmp "$case_root/old.env" "$base/go.env"
 assert_no_action 'compose|stop|'; assert_no_action 'compose|up|'
+
+setup_case changed-ui; run_deploy; assert_status 1 changed-ui
+grep -Fq 'candidate images changed before switching checkout' "$case_root/output"
+cmp "$case_root/old.env" "$base/go.env"
+assert_old_helper_allowed
+has_action 'compose|stop|'; has_action 'docker|start|'
+assert_no_action 'compose|down|'; assert_no_action 'compose|up|'
+printf 'PASS I3 replaced image blocked and existing services restored\n'
+
+for fault in fetch-uncertain fetch-failed fetch-invalid fetch-partial; do
+  setup_case "$fault"; run_deploy; assert_status 1 "$fault"
+  grep -Fq 'fetch journal' "$case_root/output"
+  cmp "$case_root/old.env" "$base/go.env"
+  assert_old_helper_allowed
+  has_action_text 'compose|stop|' 'stop frontend'
+  assert_no_action_text 'compose|stop|' 'stop sub'
+  assert_no_action 'compose|down|'; assert_no_action 'compose|up|'
+  has_action 'docker|start|'
+done
+setup_case fetch-drain; run_deploy; assert_status 0 fetch-drain
+[[ $(grep -c 'sub wget' "$MOCK_ACTIONS") == 3 ]]
+[[ $(grep -n 'sub wget' "$MOCK_ACTIONS" | tail -1 | cut -d: -f1) -lt $(action_line 'compose|stop|' 'stop sub') ]]
+[[ $(<"$base/installed") == "$target_sha" ]]
+printf 'PASS M2 writer and disk queue drain before upgrade, invalid history blocks switch\n'
+
+setup_case worker-image-drift; run_deploy; assert_status 1 worker-image-drift
+grep -Fq 'cannot resolve candidate images' "$case_root/output"
+assert_old_helper_allowed
+assert_no_action 'compose|build|'; assert_no_action 'compose|stop|'; assert_no_action 'compose|up|'
+
+setup_case mixed-ui; run_deploy; assert_status 1 mixed-ui
+grep -Fq 'candidate frontend image' "$case_root/output"
+cmp "$case_root/old.env" "$base/go.env"
+assert_old_helper_allowed
+assert_no_action 'compose|stop|'; assert_no_action 'compose|down|'; assert_no_action 'compose|up|'
+printf 'PASS I3 mismatched UI blocked before stopping existing services\n'
 
 setup_case sub-image-drift; run_deploy; assert_status 1 sub-image-drift
 grep -Fq 'cannot resolve candidate images' "$case_root/output"

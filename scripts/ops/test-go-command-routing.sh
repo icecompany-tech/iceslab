@@ -373,7 +373,7 @@ if [[ ${1:-} == info ]]; then exit 0; fi
 if [[ ${1:-} == ps ]]; then exit 0; fi
 if [[ ${1:-} == volume ]]; then exit 0; fi
 if [[ ${1:-} == image && ${2:-} == inspect ]]; then
-    [[ ${3:-} == --format && ${4:-} == '{{.Id}}' ]]
+    [[ ${3:-} == --format && ${4:-} == '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' ]]
     case $5 in
         iceslab-backend:*|iceslab-go-panel:*) role=backend; id=1 ;;
         iceslab-frontend:*|iceslab-go-web:*) role=frontend; id=2 ;;
@@ -385,7 +385,13 @@ if [[ ${1:-} == image && ${2:-} == inspect ]]; then
         { [[ ${MOCK_INSTALL_DRIFT_AFTER_PULL:-0} == 1 && "$role" == sub ]] && grep -Fxq pull "$MOCK_INSTALL_LOG"; }; then
         id=9
     fi
-    printf 'sha256:%064d\n' "$id"
+    service=$role
+    if [[ $role == backend ]]; then service=migrate; fi
+    rev=$MOCK_INSTALL_SHA
+    if [[ ${MOCK_MIXED_ROLE:-} == "$role" ]]; then rev="${rev:0:39}4"; fi
+    if [[ ${MOCK_WRONG_SERVICE:-} == "$role" ]]; then service=migrate; fi
+    if [[ ${MOCK_UNLABELED:-} == "$role" ]]; then rev=''; fi
+    printf 'sha256:%064d %s %s\n' "$id" "$rev" "$service"
     exit 0
 fi
 if [[ ${1:-} == run ]]; then
@@ -436,6 +442,14 @@ print(json.dumps({"services": services}))
 fi
 if [[ "$*" == *' config --quiet'* ]]; then exit 0; fi
 if [[ "$*" == *' build '* ]]; then
+    [[ "$*" == *' -f - build '* ]]
+    service=${@: -1}
+    /usr/bin/python3 -c '
+import json,sys
+name, revision = sys.argv[1:]
+assert json.load(sys.stdin) == {"services": {name: {"build": {"labels": {
+    "org.opencontainers.image.revision": revision, "io.iceslab.service": name}}}}}
+' "$service" "$MOCK_INSTALL_SHA"
     printf 'build:%s\n' "${@: -1}" >>"$MOCK_INSTALL_LOG"
     n=0; [[ -f "$MOCK_BUILD_COUNT" ]] && n=$(<"$MOCK_BUILD_COUNT"); printf '%s\n' "$((n + 1))" >"$MOCK_BUILD_COUNT"
     exit 0
@@ -539,6 +553,38 @@ grep -Fxq "GO_PANEL_IMAGE=iceslab-backend:$install_sha" "$install_root/go.env"
 grep -Fxq "GO_WEB_IMAGE=iceslab-frontend:$install_sha" "$install_root/go.env"
 grep -Fxq "GO_SUB_IMAGE=iceslab-sub:$install_sha" "$install_root/go.env"
 [[ $(stat -c %u "$install_root/tls/api/server.key") == 1000 && $(stat -c %u "$install_root/tls/sub/client.key") == 1001 ]]
+
+# I3: each image tag and ID still matches, but one build has a different
+# revision. The first read must fail before recording a prepared receipt.
+for bad_role in frontend backend sub; do
+    bad_root="$tmp/mixed-$bad_role"
+    : >"$MOCK_INSTALL_LOG"
+    if output=$(MOCK_BUILD_COUNT="$tmp/count-$bad_role" GO_INSTALL_ROOT="$bad_root" MOCK_MIXED_ROLE="$bad_role" GO_PREPARE_ONLY=1 bash "$tmp/install-go-standalone.sh" 2>&1); then
+        printf 'FAIL install accepted mixed %s\n' "$bad_role" >&2
+        exit 1
+    else
+        [[ $? == 1 && "$output" == *'cannot verify built'* ]]
+    fi
+    [[ ! -e "$bad_root/prepared" && ! -e "$bad_root/prepared.meta" && ! -e "$bad_root/installed" && ! -e "$MOCK_WRITERS_STARTED" ]]
+    ! grep -Eq '^(pull|uid:|up)' "$MOCK_INSTALL_LOG" || exit 1
+done
+: >"$MOCK_INSTALL_LOG"
+if output=$(MOCK_MIXED_ROLE=frontend bash "$SCRIPT_DIR/../install-go.sh" 2>&1); then
+    echo 'FAIL resume accepted mixed frontend' >&2
+    exit 1
+else
+    [[ $? == 1 && "$output" == *'prepared image ID mismatch'* ]]
+fi
+[[ ! -s "$MOCK_INSTALL_LOG" && ! -e "$MOCK_WRITERS_STARTED" ]]
+for key in MOCK_WRONG_SERVICE MOCK_UNLABELED; do
+    if output=$(env "$key=frontend" bash "$SCRIPT_DIR/../install-go.sh" 2>&1); then
+        exit 1
+    else
+        [[ $? == 1 && "$output" == *'prepared image ID mismatch'* ]]
+    fi
+    [[ ! -s "$MOCK_INSTALL_LOG" && ! -e "$MOCK_WRITERS_STARTED" ]]
+done
+printf 'PASS I3 mixed revisions blocked at install and resume\n'
 
 # A complete prepare receipt cannot be resumed through a changed tag, ID or SHA.
 cp "$install_root/go.env" "$tmp/prepared-env"

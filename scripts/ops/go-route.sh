@@ -1,6 +1,23 @@
 #!/usr/bin/env bash
-# Side-effect-free installation router. It never starts, stops, inspects, or
-# removes a service; callers decide what to do with the returned state.
+# Sourcing this file has no side effects. Callers explicitly request local
+# image inspection or installation state before acting.
+
+# Use a build-only overlay so older Dockerfiles need no new build args.
+# These labels bind the local artifact to a checkout and role, not a signature.
+go_build_overlay() {
+    local service=$1 revision=$2
+    [[ $revision =~ ^[0-9a-f]{40}$ && $service =~ ^(migrate|frontend|sub)$ ]] || return 1
+    printf '{"services":{"%s":{"build":{"labels":{"org.opencontainers.image.revision":"%s","io.iceslab.service":"%s"}}}}}\n' "$service" "$revision" "$service"
+}
+
+# Inspect ID and both labels in one read of the tag.
+go_local_image_id() {
+    local ref=$1 service=$2 revision=$3 row id
+    row=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' "$ref") || return 1
+    id=${row%% *}
+    [[ $id =~ ^sha256:[0-9a-f]{64}$ && $row == "$id $revision $service" ]] || return 1
+    printf '%s\n' "$id"
+}
 
 go_install_present() {
     local root=${1:?go install root}

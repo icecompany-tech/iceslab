@@ -22,7 +22,9 @@ if [[ ${1:-} == image && ${2:-} == inspect ]]; then
         exit 1
     fi
     if [[ ${5:-} == '{{index .Config.Labels "org.opencontainers.image.revision"}}' ]]; then
-        if [[ ${MOCK_MODE:-} == mismatch && $image == iceslab-backend ]]; then
+        if [[ ${MOCK_MODE:-} == mixed-ui && $image == iceslab-frontend && $ref == *@sha256:* ]]; then
+            printf '%s8\n' "${MOCK_SHA:0:39}"
+        elif [[ ${MOCK_MODE:-} == mismatch && $image == iceslab-backend ]]; then
             printf '0000000000000000000000000000000000000000\n'
         else
             printf '%s\n' "$MOCK_SHA"
@@ -106,4 +108,20 @@ GO_PANEL_IMAGE=bad GO_WEB_IMAGE=bad GO_SUB_IMAGE=bad GO_NODE_IMAGE=bad \
 sed 's#GO_WEB_IMAGE=.*#GO_WEB_IMAGE=ghcr.io/icecompany-tech/iceslab-frontend@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff#' \
     "$compose_env" >"$tmp/bad-compose.env"
 run_expect_fail bash "$root/scripts/ops/go-images.sh" config arch-go07 "$tmp/bad-compose.env"
+# The short tag is identical. Only the final digit of the frontend's
+# full revision differs, and the last verified environment must survive.
+printf 'keep\n' >"$tmp/last-good.env"
+for mode in verify pull config; do
+    case $mode in
+        verify) args=(verify "$sha") ;;
+        pull) args=(pull "$sha" "$tmp/last-good.env") ;;
+        config) args=(config arch-go07 "$compose_env") ;;
+    esac
+    if output=$(MOCK_MODE=mixed-ui bash "$root/scripts/ops/go-images.sh" "${args[@]}" 2>&1); then
+        printf 'mixed UI unexpectedly accepted by %s\n' "$mode" >&2
+        exit 1
+    fi
+    [[ $output == *'web digest revision'* && $output != *'PASS'* && $(<"$tmp/last-good.env") == keep ]]
+done
+printf 'PASS I3 GHCR mixed UI blocked by verify, pull and config\n'
 printf 'go-images-test=PASS\n'

@@ -594,7 +594,7 @@ do_uninstall() {
   done
   rm -f /etc/systemd/system/hysteria.service
   rm -rf /etc/systemd/system/hysteria.service.d
-  rm -f /etc/hysteria/config.yaml
+  rm -f /etc/hysteria/config.yaml /run/iceslab-hysteria/config.yaml
   rm -f /etc/xray/config.json
 
   # Port-hopping cleanup. Stopping the systemd unit fires its ExecStop=
@@ -1010,7 +1010,7 @@ legacy_primary_env() {
     hysteria)
       {
         echo "HYSTERIA_BINARY=/usr/local/bin/hysteria"
-        echo "HYSTERIA_CONFIG=/etc/hysteria/config.yaml"
+        echo "HYSTERIA_CONFIG=/run/iceslab-hysteria/config.yaml"
         echo "HYSTERIA_AUTH_PORT=9000"
         echo "HYSTERIA_STATS_LISTEN=127.0.0.1:9999"
         echo "HYSTERIA_STATS_SECRET=$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -1759,6 +1759,11 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=${ENV_FILE}
+# A crashed writer must not leave an unacknowledged YAML for the next
+# agent instance or the systemd-managed Hysteria server to pick up.
+RuntimeDirectory=iceslab-hysteria
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
 # Keep an in-place binary rollback from silently discarding AWG tombstones.
 ExecStartPre=:/bin/sh -ec 'enrolled=0; for f in /etc/amnezia/amneziawg/awg0.state.json /etc/amnezia/amneziawg/awg3.state.json; do [ ! -L "\$f" ] || exit 1; [ -e "\$f" ] || continue; [ -f "\$f" ] || exit 1; if LC_ALL=C /usr/bin/grep -sF deviceJournal "\$f" >/dev/null; then enrolled=1; elif [ \$? -ne 1 ]; then exit 1; fi; done; if [ "\$enrolled" = 1 ] || [ -e /etc/amnezia/amneziawg/device-scope.json ] || [ -L /etc/amnezia/amneziawg/device-scope.json ]; then exec /usr/bin/env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file supports-awg-device-journal-v1; fi'
 ExecStart=/usr/local/bin/iceslab-node
@@ -1838,12 +1843,13 @@ if core_ok hysteria; then
 [Unit]
 Description=Hysteria 2 server (run by iceslab-node)
 After=network-online.target iceslab-node.service
+BindsTo=iceslab-node.service
 Wants=network-online.target
-ConditionPathExists=/etc/hysteria/config.yaml
+ConditionPathExists=/run/iceslab-hysteria/config.yaml
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/hysteria server -c /etc/hysteria/config.yaml
+ExecStart=/usr/local/bin/hysteria server -c /run/iceslab-hysteria/config.yaml
 Restart=always
 RestartSec=5
 LimitNOFILE=1048576
