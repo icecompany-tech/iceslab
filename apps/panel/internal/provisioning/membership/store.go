@@ -42,10 +42,20 @@ func NewQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error) {
 // Enqueue every committed change. Deduplicating against a running job can lose
 // an edit that commits between the worker's read and River's completion.
 func (q *Queue) EnqueueMembership(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
-	if err := invalidateDeniedAWGGrants(ctx, tx, userID); err != nil {
+	return q.enqueue(ctx, tx, Changed{UserID: userID})
+}
+
+// EnqueueCredentialChange also expedites withdrawal of the old credentials
+// for an active user. A subscription URL change alone does not qualify.
+func (q *Queue) EnqueueCredentialChange(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	return q.enqueue(ctx, tx, Changed{UserID: userID, CredentialsChanged: true})
+}
+
+func (q *Queue) enqueue(ctx context.Context, tx pgx.Tx, change Changed) error {
+	if err := invalidateDeniedAWGGrants(ctx, tx, change.UserID); err != nil {
 		return err
 	}
-	_, err := q.client.InsertTx(ctx, tx, Changed{UserID: userID}, &river.InsertOpts{Queue: queueName})
+	_, err := q.client.InsertTx(ctx, tx, change, &river.InsertOpts{Queue: queueName})
 	if err != nil {
 		return fmt.Errorf("enqueue membership change: %w", err)
 	}
@@ -81,7 +91,7 @@ func (w *fanoutWorker) Work(ctx context.Context, job *river.Job[Changed]) error 
 			if err != nil {
 				return fmt.Errorf("insert node jobs: %w", err)
 			}
-			if err := enqueueDeferredNodes(ctx, tx, client, inserted); err != nil {
+			if err := reconcileDeferredNodes(ctx, tx, client, job.Args, inserted); err != nil {
 				return err
 			}
 		}
@@ -114,35 +124,82 @@ func liveNodeJobOptions() river.InsertOpts {
 	}
 }
 
+func unsupportedRetry(result *rivertype.JobInsertResult) bool {
+	return result.UniqueSkippedAsDuplicate && pendingUnsupported(result.Job)
+}
+
+func pendingUnsupported(row *rivertype.JobRow) bool {
+	if row.State != rivertype.JobStateScheduled || row.Attempt >= row.MaxAttempts {
+		return false
+	}
+	var meta struct {
+		Output deliveryResult `json:"output"`
+	}
+	return json.Unmarshal(row.Metadata, &meta) == nil && meta.Output.State == "agent-unsupported" &&
+		meta.Output.Revision > 0 && meta.Output.Action == ""
+}
+
 func blockedOnLastAttempt(result *rivertype.JobInsertResult) bool {
 	return result.UniqueSkippedAsDuplicate && result.Job.Attempt >= result.Job.MaxAttempts
 }
 
 const deferredNodeDelay = 5 * time.Second
 
-// This job represents only the pair whose old child may still be running on
-// its last attempt. Other children can commit with the parent immediately.
+// Exhausted jobs need a successor. For an in-flight withdrawal, observe
+// just the conflicting attempt and never create a successor on completion.
 type nodeChangeAfter struct {
 	NodeChange
-	BlockedBy int64 `json:"blockedByJobId"`
+	BlockedBy    int64 `json:"blockedByJobId"`
+	WatchAttempt int64 `json:"watchAttempt,omitempty"`
 }
 
 func (nodeChangeAfter) Kind() string { return "membership_node_after" }
 
-func enqueueDeferredNodes(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], inserted []*rivertype.JobInsertResult) error {
+func reconcileDeferredNodes(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], change Changed, inserted []*rivertype.JobInsertResult) error {
 	opts := liveNodeJobOptions()
 	opts.ScheduledAt = time.Now().Add(deferredNodeDelay)
 	var deferred []river.InsertManyParams
+	expedite, checked := change.CredentialsChanged, change.CredentialsChanged
 	for _, result := range inserted {
-		if !blockedOnLastAttempt(result) {
+		if !result.UniqueSkippedAsDuplicate {
 			continue
+		}
+		row := result.Job
+		var watch int64
+		if !blockedOnLastAttempt(result) {
+			if row.State != rivertype.JobStateRunning && !unsupportedRetry(result) {
+				continue
+			}
+			if !checked {
+				withdraw, err := subscribers.NeedsAccountWithdrawal(ctx, tx, change.UserID, time.Now())
+				if err != nil {
+					return err
+				}
+				expedite, checked = withdraw, true
+			}
+			if !expedite {
+				continue
+			}
+			if row.State == rivertype.JobStateScheduled {
+				// InsertManyTx locks the conflicting row until commit.
+				if _, err := client.JobRetryTx(ctx, tx, row.ID); err != nil {
+					return fmt.Errorf("advance pending membership withdrawal: %w", err)
+				}
+				continue
+			}
+			// Work releases membership locks before River persists a snooze.
+			// Wait outside the fanout transaction for that specific outcome.
+			if row.AttemptedAt == nil || row.AttemptedAt.UnixMicro() <= 0 {
+				return errors.New("running node delivery has no attempt timestamp")
+			}
+			watch = row.AttemptedAt.UnixMicro()
 		}
 		var pair NodeChange
 		if err := json.Unmarshal(result.Job.EncodedArgs, &pair); err != nil {
 			return fmt.Errorf("read blocked node delivery: %w", err)
 		}
 		deferred = append(deferred, river.InsertManyParams{
-			Args:       nodeChangeAfter{NodeChange: pair, BlockedBy: result.Job.ID},
+			Args:       nodeChangeAfter{NodeChange: pair, BlockedBy: row.ID, WatchAttempt: watch},
 			InsertOpts: &opts,
 		})
 	}
@@ -161,14 +218,26 @@ type nodeAfterWorker struct {
 
 func (w *nodeAfterWorker) Work(ctx context.Context, job *river.Job[nodeChangeAfter]) error {
 	client := river.ClientFromContext[pgx.Tx](ctx)
-	if err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-		opts := liveNodeJobOptions()
-		result, err := client.InsertTx(ctx, tx, job.Args.NodeChange, &opts)
-		if err != nil {
-			return fmt.Errorf("retry deferred node enqueue: %w", err)
-		}
-		if blockedOnLastAttempt(result) {
-			return fmt.Errorf("waiting for exhausted node delivery: %w", river.JobSnooze(deferredNodeDelay))
+	opts := pgx.TxOptions{}
+	if job.Args.WatchAttempt != 0 {
+		// JobRetryTx may retry a completed row. A concurrent state change
+		// after JobGetTx must abort this transaction instead.
+		opts.IsoLevel = pgx.RepeatableRead
+	}
+	if err := pgx.BeginTxFunc(ctx, w.pool, opts, func(tx pgx.Tx) error {
+		if job.Args.WatchAttempt != 0 {
+			if err := retryObservedWithdrawal(ctx, tx, client, job.Args); err != nil {
+				return err
+			}
+		} else {
+			opts := liveNodeJobOptions()
+			result, err := client.InsertTx(ctx, tx, job.Args.NodeChange, &opts)
+			if err != nil {
+				return fmt.Errorf("retry deferred node enqueue: %w", err)
+			}
+			if blockedOnLastAttempt(result) {
+				return fmt.Errorf("waiting for exhausted node delivery: %w", river.JobSnooze(deferredNodeDelay))
+			}
 		}
 		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
 			return fmt.Errorf("complete deferred node enqueue: %w", err)
@@ -180,13 +249,48 @@ func (w *nodeAfterWorker) Work(ctx context.Context, job *river.Job[nodeChangeAft
 	return nil
 }
 
+func retryObservedWithdrawal(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], watch nodeChangeAfter) error {
+	row, err := client.JobGetTx(ctx, tx, watch.BlockedBy)
+	if errors.Is(err, rivertype.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read observed node delivery: %w", err)
+	}
+	if !watch.matches(row) {
+		return nil
+	}
+	if row.State == rivertype.JobStateRunning {
+		return fmt.Errorf("waiting for node delivery outcome: %w", river.JobSnooze(deferredNodeDelay))
+	}
+	if pendingUnsupported(row) {
+		if _, err := client.JobRetryTx(ctx, tx, row.ID); err != nil {
+			return fmt.Errorf("advance observed withdrawal: %w", err)
+		}
+	}
+	return nil
+}
+
+func (watch nodeChangeAfter) matches(row *rivertype.JobRow) bool {
+	if row.ID != watch.BlockedBy || row.Kind != (NodeChange{}).Kind() || row.Queue != queueName ||
+		row.AttemptedAt == nil || watch.WatchAttempt <= 0 || row.AttemptedAt.UnixMicro() != watch.WatchAttempt {
+		return false
+	}
+	var pair NodeChange
+	return json.Unmarshal(row.EncodedArgs, &pair) == nil && pair == watch.NodeChange
+}
+
 func Run(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	return runMemberships(ctx, pool, logger, &nodeWorker{pool: pool, logger: logger})
+}
+
+func runMemberships(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, delivery river.Worker[NodeChange]) error {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &fanoutWorker{pool: pool})
-	river.AddWorker(workers, &nodeWorker{pool: pool, logger: logger})
+	river.AddWorker(workers, delivery)
 	river.AddWorker(workers, &nodeAfterWorker{pool: pool})
 	river.AddWorker(workers, &entryRosterSweeper{pool: pool})
 	river.AddWorker(workers, &entryRosterProbeWorker{pool: pool})
@@ -200,7 +304,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("initialize membership workers: %w", err)
 	}
-	if err = client.Start(ctx); err != nil {
+	if err = client.Start(fleet.WithProfileLifetime(ctx)); err != nil {
 		return fmt.Errorf("start membership workers: %w", err)
 	}
 	<-ctx.Done()
@@ -1274,7 +1378,7 @@ func (w *inboundSyncWorker) deliver(ctx context.Context, job *river.Job[inboundS
 			return failInbound(ctx, conn, node, snap.revision, "ownership-unconfirmed", "Agent ownership or boot epoch changed during roster delivery")
 		}
 	}
-	return confirmInbound(ctx, conn, job, snap)
+	return confirmInbound(ctx, conn, job, snap, ack.RetirementGeneration)
 }
 
 func failInbound(ctx context.Context, conn *pgxpool.Conn, node uuid.UUID, rev int64, code, message string) error {
@@ -1294,7 +1398,7 @@ type inboundFailure string
 
 func (f inboundFailure) Error() string { return string(f) }
 
-func confirmInbound(ctx context.Context, conn *pgxpool.Conn, job *river.Job[inboundSync], snap inboundSnapshot) error {
+func confirmInbound(ctx context.Context, conn *pgxpool.Conn, job *river.Job[inboundSync], snap inboundSnapshot, generation uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		rows, err := sqlcgen.New(tx).ConfirmInboundRevision(ctx, sqlcgen.ConfirmInboundRevisionParams{
 			NodeID: job.Args.NodeID, Revision: snap.revision, BuiltAt: snap.built,
@@ -1306,6 +1410,16 @@ func confirmInbound(ctx context.Context, conn *pgxpool.Conn, job *river.Job[inbo
 		if rows == 0 {
 			state = "inactive-or-current"
 		} else {
+			// The on-node stop, the revision and the job outcome form one
+			// receipt. A late confirmation cannot replace a newer receipt:
+			// ConfirmInboundRevision only advances the locked node row.
+			if generation != uuid.Nil && snap.request.Inbounds != nil && len(snap.request.Inbounds) == 0 {
+				if err := sqlcgen.New(tx).RecordInboundRetirement(ctx, sqlcgen.RecordInboundRetirementParams{
+					NodeID: job.Args.NodeID, Revision: snap.revision, Target: snap.address, BuiltAt: snap.built, Generation: generation,
+				}); err != nil {
+					return fmt.Errorf("store inbound retirement: %w", err)
+				}
+			}
 			var chainSent *time.Time
 			if snap.request.Chain != nil {
 				chainSent = new(time.Now().UTC().Truncate(time.Millisecond))

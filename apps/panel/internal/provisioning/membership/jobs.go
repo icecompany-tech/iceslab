@@ -8,6 +8,8 @@ const schemaName = "panel"
 
 type Changed struct {
 	UserID uuid.UUID `json:"userId"`
+	// A scheduling hint only. Node jobs always read authoritative credentials.
+	CredentialsChanged bool `json:"credentialsChanged,omitempty"`
 }
 
 func (Changed) Kind() string { return "membership_reconcile" }
