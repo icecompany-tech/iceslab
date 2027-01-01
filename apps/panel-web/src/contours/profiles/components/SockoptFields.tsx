@@ -36,6 +36,7 @@ function NodesReach({ profileId }: { profileId: string | null }) {
         ))}
       </ul>
       {/* Paper b9/profiles.md «Подсказка «не знаю»»: only when some node did not say. */}
+      <p className={styles.unitHint}>{words.tcpCapabilityHint}</p>
       {rows.some((r) => r.reach === 'unknown') && <p className={styles.unitHint}>{words.tcpUnknownHint}</p>}
     </>
   )

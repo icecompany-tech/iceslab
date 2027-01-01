@@ -26,6 +26,7 @@ import { inboundWords } from '@/contours/profiles/console/inboundWords'
 import { useDict, useLocale } from '@/lib/i18n'
 import { guardedLeave, useLeaveGuard } from '@/lib/leaveGuard'
 import { failureText } from '@/lib/net/messages'
+import { hostSelectionRequired } from '@/lib/net/removalRefusal'
 import type { Profile, ProfileConsoleExamples, ProfileKeyImpact, RevisionSource, TestConnectResult } from '@/lib/old/profiles'
 import { Banner } from '@/ui/Banner/Banner'
 import { Button } from '@/ui/Button/Button'
@@ -262,6 +263,7 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
   const [destError, setDestError] = useState<string | null>(null)
   const [keyAsk, setKeyAsk] = useState<KeyAsk>(null)
   const [deleting, setDeleting] = useState(false)
+  const [removeRefusal, setRemoveRefusal] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   const submitBusy = useRef(false)
   const keypair = useKeypair()
@@ -421,7 +423,13 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         return
       }
     }
-    toast.show(isEdit ? words.saved : words.createdDone(saved.name))
+    const tcpChanged = SOCKOPT_FIELDS.some(({ field }) => submitted[field].trim() !== initial[field].trim())
+    // XHTTP changes the core's mandatory TCP defaults even when the three inputs
+    // are visually empty. Leaving or entering XHTTP therefore also needs the
+    // explicit node-sync warning.
+    const xhttpTransportChanged = initial.xrayNetwork !== submitted.xrayNetwork && (initial.xrayNetwork === 'xhttp' || submitted.xrayNetwork === 'xhttp')
+    if (tcpChanged || xhttpTransportChanged) toast.show(words.savedTcp, 'partial')
+    else toast.show(isEdit ? words.saved : words.createdDone(saved.name))
     onDone(saved)
   }
 
@@ -782,16 +790,24 @@ function ProfileForm({ profile, onDone, reviewConsole, examples, reload }: { rev
         <Confirm
           title={words.deleteTitle(profile.name)}
           labels={{ confirm: words.delete, cancel: words.cancel }}
-          state={{ busy: remove.isPending, error: remove.error ? failureText(remove.error, locale) : null }}
-          onClose={() => setDeleting(false)}
-          onConfirm={() =>
+          state={{ busy: remove.isPending, error: removeRefusal ?? (remove.error ? failureText(remove.error, locale) : null) }}
+          onClose={() => { if (!remove.isPending) { setRemoveRefusal(null); setDeleting(false) } }}
+          onConfirm={() => {
+            setRemoveRefusal(null)
             remove.mutate(profile.id, {
               onSuccess: () => {
                 toast.show(words.deleted(profile.name))
                 void navigate('/profiles')
               },
+              onError: (err) => {
+                const affected = hostSelectionRequired(err)
+                if (affected) {
+                  const labels = affected.map((id) => squads.data?.find((squad) => squad.id === id)?.name ?? id).join(', ')
+                  setRemoveRefusal(words.deleteLastHost(labels))
+                }
+              },
             })
-          }
+          }}
         >
           {(profile.bindingCount ?? 0) > 0 ? words.deleteWithHosts(profile.bindingCount ?? 0) : words.deleteSafe}
         </Confirm>

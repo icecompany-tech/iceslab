@@ -5,6 +5,17 @@ import { randomAwgHeaders, TSPU_PRESET } from '@/contours/profiles/lib/awgPreset
 import { profileAwgGeneration } from '@/lib/old/awg';
 import { sockoptFromConfig } from '@/contours/profiles/lib/xraySockopt';
 
+/** The API accepts SplitHTTP as a legacy spelling and returns it from old rows. */
+export function normalizeXrayNetwork(value: unknown): FormValues['xrayNetwork'] {
+  if (typeof value !== 'string') return 'raw';
+  const network = value.toLowerCase();
+  if (network === 'xhttp' || network === 'splithttp') return 'xhttp';
+  // Keep the old parser's pass-through behavior for values this form does not
+  // understand. The server will reject them; silently changing them to raw
+  // could rewrite transport on an unrelated save.
+  return value as FormValues['xrayNetwork'];
+}
+
 export function defaults(profile: Profile | null): FormValues {
   // A new profile gets its own H1..H4 (A-286): left empty they were sent as
   // 0 and refused. An edit seeds what is stored, below.
@@ -123,7 +134,7 @@ export function defaults(profile: Profile | null): FormValues {
         xrayRealityFallbackUpstream: (cfg.realityFallbackUpstream as string) ?? '',
         xrayFlow: (cfg.flow as string) ?? base.xrayFlow,
         xrayFingerprint: (cfg.fingerprint as string) ?? base.xrayFingerprint,
-        xrayNetwork: ((cfg.network as 'raw' | 'xhttp' | 'ws' | 'grpc' | 'httpupgrade' | 'kcp') ?? 'raw'),
+        xrayNetwork: normalizeXrayNetwork(cfg.network),
         xrayPath: (cfg.path as string) ?? '',
         xrayHostHeader: (cfg.host as string) ?? '',
         xrayServiceName: (cfg.serviceName as string) ?? '',

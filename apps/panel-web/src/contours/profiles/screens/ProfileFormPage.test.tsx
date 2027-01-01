@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProfileFormPage from '@/contours/profiles/screens/ProfileFormPage'
 import { LocaleProvider } from '@/lib/i18n'
 import { renderApp, stubServer } from '@/test/app'
+import { ToastContext } from '@/ui/Toast/useToast'
 
 const xray = { id: 'p1', name: 'vless-1', protocol: 'xray', engine: null, effectiveEngine: 'xray', description: null, enabled: true, awgProtocol: null, bindingCount: 2, userCount: 12, config: { realityDest: 'www.cloudflare.com:443', realityServerNames: ['www.cloudflare.com'], realityShortIds: ['ab'], realityPrivateKey: 'priv', realityPublicKey: 'pub', network: 'raw', security: 'reality', subprotocol: 'vless', flow: 'xtls-rprx-vision', fingerprint: 'firefox', realityMode: 'steal-others' } }
 
@@ -177,9 +178,10 @@ describe('ProfileFormPage', () => {
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Дополнительно/ }))
     const nodes = await screen.findByRole('list', { name: 'Ноды профиля' })
-    await waitFor(() => expect(nodes.textContent).toMatch(/de-01: агент применит/))
-    expect(nodes.textContent).toMatch(/nl-02: агент этой ноды опцию не применит/)
-    expect(nodes.textContent).toMatch(/kz-01: не знаю, агент не сообщил/)
+    await waitFor(() => expect(nodes.textContent).toMatch(/de-01: агент поддерживает/))
+    expect(nodes.textContent).toMatch(/nl-02: агент этой ноды не поддерживает опцию/)
+    expect(nodes.textContent).toMatch(/kz-01: поддержка не подтверждена/)
+    expect(screen.getByText(/Эти строки показывают только поддержку TCP-полей ядром/)).toBeTruthy()
     expect(screen.getByText('Где «не знаю», обновите агент ноды до v0.4.0: старый агент об этих полях не сообщает.')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Проверка соединения: интервал'), { target: { value: '10' } })
     const save = screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
@@ -220,6 +222,101 @@ describe('ProfileFormPage', () => {
     const config = (api.writes()[0]?.body as { config: object }).config
     expect(config).toMatchObject({ network: 'xhttp', tcpUserTimeout: 120000, tcpKeepAliveIdle: 120 })
     expect(config).not.toHaveProperty('tcpKeepAliveInterval')
+  })
+
+  it('N3: a stored SplitHTTP profile is read as xhttp and keeps mode and padding on an unrelated edit', async () => {
+    const stored = { ...xray, config: { ...xray.config, network: 'xhttp', xhttpMode: 'packet-up', xhttpPaddingBytes: '100-200', tcpUserTimeout: 120000, tcpKeepAliveIdle: 120, tcpKeepAliveInterval: 30 } }
+    const s = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: stored },
+      'POST /api/profiles/p1/test-connect': { body: { results: [] } },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Транспорт/ }))
+    expect((screen.getByRole('radio', { name: /xhttp/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Режим xhttp') as HTMLSelectElement).value).toBe('packet-up')
+    expect((screen.getByLabelText('Padding xhttp (байты)') as HTMLInputElement).value).toBe('100-200')
+    fireEvent.change(screen.getByLabelText('Path'), { target: { value: '/edited-path' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles/p1')).toBe(true))
+    const config = (s.writes().find((w) => w.path === '/api/profiles/p1')?.body as { config: Record<string, unknown> }).config
+    expect(config).toMatchObject({ network: 'xhttp', xhttpMode: 'packet-up', xhttpPaddingBytes: '100-200' })
+  })
+
+  it.each(['SplitHTTP', 'splithttp', 'XHTTP', 'xhttp'] as const)('N3: normalizes stored network alias %s and writes canonical xhttp with its server fields', async (network) => {
+    const stored = { ...xray, config: { ...xray.config, security: 'none', network, xhttpMode: 'stream-up', xhttpPaddingBytes: '200-400', tcpUserTimeout: 120000, tcpKeepAliveIdle: 120, tcpKeepAliveInterval: 30 } }
+    const s = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: stored },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Транспорт/ }))
+    expect((screen.getByRole('radio', { name: /xhttp/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Режим xhttp') as HTMLSelectElement).value).toBe('stream-up')
+    expect((screen.getByLabelText('Padding xhttp (байты)') as HTMLInputElement).value).toBe('200-400')
+    fireEvent.change(screen.getByLabelText('Path'), { target: { value: '/alias-path' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles/p1')).toBe(true))
+    const config = (s.writes().find((w) => w.path === '/api/profiles/p1')?.body as { config: Record<string, unknown> }).config
+    expect(config).toMatchObject({ network: 'xhttp', xhttpMode: 'stream-up', xhttpPaddingBytes: '200-400', path: '/alias-path', tcpUserTimeout: 120000, tcpKeepAliveIdle: 120, tcpKeepAliveInterval: 30 })
+  })
+
+  it('N3: does not silently turn an unknown stored transport into raw on an unrelated config edit', async () => {
+    const stored = { ...xray, config: { ...xray.config, security: 'none', network: 'future-transport' } }
+    const s = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: stored },
+    })
+    page()
+    await userEvent.click(await screen.findByRole('button', { name: /Дополнительно/ }))
+    await userEvent.selectOptions(screen.getByLabelText('Отпечаток'), 'safari')
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles/p1')).toBe(true))
+    const config = (s.writes().find((w) => w.path === '/api/profiles/p1')?.body as { config: Record<string, unknown> }).config
+    expect(config.network).toBe('future-transport')
+    expect(config.network).not.toBe('raw')
+  })
+
+  it('N3: entering XHTTP with empty TCP fields warns that node synchronization is unconfirmed', async () => {
+    const stored = { ...xray, config: { ...xray.config, security: 'none', network: 'raw' } }
+    const saved = { ...stored, config: { ...stored.config, network: 'xhttp' } }
+    const s = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: saved },
+    })
+    const toast = { show: vi.fn() }
+    renderApp(
+      <ToastContext.Provider value={toast}>
+        <Routes><Route path="/profiles/:id" element={<ProfileFormPage />} /></Routes>
+      </ToastContext.Provider>,
+      { route: '/profiles/p1' },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Транспорт/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /xhttp/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles/p1')).toBe(true))
+    expect(toast.show).toHaveBeenCalledWith(expect.stringMatching(/Профиль сохранён в панели/), 'partial')
+  })
+
+  it('N3: leaving XHTTP with empty TCP fields also warns about node synchronization', async () => {
+    const stored = { ...xray, config: { ...xray.config, security: 'none', network: 'xhttp', xhttpMode: 'stream-up', xhttpPaddingBytes: '200-400' } }
+    const saved = { ...stored, config: { ...stored.config, network: 'raw', xhttpMode: undefined, xhttpPaddingBytes: undefined } }
+    const s = server({
+      'GET /api/profiles': { body: { profiles: [stored] } },
+      'PUT /api/profiles/p1': { body: saved },
+    })
+    const toast = { show: vi.fn() }
+    renderApp(
+      <ToastContext.Provider value={toast}>
+        <Routes><Route path="/profiles/:id" element={<ProfileFormPage />} /></Routes>
+      </ToastContext.Provider>,
+      { route: '/profiles/p1' },
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Транспорт/ }))
+    await userEvent.click(screen.getByRole('radio', { name: /^raw/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(s.writes().some((w) => w.path === '/api/profiles/p1')).toBe(true))
+    expect(toast.show).toHaveBeenCalledWith(expect.stringMatching(/Профиль сохранён в панели/), 'partial')
   })
 
   it('T17: English Raw XHTTP rejects an explicit zero on Ctrl+S and accepts the required value', async () => {
@@ -263,21 +360,21 @@ describe('ProfileFormPage', () => {
     expect(s.writes()).toEqual([])
   })
 
-  it('F-34: a SOCKS5 profile with stored timeouts says they are kept and in force', async () => {
+  it('F-34: a SOCKS5 profile with stored timeouts does not claim node application', async () => {
     const socks = { ...xray, config: { subprotocol: 'socks', security: 'none', network: 'raw', tcpKeepAliveIdle: 30 } }
     server({ 'GET /api/profiles': { body: { profiles: [socks, awg] } } })
     page()
     // The step titled SOCKS5, not «Протокол» whose value reads SOCKS5.
     const step = (await screen.findAllByRole('button', { name: /^SOCKS5/ })).find((b) => b.hasAttribute('aria-expanded'))
     if (step?.getAttribute('aria-expanded') === 'false') await userEvent.click(step)
-    await screen.findByText(/Таймауты TCP сохранены и действуют: первая проверка через 30 с/)
+    await screen.findByText(/Таймауты TCP сохранены в профиле: первая проверка через 30 с\. Применение нодой не подтверждено/)
   })
 
-  it('Bk-170: a profile on no node says which agent applies the fields', async () => {
+  it('Bk-170: a profile on no node says support is not application', async () => {
     server()
     page()
     await userEvent.click(await screen.findByRole('button', { name: /Дополнительно/ }))
-    await screen.findByText(/Поля применит агент v0.4.0 и новее/)
+    await screen.findByText(/Это сохранение в панели, а применение нодой здесь не подтверждается/)
     expect(screen.queryByText(/Где «не знаю»/)).toBeNull()
   })
 
@@ -346,6 +443,20 @@ describe('ProfileFormPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Удалить профиль' }))
     expect((await screen.findByRole('dialog')).textContent).toMatch(/Профиль стоит на нодах: 2/)
     expect(s.writes()).toEqual([])
+  })
+
+  it('U2: profile deletion names affected squads from the server refusal', async () => {
+    const s = server({
+      'DELETE /api/profiles/p1': { status: 409, body: { error: 'HOST_SELECTION_REQUIRED', message: 'Update the affected squads first.', squadIds: ['s1', 's2'] } },
+      'GET /api/squads': { body: { squads: [{ id: 's1', name: 'premium', hostIds: [], profileIds: ['p1'], memberCount: 1, description: null, hwidDeviceLimit: null }] } },
+    })
+    page()
+    const dialog = await screen.findByRole('button', { name: 'Удалить профиль' })
+    await userEvent.click(dialog)
+    const confirm = await screen.findByRole('dialog')
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Удалить профиль' }))
+    await screen.findByText(/premium.*s2/)
+    expect(s.writes()).toHaveLength(1)
   })
 
   it('F-32: squads still loading close the delete with the reason', async () => {

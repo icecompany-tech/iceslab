@@ -196,8 +196,8 @@ function xraySteps(props: StepProps, { words, cfg }: Words): StepDef[] {
 
 function plainSteps(props: StepProps, { words, cfg }: Words): StepDef[] {
   const socks = props.values.xraySubprotocol === 'socks'
-  // F-34: the server keeps the TCP options of a profile moved to SOCKS5 or HTTP and the agent draws
-  // them there too, so the screen says they are in force rather than hiding them.
+  // F-34: the server keeps the TCP options of a profile moved to SOCKS5 or HTTP. Show the
+  // stored values without claiming that a node has applied them.
   const kept = keptSockopt(props.values)
   return [
     {
