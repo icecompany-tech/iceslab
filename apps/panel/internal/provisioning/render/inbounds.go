@@ -140,12 +140,16 @@ func baseProfileRules(raw json.RawMessage) (json.RawMessage, error) {
 	if len(kept) == 0 || json.Unmarshal(kept[len(kept)-1], &trap) != nil || trap.OutboundTag != "blocked" || trap.VlessRoute == "" {
 		return nil, fmt.Errorf("missing handover trap")
 	}
-	b, e := json.Marshal(kept)
-	if e != nil {
-		return nil, e
+	b, err := json.Marshal(kept)
+	if err != nil {
+		return nil, fmt.Errorf("encode handover rules: %w", err)
 	}
 	obj["routingRules"] = b
-	return json.Marshal(obj)
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil, fmt.Errorf("encode handover fragments: %w", err)
+	}
+	return data, nil
 }
 
 // object is a JSON object as the old push spreads it: anything else is {}.

@@ -173,7 +173,7 @@ func reconcileDeferredNodes(ctx context.Context, tx pgx.Tx, client *river.Client
 			if !checked {
 				withdraw, err := subscribers.NeedsAccountWithdrawal(ctx, tx, change.UserID, time.Now())
 				if err != nil {
-					return err
+					return fmt.Errorf("check account withdrawal: %w", err)
 				}
 				expedite, checked = withdraw, true
 			}

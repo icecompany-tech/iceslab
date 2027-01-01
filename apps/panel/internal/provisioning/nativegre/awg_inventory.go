@@ -2,6 +2,7 @@ package nativegre
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,7 +26,7 @@ func awgRouteClosed(ctx context.Context, agent awgRouteAgent, r Record, now func
 	// Read serially, with a bounded budget before the ordered withdrawals.
 	for i, end := range [2]wire.NativeGREEnd{r.Plan.Entry, r.Plan.Exit} {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return false, fmt.Errorf("read AWG route inventory: %w", err)
 		}
 		read, cancel := context.WithTimeout(ctx, time.Second)
 		s, err := agent.ReadInventory(read, end.NodeID)
