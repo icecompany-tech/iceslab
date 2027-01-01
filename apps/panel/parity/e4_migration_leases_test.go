@@ -166,7 +166,10 @@ func TestE4MigrationLeasesPostgres(t *testing.T) {
 		t276AssertLeaseOwners(t, f, x, productA, productB, dedicatedNode, dedicated.id, personal)
 		assertAccounts()
 		awaitRawSubscription(t, f, tokenB, func(raw string) bool { return strings.TrimSpace(raw) == "" })
-		t276CheckReview(t, f, x, personal, dedicatedNode)
+		current := t276CheckReview(t, f, x, personal, dedicatedNode)
+		t278CheckInventory(t, f, x, dedicatedNode, assignmentB, current)
+		readState(2, 1, "reserved")
+		t278AssertFreshEmpty(t, f, tokenB)
 		if bridgeDir != "" {
 			var sameAddress bool
 			if err := f.pool.QueryRow(f.ctx, "SELECT address=$2 FROM nodes WHERE id=$1", x.node, relayAddress).Scan(&sameAddress); err != nil || !sameAddress {

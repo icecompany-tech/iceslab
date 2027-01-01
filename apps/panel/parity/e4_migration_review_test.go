@@ -70,7 +70,7 @@ const (
 // BACK PANEL fixture actually reserved.  It never calls an apply endpoint or
 // mutates SQL; all usage/limit/reset values are explicit control-fixture values
 // because this review does not claim an unknown metering source as authoritative.
-func t276CheckReview(t *testing.T, f productAccessOperator, x productAccessFixture, personal exitrights.Lease, dedicatedNode uuid.UUID) {
+func t276CheckReview(t *testing.T, f productAccessOperator, x productAccessFixture, personal exitrights.Lease, dedicatedNode uuid.UUID) []t276Account {
 	users := []uuid.UUID{x.userA, x.userB}
 	beforeSQL := t276DBFingerprint(t, f, users)
 	if personal.ID == "" {
@@ -166,6 +166,7 @@ func t276CheckReview(t *testing.T, f productAccessOperator, x productAccessFixtu
 	if got := t276DBFingerprint(t, f, users); got != beforeSQL {
 		t.Fatal("migration preview changed users, assignments, or exit leases")
 	}
+	return current
 }
 
 type t276UserRow struct {
