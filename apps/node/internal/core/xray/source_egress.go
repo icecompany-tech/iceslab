@@ -53,7 +53,11 @@ func (c *sourceProcessClock) stop() {
 
 // Called only for a verified, unchanged drawing, under restartMu and mu.
 func (c *sourceProcessClock) renew(current, next time.Time) bool {
-	if c == nil || !c.deadline.Equal(current) || next.Before(current) || !time.Now().Before(current) {
+	// Re-sampling wall time can tighten the monotonic bound even for
+	// the same Unix expiry. Re-arm to that bound without restarting all
+	// users of an unchanged drawing. Neither instant may have elapsed.
+	now := time.Now()
+	if c == nil || !c.deadline.Equal(current) || !now.Before(next) || !now.Before(current) {
 		return false
 	}
 	if next.Equal(current) {
@@ -62,7 +66,7 @@ func (c *sourceProcessClock) renew(current, next time.Time) bool {
 	if !c.timer.Stop() {
 		return false
 	}
-	if !time.Now().Before(current) {
+	if now = time.Now(); !now.Before(current) || !now.Before(next) {
 		c.cancel(context.DeadlineExceeded)
 		return false
 	}

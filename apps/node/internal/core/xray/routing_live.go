@@ -40,7 +40,7 @@ Order, all of it already decided before here or inside:
 Answers (true, nil) when applied live, (false, nil) when the restart is the
 way, and an error only for a routing it refuses.
 */
-func (a *Adapter) applyRoutingLive(ctx context.Context, blob []byte, apiPort int, geo string) (bool, error) {
+func (a *Adapter) applyRoutingLive(ctx context.Context, blob []byte, apiPort int, geo string, old, next profilePaths) (bool, error) {
 	a.mu.Lock()
 	cfgPath := a.cfg.ConfigPath
 	binPath := a.cfg.BinaryPath
@@ -58,8 +58,12 @@ func (a *Adapter) applyRoutingLive(ctx context.Context, blob []byte, apiPort int
 		return false, nil
 	}
 	routing, ok := routingOnlyChange(running, blob)
+	var add, remove []json.RawMessage
 	if !ok {
-		return false, nil
+		routing, add, remove = profileChanges(running, blob, old, next)
+		if routing == nil {
+			return false, nil
+		}
 	}
 	if !keepsAPIRule(routing) {
 		return false, &refusedError{fmt.Errorf("xray routing without the API inbound's rule: replacing it live would cut the agent off the core")}
@@ -82,10 +86,17 @@ func (a *Adapter) applyRoutingLive(ctx context.Context, blob []byte, apiPort int
 	}
 	cctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
 	defer cancel()
+	server := fmt.Sprintf("--server=127.0.0.1:%d", apiPort)
+	if !changeProfileCopies(cctx, run, binPath, server, "ado", add) {
+		return false, nil
+	}
 	out, err := runLiveOp(cctx, run, binPath, "api", "adrules", fmt.Sprintf("--server=127.0.0.1:%d", apiPort), tmpPath)
 	if err != nil {
 		a.logger.Warn("xray api adrules failed; restarting from the full config",
 			"err", err, "out", strings.TrimSpace(string(out)))
+		return false, nil
+	}
+	if !changeProfileCopies(cctx, run, binPath, server, "rmo", remove) {
 		return false, nil
 	}
 	if err := writeConfig(cfgPath, blob); err != nil {
@@ -124,6 +135,24 @@ func routingOnlyChange(running, next []byte) (json.RawMessage, bool) {
 	routing, ok := is["routing"]
 	if !ok || bytes.Equal(compact(was["routing"]), compact(routing)) {
 		return nil, false
+	}
+	// A legacy open Chain direction has no per-user listener to retire.
+	// Changing its ACL must terminate the old core before acknowledging.
+	if bytes.Contains(was["routing"], []byte("cascade-link-out-chain-d")) {
+		var prior struct {
+			Rules []struct {
+				VlessRoute, OutboundTag string
+				User                    []string
+			}
+		}
+		if json.Unmarshal(was["routing"], &prior) != nil {
+			return nil, false
+		}
+		for _, rule := range prior.Rules {
+			if rule.VlessRoute != "" && len(rule.User) == 0 && profileSOCKS.MatchString(rule.OutboundTag) {
+				return nil, false
+			}
+		}
 	}
 	// The domain strategy is not reloaded by adrules.
 	var r1, r2 struct {

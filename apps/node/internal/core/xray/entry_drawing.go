@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 )
@@ -20,9 +21,26 @@ func entryRouterHash(blob []byte) ([32]byte, error) {
 		Routing     json.RawMessage
 		Outbounds   json.RawMessage
 		Observatory json.RawMessage
+		LocalHops   []json.RawMessage `json:",omitempty"`
 	}
 	if err := json.Unmarshal(blob, &sections); err != nil || len(sections.Routing) == 0 || len(sections.Outbounds) == 0 {
 		return [32]byte{}, errors.New("incomplete Xray router")
+	}
+	// Ordinary inbounds change with the roster. Private handoff identities
+	// instead belong to this exact router and must match the disk proof.
+	var in struct{ Inbounds []json.RawMessage }
+	if json.Unmarshal(blob, &in) != nil {
+		return [32]byte{}, errors.New("invalid Xray inbounds")
+	}
+	sections.LocalHops = nil
+	for _, b := range in.Inbounds {
+		var o struct{ Tag string }
+		if json.Unmarshal(b, &o) != nil {
+			return [32]byte{}, errors.New("invalid Xray inbound")
+		}
+		if strings.HasPrefix(o.Tag, tcpPrefix) {
+			sections.LocalHops = append(sections.LocalHops, b)
+		}
 	}
 	b, err := json.Marshal(sections)
 	return sha256.Sum256(b), err
@@ -106,6 +124,54 @@ func (a *Adapter) EntryDrawingProof(raw, policy json.RawMessage, pending bool) (
 		return "", "", false
 	}
 	return mode, hex.EncodeToString(hash[:]), true
+}
+
+// InterruptEntry is independent of restartMu. A renderer that was
+// validating the old profile must not publish a child after this stop.
+func (a *Adapter) InterruptEntry(ctx context.Context) error {
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	a.entryHalted = true
+	return a.stopLocked(ctx)
+}
+
+// RestartClosedEntry is only for a watchdog stop. The node has already
+// verified the terminal trap and persisted the interrupted revision.
+func (a *Adapter) RestartClosedEntry(ctx context.Context, raw, policy json.RawMessage) error {
+	f, p, err := parseEntryParts(raw, policy)
+	if err != nil || cascadeDrawingOf(f) != dto.PolicyDrawingHandover || len(f.RoutingRules) == 0 {
+		return errors.New("invalid interrupted entry")
+	}
+	for i, r := range f.RoutingRules {
+		var rule struct{ OutboundTag string }
+		if json.Unmarshal(r, &rule) != nil || strings.HasPrefix(rule.OutboundTag, "cascade-link-out-chain-d") && strings.Contains(rule.OutboundTag, "-p") || i == len(f.RoutingRules)-1 && rule.OutboundTag != "blocked" {
+			return errors.New("unprotected entry restart")
+		}
+	}
+	if kept, lost := fitCascadeExits(p, f); len(lost) != 0 || !policyEqual(kept, p) {
+		return errors.New("interrupted entry policy cannot be drawn")
+	}
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.entryLaunchMu.Lock()
+	a.mu.Lock()
+	if !a.entryHalted || a.proc != nil || len(a.inbounds) == 0 || !sameEntryFragments(f, a.appliedEntry, true) {
+		a.mu.Unlock()
+		a.entryLaunchMu.Unlock()
+		return errors.New("interrupted entry geometry unavailable")
+	}
+	a.cascade, a.policy = f, p
+	a.entryHalted = false
+	a.mu.Unlock()
+	a.entryLaunchMu.Unlock()
+	// The caller supplies the agent lifetime, not the expired POST.
+	if err := a.regenerateLocked(ctx); err != nil {
+		a.entryLaunchMu.Lock()
+		a.entryHalted = true
+		a.entryLaunchMu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // ApplyEntryDrawing validates the complete candidate before the durable stage.
