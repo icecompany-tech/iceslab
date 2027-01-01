@@ -46,7 +46,9 @@ INSTALL_PATH=/usr/local/bin/hysteria
 RECEIPT="${INSTALL_PATH}.iceslab-sha256"
 exec 9>/run/lock/iceslab-bootstrap-hysteria.lock
 flock -x 9
-HYSTERIA_CONFIG_PATH=/etc/hysteria/config.yaml
+# Never leave an unacknowledged candidate on the boot volume. After a
+# reboot the agent restores the accepted set and rewrites the runtime YAML.
+HYSTERIA_CONFIG_PATH=/run/iceslab-hysteria/config.yaml
 HYSTERIA_UNIT=/etc/systemd/system/hysteria.service
 
 # The six the agent needs, and nothing that belongs to one install (hostname,
@@ -83,6 +85,7 @@ write_unit() {
 [Unit]
 Description=Hysteria 2 server (run by iceslab-node)
 After=network-online.target iceslab-node.service
+BindsTo=iceslab-node.service
 Wants=network-online.target
 ConditionPathExists=${HYSTERIA_CONFIG_PATH}
 
