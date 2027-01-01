@@ -27,16 +27,9 @@ func reserveDevicePorts(ctx context.Context, tx pgx.Tx, r awgports.Request) (awg
 	if !locked {
 		return awgports.Status{}, false, productaccess.ErrConflict
 	}
-	ref, err := awgdevices.ResolveDeviceTarget(ctx, tx, r.DeviceID)
-	if err != nil || ref.DeliveryRevision != r.DeliveryRevision || ref.DeviceRevision != r.DeviceRevision {
-		return awgports.Status{}, false, productaccess.ErrConflict
-	}
-	err = subscribers.LockAWGDeviceAccess(ctx, tx, ref.OwnerID, ref.ProfileID, ref.BindingID, ref.NodeID)
+	ref, err := lockDevicePortAccess(ctx, tx, r)
 	if err != nil {
-		if errors.Is(err, subscribers.ErrAWGDeviceAccessBusy) || errors.Is(err, subscribers.ErrAWGDeviceAccessDenied) {
-			return awgports.Status{}, false, productaccess.ErrConflict
-		}
-		return awgports.Status{}, false, fmt.Errorf("lock device access: %w", err)
+		return awgports.Status{}, false, err
 	}
 	link, err := peerLink(ref.Identity)
 	if err != nil {
@@ -54,6 +47,81 @@ func reserveDevicePorts(ctx context.Context, tx pgx.Tx, r awgports.Request) (awg
 		return awgports.Status{}, false, fmt.Errorf("reserve AWG device ports: %w", err)
 	}
 	return status, created, nil
+}
+
+// ResolveAWGPortPreparation reauthorizes an exact reserved port range in the
+// caller's short Read Committed transaction. Roll back on error. The returned
+// proof does not authorize an agent call after the transaction has ended.
+func ResolveAWGPortPreparation(ctx context.Context, tx pgx.Tx, deviceID, reservationID uuid.UUID, expectedVersion int64) (awgports.Request, awgports.Proof, error) {
+	if tx == nil || deviceID == uuid.Nil || reservationID == uuid.Nil || expectedVersion <= 0 {
+		return awgports.Request{}, awgports.Proof{}, productaccess.ErrInvalid
+	}
+	r, proof, err := awgports.ReadPreparation(ctx, tx, deviceID, reservationID, expectedVersion)
+	if errors.Is(err, awgports.ErrChanged) {
+		return awgports.Request{}, awgports.Proof{}, productaccess.ErrConflict
+	}
+	if err != nil {
+		return awgports.Request{}, awgports.Proof{}, fmt.Errorf("read AWG port preparation: %w", err)
+	}
+	ref, err := lockDevicePortAccess(ctx, tx, r)
+	if err != nil {
+		return awgports.Request{}, awgports.Proof{}, err
+	}
+	link, err := peerLink(ref.Identity)
+	if err != nil || proof.LinkID != link {
+		return awgports.Request{}, awgports.Proof{}, productaccess.ErrConflict
+	}
+	err = awgports.CheckPreparation(ctx, tx, r, proof, expectedVersion, func(ctx context.Context, tx pgx.Tx, now time.Time) (awgports.Proof, error) {
+		return authorizeAWGPorts(ctx, tx, link, ref, r, now)
+	})
+	if errors.Is(err, awgports.ErrChanged) {
+		return awgports.Request{}, awgports.Proof{}, productaccess.ErrConflict
+	}
+	if err != nil {
+		return awgports.Request{}, awgports.Proof{}, fmt.Errorf("reauthorize AWG port preparation: %w", err)
+	}
+	return r, proof, nil
+}
+
+// BeginAWGPortApplication rechecks access and records the dispatch barrier.
+// The caller must commit before contacting the agent and roll back on error.
+func BeginAWGPortApplication(ctx context.Context, tx pgx.Tx, device, id uuid.UUID, expected int64) (awgports.Publication, error) {
+	request, proof, err := ResolveAWGPortPreparation(ctx, tx, device, id, expected)
+	if err != nil {
+		return awgports.Publication{}, err
+	}
+	plan, _, err := nativegre.ReadActiveAWGRoute(ctx, tx, proof.LinkID, time.Now().UTC())
+	if err != nil || plan.Exit.NodeID != proof.ExitNodeID || plan.AttemptID != request.AttemptID {
+		return awgports.Publication{}, productaccess.ErrConflict
+	}
+	digest, err := plan.Digest()
+	if err != nil {
+		return awgports.Publication{}, fmt.Errorf("digest AWG port route: %w", err)
+	}
+	installation, err := uuid.NewRandom()
+	if err != nil {
+		return awgports.Publication{}, fmt.Errorf("identify AWG port installation: %w", err)
+	}
+	p := awgports.Publication{Request: request, Proof: proof, Generation: plan.Exit.Generation, RouteDigest: digest, Installation: installation}
+	if err = awgports.Dispatch(ctx, tx, p); err != nil {
+		return awgports.Publication{}, err
+	}
+	return p, nil
+}
+
+func lockDevicePortAccess(ctx context.Context, tx pgx.Tx, r awgports.Request) (awgdevices.PeerRef, error) {
+	ref, err := awgdevices.ResolveDeviceTarget(ctx, tx, r.DeviceID)
+	if err != nil || ref.DeliveryRevision != r.DeliveryRevision || ref.DeviceRevision != r.DeviceRevision {
+		return awgdevices.PeerRef{}, productaccess.ErrConflict
+	}
+	err = subscribers.LockAWGDeviceAccess(ctx, tx, ref.OwnerID, ref.ProfileID, ref.BindingID, ref.NodeID)
+	if errors.Is(err, subscribers.ErrAWGDeviceAccessBusy) || errors.Is(err, subscribers.ErrAWGDeviceAccessDenied) {
+		return awgdevices.PeerRef{}, productaccess.ErrConflict
+	}
+	if err != nil {
+		return awgdevices.PeerRef{}, fmt.Errorf("lock device access: %w", err)
+	}
+	return ref, nil
 }
 
 func authorizeAWGPorts(ctx context.Context, tx pgx.Tx, link uuid.UUID, ref awgdevices.PeerRef, r awgports.Request, now time.Time) (awgports.Proof, error) {

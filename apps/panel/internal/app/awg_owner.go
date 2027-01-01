@@ -14,12 +14,14 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/awgprofile"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/awgdevices"
 	wire "github.com/icecompany-tech/iceslab/packages/contract"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // AWGOwnerEndpoint belongs on a dedicated mTLS listener for the owner service,
 // never the public subscription or operator router. The service attests the
 // account and explicit user approval. It cannot select a different binding.
 type AWGOwnerEndpoint struct {
+	portPool     *pgxpool.Pool
 	ClientSHA256 [sha256.Size]byte
 	Target       awgdevices.Target
 	ProfileID    uuid.UUID
@@ -142,10 +144,11 @@ func (e AWGOwnerEndpoint) ownerHandler(store *awgdevices.Store, agent awgdevices
 		}
 
 		path := r.URL.EscapedPath()
+		ports := path == "/v1/awg/router-ports" && e.portPool != nil
 		versionLookup := path == "/v1/awg/owner-version"
 		revoke := path == "/v1/awg/revoke"
 		reserve := path == "/v1/awg/reserve"
-		if r.Method != http.MethodPost || (!versionLookup && !reserve && !revoke && path != "/v1/awg/issue") ||
+		if r.Method != http.MethodPost || (!ports && !versionLookup && !reserve && !revoke && path != "/v1/awg/issue") ||
 			r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Origin")) != 0 ||
 			len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("Cookie")) != 0 ||
 			len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" {
@@ -162,6 +165,10 @@ func (e AWGOwnerEndpoint) ownerHandler(store *awgdevices.Store, agent awgdevices
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if ports {
+			e.serveRouterPorts(w, r, raw)
 			return
 		}
 		raw, expected, status := e.scopeRequest(raw, path == "/v1/awg/issue")
