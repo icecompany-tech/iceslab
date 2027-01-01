@@ -126,6 +126,20 @@ def is_nonproduction(path: str) -> bool:
     return False
 
 
+def committed_files(repo: pathlib.Path, revision: str) -> dict[str, tuple[str, str]]:
+    """Index the selected commit, independently of checkout and archive filters."""
+    rows = git(repo, "ls-tree", "-rz", revision, "--", *ALLOWED_PREFIXES)
+    files = {}
+    for row in rows.split("\0"):
+        if not row:
+            continue
+        meta, path = row.split("\t", 1)
+        mode, kind, blob = meta.split()
+        if kind == "blob" and mode in {"100644", "100755"}:
+            files[path] = (mode, blob)
+    return files
+
+
 def validate_entry(path: str) -> None:
     if not path or path.startswith("/") or "\\" in path:
         fail(f"unsafe archive path: {path!r}")
@@ -177,11 +191,14 @@ def main() -> int:
         if candidate.exists() or candidate.is_symlink():
             fail(f"refusing to overwrite existing file: {candidate}")
 
+    committed = committed_files(repo, args.revision)
     archive_paths = list(ALLOWED_PREFIXES)
     with tempfile.TemporaryDirectory(prefix="iceslab-go-source-") as temp_name:
         raw = pathlib.Path(temp_name) / "source.tar"
         command = [
-            "git", "-C", str(repo), "archive", "--format=tar", f"--prefix={PREFIX}",
+            # Git archive applies local checkout conversions even for a commit ID.
+            "git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+            "-c", "tar.umask=0002", "archive", "--format=tar", f"--prefix={PREFIX}",
             args.revision, "--", *archive_paths,
         ]
         with raw.open("wb") as raw_stream:
@@ -211,10 +228,25 @@ def main() -> int:
                     if is_nonproduction(relative):
                         continue
                     validate_entry(relative)
+                    if relative not in committed or relative in names:
+                        fail(f"unexpected or duplicate production input: {relative}")
+                    mode, expected = committed[relative]
+                    if bool(member.mode & 0o111) != (mode == "100755"):
+                        fail(f"executable bit differs from commit: {relative}")
+                    # Check the actual bytes against the Git blob ID. The release
+                    # archive still has a separate SHA-256 checksum.
+                    with archive.extractfile(member) as source:
+                        blob = hashlib.sha1(f"blob {member.size}\0".encode("ascii"), usedforsecurity=False)
+                        while block := source.read(1024 * 1024):
+                            blob.update(block)
+                        if blob.hexdigest() != expected:
+                            fail(f"production input differs from commit: {relative}")
+                        source.seek(0)
+                        production.addfile(member, source)
                     names.add(relative)
-                    source = archive.extractfile(member)
-                    production.addfile(member, source)
-                    source.close()
+            omitted = sorted(path for path in committed if path not in names and not is_nonproduction(path))
+            if omitted:
+                fail(f"production input omitted during export: {omitted[0]}")
             missing = sorted(REQUIRED_PATHS - names)
             if missing:
                 fail("required production input missing: " + ", ".join(missing))

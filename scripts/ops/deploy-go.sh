@@ -140,7 +140,7 @@ services = json.load(sys.stdin)["services"]
 tag = sys.argv[1]
 panel, web, sub = ("iceslab-" + role + ":" + tag for role in ("backend", "frontend", "sub"))
 if (
-    services["api"]["image"] != panel or services["migrate"]["image"] != panel
+    any(services[role]["image"] != panel for role in ("api", "migrate", "scheduler", "geo", "memberships", "notifications"))
     or services["frontend"]["image"] != web or services["sub"]["image"] != sub
     or services["sub"]["command"] != ["sub"]
     or (services["sub"].get("build") or {}).get("target") != "sub"
@@ -167,9 +167,19 @@ legacy_queue_preflight() {
 if [[ -n "$cutover_gate" ]]; then
     legacy_queue_preflight "$saved/next" "$cutover_gate" || die 'legacy queue preflight failed before stopping Go services'
 fi
-stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
-stage build "${build[@]}" --build-arg "PANEL_VERSION=$version" sub
-stage build "${build[@]}" frontend
+go_build_overlay migrate "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" migrate
+go_build_overlay sub "$target" | stage -f - build "${build[@]}" --build-arg "PANEL_VERSION=$version" sub
+go_build_overlay frontend "$target" | stage -f - build "${build[@]}" frontend
+
+candidate_images() {
+    local backend frontend sub
+    backend=$(go_local_image_id "iceslab-backend:$tag" migrate "$target") || die 'candidate backend image does not match target revision and role'
+    frontend=$(go_local_image_id "iceslab-frontend:$tag" frontend "$target") || die 'candidate frontend image does not match target revision and role'
+    sub=$(go_local_image_id "iceslab-sub:$tag" sub "$target") || die 'candidate subscription image does not match target revision and role'
+    [[ $backend != "$frontend" && $backend != "$sub" && $frontend != "$sub" ]] || die 'candidate images share an ID'
+    printf '%s\n' "$backend" "$frontend" "$sub"
+}
+built_images=$(candidate_images) || die 'candidate image verification failed'
 
 declare -a recovery_start_ids=()
 declare -a recovery_started_ids=()
@@ -508,6 +518,7 @@ EOF
     fi
     exit "$rc"
 }
+[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before stopping current services'
 installed_pending="iceslab-update-pending:$project:$(date -u +%Y%m%dT%H%M%SZ)"
 migration_phase=before-first-stop
 trap pre_migration_failure EXIT
@@ -528,7 +539,15 @@ data = json.load(sys.stdin)
 pending, dropped = data["journalPending"], data["journalDropped"]
 if any(type(n) is not int or n < 0 for n in (pending, dropped)):
     sys.exit("invalid journal counters")
-print(pending, dropped)')
+# Legacy memory-only deployments do not expose any fetch fields.
+fields = ("fetchPending", "fetchWriting", "fetchUncertain", "fetchRefused", "fetchWrites", "fetchWriteErrors")
+if any(key.startswith("fetch") for key in data):
+    if any(type(data.get(key)) is not int or data[key] < 0 for key in fields) or type(data.get("fetchJournalFailed")) is not bool:
+        sys.exit("invalid fetch journal counters")
+    if data["fetchJournalFailed"] or data["fetchUncertain"]:
+        sys.exit("fetch journal requires reconciliation before upgrade")
+    pending += data["fetchPending"] + data["fetchWriting"]
+print(int(pending != 0), int(dropped != 0))')
     read -r pending dropped <<<"$counters"
     [[ $dropped == 0 ]] || die 'subscription journal has lost events, investigate before updating'
     if [[ $pending == 0 ]]; then break; fi
@@ -542,6 +561,7 @@ dc exec -T postgres sh -ec 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --
 dc exec -T postgres pg_restore -l <"$saved/postgres.dump" >/dev/null
 dc exec -T redis sh -ec 'p=$(mktemp); trap "rm -f -- $p" EXIT; redis-cli --rdb "$p" >/dev/null; redis-check-rdb "$p" >/dev/null; cat "$p"' >"$saved/redis.rdb"
 [[ -s "$saved/postgres.dump" && -s "$saved/redis.rdb" ]] || die 'empty database backup'
+[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before switching checkout'
 migration_phase=attempted
 trap rollback EXIT
 dc down --timeout 30
@@ -554,6 +574,7 @@ if [[ -n "$cutover_gate" ]]; then
     legacy_writers_stopped "$legacy_root" || die 'legacy writers or migrate became active before Go writer start'
     go_cutover_gate_valid "$cutover_gate" "$project" "$legacy_source_sha" "$target" || die 'legacy-to-Go gate changed before Go writer start'
 fi
+[[ $(candidate_images) == "$built_images" ]] || die 'candidate images changed before writer start'
 if [[ -n "$cutover_gate" ]]; then
     cutover_ready() {
         go_cutover_gate_valid "$@" &&

@@ -159,6 +159,20 @@ dc ps
 
 При внешнем прокси уберите `-f edge.yml`. Если для копий томов подготовлен отдельный `storage.yml`, добавьте `-f storage.yml`. Защитите резервные копии БД, Redis, сертификатов и переменных окружения. Действующие установочные файлы и пароли не отправляйте в журналы и отчёты.
 
+## Ревизия локальной сборки и очередь выдачи
+
+При подготовке `install-go.sh` и обновлении `deploy-go.sh` передают Compose дополнительную конфигурацию только на время сборки. Метка `org.opencontainers.image.revision` должна совпасть с полным SHA выбранного коммита. Метка `io.iceslab.service` указывает роль сборки. Для общего образа API, миграций и четырёх фоновых процессов это `migrate`, для интерфейса — `frontend`, для отдельного сервиса выдачи — `sub`. При старой общей схеме подписки используют образ API.
+
+Скрипты сверяют ID и обе метки одним чтением каждого образа. При расхождении проверьте источник и ревизию всех образов. Прежняя подготовка формата 2 без меток также блокируется. Сохраните каталог и его данные, выполните новую изолированную подготовку из проверенной ревизии в отдельном каталоге и проекте. Не подменяйте метки и квитанцию вручную. Метки не подтверждают криптографическое происхождение образа. Проверка подписей и сверка опубликованных артефактов выполняются отдельно.
+
+При обновлении после остановки интерфейса скрипт оставляет получателя журнала доступным до 90 секунд. Если включён файловый журнал, он ждёт обнуления `fetchWriting` и `fetchPending` вместе с `journalPending`. При ошибке хранения, неопределённом исходе выдачи или неполном наборе счётчиков обновление прерывается до переключения версии. Сохраните журнал, проверьте причину сбоя и сверьте неопределённые передачи перед повтором. При отсутствии всех полей `fetch*` действует прежняя проверка очереди в памяти.
+
+### Local build and upgrade checks
+
+The installer and updater check the full commit in `org.opencontainers.image.revision`, the build role in `io.iceslab.service` and the local image ID. Roles are `migrate` for the API and workers, `frontend` for the UI and `sub` for a separate subscription service. The legacy shared layout uses the API image for subscriptions. If a prepared format 2 set lacks labels or any check fails, preserve the installation and prepare a separate project from a verified revision. Do not edit the receipt or relabel images. Verify signatures and published artifacts separately.
+
+After stopping the frontend, the updater waits up to 90 seconds for both queues and any in-flight file writes. Uncertain deliveries, storage failures or incomplete disk journal counters block the switch. Preserve and reconcile the journal before retrying. Memory-only releases keep their existing queue check.
+
 ## Обновление из терминала
 
 Для обновления Go RC1 до RC2 сохраните резервные копии PostgreSQL, Redis,

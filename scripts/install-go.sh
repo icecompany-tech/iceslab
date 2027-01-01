@@ -52,6 +52,23 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ -r "$script_dir/ops/go-route.sh" ]]; then
     source "$script_dir/ops/go-route.sh"
 else
+    # Use a build-only overlay so older Dockerfiles need no new build args.
+    # These labels bind the local artifact to a checkout and role, not a signature.
+    go_build_overlay() {
+        local service=$1 revision=$2
+        [[ $revision =~ ^[0-9a-f]{40}$ && $service =~ ^(migrate|frontend|sub)$ ]] || return 1
+        printf '{"services":{"%s":{"build":{"labels":{"org.opencontainers.image.revision":"%s","io.iceslab.service":"%s"}}}}}\n' "$service" "$revision" "$service"
+    }
+
+    # Inspect ID and both labels in one read of the tag.
+    go_local_image_id() {
+        local ref=$1 service=$2 revision=$3 row id
+        row=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.iceslab.service"}}' "$ref") || return 1
+        id=${row%% *}
+        [[ $id =~ ^sha256:[0-9a-f]{64}$ && $row == "$id $revision $service" ]] || return 1
+        printf '%s\n' "$id"
+    }
+
     go_only_checkout() {
         local root=${1:?checkout root}
         [[ -f "$root/docker-compose.go.yml" && -f "$root/apps/panel/Dockerfile" &&
@@ -434,12 +451,19 @@ if [[ $layout == split ]]; then
 fi
 
 local_image_id() {
-    local id
-    id=$(docker image inspect --format '{{.Id}}' "$1") || return 1
-    [[ $id =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-    printf '%s\n' "$id"
+    local service
+    case $1 in
+        "$api_image") service=migrate ;;
+        "$web_image") service=frontend ;;
+        "$sub_image") service=sub ;;
+        *) return 1 ;;
+    esac
+    go_local_image_id "$1" "$service" "$sha"
 }
 prepared_images_match() {
+    [[ $api_id =~ ^sha256:[0-9a-f]{64}$ && $web_id =~ ^sha256:[0-9a-f]{64}$ &&
+        $sub_id =~ ^sha256:[0-9a-f]{64}$ && $api_id != "$web_id" && $web_id != "$sub_id" &&
+        ( $layout == shared || $api_id != "$sub_id" ) ]] || return 1
     [[ "$(local_image_id "$api_image")" == "$api_id" &&
         "$(local_image_id "$web_image")" == "$web_id" &&
         "$(local_image_id "$sub_image")" == "$sub_id" ]]
@@ -453,14 +477,15 @@ else
     version=$release
     if [[ $version == blackhole ]]; then version=${sha:0:7}; fi
     printf 'Building %s at %s\n' "$release" "$sha"
-    dc build --build-arg "PANEL_VERSION=$version" migrate
-    dc build frontend
+    go_build_overlay migrate "$sha" | dc -f - build --build-arg "PANEL_VERSION=$version" migrate
+    go_build_overlay frontend "$sha" | dc -f - build frontend
     if [[ $layout == split ]]; then
-        GO_SUB_IMAGE="$sub_image" dc build --build-arg "PANEL_VERSION=$version" sub
+        go_build_overlay sub "$sha" | GO_SUB_IMAGE="$sub_image" dc -f - build --build-arg "PANEL_VERSION=$version" sub
     fi
     api_id=$(local_image_id "$api_image") || die 'cannot verify built backend image ID'
     web_id=$(local_image_id "$web_image") || die 'cannot verify built frontend image ID'
     sub_id=$(local_image_id "$sub_image") || die 'cannot verify built subscription image ID'
+    prepared_images_match || die 'prepared image ID mismatch during build verification'
     if (( missing_sub_image )); then
         { cat go.env; printf '\nGO_SUB_IMAGE=%s\n' "$sub_image"; } >go.env.tmp
         mv -T go.env.tmp go.env
