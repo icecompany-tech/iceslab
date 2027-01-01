@@ -6,12 +6,13 @@ import { Icon } from '@/ui/Icon/Icon'
 import { CascadesBlock } from '@/contours/squads/components/CascadesBlock'
 import styles from '@/contours/squads/components/squads.module.css'
 import { DICT } from '@/contours/squads/dict'
-import { fetchMembers, useBindingsAll, useCascadesAll, useCreateSquad, useDeleteSquad, useFleet, useHostsAll, useOldSquads, usePresetsAll, useProfilesAll, useRoutePoliciesAll, useUpdateSquad } from '@/contours/squads/hooks/useSquadsData'
-import { draftOfSquad, droppedProfiles, membersBlockingEmpty, membersInEmptySquads, squadCreateBody, squadNameValid, squadUpdateBody, type HostRef, type SquadDraft } from '@/contours/squads/lib/squadBody'
+import { useBindingsAll, useCascadesAll, useCreateSquad, useDeleteSquad, useFleet, useHostsAll, useOldSquads, usePresetsAll, useProfilesAll, useRoutePoliciesAll, useUpdateSquad } from '@/contours/squads/hooks/useSquadsData'
+import { draftOfSquad, droppedProfiles, squadCreateBody, squadNameValid, squadUpdateBody, unresolvedHostIds, type HostRef, type SquadDraft } from '@/contours/squads/lib/squadBody'
 import { ALL_SQUAD_ID, squadReach } from '@/lib/domain/squads'
 import { fmtNumber } from '@/lib/format'
 import { useDict, useLocale } from '@/lib/i18n'
 import { failureText } from '@/lib/net/messages'
+import { hostSelectionRequired } from '@/lib/net/removalRefusal'
 import { presetChoiceRows } from '@/lib/old/routingPresets'
 import type { Squad } from '@/lib/old/squads'
 import { Banner } from '@/ui/Banner/Banner'
@@ -26,7 +27,7 @@ import { useToast } from '@/ui/Toast/useToast'
 
 const NAMES_SHOWN = 5
 
-type Ask = { kind: 'empty' } | { kind: 'createEmpty' } | { kind: 'narrow'; users: string; squads: string } | { kind: 'dropped'; names: string }
+type Ask = { kind: 'empty' } | { kind: 'createEmpty' } | { kind: 'dropped'; names: string }
 
 function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: readonly Squad[]; hostRefs: readonly HostRef[] }) {
   const words = useDict(DICT)
@@ -52,7 +53,6 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
   const [draft, setDraft] = useState<SquadDraft>(initial)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [asks, setAsks] = useState<Ask[]>([])
-  const [checking, setChecking] = useState(false)
   const [asking, setAsking] = useState(false)
   const patch = (next: Partial<SquadDraft>) => {
     setDraft((d) => ({ ...d, ...next }))
@@ -71,6 +71,10 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
 
   const body = squad ? squadUpdateBody(initial, draft, hostRefs) : null
   const changed = squad ? Object.keys(body ?? {}).length > 0 : true
+  const catalogsReady = !!profiles.data && !!nodes.data && !!cascades.data && !profiles.isError && !nodes.isError && !cascades.isError
+  const catalogBlocked = !catalogsReady
+  const listChange = body?.hostIds !== undefined || body?.profileIds !== undefined
+  const unresolvedSelected = unresolvedHostIds(draft.picked, hostRefs)
   const nameBad = !squadNameValid(draft.name)
   const deviceBad = draft.deviceLimit.trim() !== '' && !/^\d+$/.test(draft.deviceLimit.trim())
   const names = (list: readonly string[]) => (list.length > NAMES_SHOWN ? `${list.slice(0, NAMES_SHOWN).join(', ')} ${words.andMore(list.length - NAMES_SHOWN)}` : list.join(', '))
@@ -78,7 +82,19 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
 
   const send = () => {
     setAsks([])
-    const onError = (err: unknown) => setRefusal(failureText(err, locale))
+    const sendingLists = squad ? listChange : true
+    if (sendingLists && catalogBlocked) {
+      setRefusal(words.catalogsFailed)
+      return
+    }
+    if (sendingLists && unresolvedSelected.length > 0) {
+      setRefusal(words.unresolvedHostSave(names(unresolvedSelected)))
+      return
+    }
+    const onError = (err: unknown) => {
+      const affected = hostSelectionRequired(err)
+      setRefusal(affected ? words.hostSelectionRequired(names(affected)) : failureText(err, locale))
+    }
     if (squad && body) {
       update.mutate(body, {
         onSuccess: () => {
@@ -110,28 +126,6 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
     const listsMove = body?.hostIds !== undefined
     if (listsMove) {
       const emptying = body?.hostIds?.length === 0
-      const narrowingFromNothing = !emptying && squad.hostIds.length === 0
-      if (squad.memberCount > 0 && (emptying || narrowingFromNothing)) {
-        setChecking(true)
-        try {
-          const members = await fetchMembers(squad.id)
-          if (emptying) {
-            const blocked = membersBlockingEmpty(squad.id, members, squads)
-            if (blocked.usernames.length > 0) {
-              setRefusal(words.emptyBan(names(blocked.usernames), names(blocked.squadNames)))
-              return
-            }
-          } else {
-            const inEmpty = membersInEmptySquads(squad.id, members, squads)
-            if (inEmpty.usernames.length > 0) nextAsks.push({ kind: 'narrow', users: names(inEmpty.usernames), squads: names(inEmpty.squadNames) })
-          }
-        } catch {
-          setRefusal(words.membersFailed)
-          return
-        } finally {
-          setChecking(false)
-        }
-      }
       if (emptying) nextAsks.push({ kind: 'empty' })
       const dropped = droppedProfiles(squad.profileIds, body?.hostIds ?? [], hostRefs)
       if (!emptying && dropped.length > 0) nextAsks.push({ kind: 'dropped', names: names(dropped.map(profileNameOf)) })
@@ -141,12 +135,21 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
   }
 
   const ask = asks[0]
-  const toggle = (id: string, on: boolean) => patch({ hostsTouched: true, picked: on ? [...draft.picked, id] : draft.picked.filter((h) => h !== id) })
+  const toggle = (id: string, on: boolean) => {
+    if (catalogBlocked) return
+    patch({ hostsTouched: true, picked: on ? [...draft.picked, id] : draft.picked.filter((h) => h !== id) })
+  }
   const presetRows = presetChoiceRows(draft.preset, presets.data?.presets, { inherit: words.presetInherit, unnamed: words.presetUnnamed, builtInName: (id) => words.presetNames[id] ?? id })
   const handedOf = (id: string) => readOnly || draft.picked.includes(id)
   const entryOf = (r: typeof hostRows[number]) => r.binding && r.profile && cascades.data?.cascades.some(c => isCascadeEntry(c,r.binding!.nodeId,r.profile!.protocol))
   const allowed = hostRows.filter(r => r.host.enabled && !r.host.hiddenByCascade && !r.host.isHidden)
-  const direct = hostRows.filter(r => !r.host.hiddenByCascade && !r.host.isHidden && !entryOf(r))
+  // Never classify an entry as direct while a dependent catalog is unavailable.
+  const direct = catalogsReady ? hostRows.filter(r => !r.host.hiddenByCascade && !r.host.isHidden && !entryOf(r)) : []
+  // Keep a previously selected hidden row visible. It can be removed after a
+  // healthy refresh, but an unavailable catalog locks every assignment edit.
+  const unavailableSelected = !readOnly && !wideLocked
+    ? hostRows.filter(r => draft.picked.includes(r.host.id) && (catalogBlocked || (!r.host.enabled && entryOf(r)) || r.host.hiddenByCascade || r.host.isHidden))
+    : []
   const selected = allowed.filter(r => handedOf(r.host.id))
   const hostCount = readOnly || wideLocked ? words.hostsAll(selected.length) : words.hostCount(selected.length, allowed.length)
   const countryName = new Intl.DisplayNames([locale], {type:'region'})
@@ -162,12 +165,13 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
   }
   const isOpen = (code:string) => expanded[code] ?? (!!squad && !readOnly && code === [...groups.keys()][0])
   const setGroup = (list:typeof direct,on:boolean) => {
+    if (catalogBlocked) return
     const change = new Set(list.filter(r=>r.host.enabled).map(r => r.host.id))
     patch({hostsTouched:true,picked:on ? [...new Set([...draft.picked,...change])] : draft.picked.filter(id => !change.has(id))})
   }
   const chosenCascades = cascades.data?.cascades.filter(c => c.enabled && selected.some(r=>r.binding && r.profile && isCascadeEntry(c,r.binding.nodeId,r.profile.protocol)) && !draft.exitAcl.some(a => a.cascadeId===c.id && !(a.directionIds?.length || a.exitNodeIds?.length)))
   const profileLabels = (wideLocked ? squad?.profileIds ?? [] : [...new Set(selected.flatMap(r=>r.profile?.id ?? []))]).map(profileNameOf)
-  const isPending = create.isPending || update.isPending || checking
+  const isPending = create.isPending || update.isPending
   if (nodes.isPending || profiles.isPending || cascades.isPending) return <QueryLoading label={words.loading} />
 
   return (
@@ -179,7 +183,7 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
         <span className={styles.spacer}/>
         {changed && !readOnly && draft.name && <small className={styles.dirty}>{words.unsaved}</small>}
         {!readOnly && <div className={styles.formActions}><Button size="md" onClick={()=>void navigate('/squads')}>{words.cancel}</Button>
-          <Button size="md" variant="primary" disabled={!changed || nameBad || deviceBad} loading={isPending} onClick={()=>void submit()}>{squad ? words.save : words.create}</Button></div>}
+          <Button size="md" variant="primary" disabled={!changed || nameBad || deviceBad || (catalogBlocked && listChange) || (listChange && unresolvedSelected.length > 0)} loading={isPending} onClick={()=>void submit()}>{squad ? words.save : words.create}</Button></div>}
       </div>
       <div className={styles.columns}>
         <div className={styles.left}>
@@ -207,9 +211,9 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
                 title={words.wideTitle}
                 action={
                   draft.hostsTouched ? (
-                    <Button onClick={() => patch({ hostsTouched: false, picked: initial.picked })}>{words.restore}</Button>
+                    <Button disabled={catalogBlocked} onClick={() => patch({ hostsTouched: false, picked: initial.picked })}>{words.restore}</Button>
                   ) : (
-                    <Button onClick={() => patch({ hostsTouched: true })}>{words.chooseByHand}</Button>
+                    <Button disabled={catalogBlocked} onClick={() => patch({ hostsTouched: true })}>{words.chooseByHand}</Button>
                   )
                 }
               >
@@ -228,10 +232,24 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
                 {words.hostsFailed}
               </QueryFailedLine>
             )}
+            {catalogBlocked && <QueryFailedLine retryLabel={words.retry} onRetry={() => { void profiles.refetch(); void nodes.refetch(); void cascades.refetch() }}>{words.catalogsFailed}</QueryFailedLine>}
+            {unavailableSelected.length > 0 && <ul className={styles.rows}>
+              {unavailableSelected.map(({ host, profile, binding }) => <li key={host.id} className={styles.hostItem}><div className={styles.hostRow}>
+                <Check label={host.remark} checked={true} disabled={catalogBlocked} onChange={on => { if (!on) toggle(host.id, false) }} />
+                <span className={styles.hostName}>{host.remark}</span><span className={styles.muted}>{profile?.name ?? binding?.profileId ?? '-'}</span>
+                <small className={styles.muted}>{words.hostUnavailable}</small>
+              </div></li>)}
+            </ul>}
+            {unresolvedSelected.length > 0 && <ul className={styles.rows}>
+              {unresolvedSelected.map((id) => <li key={id} className={styles.hostItem}><div className={styles.hostRow}>
+                <Check label={id} checked={true} disabled={catalogBlocked} onChange={on => { if (!on) toggle(id, false) }} />
+                <span className={styles.hostName}>{id}</span><small className={styles.muted}>{words.hostUnavailable}</small>
+              </div></li>)}
+            </ul>}
             {hosts.data && hostRows.length === 0 && <p className={styles.note}>{words.hostsNone}</p>}
             {!readOnly && <div className={styles.hostTools}>
               <Input aria-label={words.findHost} placeholder={words.findHost} value={search} onChange={e=>setSearch(e.target.value)}/>
-              {!wideLocked && <button type="button" onClick={()=>setGroup([...groups.values()].flat(),true)}>{words.selectAll}</button>}
+              {!wideLocked && <button type="button" disabled={catalogBlocked} onClick={()=>setGroup([...groups.values()].flat(),true)}>{words.selectAll}</button>}
               <button type="button" onClick={()=>setExpanded(Object.fromEntries([...groups.keys()].map(code=>[code,![...groups.keys()].some(isOpen)])))}>{[...groups.keys()].some(isOpen)?words.collapseAll:words.expandAll}</button>
             </div>}
             {[...groups].map(([code,group])=>{
@@ -239,14 +257,14 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
               const count=usable.filter(r=>handedOf(r.host.id)).length
               return <div key={code} className={styles.hostGroup}>
                 <div className={styles.countryGroup}>
-                  <Check label={code || words.countriesNone} disabled={readOnly || wideLocked || !usable.length} checked={!!usable.length && count===usable.length} indeterminate={count>0 && count<usable.length} onChange={on=>setGroup(usable,on)}/>
+                  <Check label={code || words.countriesNone} disabled={readOnly || wideLocked || catalogBlocked || !usable.length} checked={!!usable.length && count===usable.length} indeterminate={count>0 && count<usable.length} onChange={on=>setGroup(usable,on)}/>
                   <button type="button" aria-expanded={isOpen(code)} onClick={()=>setExpanded({...expanded,[code]:!isOpen(code)})}>
                     <Flag code={code || null}/>{code?countryName.of(code):words.countriesNone}<small>{words.hostCount(count,usable.length)}</small><Icon name={isOpen(code)?'chevronUp':'chevronDown'}/>
                   </button>
                 </div>
                 {isOpen(code) && <ul className={styles.rows}>{group.map(({host,profile,binding})=>(
                   <li key={host.id} className={styles.hostItem}><div className={styles.hostRow}>
-                    <Check label={host.remark} checked={handedOf(host.id)} disabled={readOnly || wideLocked || (!host.enabled && !handedOf(host.id))} onChange={on=>toggle(host.id,on)}/>
+                    <Check label={host.remark} checked={handedOf(host.id)} disabled={readOnly || wideLocked || catalogBlocked || (!host.enabled && !handedOf(host.id))} onChange={on=>toggle(host.id,on)}/>
                     <span className={styles.hostName}>{host.remark}</span><span className={styles.muted}>{profile?.name ?? '-'}</span><span className={styles.port}>{host.portOverride ?? binding?.publicPort ?? binding?.port ?? '-'}</span>
                     {!host.enabled && <small className={styles.muted}>{words.hostOff}</small>}
                     </div>{host.enabled && handedOf(host.id) && profile && userScopeGap(profile) && <small className={styles.protocolNote}>{userScopeGap(profile)==='shared-secret'?words.sharedSecret:words.scopeGap}</small>}
@@ -258,7 +276,7 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
               {hostRows.some(r=>r.host.hiddenByCascade) && words.hiddenCount(hostRows.filter(r=>r.host.hiddenByCascade).length)}
             </p>}
           </section>
-          <CascadesBlock handedCount={chosenCascades?.length} squadId={squad?.id ?? null} draft={draft} patch={patch} readOnly={readOnly} lockedHosts={wideLocked} squads={squads} />
+          {catalogBlocked ? <section className={styles.panel + ' ' + styles.rowsPanel}><header className={styles.rowsHeader}><div className={styles.blockHead}><h2 className={styles.panelTitle}>{words.blockCascades}</h2></div></header><QueryFailedLine retryLabel={words.retry} onRetry={() => { void profiles.refetch(); void nodes.refetch(); void cascades.refetch() }}>{words.catalogsFailed}</QueryFailedLine></section> : <CascadesBlock handedCount={chosenCascades?.length} squadId={squad?.id ?? null} draft={draft} patch={patch} readOnly={readOnly} lockedHosts={wideLocked} squads={squads} />}
           <section className={styles.panel+" "+styles.rowsPanel}>
             <header className={styles.rowsHeader + (readOnly ? " "+styles.systemPolicies : "")}><div className={styles.blockHead}><h2 className={styles.panelTitle}>{words.blockPolicies}</h2>{policies.data && <small>{readOnly ? words.rightPoliciesNone : words.hostCount(draft.policyIds.length,policies.data.policies.length)}</small>}</div>
             <p className={styles.note}>{readOnly ? words.allPolicies : words.policyHelp}</p></header>
@@ -306,7 +324,7 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
       </div>
       {ask && (
         <Confirm
-          title={ask.kind === 'empty' || ask.kind === 'createEmpty' ? words.emptyAskTitle : ask.kind === 'narrow' ? words.narrowAskTitle : words.droppedAskTitle}
+          title={ask.kind === 'empty' || ask.kind === 'createEmpty' ? words.emptyAskTitle : words.droppedAskTitle}
           labels={{ confirm: ask.kind === 'createEmpty' ? words.createAnyway : words.saveAnyway, cancel: words.cancel }}
           tone="warn"
           onClose={() => setAsks([])}
@@ -315,7 +333,7 @@ function SquadForm({ squad, squads, hostRefs }: { squad: Squad | null; squads: r
             else send()
           }}
         >
-          {ask.kind === 'empty' ? words.emptyAskBody : ask.kind === 'createEmpty' ? words.createEmptyAskBody : ask.kind === 'narrow' ? words.narrowAskBody(ask.users, ask.squads) : words.droppedAskBody(ask.names)}
+          {ask.kind === 'empty' ? words.emptyAskBody : ask.kind === 'createEmpty' ? words.createEmptyAskBody : words.droppedAskBody(ask.names)}
         </Confirm>
       )}
       {asking && squad && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { derivedProfileIds, draftOfSquad, droppedProfiles, membersBlockingEmpty, membersInEmptySquads, squadCreateBody, squadNameValid, squadUpdateBody, type HostRef } from '@/contours/squads/lib/squadBody'
+import { derivedProfileIds, draftOfSquad, droppedProfiles, squadCreateBody, squadNameValid, squadUpdateBody, unresolvedHostIds, type HostRef } from '@/contours/squads/lib/squadBody'
 import type { Squad } from '@/lib/old/squads'
 
 const hosts: HostRef[] = [
@@ -51,6 +51,10 @@ describe('the body of a squad save, gates B2', () => {
     }
   })
 
+  it('identifies a selected host which is missing from the current hostRefs catalog', () => {
+    expect(unresolvedHostIds(['gone', 'h1'], [{ id: 'h1', profileId: 'p1' }])).toEqual(['gone'])
+  })
+
   it('names a profile the choice no longer reaches, one with no hosts too', () => {
     expect(droppedProfiles(['p1', 'p2', 'empty'], ['h1'], hosts)).toEqual(['p2', 'empty'])
     expect(droppedProfiles(['p1'], ['h1'], hosts)).toEqual([])
@@ -71,20 +75,5 @@ describe('the body of a squad save, gates B2', () => {
     expect(squadNameValid('premium 2_a-b')).toBe(true)
     for (const name of ['премиум', 'Ёж-1', 'Київ 2', 'Я'.repeat(64)]) expect(squadNameValid(name)).toBe(true)
     for (const bad of ['', 'а/б', 'a/b', 'Я'.repeat(65), 'x'.repeat(65)]) expect(squadNameValid(bad)).toBe(false)
-  })
-})
-
-describe('who stands in the way', () => {
-  const others = [squad({ id: 'narrow', name: 'narrow', hostIds: ['h1'] }), squad({ id: 'empty', name: 'empty', hostIds: [], profileIds: [] }), squad({ id: 'wide', name: 'wide', hostIds: [] })]
-
-  it('emptying is refused while a member stands in a narrowed squad, by name', () => {
-    const members = [{ username: 'kate', groupIds: ['s', 'narrow'] }, { username: 'lena', groupIds: ['s'] }]
-    expect(membersBlockingEmpty('s', members, others)).toEqual({ usernames: ['kate'], squadNames: ['narrow'] })
-    expect(membersBlockingEmpty('s', [{ username: 'lena', groupIds: ['s'] }], others).usernames).toEqual([])
-  })
-
-  it('narrowing warns about members already in an empty squad', () => {
-    const members = [{ username: 'kate', groupIds: ['s', 'empty'] }, { username: 'lena', groupIds: ['s', 'wide'] }]
-    expect(membersInEmptySquads('s', members, others)).toEqual({ usernames: ['kate'], squadNames: ['empty'] })
   })
 })

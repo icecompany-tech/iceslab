@@ -40,12 +40,12 @@ describe('what a squad reaches on the old server', () => {
     expect(squadReach(squad('a', [], []))).toBe('empty')
   })
 
-  it('a squad without rows lifts the narrowing, an empty one too', () => {
+  it('only a wide squad with profiles lifts the narrowing', () => {
     const narrow = squad('n', ['h'], ['p'])
     const wide = squad('w', [], ['p'])
     const empty = squad('e', [], [])
     expect(narrowingFact(['n'], [narrow, wide]).lifting).toEqual([])
     expect(narrowingFact(['n', 'w'], [narrow, wide]).lifting).toEqual([wide])
-    expect(narrowingFact(['n', 'e'], [narrow, empty]).lifting).toEqual([empty])
+    expect(narrowingFact(['n', 'e'], [narrow, empty]).lifting).toEqual([])
   })
 })

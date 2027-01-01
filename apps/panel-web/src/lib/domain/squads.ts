@@ -1,6 +1,6 @@
 // GET /api/squads, and what the old server reads into a squad's lists: no host rows means
-// "every host of its profiles", and one such squad lifts the narrowing of all the others
-// for its members (subscription.service.ts:755). Screens say this in words.
+// "every host of its profiles". Only a wide squad with profiles lifts the narrowing
+// of the other squads for its members; a truly empty squad gives no access.
 import { useQuery } from '@tanstack/react-query'
 import { request } from '@/lib/net/client'
 import { arr, maybe, nullable, num, obj, str } from '@/lib/net/parse'
@@ -34,7 +34,7 @@ export type SquadReach = 'all' | 'narrowed' | 'wide' | 'empty'
 
 /**
  * `wide`: profiles and no host rows, gives every host of them, the future ones too.
- * `empty`: nothing at all, gives nothing itself and still lifts the narrowing of a neighbour.
+ * `empty`: nothing at all, gives no access and does not lift a neighbour's narrowing.
  */
 export function squadReach(squad: Pick<Squad, 'id' | 'hostIds' | 'profileIds'>): SquadReach {
   if (squad.id === ALL_SQUAD_ID) return 'all'
@@ -81,7 +81,7 @@ export function lastHostCheck(hostIds: readonly string[] | undefined, squads: re
 export interface NarrowingFact {
   /** The squads of the user that have host rows. */
   narrowed: Squad[]
-  /** The squads without rows: their presence means the rows above do not bind this user. */
+  /** Wide squads with profiles: they hand out every host of those profiles. */
   lifting: Squad[]
 }
 
@@ -89,6 +89,6 @@ export function narrowingFact(groupIds: readonly string[], squads: readonly Squa
   const mine = squads.filter((s) => groupIds.includes(s.id))
   return {
     narrowed: mine.filter((s) => squadReach(s) === 'narrowed'),
-    lifting: mine.filter((s) => squadReach(s) !== 'narrowed'),
+    lifting: mine.filter((s) => squadReach(s) === 'wide'),
   }
 }

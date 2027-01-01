@@ -66,13 +66,27 @@ describe('SquadFormPage, gates B2', () => {
     await screen.findByText('Уже удалён')
   })
 
-  it('не проверено: members that could not be read stop the emptying', async () => {
-    server({ 'GET /api/users': { status: 500, body: {} } })
+  it('emptying does not fetch members or block on a member query', async () => {
+    const s = server({ 'GET /api/users': { status: 500, body: {} } })
     page()
     await userEvent.click(await screen.findByRole('checkbox', { name: 'h1' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'h3' }))
     await save()
-    await screen.findByText(/Не удалось прочитать участников/, {}, { timeout: 8000 })
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toMatch(/без хостов и без профилей/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: [], profileIds: [] }))
+  })
+
+  it('keeps the explicit empty pair when a member stands in a narrowed squad', async () => {
+    const s = server({ 'GET /api/users': { body: { users: [{ username: 'kate', groupIds: ['s1', 'n'] }], total: 1 } } })
+    page()
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'h1' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'h3' }))
+    await save()
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: [], profileIds: [] }))
   })
 
   it('All is read only: no save, no delete, no live checks', async () => {
@@ -106,6 +120,65 @@ describe('SquadFormPage, gates B2', () => {
     await waitFor(() => expect(putBody(s)).toEqual({ name: 'gold' }))
   })
 
+  it('explains HOST_SELECTION_REQUIRED and asks for a refresh without retrying', async () => {
+    const s = server({
+      'PUT /api/squads/s1': { status: 409, body: { error: 'HOST_SELECTION_REQUIRED', message: 'Update the affected squads first.', squadIds: ['n', 'missing'] } },
+    })
+    page()
+    fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'gold' } })
+    await save()
+    await screen.findByText(/Сохранение отклонено: выбор хостов конфликтует со сквадами n, missing\./)
+    expect(s.writes().filter((w) => w.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('rechecks a create list after the confirmation opens if the catalog then fails', async () => {
+    let profileReads = 0
+    const s = server({
+      'GET /api/profiles': () => profileReads++ === 0
+        ? { body: { profiles: [{ id: 'p1', name: 'vless-1', protocol: 'xray' }, { id: 'p2', name: 'hy-1', protocol: 'hysteria' }] } }
+        : { status: 500, body: {} },
+    })
+    const rendered = page('/squads/new')
+    await userEvent.type(await screen.findByLabelText('Имя'), 'new')
+    await userEvent.click(await screen.findByRole('button', { name: 'Создать' }))
+    const dialog = await screen.findByRole('dialog')
+    await rendered.client.invalidateQueries({ queryKey: ['profiles'] })
+    await screen.findAllByText(/Каталог профилей, нод или каскадов не загрузился/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Создать' }))
+    expect(s.writes()).toHaveLength(0)
+    expect((await screen.findAllByText(/выбор нельзя менять, обновите данные/)).length).toBeGreaterThan(0)
+  })
+
+  it('shows a selected host missing from hostRefs and blocks the list write until it is removed', async () => {
+    const s = server({
+      'GET /api/squads': { body: { squads: [squad({ hostIds: ['missing', 'h1'], profileIds: ['p1'] })] } },
+    })
+    page()
+    const missing = await screen.findByRole('checkbox', { name: 'missing' }) as HTMLInputElement
+    expect(missing.checked).toBe(true)
+    expect(screen.getAllByText('недоступен в каталоге').length).toBeGreaterThan(0)
+    await userEvent.click(missing)
+    await save()
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: ['h1'], profileIds: ['p1'] }))
+  })
+
+  it('keeps a selected disabled cascade entry visible so it can be removed explicitly', async () => {
+    const s = server({
+      'GET /api/squads': { body: { squads: [squad({ hostIds: ['h1'], profileIds: ['p1'] })] } },
+      'GET /api/hosts': { body: { hosts: [host('h1', 'b1', { enabled: false })] } },
+      'GET /api/cascades': { body: { cascades: [{ id: 'c1', name: 'EU', enabled: true, mode: 'balancer', hideHopsFromSub: true, autoProfile: false, hops: [], positions: [{ position: 0, nodeIds: ['n1'], entryProtocol: 'xray', linkProtocol: 'vless' }], directions: [], nextDirectionTag: 1, createdAt: '', updatedAt: '' }] } },
+    })
+    page()
+    const disabledEntry = await screen.findByRole('checkbox', { name: 'h1' }) as HTMLInputElement
+    expect(disabledEntry.checked).toBe(true)
+    expect(disabledEntry.disabled).toBe(false)
+    await userEvent.click(disabledEntry)
+    await save()
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: [], profileIds: [] }))
+  })
+
   it('a squad without narrowing is shown as it is and its checks are shut until "by hand"', async () => {
     const s = server()
     page('/squads/w')
@@ -116,6 +189,30 @@ describe('SquadFormPage, gates B2', () => {
     fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'wider' } })
     await save()
     await waitFor(() => expect(putBody(s)).toEqual({ name: 'wider' }))
+  })
+
+  it('locks host assignment when a dependent catalog fails and never treats an entry as direct', async () => {
+    server({ 'GET /api/profiles': { status: 500, body: {} } })
+    page()
+    expect((await screen.findAllByText(/Каталог профилей, нод или каскадов не загрузился/)).length).toBeGreaterThan(0)
+    expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'h1' }) as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getAllByText('недоступен в каталоге')).length).toBeGreaterThan(0)
+  })
+
+  it('keeps a previously selected hidden host visible and removable after a healthy catalog load', async () => {
+    const s = server({
+      'GET /api/squads': { body: { squads: [squad({ memberCount: 0, hostIds: ['hidden'], profileIds: ['p1'] })] } },
+      'GET /api/hosts': { body: { hosts: [host('hidden', 'b1', { remark: 'hidden-host', hiddenByCascade: 'c1' })] } },
+    })
+    page()
+    const hidden = await screen.findByRole('checkbox', { name: 'hidden-host' }) as HTMLInputElement
+    expect(hidden.disabled).toBe(false)
+    await userEvent.click(hidden)
+    await save()
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: [], profileIds: [] }))
   })
 
   it('unticking on an unnarrowed squad sends all the remaining hosts of all its profiles', async () => {
@@ -159,25 +256,13 @@ describe('SquadFormPage, gates B2', () => {
     await waitFor(() => expect(putBody(s)).toEqual({ hostIds: [], profileIds: [] }))
   })
 
-  it('emptying is refused by name while members stand in a narrowed squad', async () => {
-    const s = server({ 'GET /api/users': { body: { users: [{ username: 'kate', groupIds: ['s1', 'n'] }], total: 1 } } })
-    page()
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'h1' }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'h3' }))
-    await save()
-    await screen.findByText(/Нельзя опустошить: участники \(kate\).*\(other-narrow\)/)
-    expect(s.writes()).toEqual([])
-  })
-
-  it('narrowing a squad whose members stand in an empty one asks with the cost', async () => {
+  it('succeeds when a wide squad is explicitly narrowed', async () => {
     const s = server({ 'GET /api/users': { body: { users: [{ username: 'lena', groupIds: ['w', 'e'] }], total: 1 } } })
     page('/squads/w')
     await userEvent.click(await screen.findByRole('button', { name: 'Выбрать вручную' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'h1' }))
     await save()
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toMatch(/lena.*hollow/)
-    expect(s.writes()).toEqual([])
+    await waitFor(() => expect(putBody(s)).toEqual({ hostIds: ['h2'], profileIds: ['p1'] }))
   })
 
   it('creating an empty squad asks with the cost', async () => {
@@ -185,7 +270,7 @@ describe('SquadFormPage, gates B2', () => {
     page('/squads/new')
     fireEvent.change(await screen.findByLabelText('Имя'), { target: { value: 'new' } })
     await userEvent.click(screen.getByRole('button', { name: 'Создать' }))
-    expect((await screen.findByRole('dialog')).textContent).toMatch(/снимет сужение/)
+    expect((await screen.findByRole('dialog')).textContent).toMatch(/ничего не выдаёт/)
     expect(s.writes()).toEqual([])
   })
 

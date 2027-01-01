@@ -43,6 +43,12 @@ export function derivedProfileIds(picked: readonly string[], allHosts: readonly 
   return [...new Set(allHosts.filter((h) => set.has(h.id)).map((h) => h.profileId))]
 }
 
+/** IDs which cannot be resolved to a current host/binding catalog entry. */
+export function unresolvedHostIds(picked: readonly string[], allHosts: readonly HostRef[]): string[] {
+  const known = new Set(allHosts.map((host) => host.id))
+  return picked.filter((id) => !known.has(id))
+}
+
 /** Profiles the squad gave that the new choice no longer reaches, and a profile with no hosts. */
 export function droppedProfiles(stored: readonly string[], picked: readonly string[], allHosts: readonly HostRef[]): string[] {
   const kept = new Set(derivedProfileIds(picked, allHosts))
@@ -85,24 +91,3 @@ export function squadCreateBody(draft: SquadDraft, allHosts: readonly HostRef[])
 
 const NAME = /^[a-zA-Z\u0400-\u0481\u048A-\u052F0-9 _-]{1,64}$/
 export const squadNameValid = (name: string) => NAME.test(name.trim())
-
-export interface Member {
-  username: string
-  groupIds: readonly string[]
-}
-
-/** Members of this squad that also stand in a narrowed one, by squad name: B2, the ban on emptying. */
-export function membersBlockingEmpty(selfId: string, members: readonly Member[], squads: readonly Pick<Squad, 'id' | 'name' | 'hostIds' | 'profileIds'>[]): { usernames: string[]; squadNames: string[] } {
-  const narrowed = new Map(squads.filter((s) => s.id !== selfId && s.hostIds.length > 0).map((s) => [s.id, s.name]))
-  const hit = members.filter((m) => m.groupIds.some((g) => narrowed.has(g)))
-  const names = new Set(hit.flatMap((m) => m.groupIds.flatMap((g) => narrowed.get(g) ?? [])))
-  return { usernames: hit.map((m) => m.username), squadNames: [...names] }
-}
-
-/** Members of this squad that stand in an empty one: narrowing it will not bind them. */
-export function membersInEmptySquads(selfId: string, members: readonly Member[], squads: readonly Pick<Squad, 'id' | 'name' | 'hostIds' | 'profileIds'>[]): { usernames: string[]; squadNames: string[] } {
-  const empty = new Map(squads.filter((s) => s.id !== selfId && s.hostIds.length === 0 && s.profileIds.length === 0).map((s) => [s.id, s.name]))
-  const hit = members.filter((m) => m.groupIds.some((g) => empty.has(g)))
-  const names = new Set(hit.flatMap((m) => m.groupIds.flatMap((g) => empty.get(g) ?? [])))
-  return { usernames: hit.map((m) => m.username), squadNames: [...names] }
-}
