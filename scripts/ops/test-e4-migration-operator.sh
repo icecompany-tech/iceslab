@@ -23,14 +23,19 @@ case $# in
         test_name=TestE4MigrationHWIDPostgres
         final_message='PASS T27 migration HWID PostgreSQL'
         ;;
+      --reset)
+        mode=reset
+        test_name=TestE4MigrationResetPostgres
+        final_message='PASS T27 migration reset PostgreSQL'
+        ;;
       *)
-        printf '%s\n' 'FAIL expected --usage, --hwid or no arguments' >&2
+        printf '%s\n' 'FAIL expected --usage, --hwid, --reset or no arguments' >&2
         exit 2
         ;;
     esac
     ;;
   *)
-    printf '%s\n' 'FAIL expected one optional mode: --usage or --hwid' >&2
+    printf '%s\n' 'FAIL expected one optional mode: --usage, --hwid or --reset' >&2
     exit 2
     ;;
 esac
