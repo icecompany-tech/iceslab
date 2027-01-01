@@ -69,6 +69,9 @@ type Adapter struct {
 	// unknown: this agent has not yet stopped or started mita, so what mita
 	// runs is whatever the previous agent left (A-198).
 	unknown bool
+	// stopPending: an Idle attempt has no confirmed stop, even though its
+	// desired inbounds and render state have already been cleared.
+	stopPending bool
 	// scopeDropped: ScopePush took inbounds out that this push no longer
 	// carries, and RetainInbounds has to render without them (A-199).
 	scopeDropped bool
@@ -150,20 +153,24 @@ func (a *Adapter) Idle(ctx context.Context) error {
 	// nothing to stop" let it serve on after the update, a removed user
 	// included. Until this agent has stopped or started mita once, Idle stops
 	// it whatever memory says.
-	had := len(a.inbounds) > 0 || a.serving || a.unknown
+	bin, run := a.cfg.BinaryPath, a.cfg.RunCmd
+	shouldStop := bin != "" && (len(a.inbounds) > 0 || a.serving || a.unknown || a.stopPending)
+	a.stopPending = shouldStop
 	a.unknown = false
 	a.inbounds = make(map[string]InboundConfig)
 	a.serving = false
 	a.waiting = false
 	a.renderedHash = [32]byte{}
-	bin, run := a.cfg.BinaryPath, a.cfg.RunCmd
 	a.mu.Unlock()
-	if !had || bin == "" {
+	if !shouldStop {
 		return nil
 	}
 	if err := stopMita(ctx, run, bin); err != nil {
 		return fmt.Errorf("mieru idle: %w", err)
 	}
+	a.mu.Lock()
+	a.stopPending = false
+	a.mu.Unlock()
 	a.logger.Info("mieru: no inbound in the last push, mita stopped")
 	return nil
 }
@@ -214,13 +221,13 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		dropped++
 		a.scopeDropped = false
 	}
-	left := len(a.inbounds)
+	left, stopPending := len(a.inbounds), a.stopPending
 	a.mu.Unlock()
+	if left == 0 && (dropped != 0 || stopPending) {
+		return a.Idle(context.Background())
+	}
 	if dropped == 0 {
 		return nil
-	}
-	if left == 0 {
-		return a.Idle(context.Background())
 	}
 	return a.regenerateAndReload(context.Background())
 }
@@ -452,7 +459,7 @@ func (a *Adapter) regenerateAndReload(ctx context.Context) error {
 	// roster, and with it the first user, from ever reaching the node.
 	if len(users) == 0 {
 		a.mu.Lock()
-		up := a.serving || a.unknown
+		up := a.serving || a.unknown || a.stopPending
 		a.mu.Unlock()
 		if up {
 			if err := stopMita(ctx, run, binPath); err != nil {
@@ -463,6 +470,7 @@ func (a *Adapter) regenerateAndReload(ctx context.Context) error {
 		a.serving = false
 		a.waiting = true
 		a.unknown = false
+		a.stopPending = false
 		a.renderedHash = hash
 		a.mu.Unlock()
 		a.logger.Info("mieru: config applied, no users yet, mita proxy waits for the first one", "inbounds", len(inbounds))
@@ -476,6 +484,7 @@ func (a *Adapter) regenerateAndReload(ctx context.Context) error {
 	a.serving = true
 	a.waiting = false
 	a.unknown = false
+	a.stopPending = false
 	a.renderedHash = hash
 	a.mu.Unlock()
 	a.logger.Info("mieru (mita) reloaded", "users", len(users), "inbounds", len(inbounds))
