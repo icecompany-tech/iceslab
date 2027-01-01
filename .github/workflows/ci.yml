@@ -1361,6 +1361,7 @@ jobs:
           # The routing fixture exercises both installers and changes TLS key
           # ownership. Keep the mock installer offline in its own network namespace.
           sudo -n unshare --net bash scripts/ops/test-go-command-routing.sh | tee "$RUNNER_TEMP/go-command-routing.log"
+          grep -Fxc 'PASS default GHCR install, digest env, and no-pull resume' "$RUNNER_TEMP/go-command-routing.log" | grep -Fx 1
           grep -F -- 'PASS Go/legacy command routing' "$RUNNER_TEMP/go-command-routing.log"
           grep -Fxc 'PASS I3 mixed revisions blocked at install and resume' "$RUNNER_TEMP/go-command-routing.log" | grep -Fx 1
           bash scripts/ops/test-go91-reverse-race.sh | tee "$RUNNER_TEMP/go91-reverse-race.log"
@@ -1374,6 +1375,7 @@ jobs:
             fi
           done
           sudo -n bash scripts/ops/test-go-deploy-scenarios.sh | tee "$RUNNER_TEMP/go-deploy-scenarios.log"
+          grep -Fxc 'PASS I3 GHCR upgrade preserves panel images and storage' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
           grep -F -- 'PASS Go deploy scenarios:' "$RUNNER_TEMP/go-deploy-scenarios.log"
           grep -Fxc 'PASS I3 mismatched UI blocked before stopping existing services' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
           grep -Fxc 'PASS I3 replaced image blocked and existing services restored' "$RUNNER_TEMP/go-deploy-scenarios.log" | grep -Fx 1
@@ -3225,7 +3227,7 @@ jobs:
               test "$bytes" -gt 0
               printf -- '- iceslab-%s — %s bytes\n' "$role" "$bytes"
             done
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           docker build -f scripts/loadstand/synth.Dockerfile -t "$GO_SYNTH_IMAGE" apps/node
           node --test .github/scripts/release-notes.test.mjs
           bash -n scripts/install-go.sh
