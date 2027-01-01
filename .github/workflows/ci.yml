@@ -2198,11 +2198,65 @@ jobs:
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficResets
           run_isolated_test iceslab_reset_window_test ICESLAB_RESET_WINDOW_TEST_DATABASE_URL ./internal/subscribers/users TestScheduledTrafficSwitchToRollingWaitsFromLateCalendarReset
           run_isolated_test iceslab_schedule_slots_test ICESLAB_SCHEDULE_SLOTS_TEST_DATABASE_URL ./internal/app TestStandSchedulerLegacySlots
+          # These three scheduler ownership tests must not inherit the Docker
+          # PostgreSQL endpoint above. Each gets a fresh loopback PG16 database
+          # inside one disposable pg_virtualenv cluster. Owner/crash use the production
+          # migration runner because their test bootstraps only memberships;
+          # handoff owns its full BootstrapStand call.
+          (
+            for key in ${!PG@}; do unset "$key"; done
+            unset ICESLAB_SCHEDULE_OWNER_TEST_DATABASE_URL ICESLAB_DIGEST_HANDOFF_TEST_DATABASE_URL \
+              ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY \
+              ICESLAB_STAND_DATABASE_URL ICESLAB_FEATURES_DSN \
+              PANEL_TEST_DATABASE_URL ICESLAB_FRONT_CONTRACT_DSN PANEL_JOURNAL_TEST_DATABASE_URL PANEL_RULESET_TEST_DATABASE_URL
+            socket_dir=$(mktemp -d)
+            # pg_virtualenv owns this one disposable cluster and removes it on exit.
+            cleanup_digest_databases() {
+              if [[ -d "$socket_dir" ]]; then rmdir -- "$socket_dir"; fi
+            }
+            trap cleanup_digest_databases EXIT
+            PGPORT=55442 pg_virtualenv -t -v 16 -o listen_addresses=localhost \
+              -o "unix_socket_directories=$socket_dir" bash -euo pipefail <<'DIGEST_PG'
+          export PGHOST=127.0.0.1
+          base="postgres://$PGHOST:$PGPORT"
           export ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY="$RUNNER_TEMP/schedule-digest-queue-view.test"
           go test -c -o "$ICESLAB_DIGEST_QUEUE_VIEW_TEST_BINARY" ./internal/views/queues
-          run_isolated_test iceslab_schedule_owner_test ICESLAB_SCHEDULE_OWNER_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleOwnerChanged '?sslmode=disable'
-          run_isolated_test iceslab_digest_handoff_test ICESLAB_DIGEST_HANDOFF_TEST_DATABASE_URL ./internal/app TestScheduleDigestHandoff
-          run_isolated_test iceslab_digest_crash_test ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL ./internal/alerts/webhooks TestScheduleDigestCrash '?sslmode=disable'
+          assert_digest_result() {
+            local name=$1 log="$RUNNER_TEMP/$1.log"
+            grep -F -- "--- PASS: $name (" "$log"
+            if grep -Eq -- '(^|[[:space:]])--- SKIP:|^[[:space:]]*SKIP:|"Action":"skip"' "$log"; then
+              echo "unexpected named test skip: $name" >&2
+              return 1
+            fi
+            if grep -Eq -- '(^|[[:space:]])--- FAIL:|^[[:space:]]*FAIL:|"Action":"fail"' "$log"; then
+              echo "unexpected named test failure: $name" >&2
+              return 1
+            fi
+          }
+          run_digest_test() {
+            local key=$1 dsn=$2 package=$3 name=$4 log="$RUNNER_TEMP/$4.log"
+            env "$key=$dsn" go test "$package" -count=1 -timeout 4m -v -run "^${name}$" | tee "$log"
+            assert_digest_result "$name"
+          }
+
+          owner_dsn="$base/iceslab_schedule_owner_test?sslmode=disable"
+          createdb iceslab_schedule_owner_test
+          ICESLAB_STAND_DATABASE_URL="$owner_dsn" go run ./cmd/iceslab api migrate db/migrations
+          run_digest_test ICESLAB_SCHEDULE_OWNER_TEST_DATABASE_URL "$owner_dsn" \
+            ./internal/alerts/webhooks TestScheduleOwnerChanged
+
+          handoff_dsn="$base/iceslab_digest_handoff_test"
+          createdb iceslab_digest_handoff_test
+          run_digest_test ICESLAB_DIGEST_HANDOFF_TEST_DATABASE_URL "$handoff_dsn" \
+            ./internal/app TestScheduleDigestHandoff
+
+          crash_dsn="$base/iceslab_digest_crash_test?sslmode=disable"
+          createdb iceslab_digest_crash_test
+          ICESLAB_STAND_DATABASE_URL="$crash_dsn" go run ./cmd/iceslab api migrate db/migrations
+          run_digest_test ICESLAB_DIGEST_CRASH_TEST_DATABASE_URL "$crash_dsn" \
+            ./internal/alerts/webhooks TestScheduleDigestCrash
+          DIGEST_PG
+          )
           run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionKeepsOldAndDropsDeletedHost
           run_isolated_test iceslab_sub_delete_test PANEL_SUB_DELETE_TEST_DATABASE_URL ./internal/app TestSubscriptionDeleteAutoRefresh
           run_isolated_test iceslab_sub_runtime_test PANEL_SUB_RUNTIME_TEST_DATABASE_URL ./internal/app TestRunSubDeviceJournal '?sslmode=disable'
