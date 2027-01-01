@@ -47,6 +47,13 @@ WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL AND status <> 'disable
   AND desired_revision >= sqlc.arg(revision)::bigint
   AND applied_revision < sqlc.arg(revision)::bigint;
 
+-- name: RecordInboundRetirement :exec
+INSERT INTO panel.inbound_retirements(node_id, revision, target, built_at, generation)
+VALUES (@node_id::uuid, @revision::bigint, @target::text, @built_at::timestamptz, @generation::uuid)
+ON CONFLICT (node_id) DO UPDATE SET
+    revision = excluded.revision, target = excluded.target, built_at = excluded.built_at,
+    generation = excluded.generation;
+
 -- name: RefuseInboundRevision :exec
 UPDATE nodes SET last_inbound_sync_error = sqlc.arg(problem)::jsonb
 WHERE id = sqlc.arg(node_id)::uuid AND deleted_at IS NULL AND status <> 'disabled'

@@ -198,6 +198,7 @@ sql:
     schema:
       - db/public.sql
       - internal/platform/schema/migrations/memberships/00001_entry_roster_epochs.sql
+      - internal/platform/schema/migrations/memberships/00002_inbound_retirements.sql
     queries: internal/provisioning/contract/queries.sql
     gen:
       go:
@@ -505,6 +506,11 @@ sql:
       - internal/platform/schema/migrations/provisioning/00002_shared_exit_pools.sql
       - internal/platform/schema/migrations/provisioning/00014_exit_lease_pairs.sql
       - internal/platform/schema/migrations/provisioning/00015_awg_peer_grants.sql
+      - internal/platform/schema/migrations/provisioning/00018_dedicated_cascades.sql
+      - internal/platform/schema/migrations/provisioning/00020_dedicated_preview.sql
+      - internal/platform/schema/migrations/provisioning/00021_exit_node_key.sql
+      - internal/platform/schema/migrations/provisioning/00022_dedicated_addresses.sql
+      - internal/platform/schema/migrations/provisioning/00028_region_exit_claims.sql
     queries: internal/provisioning/exitrights/queries.sql
     gen:
       go:
@@ -561,6 +567,8 @@ sql:
       - internal/platform/schema/migrations/provisioning/00010_awg_pending_revoke.sql
       - internal/platform/schema/migrations/provisioning/00011_awg_device_psk.sql
       - internal/platform/schema/migrations/provisioning/00012_awg_owner_version.sql
+      - internal/platform/schema/migrations/provisioning/00026_awg_device_leases.sql
+      - internal/platform/schema/migrations/provisioning/00027_awg_binding_protocols.sql
     queries: internal/provisioning/awgdevices/queries.sql
     gen:
       go:
@@ -579,6 +587,9 @@ sql:
       - internal/platform/schema/migrations/provisioning/00015_awg_peer_grants.sql
       - internal/platform/schema/migrations/provisioning/00016_native_gre_pairs.sql
       - internal/platform/schema/migrations/provisioning/00017_awg_port_reservations.sql
+      - internal/platform/schema/migrations/provisioning/00029_awg_port_cleanup.sql
+      - internal/platform/schema/migrations/provisioning/00030_awg_port_activation.sql
+      - internal/platform/schema/migrations/provisioning/00031_awg_port_cleanup_queue.sql
     queries: internal/provisioning/awgports/queries.sql
     gen:
       go:

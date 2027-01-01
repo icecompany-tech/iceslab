@@ -134,6 +134,9 @@ func TestEntryDrawingSharedSnapshot(t *testing.T) {
 		commit(tx)
 		return result
 	}
+	if os.Getenv("ICESLAB_NO_ADS_SQUAD_LAB") == "1" {
+		checkNoAdsSquad(t, begin(pgx.TxOptions{IsoLevel: pgx.RepeatableRead}), asOf, entry, cascade, policy, d1, d2, groups, users)
+	}
 	snapshot := begin(rr)
 	initial := read(snapshot, entry)
 	if initial == nil || initial.Mode != "legacy" || initial.BaseDigest == "" {

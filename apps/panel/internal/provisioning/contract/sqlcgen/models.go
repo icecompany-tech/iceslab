@@ -529,6 +529,14 @@ type PanelEntryRosterEpoch struct {
 	Epoch  string
 }
 
+type PanelInboundRetirement struct {
+	NodeID     uuid.UUID
+	Revision   int64
+	Target     string
+	BuiltAt    time.Time
+	Generation uuid.UUID
+}
+
 type Profile struct {
 	SourceID      *string
 	ID            uuid.UUID

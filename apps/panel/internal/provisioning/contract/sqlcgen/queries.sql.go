@@ -186,6 +186,33 @@ func (q *Queries) NodeSync(ctx context.Context, ids []uuid.UUID) ([]NodeSyncRow,
 	return items, nil
 }
 
+const recordInboundRetirement = `-- name: RecordInboundRetirement :exec
+INSERT INTO panel.inbound_retirements(node_id, revision, target, built_at, generation)
+VALUES ($1::uuid, $2::bigint, $3::text, $4::timestamptz, $5::uuid)
+ON CONFLICT (node_id) DO UPDATE SET
+    revision = excluded.revision, target = excluded.target, built_at = excluded.built_at,
+    generation = excluded.generation
+`
+
+type RecordInboundRetirementParams struct {
+	NodeID     uuid.UUID
+	Revision   int64
+	Target     string
+	BuiltAt    time.Time
+	Generation uuid.UUID
+}
+
+func (q *Queries) RecordInboundRetirement(ctx context.Context, arg RecordInboundRetirementParams) error {
+	_, err := q.db.Exec(ctx, recordInboundRetirement,
+		arg.NodeID,
+		arg.Revision,
+		arg.Target,
+		arg.BuiltAt,
+		arg.Generation,
+	)
+	return err
+}
+
 const recordNodeEdit = `-- name: RecordNodeEdit :exec
 UPDATE nodes SET desired_revision = desired_revision + 1, config_changed_at = now()
 WHERE id = $1 AND deleted_at IS NULL
