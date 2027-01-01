@@ -490,6 +490,42 @@ func WriteAssignment(ctx context.Context, tx pgx.Tx, assignment Assignment, expe
 	return next, nil
 }
 
+// RevokeLeasedAssignment can only close the exact existing user grant.
+// Deletion of the user must not prevent withdrawal of an exclusive lease.
+// The caller holds the policy lock and has already verified and transitioned
+// the matching lease in this transaction. Preserve every other stored field.
+func RevokeLeasedAssignment(ctx context.Context, tx pgx.Tx, prior Assignment, withdrawn int64) (int64, error) {
+	if tx == nil || prior.ID == uuid.Nil || prior.ProductID == uuid.Nil || prior.UserID == uuid.Nil ||
+		prior.SquadID != uuid.Nil || prior.Revoked || prior.Version < 1 || prior.LeaseID == uuid.Nil ||
+		IsSharedTicket(prior.LeaseID) || prior.LeaseVersion < 1 || withdrawn <= prior.LeaseVersion {
+		return 0, ErrConflict
+	}
+	q := sqlcgen.New(tx)
+	row, err := q.GetAssignment(ctx, prior.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrConflict
+	}
+	if err != nil {
+		return 0, fmt.Errorf("lock assignment for withdrawal: %w", err)
+	}
+	if row.ProductID != prior.ProductID || uuidOrNil(row.UserID) != prior.UserID || row.SquadID != nil ||
+		row.Version != prior.Version || row.Revoked || row.LeaseID != prior.LeaseID || row.LeaseVersion != prior.LeaseVersion {
+		return 0, ErrConflict
+	}
+	n, err := q.UpdateAssignment(ctx, sqlcgen.UpdateAssignmentParams{
+		ID: row.ID, ProductID: row.ProductID, Column10: prior.UserID, Column11: uuid.Nil,
+		Version: row.Version + 1, Version_2: row.Version, Revoked: true, Denied: row.Denied,
+		LeaseID: row.LeaseID, LeaseVersion: withdrawn, ExpiresAt: row.ExpiresAt,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("withdraw assignment: %w", err)
+	}
+	if n != 1 {
+		return 0, ErrConflict
+	}
+	return row.Version + 1, nil
+}
+
 func uuidOrNil(value *uuid.UUID) uuid.UUID {
 	if value == nil {
 		return uuid.Nil

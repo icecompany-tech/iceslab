@@ -246,6 +246,10 @@ func RegisterDelete(api huma.API, w *DeleteWriter) {
 		if err := w.Delete(ctx, id); errors.Is(err, ErrNoRow) {
 			return nil, httpjson.MissingID("Binding", in.ID)
 		} else if err != nil {
+			var denied *kernel.Refusal
+			if errors.As(err, &denied) {
+				return nil, httpjson.Refused(http.StatusConflict, denied)
+			}
 			return nil, &httpjson.Answer{Status: 500, Body: map[string]any{"error": "INTERNAL_ERROR", "message": "Internal server error"}}
 		}
 		return nil, nil

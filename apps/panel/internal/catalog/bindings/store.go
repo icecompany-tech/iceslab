@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings/sqlcgen"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate"
 	hostsqlc "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
 	fleet "github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract"
@@ -258,6 +259,9 @@ func (w *CreateWriter) Create(ctx context.Context, in CreateInput) (Binding, err
 		return nil
 	})
 	if err != nil {
+		if refusal := hostcreate.DedicatedNodeBindingRefusal(err); refusal != nil {
+			return Binding{}, fmt.Errorf("dedicated node binding: %w", refusal)
+		}
 		if refusal := hostcreate.AWGPortListenerRefusal(err); refusal != nil {
 			return Binding{}, fmt.Errorf("binding listener: %w", refusal)
 		}
@@ -287,6 +291,9 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		return errors.New("binding deletion is not configured")
 	}
 	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := catalog.CheckBindingRemoval(ctx, tx, id); err != nil {
+			return fmt.Errorf("check binding host selections: %w", err)
+		}
 		row, err := sqlcgen.New(tx).DeleteBinding(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRow
@@ -443,6 +450,9 @@ func (w *UpdateWriter) Update(ctx context.Context, id uuid.UUID, in UpdateInput)
 		return nil
 	})
 	if err != nil {
+		if refusal := hostcreate.DedicatedNodeBindingRefusal(err); refusal != nil {
+			return Binding{}, fmt.Errorf("dedicated node binding: %w", refusal)
+		}
 		if refusal := hostcreate.AWGPortListenerRefusal(err); refusal != nil {
 			return Binding{}, fmt.Errorf("binding listener: %w", refusal)
 		}
