@@ -163,6 +163,9 @@ type Adapter struct {
 	// idled: Idle stopped the unit and nothing has been applied since, so a
 	// second push naming no hysteria does not stop it again.
 	idled bool
+	// The file may already contain a new drawing when systemd refuses
+	// its restart. A matching push must still confirm that operation.
+	restartPending string
 
 	// tls: the certificate the last written config serves (E30a), reported in
 	// the healthcheck. nil until a config is written.
@@ -350,24 +353,41 @@ func (a *Adapter) Start(ctx context.Context) error {
 // writes now): the unit is stopped, not killed, and the applied inbound is
 // forgotten, so the same inbound pushed again rewrites the config and
 // `systemctl restart`s the unit back up. The auth callback stays: the agent
-// holds it, not hysteria. In spawn mode nothing is done, because ApplyInbound
-// there never spawns again, and a stopped hysteria would stay stopped.
+// holds it, not hysteria. Spawn mode has no managed restart on a push.
+// Refuse a stop receipt for an owned subprocess until an explicit Stop.
 func (a *Adapter) Idle(ctx context.Context) error {
-	if a.cfg.ServiceUnit == "" || a.cfg.BinaryPath == "" {
+	if a.cfg.ServiceUnit == "" {
+		a.mu.RLock()
+		spawned := a.proc != nil
+		a.mu.RUnlock()
+		if spawned {
+			return fmt.Errorf("hysteria idle: spawned process requires an explicit stop")
+		}
 		return nil
 	}
+	// A callback-only installation can still own a separate systemd unit.
+	// Serialize with restartLocked. Only a successful stop can be reused by
+	// the next empty push, including when the agent started with no inbound.
 	a.mu.Lock()
-	if a.inbound == (InboundConfig{}) && a.idled {
-		a.mu.Unlock()
+	defer a.mu.Unlock()
+	before, err := unitConfig(a.cfg.ConfigPath)
+	if err != nil {
+		return err
+	}
+	if a.inbound == (InboundConfig{}) && a.idled && before == nil {
 		return nil
 	}
 	a.inbound = InboundConfig{}
-	a.idled = true
+	a.idled = false
+	a.restartPending = ""
 	a.unitCheckedAt = time.Time{}
-	a.mu.Unlock()
 	if err := a.cfg.RunCmd(ctx, "systemctl", "stop", a.cfg.ServiceUnit); err != nil {
 		return fmt.Errorf("hysteria idle: stop %s: %w", a.cfg.ServiceUnit, err)
 	}
+	if err := retireUnitConfig(a.cfg.ConfigPath, before); err != nil {
+		return err
+	}
+	a.idled = true
 	a.logger.Info("hysteria: no inbound in the last push, unit stopped", "unit", a.cfg.ServiceUnit)
 	return nil
 }
@@ -718,7 +738,7 @@ func (a *Adapter) ApplyInbound(port int, rawCfg json.RawMessage) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if inboundEqual(a.inbound, newInbound) {
+	if inboundEqual(a.inbound, newInbound) && a.restartPending == "" {
 		a.logger.Info("hysteria ApplyInbound: config unchanged, skipping rewrite")
 		return nil
 	}
@@ -790,7 +810,7 @@ func (a *Adapter) ApplyCascade(raw json.RawMessage) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if handoffEqual(a.chain, handoff) {
+	if handoffEqual(a.chain, handoff) && a.restartPending != "ApplyCascade" {
 		return nil
 	}
 	// No inbound yet, or nothing to write to: remember it for the render that
@@ -828,6 +848,9 @@ func (a *Adapter) rewriteLocked(inbound InboundConfig, handoff *ChainHandoff, wh
 			return fmt.Errorf("hysteria %s: write tls pair: %w", who, err)
 		}
 		fact = &core.TLSFact{Source: "self-signed", CertSha256: certFingerprint(cert), NotAfter: cert.NotAfter}
+	}
+	if a.cfg.ServiceUnit != "" {
+		blob = append([]byte(managedYAML), blob...)
 	}
 	if err := writeConfig(a.cfg.ConfigPath, blob); err != nil {
 		return fmt.Errorf("hysteria %s: write %s: %w", who, a.cfg.ConfigPath, err)
@@ -870,9 +893,24 @@ func (a *Adapter) restartLocked(who string) error {
 	// Background context: the inbound HTTP request that triggered this call
 	// may have a short deadline, but we want hysteria to come back up even
 	// if the caller times out (matches the xray adapter's pattern).
-	if err := a.cfg.RunCmd(context.Background(), "systemctl", "restart", a.cfg.ServiceUnit); err != nil {
-		return fmt.Errorf("hysteria %s: restart %s: %w", who, a.cfg.ServiceUnit, err)
+	// A failed activation must not turn into a successful activation
+	// after a reboot just because the unit still finds the candidate.
+	a.restartPending = who
+	before, err := unitConfig(a.cfg.ConfigPath)
+	if err != nil {
+		return err
 	}
+	if before == nil {
+		return fmt.Errorf("hysteria %s: missing rendered config", who)
+	}
+	if err := a.cfg.RunCmd(context.Background(), "systemctl", "restart", a.cfg.ServiceUnit); err != nil {
+		refusal := fmt.Errorf("hysteria %s: restart %s: %w", who, a.cfg.ServiceUnit, err)
+		if cleanupErr := retireUnitConfig(a.cfg.ConfigPath, before); cleanupErr != nil {
+			return fmt.Errorf("%w, retire failed candidate: %w", refusal, cleanupErr)
+		}
+		return refusal
+	}
+	a.restartPending = ""
 	a.logger.Info("hysteria "+who+": service restarted", "unit", a.cfg.ServiceUnit)
 	return nil
 }
