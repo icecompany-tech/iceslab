@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	sharedPoolPath      = "/api/product-access/products/{id}/shared-pool"
-	sharedPoolMaxLimit  = 1_000_000
-	sharedPoolMaxWeight = 1_000
+	sharedPoolPath             = "/api/product-access/products/{id}/shared-pool"
+	sharedPoolAvailabilityPath = sharedPoolPath + "/availability"
+	sharedPoolMaxLimit         = 1_000_000
+	sharedPoolMaxWeight        = 1_000
 )
 
 type sharedPoolView struct {
@@ -32,13 +33,33 @@ type sharedPoolView struct {
 }
 
 type sharedPoolCandidateView struct {
-	AddressID string `json:"addressId" format:"uuid"`
-	Weight    int    `json:"weight"`
-	SoftLimit int    `json:"softLimit"`
-	HardLimit int    `json:"hardLimit"`
-	Healthy   bool   `json:"healthy"`
-	Confirmed bool   `json:"confirmed"`
-	Assigned  int    `json:"assigned"`
+	AddressID         string `json:"addressId" format:"uuid"`
+	Weight            int    `json:"weight"`
+	SoftLimit         int    `json:"softLimit"`
+	HardLimit         int    `json:"hardLimit"`
+	Healthy           bool   `json:"healthy"`
+	Confirmed         bool   `json:"confirmed"`
+	DedicatedConflict bool   `json:"-"`
+	Assigned          int    `json:"assigned"`
+}
+
+type sharedPoolAvailabilityCandidateView struct {
+	AddressID         string `json:"addressId" format:"uuid"`
+	Weight            int    `json:"weight"`
+	SoftLimit         int    `json:"softLimit"`
+	HardLimit         int    `json:"hardLimit"`
+	Healthy           bool   `json:"healthy"`
+	Confirmed         bool   `json:"confirmed"`
+	DedicatedConflict bool   `json:"dedicatedConflict,omitempty"`
+	Assigned          int    `json:"assigned"`
+}
+
+type sharedPoolAvailabilityView struct {
+	ProductID   string                                `json:"productId" format:"uuid"`
+	NodeID      string                                `json:"nodeId" format:"uuid"`
+	Revision    int64                                 `json:"revision"`
+	Candidates  []sharedPoolAvailabilityCandidateView `json:"candidates" nullable:"false"`
+	Assignments []sharedPoolAssignmentView            `json:"assignments" nullable:"false"`
 }
 
 type sharedPoolAssignmentView struct {
@@ -75,9 +96,11 @@ type sharedPoolWriteInput struct {
 
 type sharedPoolReply struct{ Body sharedPoolView }
 
+type sharedPoolAvailabilityReply struct{ Body sharedPoolAvailabilityView }
+
 func registerSharedPool(api huma.API, p Parts, pool *pgxpool.Pool, origin string) {
-	registerSharedRecovery(api,p,pool,origin)
-    registerSharedPoolRoutes(api, p, origin, func(ctx context.Context, id uuid.UUID, change *sharedPoolChange) (sharedPoolView, error) {
+	registerSharedRecovery(api, p, pool, origin)
+	registerSharedPoolRoutes(api, p, origin, func(ctx context.Context, id uuid.UUID, change *sharedPoolChange) (sharedPoolView, error) {
 		return operateSharedPool(ctx, pool, id, change)
 	})
 }
@@ -118,6 +141,38 @@ func registerSharedPoolRoutes(api huma.API, p Parts, origin string, operate func
 		Errors:      []int{400, 401, 403, 409, 500},
 	}, func(ctx context.Context, in *sharedPoolProductInput) (*sharedPoolReply, error) {
 		return run(ctx, in.ProductID, nil)
+	})
+	limited := dedicatedPreviewError("Rate limit exceeded", "RATE_LIMITED")
+	limited.Content["application/json"].Schema.Properties["retryAfterSeconds"] = &huma.Schema{Type: "integer"}
+	limited.Headers = map[string]*huma.Header{"Retry-After": {Description: "Seconds to wait before retrying", Schema: &huma.Schema{Type: "integer"}}}
+	huma.Register(admin, huma.Operation{
+		OperationID: "getProductSharedPoolAvailability", Method: http.MethodGet, Path: sharedPoolAvailabilityPath,
+		Tags: []string{"product-access"}, Summary: "Read shared address reservation availability for a product",
+		Description: "Requires an administrator cookie session. Reports address conflicts in the current shared pool.",
+		Security:    []map[string][]string{{"OperatorCookie": {}}},
+		Responses: map[string]*huma.Response{
+			"400": dedicatedPreviewError("Invalid shared pool request", "INVALID_SHARED_POOL"),
+			"401": dedicatedPreviewError("Missing or invalid credentials", "UNAUTHORIZED"),
+			"403": dedicatedPreviewError("Administrator cookie session required or shared pool access denied", "ADMIN_SESSION_REQUIRED", "FORBIDDEN"),
+			"409": dedicatedPreviewError("Shared pool changed or a reservation is unavailable", "SHARED_POOL_CHANGED", "SHARED_POOL_UNAVAILABLE"),
+			"429": limited,
+			"500": dedicatedPreviewError("Cannot read the shared pool", "INTERNAL_ERROR"),
+			"503": dedicatedPreviewError("Session or rate limit check unavailable", "AUTH_UNAVAILABLE", "GATE_UNAVAILABLE"),
+		},
+	}, func(ctx context.Context, in *sharedPoolProductInput) (*sharedPoolAvailabilityReply, error) {
+		reply, err := run(ctx, in.ProductID, nil)
+		if err != nil {
+			return nil, err
+		}
+		pool := reply.Body
+		view := sharedPoolAvailabilityView{
+			ProductID: pool.ProductID, NodeID: pool.NodeID, Revision: pool.Revision, Assignments: pool.Assignments,
+			Candidates: make([]sharedPoolAvailabilityCandidateView, 0, len(pool.Candidates)),
+		}
+		for _, candidate := range pool.Candidates {
+			view.Candidates = append(view.Candidates, sharedPoolAvailabilityCandidateView(candidate))
+		}
+		return &sharedPoolAvailabilityReply{Body: view}, nil
 	})
 	huma.Register(admin, huma.Operation{
 		OperationID: "putProductSharedPool", Method: http.MethodPut, Path: sharedPoolPath,

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract/addressinventory"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/membership"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract/productaccess"
@@ -35,7 +36,7 @@ func (r *sharedRecovery) requests() ([]exitrights.Request, error) {
 		return nil, exitrights.ErrUnavailable
 	}
 	for _, a := range r.inventory.Addresses {
-		if a.ID == r.change.failedID && a.Up {
+		if a.ID == r.change.failedID && a.Up && !r.canRecoverLiveDedicatedConflict(a) {
 			// A failed observer or an unexpected public IP is not evidence
 			// that the device lost the address.
 			return nil, exitrights.ErrConflict
@@ -63,6 +64,22 @@ func (r *sharedRecovery) requests() ([]exitrights.Request, error) {
 		return nil, exitrights.ErrConflict
 	}
 	return requests, nil
+}
+
+// A live address may be drained only for a dedicated conflict recorded by
+// the store and still confirmed at the same address, node and public IP.
+func (r *sharedRecovery) canRecoverLiveDedicatedConflict(a addressinventory.Address) bool {
+	now := time.Now().UTC()
+	observed, err := time.Parse(time.RFC3339Nano, r.inventory.ObservedAt)
+	if err != nil || observed.After(now) || !observed.After(now.Add(-addressinventory.MaxAge)) || a.Kind != "host" || a.State != "confirmed" {
+		return false
+	}
+	for _, c := range r.state.Candidates {
+		if c.ID == a.ID {
+			return c.DedicatedConflict && !c.Healthy && c.PublicIP == a.PublicIP && r.current(c)
+		}
+	}
+	return false
 }
 
 // Only the recovery transaction may treat its own pinned shared source as

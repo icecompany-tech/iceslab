@@ -150,7 +150,9 @@ func (r *sharedReservation) resolve(ctx context.Context, pool *pgxpool.Pool) err
 // The catalog was prepared outside the write transaction. Revalidate all
 // mutable inputs after acquiring the pool lock, including expected-IP edits.
 func (r *sharedReservation) guard(ctx context.Context, tx pgx.Tx, locked exitrights.SharedState) error {
-	if locked.Revision != r.state.Revision {
+	// A late dedicated conflict can change candidate eligibility without a
+	// pool revision change. Fence the catalog used by both review and write.
+	if locked.Revision != r.state.Revision || !slices.Equal(locked.Candidates, r.state.Candidates) {
 		return exitrights.ErrConflict
 	}
 	if err := trySharedProduct(ctx, tx); err != nil {
@@ -284,7 +286,8 @@ func (r *sharedReservation) view(state exitrights.SharedState) sharedPoolView {
 	for _, c := range state.Candidates {
 		current := r.current(c)
 		v.Candidates = append(v.Candidates, sharedPoolCandidateView{AddressID: c.ID, Weight: c.Weight, SoftLimit: c.SoftLimit,
-			HardLimit: c.Capacity, Healthy: current && c.Healthy, Confirmed: current, Assigned: loads[c.ID]})
+			HardLimit: c.Capacity, Healthy: current && c.Healthy, Confirmed: current,
+			DedicatedConflict: c.DedicatedConflict, Assigned: loads[c.ID]})
 	}
 	return v
 }
