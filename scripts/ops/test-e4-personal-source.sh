@@ -29,7 +29,7 @@ fail_test() {
   exit "$code"
 }
 
-unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY
+unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY ICESLAB_E4_MIGRATION_LEASES
 if (( $# == 0 )); then
   mode=handoff
   panel_test=TestE4SubscriptionSourcePostgres
@@ -48,6 +48,11 @@ elif (( $# == 1 )) && [[ "$1" = --dedicated-recovery ]]; then
   panel_test=TestE4DedicatedCascadePostgres
   node_test=TestLivePersonalDeliveryBridge
   test_timeout=180s
+elif (( $# == 1 )) && [[ "$1" = --migration-leases ]]; then
+  mode=migration-leases
+  panel_test=TestE4MigrationLeasesPostgres
+  node_test=TestLivePersonalDeliveryBridge
+  test_timeout=180s
 else
   die 'arguments'
 fi
@@ -59,6 +64,8 @@ unset PGHOSTADDR PGSERVICE PGSERVICEFILE
 for inherited_pg_var in ${!PG@}; do
   unset "$inherited_pg_var"
 done
+unset GOFLAGS
+export GOENV=off
 test "$(id -u)" != 0 || die 'host-root-guard'
 
 : "${LOCAL_XRAY_ZIP:?set LOCAL_XRAY_ZIP to an existing local Xray-linux-64.zip}"
@@ -220,9 +227,15 @@ if [[ "$test_status" != 0 ]]; then
   fail_test 'run-exitrights' "$test_status" TestResolvePersonalSourcePostgres "$tmp/exitrights.log"
 fi
 
-(cd apps/panel/parity && \
-  "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
-    -test.timeout="$test_timeout") >"$tmp/panel.log" 2>&1 &
+if [[ "$mode" = migration-leases ]]; then
+  (cd apps/panel/parity && \
+    ICESLAB_E4_MIGRATION_LEASES=1 "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
+      -test.timeout="$test_timeout") >"$tmp/panel.log" 2>&1 &
+else
+  (cd apps/panel/parity && \
+    "$tmp/panel-parity.test" -test.v -test.run "^${panel_test}$" \
+      -test.timeout="$test_timeout") >"$tmp/panel.log" 2>&1 &
+fi
 panel_pid=$!
 
 panel_ready() {
@@ -269,6 +282,7 @@ test "$(ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | sort | paste
 test -z "$(ip -4 route show default)"
 test -z "$(ip -6 route show default)"
 ip link set lo up
+unset ICESLAB_E4_MIGRATION_LEASES
 ip addr add 10.77.0.11/32 dev lo
 if [[ "$mode" = dedicated-recovery ]]; then
   ip addr add 10.77.0.12/32 dev lo
@@ -318,6 +332,10 @@ test "$panel_status" = 0 || fail_test 'run-panel' "$panel_status" "$panel_test" 
 if [[ "$mode" != handoff ]]; then
   if [[ "$mode" = dedicated-recovery ]]; then
     for marker in ready client.uri connected isolated isolated.checked recovered recovered.checked revoked done; do
+      test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
+    done
+  elif [[ "$mode" = migration-leases ]]; then
+    for marker in ready client.uri connected migration.checked revoked done; do
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
     done
   else
