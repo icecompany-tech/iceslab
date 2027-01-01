@@ -159,6 +159,9 @@ func (w *DeleteWriter) Delete(ctx context.Context, id uuid.UUID) error {
 		} else if err != nil {
 			return fmt.Errorf("lock profile: %w", err)
 		}
+		if err := catalog.CheckProfileRemoval(ctx, tx, id); err != nil {
+			return fmt.Errorf("check profile host selections: %w", err)
+		}
 		nodes, err := q.ProfileBindingNodes(ctx, id)
 		if err != nil {
 			return fmt.Errorf("read profile bindings: %w", err)

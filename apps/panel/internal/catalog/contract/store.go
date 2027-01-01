@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract/sqlcgen"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 )
 
 type store struct{ queries *sqlcgen.Queries }
@@ -127,8 +128,69 @@ func (p *Pushed) LockAWGProfileSubnet(ctx context.Context, profileID uuid.UUID, 
 	return subnet, true, nil
 }
 
+// CheckHostRemoval is called with the target host locked FOR UPDATE.
+func CheckHostRemoval(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	return checkHostSelections(ctx, sqlcgen.New(tx), []uuid.UUID{id}, nil)
+}
+
+func CheckBindingRemoval(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	return checkBindingSelections(ctx, tx, sqlcgen.LockRemovalBindingsParams{BindingID: &id})
+}
+
+// CheckProfileRemoval is called with the profile locked. Its own grant
+// disappears with it, but other profile grants in the squad can still widen.
+func CheckProfileRemoval(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	return checkBindingSelections(ctx, tx, sqlcgen.LockRemovalBindingsParams{ProfileID: &id})
+}
+
+func checkBindingSelections(ctx context.Context, tx pgx.Tx, scope sqlcgen.LockRemovalBindingsParams) error {
+	q := sqlcgen.New(tx)
+	bindings, err := q.LockRemovalBindings(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock removed bindings: %w", err)
+	}
+	if len(bindings) == 0 {
+		return nil
+	}
+	hosts, err := q.LockRemovalHosts(ctx, bindings)
+	if err != nil {
+		return fmt.Errorf("lock removed hosts: %w", err)
+	}
+	return checkHostSelections(ctx, q, hosts, scope.ProfileID)
+}
+
+func checkHostSelections(ctx context.Context, q *sqlcgen.Queries, hosts []uuid.UUID, profile *uuid.UUID) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	// Squad edits lock the same group rows. Re-evaluate the entire selected set
+	// after that lock, including the result of concurrent sibling deletions.
+	groups, err := q.LockHostSelectionSquads(ctx, hosts)
+	if err != nil {
+		return fmt.Errorf("lock affected squads: %w", err)
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	affected, err := q.WidenedHostSelections(ctx, sqlcgen.WidenedHostSelectionsParams{
+		SquadIds: groups, HostIds: hosts, RemovedProfileID: profile,
+	})
+	if err != nil {
+		return fmt.Errorf("check remaining squad selections: %w", err)
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	refusal := kernel.Refuse("HOST_SELECTION_REQUIRED", "Removing the last selected host would grant access to all hosts of a remaining profile. Update the affected squads first.")
+	refusal.Fields = map[string]any{"squadIds": affected}
+	return fmt.Errorf("refuse catalog removal: %w", refusal)
+}
+
 // DeleteNodeBindings runs in the retirement transaction after the cascade check.
 func DeleteNodeBindings(ctx context.Context, tx pgx.Tx, node uuid.UUID) error {
+	if err := checkBindingSelections(ctx, tx, sqlcgen.LockRemovalBindingsParams{NodeID: &node}); err != nil {
+		return err
+	}
 	if err := sqlcgen.New(tx).DeleteNodeBindings(ctx, node); err != nil {
 		return fmt.Errorf("delete node bindings: %w", err)
 	}

@@ -13,8 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	bindingsql "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/bindings/sqlcgen"
+	catalog "github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/contract"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostcreate/sqlcgen"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/catalog/hostinput"
+	"github.com/icecompany-tech/iceslab/apps/panel/internal/kernel"
 	"github.com/icecompany-tech/iceslab/apps/panel/internal/platform/httpjson"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -74,6 +76,17 @@ func AWGPortListenerRefusal(err error) *Refusal {
 		message = fmt.Sprintf("Port %d conflicts with an AWG port reservation. Pick a different port.", port)
 	}
 	return &Refusal{Status: 409, Body: map[string]any{"error": "PORT_IN_USE", "message": message}}
+}
+
+// DedicatedNodeBindingRefusal maps the guard against ordinary bindings on dedicated nodes.
+func DedicatedNodeBindingRefusal(err error) *Refusal {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr == nil || pgErr.Code != "23505" || pgErr.ConstraintName != "dedicated_node_binding_conflict" {
+		return nil
+	}
+	return &Refusal{Status: 409, Body: map[string]any{
+		"error": "DEDICATED_NODE_CONFLICT", "message": "A dedicated node cannot have an enabled ordinary binding.",
+	}}
 }
 
 type bindingResolution uint8
@@ -201,6 +214,9 @@ func (w *Writer) resolve(ctx context.Context, tx pgx.Tx, in hostinput.Create, mo
 		return b, nil
 	}
 	b.id, err = q.InsertHostBinding(ctx, sqlcgen.InsertHostBindingParams{ProfileID: pid, NodeID: b.node, Port: b.port, Transport: tr})
+	if refusal := DedicatedNodeBindingRefusal(err); refusal != nil {
+		return b, refusal
+	}
 	if refusal := AWGPortListenerRefusal(err); refusal != nil {
 		return b, refusal
 	}
@@ -563,6 +579,9 @@ func (w *Writer) Update(ctx context.Context, id uuid.UUID, raw string, in hostin
 		return nil
 	})
 	if err != nil {
+		if refusal := DedicatedNodeBindingRefusal(err); refusal != nil {
+			return Host{}, refusal
+		}
 		if refusal := AWGPortListenerRefusal(err); refusal != nil {
 			return Host{}, refusal
 		}
@@ -710,6 +729,14 @@ func (w *Writer) Delete(ctx context.Context, id uuid.UUID, raw string) error {
 		}
 		if err != nil {
 			return fmt.Errorf("lock host for removal: %w", err)
+		}
+		if err = catalog.CheckHostRemoval(ctx, tx, id); err != nil {
+			var refusal *kernel.Refusal
+			if errors.As(err, &refusal) {
+				answer := httpjson.Refused(409, refusal)
+				return &Refusal{Status: answer.Status, Body: answer.Body}
+			}
+			return fmt.Errorf("check host selections: %w", err)
 		}
 		if err = q.RemoveHost(ctx, id); err != nil {
 			return fmt.Errorf("remove host: %w", err)

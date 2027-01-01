@@ -218,6 +218,9 @@ func bulkIndexError(index int, err error) error {
 	if errors.As(err, &bulk) || retryableBulkTx(err) {
 		return err
 	}
+	if refusal := DedicatedNodeBindingRefusal(err); refusal != nil {
+		err = refusal
+	}
 	var refusal *Refusal
 	if errors.As(err, &refusal) {
 		code, _ := refusal.Body["error"].(string)

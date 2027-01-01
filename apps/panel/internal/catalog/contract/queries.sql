@@ -62,6 +62,48 @@ FROM profiles
 WHERE id = sqlc.arg(profile_id) AND protocol = 'amneziawg' AND enabled
 FOR SHARE;
 
+-- The parent profile/node (when present) is already locked by the writer.
+-- Lock children before inspecting ACLs, so no FK insert can add another
+-- binding, host or selection between the check and the cascading delete.
+-- name: LockRemovalBindings :many
+SELECT b.id FROM profile_node_bindings b
+WHERE b.id = sqlc.narg(binding_id)::uuid
+   OR b.node_id = sqlc.narg(node_id)::uuid
+   OR b.profile_id = sqlc.narg(profile_id)::uuid
+ORDER BY b.id FOR UPDATE OF b;
+
+-- name: LockRemovalHosts :many
+SELECT h.id FROM hosts h
+WHERE h.binding_id = ANY(sqlc.arg(binding_ids)::uuid[])
+ORDER BY h.id FOR UPDATE OF h;
+
+-- name: LockHostSelectionSquads :many
+SELECT g.id FROM groups g
+WHERE EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND gh.host_id = ANY(sqlc.arg(host_ids)::uuid[])
+)
+ORDER BY g.id FOR UPDATE OF g;
+
+-- New READ COMMITTED snapshot after waiting for concurrent squad edits.
+-- No selection means all hosts of every remaining profile, even future ones.
+-- name: WidenedHostSelections :many
+SELECT g.id FROM groups g
+WHERE g.id = ANY(sqlc.arg(squad_ids)::uuid[])
+  AND EXISTS (
+    SELECT 1 FROM group_profiles gp
+    WHERE gp.group_id = g.id AND gp.profile_id IS DISTINCT FROM sqlc.narg(removed_profile_id)::uuid
+  )
+  AND EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND gh.host_id = ANY(sqlc.arg(host_ids)::uuid[])
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND NOT (gh.host_id = ANY(sqlc.arg(host_ids)::uuid[]))
+  )
+ORDER BY g.id;
+
 -- name: DeleteNodeBindings :exec
 DELETE FROM profile_node_bindings WHERE node_id = @node_id;
 

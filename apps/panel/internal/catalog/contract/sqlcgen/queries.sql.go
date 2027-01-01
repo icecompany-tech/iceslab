@@ -181,6 +181,98 @@ func (q *Queries) LockAWGProfileSubnet(ctx context.Context, arg LockAWGProfileSu
 	return subnet, err
 }
 
+const lockHostSelectionSquads = `-- name: LockHostSelectionSquads :many
+SELECT g.id FROM groups g
+WHERE EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND gh.host_id = ANY($1::uuid[])
+)
+ORDER BY g.id FOR UPDATE OF g
+`
+
+func (q *Queries) LockHostSelectionSquads(ctx context.Context, hostIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockHostSelectionSquads, hostIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRemovalBindings = `-- name: LockRemovalBindings :many
+SELECT b.id FROM profile_node_bindings b
+WHERE b.id = $1::uuid
+   OR b.node_id = $2::uuid
+   OR b.profile_id = $3::uuid
+ORDER BY b.id FOR UPDATE OF b
+`
+
+type LockRemovalBindingsParams struct {
+	BindingID *uuid.UUID
+	NodeID    *uuid.UUID
+	ProfileID *uuid.UUID
+}
+
+// The parent profile/node (when present) is already locked by the writer.
+// Lock children before inspecting ACLs, so no FK insert can add another
+// binding, host or selection between the check and the cascading delete.
+func (q *Queries) LockRemovalBindings(ctx context.Context, arg LockRemovalBindingsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockRemovalBindings, arg.BindingID, arg.NodeID, arg.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRemovalHosts = `-- name: LockRemovalHosts :many
+SELECT h.id FROM hosts h
+WHERE h.binding_id = ANY($1::uuid[])
+ORDER BY h.id FOR UPDATE OF h
+`
+
+func (q *Queries) LockRemovalHosts(ctx context.Context, bindingIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockRemovalHosts, bindingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nodePortBindings = `-- name: NodePortBindings :many
 SELECT b.port, b.transport, p.name
 FROM profile_node_bindings b JOIN profiles p ON p.id = b.profile_id
@@ -421,6 +513,52 @@ func (q *Queries) ServingBindings(ctx context.Context, profileID uuid.UUID) ([]S
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const widenedHostSelections = `-- name: WidenedHostSelections :many
+SELECT g.id FROM groups g
+WHERE g.id = ANY($1::uuid[])
+  AND EXISTS (
+    SELECT 1 FROM group_profiles gp
+    WHERE gp.group_id = g.id AND gp.profile_id IS DISTINCT FROM $2::uuid
+  )
+  AND EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND gh.host_id = ANY($3::uuid[])
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM group_hosts gh
+    WHERE gh.group_id = g.id AND NOT (gh.host_id = ANY($3::uuid[]))
+  )
+ORDER BY g.id
+`
+
+type WidenedHostSelectionsParams struct {
+	SquadIds         []uuid.UUID
+	RemovedProfileID *uuid.UUID
+	HostIds          []uuid.UUID
+}
+
+// New READ COMMITTED snapshot after waiting for concurrent squad edits.
+// No selection means all hosts of every remaining profile, even future ones.
+func (q *Queries) WidenedHostSelections(ctx context.Context, arg WidenedHostSelectionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, widenedHostSelections, arg.SquadIds, arg.RemovedProfileID, arg.HostIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
