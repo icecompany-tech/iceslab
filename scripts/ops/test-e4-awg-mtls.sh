@@ -14,14 +14,25 @@ fi
 for tool in pg_virtualenv createdb go python3 mktemp setsid ip; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 77; }
 done
+unset ICESLAB_E4_PORT_BRIDGE
+isolated=0
+if [[ ${1:-} == isolated ]]; then isolated=1; shift; fi
+if [[ $# != 0 ]]; then
+  [[ $# == 2 && $1 == --ports ]] || exit 2
+  [[ $2 =~ ^/tmp/iceslab-t15-[a-zA-Z0-9]{8}/bridge$ && -d $2 && ! -L $2 && $(readlink -f -- "$2") == "$2" ]] || exit 2
+  for d in "$2" "${2%/bridge}"; do
+    [[ $(stat -c '%u:%a' -- "$d") == "$EUID:700" ]] || exit 2
+  done
+  export ICESLAB_E4_PORT_BRIDGE="$2"
+fi
 # The real scheduler also registers unrelated network jobs. No test
 # program runs until the only link is loopback, with no default routes.
 if [[ $(ip -o link show | wc -l) != 1 || ! -d /sys/class/net/lo ]]; then
-  if [[ $# != 0 ]]; then echo "Loopback isolation required" >&2; exit 77; fi
+  if (( isolated )); then echo "Loopback isolation required" >&2; exit 77; fi
   exec unshare --net --map-current-user --keep-caps -- bash -euc '
     ip link set lo up
-    exec setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all bash "$1" isolated
-  ' awg-netns "$repo/scripts/ops/test-e4-awg-mtls.sh"
+    exec setpriv --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all bash "$1" isolated "${@:2}"
+  ' awg-netns "$repo/scripts/ops/test-e4-awg-mtls.sh" "$@"
 fi
 if ! ip -o link show dev lo | grep '<[^>]*UP' >/dev/null ||
     [[ -n $(ip -4 route show default) || -n $(ip -6 route show default) ]]; then
@@ -41,7 +52,8 @@ node_log="$work/node.log"
 status_file="$work/status"
 pg_log="$work/pg.log"
 runner_pid=
-generations=(1 3 dual)
+generations=(dual-lease 1 3 dual)
+if [[ -n ${ICESLAB_E4_PORT_BRIDGE:-} ]]; then generations=(1); fi
 
 cleanup() {
   status=$?
@@ -62,8 +74,10 @@ cleanup() {
     echo "FAIL temporary AWG directory cleanup" >&2
     if (( status == 0 )); then status=1; fi
   fi
-  if (( status == 0 )); then
-    echo "PASS TestE4AWGDeliveryPostgres TestE4AWGDeviceMTLS generations=1,3,dual owner-process=1,3 bot-client=1,3 peer-route=simulated withdrawal=automatic+retry paired-source=synthetic"
+  if (( status == 0 )) && [[ -n ${ICESLAB_E4_PORT_BRIDGE:-} ]]; then
+    echo "PASS TestE4AWGDeliveryPostgres TestE4AWGDeviceMTLS generation=1 kernel-receipt=1"
+  elif (( status == 0 )); then
+    echo "PASS TestE4AWGDeliveryPostgres TestE4AWGDeviceMTLS generations=dual-lease,1,3,dual owner-process=1,3 bot-client=1,3 peer-route=simulated dual-lease=2+1 withdrawal=automatic+retry paired-source=synthetic"
   fi
   exit "$status"
 }
@@ -128,7 +142,7 @@ with open(path, encoding="utf-8", errors="replace") as stream:
             unexpected += 1
         if match := location_re.search(line):
             locations.add(match.group(1))
-            if summary := re.fullmatch(r": (AWG grant (?:assign|revoke|GET) status [0-9]{3}|native GRE pair (?:approve|revoke|rotate) status [0-9]{3}|paired (?:product|grant|attach|operator catalog) status [0-9]{3}|timed out waiting for fresh subscription snapshot: bytes=[0-9]+ status=[0-9]{3} a=(?:true|false) b=(?:true|false)|reserve protocol pair: (?:no permitted exit|invalid exit request)|paired Xray delivery missing|paired admin login|owner (?:adapter action (?:issue|reserve|revoke) failed conflict=(?:true|false) unavailable=(?:true|false) response=(?:true|false) unknown=(?:true|false)|process status=[0-9]{3} expected=[0-9]{3}|(?:issue|reserve|revoke) status=[0-9]{3} expected=[0-9]{3} calls=[0-9]+ expected=[0-9]+ bytes=[0-9]+ acks=[0-9]+ empty=[0-9]+ age=-?[0-9]+)|withdrawal operation was not recorded|unexpected durable device state|invalid bot confirmation|read scheduler receipt|invalid or failed scheduler job|unexpected scheduler health report|scheduler health write failed|missing module passed generation gate|synthetic installed module refused|unexpected scheduler receipt revision|neighbor missing after scheduled withdrawal snapshot=(?:true|false) active=(?:true|false) digest=(?:true|false) access=(?:true|false) core=(?:true|false) live=(?:true|false) configured=(?:true|false) same_report=(?:true|false) device=(?:true|false)|final scheduled withdrawal not confirmed|timed out waiting for scheduled AWG withdrawal|missing issue revision fence|stale issue changed delivery|(?:anonymous|foreign) relink status [0-9]{3}|operator relink failed with status [0-9]{3}|owner mTLS request failed|missing AWG parameters|unexpected owner response shape|router profile rejected before export|client profile does not match the acknowledged device)", stripped[match.end(1):]):
+            if summary := re.fullmatch(r": (AWG grant (?:assign|revoke|GET) status [0-9]{3}|native GRE pair (?:approve|revoke|rotate) status [0-9]{3}|paired (?:product|grant|attach|operator catalog) status [0-9]{3}|timed out waiting for fresh subscription snapshot: bytes=[0-9]+ status=[0-9]{3} a=(?:true|false) b=(?:true|false)|reserve protocol pair: (?:no permitted exit|invalid exit request)|paired Xray delivery missing|paired admin login|owner (?:adapter action (?:issue|reserve|revoke) failed conflict=(?:true|false) unavailable=(?:true|false) response=(?:true|false) unknown=(?:true|false) approval=(?:true|false) age_s=-?[0-9]+ wall_ms=-?[0-9]+ elapsed_ms=[0-9]+|process status=[0-9]{3} expected=[0-9]{3}|(?:issue|reserve|revoke) status=[0-9]{3} expected=[0-9]{3} calls=[0-9]+ expected=[0-9]+ bytes=[0-9]+ acks=[0-9]+ empty=[0-9]+ age=-?[0-9]+)|withdrawal operation was not recorded|unexpected durable device state|invalid bot confirmation|read scheduler receipt|invalid or failed scheduler job query=(?:true|false) timeout=(?:true|false) duplicate=(?:true|false) failed=(?:true|false)|unexpected scheduler health report|scheduler health write failed|missing module passed generation gate|synthetic installed module refused|unexpected scheduler receipt revision|neighbor missing after scheduled withdrawal snapshot=(?:true|false) active=(?:true|false) digest=(?:true|false) access=(?:true|false) core=(?:true|false) live=(?:true|false) configured=(?:true|false) same_report=(?:true|false) device=(?:true|false)|final scheduled withdrawal not confirmed|timed out waiting for scheduled AWG withdrawal|missing issue revision fence|stale issue changed delivery|(?:anonymous|foreign) relink status [0-9]{3}|operator relink failed with status [0-9]{3}|owner mTLS request failed|missing AWG parameters|unexpected owner response shape|unexpected scope for single-input removal|incorrect AWG delivery state|surviving client profile changed|unexpected revision after first-input reduction|withdrawal affected the wrong delivery revision|repeat reconciliation changed an input|device material crossed AWG inputs|kernel port (?:reserved|released|withdrawing) status [0-9]{3}|kernel dispatch (?:tcp|udp) result=(?:conflict|changed|absent|deadline|serialization|deadlock|postgres|canceled|unknown)|peer apply result=(?:unknown|accepted|superseded|unready|invalid|conflict|stale|denied|delivery|deadline|serialization|deadlock|postgres|receipt|address|canceled) remaining_ms=-?[0-9]+ inventory_ms=-?[0-9]+ operations=[0-9]+ issued_age_ms=-?[0-9]+ wall_ms=-?[0-9]+ elapsed_ms=[0-9]+|stale replace result=(?:unknown|accepted|superseded|unready|invalid|conflict|stale|denied|delivery|deadline|serialization|deadlock|postgres|receipt|address|canceled) prior_ms=-?[0-9]+ proposed_ms=-?[0-9]+|stale replace reached agent|delayed neighbor result=(?:unknown|accepted|superseded|unready|invalid|conflict|stale|denied|delivery|deadline|serialization|deadlock|postgres|receipt|address|canceled) read=(?:true|false) elapsed_ms=[0-9]+|timed out waiting for (?:ports-ready|ports-drained|preserved|both)|timed out waiting for bridge marker ports-(?:ready|drained)\.checked|AWG profiles changed at ports-(?:ready|drained)|replacement preparation failed remaining_ms=-?[0-9]+|unexpected reverse response [0-9]{3} in phase (?:applying|withdrawing|released)|missing job step outage\.(?:withdraw|receipt)|session not visible during ARM|unrelated session accepted|installer lock identity|dead session accepted|split session (?:connect|begin|lock)|partial or split session accepted|late session observation|missing active ARM transaction|missing ARM reservation lock|ARM session still present|ARM reservation remained locked|no replacement session|session loss requires isolated port lab|early outage release|receipt outside cleanup job|unexpected cleanup job outcome|cleanup job finalization timeout|extra cleanup job|outage cleanup not committed|start port cleanup scheduler|late set accepted or stale response missing|router profile rejected before export|client profile does not match the acknowledged device)", stripped[match.end(1):]):
                 print("diagnostic", summary.group(1), file=sys.stderr)
 top_runs = {name for name in runs if "/" not in name}
 top_passes = {name for name in passes if "/" not in name}
@@ -221,7 +235,18 @@ if (( pg_status != 0 )); then
   echo "FAIL isolated E4 AWG mTLS rehearsal generation=$generation" >&2
   exit 1
 fi
-if [[ "$generation" == dual ]]; then
+if [[ ${ICESLAB_E4_PORT_SCHEDULED:-} == 1 ]]; then
+  [[ "$generation" == 1 && ${ICESLAB_E4_PORT_ROUTER:-} == 1 ]] || exit 1
+  for expected in ports-ready ports-ready.checked ports-drained ports-drained.checked; do
+    [[ -f "$bridge/$expected" && ! -L "$bridge/$expected" && ! -s "$bridge/$expected" ]] || exit 1
+  done
+fi
+if [[ "$generation" == dual-lease ]]; then
+  for expected in dual-triple.checked dual-moved.checked dual-reduced.checked dual-clean.checked; do
+    [[ -f "$bridge/$expected" && ! -L "$bridge/$expected" ]] || { echo "Missing $expected" >&2; exit 1; }
+  done
+fi
+if [[ "$generation" == dual || "$generation" == dual-lease ]]; then
   for expected in server3.pub dual-first.checked dual-both.checked dual-preserved.checked dual-v3.checked; do
     [[ -f "$bridge/$expected" && ! -L "$bridge/$expected" ]] || exit 1
   done
@@ -240,7 +265,7 @@ if type(samples) is not list or len(samples) != 2 or any(type(v) is not int or v
 print("AWG generation=%s scheduler startup_ms=%d periodic_ms=%d" % (sys.argv[2], *samples))
 PY
 fi
-if [[ "$generation" == 3 || "$generation" == dual ]]; then
+if [[ "$generation" == 3 || "$generation" == dual || "$generation" == dual-lease ]]; then
   [[ -s "$bridge/geometry.json" && ! -L "$bridge/geometry.json" ]] || exit 1
 else
   [[ ! -e "$bridge/geometry.json" ]] || exit 1

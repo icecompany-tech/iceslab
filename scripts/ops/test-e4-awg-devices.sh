@@ -15,7 +15,7 @@ export GOWORK="$PWD/go.work"
 work=$(mktemp -d /tmp/iceslab-awg-devices.XXXXXXXX)
 export ICESLAB_E4_AWG_SNAPSHOT_FILE="$work/sets.json"
 cleanup() {
-  rm -f -- "$work/pair.jsonl" "$work/pair-schema.jsonl" "$work/pair-source.jsonl" "$work/device-only.jsonl" "$work/rollback.jsonl" "$work/peer-unit.jsonl" "$work/peer-compare.jsonl" "$work/peer-route.jsonl" "$work/owner-sdk.jsonl" "$work/owner-settings.jsonl" "$work/owner-command.jsonl" "$work/sets.json" "$work/startup.jsonl" "$work/panel.jsonl" "$work/node.jsonl" "$work/adapter.jsonl" "$work/pg.log" "$work/access.jsonl" "$work/transport.jsonl" "$work/wire.jsonl" "$work/reconcile.jsonl" "$work/version.jsonl" "$work/river.jsonl" "$work/export.jsonl"
+  rm -f -- "$work/port-clock.jsonl" "$work/port-authority.jsonl" "$work/pair.jsonl" "$work/pair-schema.jsonl" "$work/pair-source.jsonl" "$work/device-only.jsonl" "$work/rollback.jsonl" "$work/peer-unit.jsonl" "$work/peer-compare.jsonl" "$work/peer-route.jsonl" "$work/owner-sdk.jsonl" "$work/owner-settings.jsonl" "$work/owner-command.jsonl" "$work/sets.json" "$work/startup.jsonl" "$work/panel.jsonl" "$work/node.jsonl" "$work/adapter.jsonl" "$work/pg.log" "$work/access.jsonl" "$work/transport.jsonl" "$work/wire.jsonl" "$work/reconcile.jsonl" "$work/lease.jsonl" "$work/reissue.jsonl" "$work/version.jsonl" "$work/river.jsonl" "$work/export.jsonl"
   rmdir -- "$work"
 }
 runner_pid=
@@ -63,12 +63,27 @@ if expected == ["TestAWGPeerRoutePostgres"]:
 if expected == ["TestAWGOwnerVersionPostgres"]:
     required.update(expected[0] + "/" + sub for sub in (
         "issue_requires_the_selected_revision", "revoke_while_the_agent_ACK_is_in_flight"))
+if "TestDeviceLeaseReductionKeepsExactDeadline" in required:
+    required.update("TestDeviceLeaseReductionKeepsExactDeadline/" + sub for sub in (
+        "success", "lost_fence_reply", "failed_journal", "extension_refused", "changed_address"))
+if "TestDeviceLeaseLifecycle" in required:
+    required.update("TestDeviceLeaseLifecycle/" + sub for sub in (
+        "restart", "stop", "retire", "account", "mutate", "invalid_replacement", "late_renewal", "lost_close", "lost_receipt",
+        "rollback", "emergency_stop", "dirty_receipt"))
 if "TestOwnerApprovalRefusals" in required:
     required.update("TestOwnerApprovalRefusals/" + sub for sub in (
         "expiry", "cancel", "restart", "relink", "timeout", "write-conflict", "malformed"))
 if expected == ["TestAWGReconcilePostgres"]:
     required.update(expected[0] + "/" + sub for sub in (
         "explicit_issue_scope", "ack_fence", "ack_fence/access_locks", "ack_fence/shared_squad", "ack_fence/membership", "ack_fence/device"))
+if "TestAWGPortInstallAuthority" in required:
+    required.update("TestAWGPortInstallAuthority/" + sub for sub in (
+        "installation", "id", "version", "lease", "lease-version", "short-lease", "device", "local", "peer",
+        "transport", "range", "shift", "generation", "entry", "revision", "attempt", "link", "plan", "same-second"))
+if "TestAWGAccountRetiredKeyRequiresExactPriorState" in required:
+    required.update("TestAWGAccountRetiredKeyRequiresExactPriorState/" + sub for sub in (
+        "no-change", "server", "port", "other-peer", "other-address", "shared-address", "withdrawal", "ignored-removal", "failed-sync", "read-only"))
+strict_top_level = expected in (["TestAWGDeviceLeasePostgres"], ["TestAWGReissueCredentialsFencesPreviousKeyPostgres"])
 runs, passes = Counter(), Counter()
 package_pass = 0
 bad = False
@@ -89,6 +104,7 @@ with open(path, encoding="utf-8") as stream:
             if source:
                 print("test_location",source.group(1))
 if (bad or package_pass != 1 or runs != passes or any(v != 1 for v in runs.values())
+        or (strict_top_level and set(runs) != set(expected))
         or not required.issubset(runs) or {k for k in runs if "/" not in k} != set(expected)):
     sys.exit("FAIL required AWG checks")
 print("PASS", *expected)
@@ -97,27 +113,27 @@ PY
 
 CGO_ENABLED=1 go test -race -mod=readonly -buildvcs=false -count=1 -timeout=90s -json ./apps/panel/awgowner >"$work/owner-sdk.jsonl"
 verify "$work/owner-sdk.jsonl" github.com/icecompany-tech/iceslab/apps/panel/awgowner \
-  TestOneOwnerClick TestOwnerApprovalRefusals TestOwnerInvalidDeviceBeforeLookup \
+  TestMiniUPnPDRouter TestRouterPortApproval TestOneOwnerClick TestOwnerApprovalClock TestOwnerApprovalRefusals TestOwnerInvalidDeviceBeforeLookup \
   TestOwnerTransportTLSAndPin TestOwnerTransportRefusesUnsafeConfiguration TestOwnerPostResponseContract \
   TestPositiveFieldIsStrict TestParseIssueGenerationAndPSK TestParseIssueRejectsMismatchesAndMalformedMaterial
 go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/internal/platform/settings \
-  -run '^TestAWGOwnerFromEnv' >"$work/owner-settings.jsonl"
+  -run '^TestAWG(OwnerFromEnv|PortLookupFromEnv$)' >"$work/owner-settings.jsonl"
 verify "$work/owner-settings.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/platform/settings \
-  TestAWGOwnerFromEnv TestAWGOwnerFromEnvRequiresEverySetting TestAWGOwnerFromEnvRejectsInvalidSettings TestAWGOwnerFromEnvUsesStandDatabaseGuard
+  TestAWGOwnerFromEnv TestAWGOwnerFromEnvRequiresEverySetting TestAWGOwnerFromEnvRejectsInvalidSettings TestAWGOwnerFromEnvUsesStandDatabaseGuard TestAWGPortLookupFromEnv
 go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/cmd/iceslab \
-  -run '^TestAWGOwnerCommand$' >"$work/owner-command.jsonl"
-verify "$work/owner-command.jsonl" github.com/icecompany-tech/iceslab/apps/panel/cmd/iceslab TestAWGOwnerCommand
+  -run '^TestAWG(OwnerCommand|PortLookupCommand)$' >"$work/owner-command.jsonl"
+verify "$work/owner-command.jsonl" github.com/icecompany-tech/iceslab/apps/panel/cmd/iceslab TestAWGOwnerCommand TestAWGPortLookupCommand
 
 go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/internal/provisioning/awgdevices \
   -run '^TestResolveConfirmedPeerInvalidReference$' >"$work/peer-unit.jsonl"
 verify "$work/peer-unit.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/awgdevices TestResolveConfirmedPeerInvalidReference
 CGO_ENABLED=1 go test -race -mod=readonly -buildvcs=false -count=1 -timeout=90s -json ./apps/panel/internal/provisioning/nativegre \
-  -run '^Test(NativeGREApplyAfter(OneWriter|StaleOrDenied)|NativeGREInventory(Window|AfterPrepare|Replacement)|AWGBindingGrantVersion|AWGBindingStaleProofIsSweepMarker)$' >"$work/peer-compare.jsonl"
+  -run '^Test(NativeGREApplyAfter(OneWriter|StaleOrDenied)|NativeGREInventory(Window|AfterPrepare|Replacement)|AWGBindingGrantVersion|AWGBindingStaleProofIsSweepMarker|AWGRouteInventoryAfterRecovery)$' >"$work/peer-compare.jsonl"
 verify "$work/peer-compare.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/nativegre \
-  TestNativeGREApplyAfterOneWriter TestNativeGREApplyAfterStaleOrDenied TestNativeGREInventoryWindow TestNativeGREInventoryAfterPrepare TestNativeGREInventoryReplacement TestAWGBindingGrantVersion TestAWGBindingStaleProofIsSweepMarker
+  TestNativeGREApplyAfterOneWriter TestNativeGREApplyAfterStaleOrDenied TestNativeGREInventoryWindow TestNativeGREInventoryAfterPrepare TestNativeGREInventoryReplacement TestAWGBindingGrantVersion TestAWGBindingStaleProofIsSweepMarker TestAWGRouteInventoryAfterRecovery
 panel=internal/provisioning/awgdevices
 set +m
-setsid pg_virtualenv -t -v 16 -o listen_addresses=localhost bash -euo pipefail >"$work/pg.log" 2>&1 <<'RUN' &
+setsid pg_virtualenv -t -v 16 -o listen_addresses=localhost -o "unix_socket_directories=$work" bash -euo pipefail >"$work/pg.log" 2>&1 <<'RUN' &
 export PGHOST=127.0.0.1
 createdb iceslab_awg_devices_test
 export ICESLAB_AWG_DEVICES_TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:?}/iceslab_awg_devices_test?sslmode=disable"
@@ -134,6 +150,16 @@ dropdb iceslab_awg_devices_test
 createdb iceslab_awg_devices_test
 go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/internal/provisioning/awgdevices \
   -run '^TestAWGReconcilePostgres$' >"$logs/reconcile.jsonl"
+dropdb iceslab_awg_devices_test
+createdb iceslab_awg_devices_test
+export ICESLAB_AWG_DEVICES_TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:?}/iceslab_awg_devices_test?sslmode=disable"
+go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/internal/provisioning/awgdevices \
+  -run '^TestAWGDeviceLeasePostgres$' >"$logs/lease.jsonl"
+dropdb iceslab_awg_devices_test
+createdb iceslab_awg_devices_test
+export ICESLAB_AWG_DEVICES_TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:?}/iceslab_awg_devices_test?sslmode=disable"
+go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/internal/provisioning/awgdevices \
+  -run '^TestAWGReissueCredentialsFencesPreviousKeyPostgres$' >"$logs/reissue.jsonl"
 dropdb iceslab_awg_devices_test
 createdb iceslab_awg_devices_test
 go test -mod=readonly -buildvcs=false -count=1 -timeout=110s -json ./apps/panel/internal/provisioning/awgdevices   -run '^TestAWGOwnerVersionPostgres$' >"$logs/version.jsonl"
@@ -161,14 +187,14 @@ ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="postgres://127.0.0.1:$PGPORT/iceslab_p
 createdb iceslab_awg_river_test
 export ICESLAB_AWG_RIVER_TEST_DATABASE_URL="postgres://127.0.0.1:${PGPORT:?}/iceslab_awg_river_test"
 go test -mod=readonly -buildvcs=false -count=1 -timeout=115s -json ./apps/panel/internal/app \
-  -run '^(TestScheduledAWGRecoveryPostgres|TestAWGDevicesWorkerRegistration|TestReconcileAWGDevicesRejectsMissingDependencies|TestAWGOwnerHandlerDefaultDeniesUntrustedTLS|TestParseOwnerIssueStrictVersioned|TestAWGOwnerVersionPinnedLookup|TestAWGOwnerRequestScope|TestAWGOwnerMutationsRejectUnversioned|TestTelegramOwnerEditOrigin|TestAWGPeerGrantInput|TestNativeGREPairInput|TestAWGPeerSweep.*)$' >"$logs/river.jsonl"
+  -run '^(TestScheduledAWGRecoveryPostgres|TestAWGDevicesWorkerRegistration|TestAWGPortCleanupWorkerRegistration|TestAWGPortInstallWorkerRegistration|TestAWGPortArmWindow|TestAWGPortLookupRefusals|TestReconcileAWGDevicesRejectsMissingDependencies|TestAWGOwnerHandlerDefaultDeniesUntrustedTLS|TestParseOwnerIssueStrictVersioned|TestAWGOwnerVersionPinnedLookup|TestAWGOwnerRequestScope|TestAWGOwnerRouterRequest|TestAWGOwnerMutationsRejectUnversioned|TestTelegramOwnerEditOrigin|TestAWGPeerGrantInput|TestNativeGREPairInput|TestAWGPeerSweep.*)$' >"$logs/river.jsonl"
 RUN
 runner_pid=$!
 if wait "$runner_pid"; then pg_status=0; else pg_status=$?; fi
 runner_pid=
 if (( pg_status != 0 )); then
   if [[ -s "$work/panel.jsonl" ]]; then verify "$work/panel.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGDevicesPostgres TestAWGOwnerAssertionWindow || true; fi
-  for log in pair pair-schema pair-source access reconcile version peer-route rollback river; do
+  for log in pair pair-schema pair-source access reconcile lease reissue version peer-route rollback river; do
     if [[ -s "$work/$log.jsonl" ]]; then grep -oE '[a-z_]+_test\.go:[0-9]+:' "$work/$log.jsonl" | sort -u >&2 || true; fi
   done
   echo "FAIL temporary PostgreSQL rehearsal" >&2
@@ -176,6 +202,8 @@ if (( pg_status != 0 )); then
 fi
 verify "$work/panel.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGDevicesPostgres TestAWGOwnerAssertionWindow
 verify "$work/reconcile.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGReconcilePostgres
+verify "$work/lease.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGDeviceLeasePostgres
+verify "$work/reissue.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGReissueCredentialsFencesPreviousKeyPostgres
 verify "$work/version.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGOwnerVersionPostgres
 verify "$work/peer-route.jsonl" "github.com/icecompany-tech/iceslab/apps/panel/$panel" TestAWGPeerRoutePostgres
 verify "$work/pair.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/provisioning/exitrights TestPairedExitLeasePostgres
@@ -186,28 +214,47 @@ go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/i
 verify "$work/device-only.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/mirror TestDeviceOnlyAWGSubscription
 verify "$work/rollback.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/platform/schema TestAWGRouteRollbackPostgres
 verify "$work/river.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/app \
-  TestScheduledAWGRecoveryPostgres TestAWGDevicesWorkerRegistration TestReconcileAWGDevicesRejectsMissingDependencies TestAWGOwnerHandlerDefaultDeniesUntrustedTLS TestParseOwnerIssueStrictVersioned TestAWGOwnerVersionPinnedLookup TestAWGOwnerRequestScope TestAWGOwnerMutationsRejectUnversioned TestTelegramOwnerEditOrigin TestAWGPeerGrantInput TestNativeGREPairInput TestAWGPeerSweepAdvancesFullPageAndResetsAfterPartialPage TestAWGPeerSweepContinuesAfterLinkErrorsAndRedactsDetails TestAWGPeerSweepStopsBeforeNextLinkOnCancellation
+  TestScheduledAWGRecoveryPostgres TestAWGDevicesWorkerRegistration TestAWGPortCleanupWorkerRegistration TestAWGPortInstallWorkerRegistration TestAWGPortArmWindow TestAWGPortLookupRefusals TestReconcileAWGDevicesRejectsMissingDependencies TestAWGOwnerHandlerDefaultDeniesUntrustedTLS TestParseOwnerIssueStrictVersioned TestAWGOwnerVersionPinnedLookup TestAWGOwnerRequestScope TestAWGOwnerRouterRequest TestAWGOwnerMutationsRejectUnversioned TestTelegramOwnerEditOrigin TestAWGPeerGrantInput TestNativeGREPairInput TestAWGPeerSweepAdvancesFullPageAndResetsAfterPartialPage TestAWGPeerSweepContinuesAfterLinkErrorsAndRedactsDetails TestAWGPeerSweepStopsBeforeNextLinkOnCancellation
 go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/internal/delivery/render -run '^(TestAWGDeviceExport|TestAWGRouterProfileUpdate$|TestAWGRouterProfilePSKChangeRequiresReimport$)' >"$work/export.jsonl"
 verify "$work/export.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/delivery/render \
   TestAWGRouterProfileUpdate TestAWGRouterProfilePSKChangeRequiresReimport TestAWGDeviceExportPSKIsInLocalPeerConfigAndQR TestAWGDeviceExportRejectsPSKWithoutPairOrWithKeyCollision TestAWGDeviceExportEndpointValidation TestAWGDeviceExportMatchesWGConfAndProducesPNG TestAWGDeviceExportGeneration3MatchesWGConfAndProducesPNG TestAWGDeviceExportGeneration3Bounds TestAWGDeviceExportRejectsInvalidGeneration3Material TestAWGDeviceExportRejectsUntrustedOrInjectedMaterialWithoutPartialOutput
 [[ -f "$work/sets.json" && ! -L "$work/sets.json" && -s "$work/sets.json" ]] || { echo "FAIL missing snapshots" >&2; exit 1; }
 
 verify "$work/access.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/subscribers/contract \
-  TestAWGDeviceAccessPostgres TestAWGDeviceAccessRejectsMissingTransaction TestAWGDeviceSubscriberEligibility TestAWGDeviceServingBinding TestAWGDeviceNetworksAgree TestAWGDeviceAccessLockRefusals TestLockAWGDeviceOwnerRejectsIncompleteIdentity
-go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./packages/contract -run '^TestAWGDeviceSnapshot' >"$work/wire.jsonl"
+  TestAWGDeviceAccessPostgres TestAWGDeviceAccessDeadlineFailsClosed TestAWGDeviceAccessRejectsMissingTransaction TestAWGDeviceSubscriberEligibility TestAWGDeviceServingBinding TestAWGDeviceNetworksAgree TestAWGDeviceAccessLockRefusals TestLockAWGDeviceOwnerRejectsIncompleteIdentity
+go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./packages/contract \
+  -run '^(TestAWGDeviceSnapshot|TestAWGDeviceLease)' >"$work/wire.jsonl"
 verify "$work/wire.jsonl" github.com/icecompany-tech/iceslab/packages/contract \
-  TestAWGDeviceSnapshotValidation TestAWGDeviceSnapshotDigestUsesRawJSONBytes TestAWGDeviceSnapshotPSKCommitments
-go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/internal/fleet/contract -run '^(TestAWGDevicesTransport|TestAWG3DeviceCoreReport$)' >"$work/transport.jsonl"
+  TestAWGDeviceSnapshotValidation TestAWGDeviceSnapshotDigestUsesRawJSONBytes TestAWGDeviceSnapshotPSKCommitments \
+  TestAWGDeviceLeaseBounds TestAWGDeviceLeaseACK TestAWGDeviceLeaseUsesEarlierAccountDeadline
+go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./apps/panel/internal/fleet/contract \
+  -run '^(TestAWGDevicesTransport|TestAWGDeviceLeaseTransport|TestAWG3DeviceCoreReport$)' >"$work/transport.jsonl"
 verify "$work/transport.jsonl" github.com/icecompany-tech/iceslab/apps/panel/internal/fleet/contract \
-  TestAWG3DeviceCoreReport TestAWGDevicesTransportUsesPinnedMTLSAndRawDigest TestAWGDevicesTransportRejectsUnsupportedStaleAndMalformedACK
+  TestAWG3DeviceCoreReport TestAWGDevicesTransportUsesPinnedMTLSAndRawDigest TestAWGDevicesTransportRejectsUnsupportedStaleAndMalformedACK \
+  TestAWGDeviceLeaseTransport TestAWGDeviceLeaseTransportRejectsInvalidCommand TestAWGDeviceLeaseTransportRejectsACKAtExpiry
 
 # The cluster is already gone. The node receives no database credentials.
 status=0
+(cd apps/node && GOWORK=off go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./internal/awgports \
+  -run '^Test(DNATActivationClaimBarrier|PortArmDeadlineAcrossRequests)$') >"$work/port-clock.jsonl" || status=$?
+verify "$work/port-clock.jsonl" github.com/icecompany-tech/iceslab/apps/node/internal/awgports \
+  TestDNATActivationClaimBarrier TestPortArmDeadlineAcrossRequests
+if (( status )); then exit "$status"; fi
+
+status=0
+(cd apps/node && GOWORK=off go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./internal/nativegre \
+  -run '^Test(AWGPortInstallAuthority|AWGPortLookupResponse|AWGPortOpenWitnessRejectsUnownedKernelState|RecoveredExecutorPrepareAWGPort(RejectsForeignControl|RejectsUnconfirmedExit|ReturnsWhileLocksHeld))$') >"$work/port-authority.jsonl" || status=$?
+verify "$work/port-authority.jsonl" github.com/icecompany-tech/iceslab/apps/node/internal/nativegre \
+  TestAWGPortInstallAuthority TestAWGPortLookupResponse TestAWGPortOpenWitnessRejectsUnownedKernelState TestRecoveredExecutorPrepareAWGPortRejectsForeignControl \
+  TestRecoveredExecutorPrepareAWGPortRejectsUnconfirmedExit TestRecoveredExecutorPrepareAWGPortReturnsWhileLocksHeld
+if (( status )); then exit "$status"; fi
+
 (cd apps/node && GOWORK=off go test -mod=readonly -buildvcs=false -count=1 -timeout=60s -json ./internal/server \
-  -run '^(TestAWGDevicePrivateKeyDirectory|TestAWGBindingDigestProtocolOneCompactJSON|TestAWGDevicesOptIn(Config|RoutesMTLS)|TestAWGDevicesTwoBindingScope|TestAWGDevicesReconcile(StrictBody|PSKHashStrict|BindingDigestStrict|PinnedAndBindingScoped)|TestE4AWG(DeviceSnapshots|AccessWithdrawal|IndependentDeviceRevocation|TwoDevicesOneUserDocumentsTheCurrentBoundary))$') >"$work/node.jsonl" || status=$?
+  -run '^(TestAWGDevicePrivateKeyDirectory|TestAWGBindingDigestProtocolOneCompactJSON|TestAWGDevicesOptIn(Config|RoutesMTLS)|TestAWGDevicesTwoBindingScope|TestAWGDevicesReconcile(StrictBody|PSKHashStrict|BindingDigestStrict|PinnedAndBindingScoped)|TestAWGDeviceLeaseRoutesMTLS|TestAWGDualLeaseRoutesMTLS|TestAWGPortCleanupMTLS|TestAWGPortWithdrawMTLS|TestAWGPortInstallMTLS|TestAWGPortInstallRequiresGRE|TestAWGPortLookupClient|TestAWGPortLookupRelay|TestAWGPortPermitMTLS|TestAWGPortCleanupStartup|TestDecodeAWGDeviceLease(Time|StrictBody|PrivateIPv4|VersionIsolation)|TestE4AWG(DeviceSnapshots|AccessWithdrawal|IndependentDeviceRevocation|TwoDevicesOneUserDocumentsTheCurrentBoundary))$') >"$work/node.jsonl" || status=$?
 verify "$work/node.jsonl" github.com/icecompany-tech/iceslab/apps/node/internal/server \
   TestE4AWGDeviceSnapshots TestE4AWGAccessWithdrawal TestE4AWGIndependentDeviceRevocation TestE4AWGTwoDevicesOneUserDocumentsTheCurrentBoundary \
-  TestAWGDevicesOptInConfig TestAWGDevicesOptInRoutesMTLS TestAWGDevicesTwoBindingScope TestAWGDevicePrivateKeyDirectory TestAWGBindingDigestProtocolOneCompactJSON TestAWGDevicesReconcileStrictBody TestAWGDevicesReconcilePSKHashStrict TestAWGDevicesReconcileBindingDigestStrict TestAWGDevicesReconcilePinnedAndBindingScoped
+  TestAWGDevicesOptInConfig TestAWGDevicesOptInRoutesMTLS TestAWGDevicesTwoBindingScope TestAWGDevicePrivateKeyDirectory TestAWGBindingDigestProtocolOneCompactJSON TestAWGDevicesReconcileStrictBody TestAWGDevicesReconcilePSKHashStrict TestAWGDevicesReconcileBindingDigestStrict TestAWGDevicesReconcilePinnedAndBindingScoped \
+  TestDecodeAWGDeviceLeaseTime TestDecodeAWGDeviceLeaseStrictBody TestDecodeAWGDeviceLeasePrivateIPv4 TestDecodeAWGDeviceLeaseVersionIsolation TestAWGDeviceLeaseRoutesMTLS TestAWGDualLeaseRoutesMTLS TestAWGPortCleanupMTLS TestAWGPortWithdrawMTLS TestAWGPortInstallMTLS TestAWGPortInstallRequiresGRE TestAWGPortLookupClient TestAWGPortLookupRelay TestAWGPortPermitMTLS TestAWGPortCleanupStartup
 if (( status )); then exit "$status"; fi
 
 startup_tests=(
@@ -216,6 +263,7 @@ startup_tests=(
   TestAWGStartupLegacyWithoutDeviceScope
   TestAWGStartupWithoutBinaryHasNoAdapter
   TestAWGStartupDeviceScope
+  TestAWGStartupLeaseRejectsInvalidScope
   TestAWGStartupRejectsIncompleteOrMalformedSettings
 )
 pattern=$(IFS='|'; echo "${startup_tests[*]}")
@@ -241,6 +289,18 @@ adapter_tests=(
   TestDeviceRevokeCannotAdoptAnotherPendingSnapshot
   TestDeviceWithdrawalBeforeFirstBinding
   TestDeviceBindingRetryAfterWriteFailure
+  TestAWGAccountRotationNeedsBothReadbacks
+  TestAWGAccountRetiredKeyRequiresExactPriorState
+  TestAWGAccountRetirementRetry
+  TestDeviceLeaseRejectsExpiredReplayAndDowngrade
+  TestDeviceLeaseLifecycle
+  TestDeviceLeaseReductionKeepsExactDeadline
+  TestDualManagedLeaseScope
+  TestNFTDeviceFencePlan
+  TestNFTDeviceFenceRejectsUnowned
+  TestAWGDeviceFenceNoReplayWindow
+  TestDeviceFenceBatch
+  TestDeviceFenceBatchRejectsInvalidInput
   TestDeviceStatsSerializeDumps
   TestDeviceBindingReuse
   TestDevicePSKValidation
