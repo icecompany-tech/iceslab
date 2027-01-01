@@ -72,6 +72,27 @@ func run(args []string) error {
 				return exportOperatorOpenAPI(args[2:])
 			}
 			return runAPIStand(ctx, args[1:], logger)
+		case "awg-device-leases":
+			if len(args) != 5 || (args[1] != "enable" && args[1] != "verify") {
+				return fmt.Errorf("usage: iceslab awg-device-leases <verify|enable> <node-id> <profile-id> <binding-id>")
+			}
+			cfg, err := settings.AWGOwnerFromEnv(os.LookupEnv)
+			if err != nil {
+				return fmt.Errorf("AWG owner settings required")
+			}
+			if args[2] != cfg.NodeID.String() || args[3] != cfg.ProfileID.String() || args[4] != cfg.BindingID.String() {
+				return fmt.Errorf("AWG lease target must match the configured owner scope")
+			}
+			if err := app.ConfigureAWGDeviceLeases(ctx, cfg, args[1] == "enable"); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(os.Stdout, "AWG v3 binding enrolled")
+			return err
+		case "awg-port-lookup":
+			if len(args) != 1 {
+				return fmt.Errorf("usage: iceslab awg-port-lookup")
+			}
+			return app.RunAWGPortLookup(ctx, os.LookupEnv)
 		case "awg-owner":
 			if len(args) != 1 {
 				return fmt.Errorf("usage: iceslab awg-owner")
@@ -101,7 +122,7 @@ func run(args []string) error {
 		}
 	}
 	if !renderSub && (len(args) != 1 || args[0] != "sub") {
-		return fmt.Errorf("usage: iceslab api [migrate [directory] | migrate-public [directory] | verify-public [directory] | first-admin username | openapi [path]] | iceslab awg-owner | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
+		return fmt.Errorf("usage: iceslab api [migrate [directory] | migrate-public [directory] | verify-public [directory] | first-admin username | openapi [path]] | iceslab awg-owner | iceslab awg-port-lookup | iceslab awg-device-leases <verify|enable> <node-id> <profile-id> <binding-id> | iceslab worker <role> | iceslab sub [render [auto|format] [options] (token from stdin)]")
 	}
 	cfg, err := settings.SubFromEnv(os.LookupEnv)
 	if err != nil {
