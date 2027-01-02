@@ -47,7 +47,12 @@ func pickyChain(t *testing.T) *chain.Manager {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "sing-box")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 60\n"), 0o755); err != nil {
+	stub := "#!/bin/sh\nsleep 60\n"
+	if os.Getenv("ICESLAB_NO_ADS_QUEUE") == "1" {
+		// Keep this synthetic process alive across River's one-minute retry.
+		stub = "#!/bin/sh\nexec sleep 180\n"
+	}
+	if err := os.WriteFile(bin, []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	m := chain.New(chain.Config{

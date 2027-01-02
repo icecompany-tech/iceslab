@@ -276,6 +276,8 @@ profile.out
 *.prof
 go.work
 go.work.sum
+# The panel imports packages/contract through the repository workspace.
+!/go.work
 
 # ─────────────────────────────────────────────────────────────────────────
 # Test runner outputs
@@ -323,10 +325,12 @@ apps/panel-backend/dev-certs/
 # (`iceslab-fixture-not-a-secret`), it signs nothing and reaches no host. Without
 # this line `git add` refuses the pair without adding it, and the test opens a
 # file that is not in the repository. That is exactly how CI went red on fa3c1ee.
-!apps/panel-backend/src/modules/cascades/__testdata__/link-fixture-cert.pem
-!apps/panel-backend/src/modules/cascades/__testdata__/link-fixture-key.pem
+!apps/panel/internal/provisioning/testdata/legacy-cascades/__testdata__/link-fixture-cert.pem
+!apps/panel/internal/provisioning/testdata/legacy-cascades/__testdata__/link-fixture-key.pem
 # Panel-side caches
 apps/panel-backend/.cache/
+apps/panel-backend/src/generated/
+apps/panel-backend/tests/tmp/
 apps/panel-frontend/.cache/
 # Bootstrap tokens written during local install testing
 bootstrap-*.txt

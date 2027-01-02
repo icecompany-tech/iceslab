@@ -117,7 +117,7 @@ jobs:
           for pass in a b; do
             go clean -cache
             mkdir -p "$RUNNER_TEMP/$pass"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
+            GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
               -ldflags="-s -w -buildid= -X main.version=${TAG}" \
               -o "$RUNNER_TEMP/$pass/$name" .
           done
@@ -255,7 +255,8 @@ jobs:
           path: ${{ runner.temp }}/agent
 
       # The script decides the range, the flags and the text, with nobody
-      # reading it before it is public. Its assertions run first.
+      # reading it before it is public. Its assertions run first, including
+      # the four-image contract for future Go releases and historical guards.
       - name: Test the notes script
         run: node --test .github/scripts/release-notes.test.mjs
 
@@ -307,5 +308,6 @@ jobs:
             echo "- pre-release: ${PRERELEASE:--}, Latest: ${LATEST:--}"
             echo "- hand-written header (.github/release-notes/$TAG.md): ${HEADER:--}"
             echo "- dependency updates folded into one line: ${FOLDED:--}"
+            echo "- future Go images: iceslab-backend, iceslab-frontend, iceslab-sub, iceslab-node"
             echo "- agent: iceslab-node-linux-amd64, iceslab-node-linux-arm64, SHA256SUMS, SHA256SUMS.sig"
           } >> "$GITHUB_STEP_SUMMARY"

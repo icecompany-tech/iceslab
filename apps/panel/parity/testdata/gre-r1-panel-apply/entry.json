@@ -1,0 +1,21 @@
+{
+  "log": {"level": "warn"},
+  "inbounds": [{
+    "type": "socks",
+    "tag": "in-d1",
+    "listen": "127.0.0.1",
+    "listen_port": 26001,
+    "users": [{"username": "p0", "password": "synthetic-socks"}]
+  }],
+  "outbounds": [{
+    "type": "shadowsocks",
+    "tag": "out-d1",
+    "server": "172.23.197.2",
+    "server_port": 27003,
+    "method": "2022-blake3-aes-256-gcm",
+    "password": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    "bind_interface": "gre-l3",
+    "inet4_bind_address": "172.23.197.1"
+  }],
+  "route": {"final": "out-d1"}
+}

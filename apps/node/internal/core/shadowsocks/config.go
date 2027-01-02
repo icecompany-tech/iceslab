@@ -172,6 +172,30 @@ func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
 		servers = append(servers, s)
 	}
 
+	// Keep the loopback API available while an SS2022 binding has no
+	// authorized clients. Only publish its public listener with a grant.
+	inbounds := make([]map[string]any, 0, 2)
+	if len(users) > 0 || !strings.HasPrefix(cfg.Method, "2022-") {
+		inbounds = append(inbounds, map[string]any{
+			"tag":      cfg.Tag,
+			"listen":   cfg.ListenHost,
+			"port":     cfg.ListenPort,
+			"protocol": "shadowsocks",
+			"settings": buildUserInboundSettings(cfg, users),
+			"sniffing": map[string]any{
+				"enabled":      true,
+				"destOverride": []string{"http", "tls", "quic"},
+			},
+		})
+	}
+	inbounds = append(inbounds, map[string]any{
+		"tag":      "api-in",
+		"listen":   "127.0.0.1",
+		"port":     cfg.ApiPort,
+		"protocol": "dokodemo-door",
+		"settings": map[string]any{"address": "127.0.0.1"},
+	})
+
 	doc := map[string]any{
 		"dns": map[string]any{
 			"servers":       servers,
@@ -201,26 +225,7 @@ func renderConfig(inbound InboundConfig, users []ssClient) ([]byte, error) {
 				"statsInboundDownlink": true,
 			},
 		},
-		"inbounds": []map[string]any{
-			{
-				"tag":      cfg.Tag,
-				"listen":   cfg.ListenHost,
-				"port":     cfg.ListenPort,
-				"protocol": "shadowsocks",
-				"settings": buildUserInboundSettings(cfg, users),
-				"sniffing": map[string]any{
-					"enabled":      true,
-					"destOverride": []string{"http", "tls", "quic"},
-				},
-			},
-			{
-				"tag":      "api-in",
-				"listen":   "127.0.0.1",
-				"port":     cfg.ApiPort,
-				"protocol": "dokodemo-door",
-				"settings": map[string]any{"address": "127.0.0.1"},
-			},
-		},
+		"inbounds": inbounds,
 		"outbounds": []map[string]any{
 			{
 				"protocol": "freedom",

@@ -87,8 +87,8 @@ type Adapter struct {
 	// inbounds by the push's inbound id ("" for a push without one), all
 	// rendered into the one process of this protocol (multi.go).
 	inbounds map[string]InboundConfig
-	// scopeDropped: ScopePush took inbounds out, RetainInbounds renders
-	// without them (core.PushScoped).
+	// scopeDropped stays pending until RetainInbounds has successfully
+	// rendered without the removed bindings (core.PushScoped).
 	scopeDropped bool
 	proc         *subprocess.Subprocess
 
@@ -242,6 +242,11 @@ func (a *Adapter) addUser(user core.User, scope string) error {
 		a.mu.Unlock()
 		return nil
 	}
+	var previous *userEntry
+	if existed {
+		previous = &cur
+	}
+	rebind := a.ssListenerChangesLocked(user.UserID, previous, &desired)
 	a.users[user.UserID] = desired
 	held := sortedHeld(a.inbounds)
 	a.mu.Unlock()
@@ -249,18 +254,45 @@ func (a *Adapter) addUser(user core.User, scope string) error {
 	if len(held) == 0 {
 		return nil
 	}
-	// shadowsocks: straight into the running process, no restart.
+	if rebind {
+		return a.regenerateAndRestart()
+	}
+	// Managed shadowsocks: straight into the running process, no restart.
 	if a.ssmOn() {
-		var prev *userEntry
-		if existed {
-			prev = &cur
-		}
-		if a.ssmChange(user.UserID, prev, &desired) {
+		if a.ssmChange(user.UserID, previous, &desired) {
 			return nil
 		}
 	}
 	a.scheduleRestart()
 	return nil
+}
+
+// ssListenerChangesLocked detects when an unmanaged SS2022 binding gains its
+// first authorized user or loses its last. Complete that listener change
+// before returning; other legacy user updates retain their usual batching.
+func (a *Adapter) ssListenerChangesLocked(userID string, before, after *userEntry) bool {
+	if a.protocol != "shadowsocks" || a.cfg.SSMListen != "" {
+		return false
+	}
+	for id, binding := range a.inbounds {
+		if !strings.HasPrefix(binding.Method, "2022-") {
+			continue
+		}
+		if (before != nil && before.servesOn(id)) == (after != nil && after.servesOn(id)) {
+			continue
+		}
+		other := false
+		for key, u := range a.users {
+			if key != userID && u.servesOn(id) {
+				other = true
+				break
+			}
+		}
+		if !other {
+			return true
+		}
+	}
+	return false
 }
 
 // ssmChange hands one user change to the running process over ssm-api.
@@ -401,11 +433,15 @@ func (a *Adapter) RemoveUser(userID string) error {
 		a.mu.Unlock()
 		return nil
 	}
+	rebind := a.ssListenerChangesLocked(userID, &cur, nil)
 	delete(a.users, userID)
 	held := sortedHeld(a.inbounds)
 	a.mu.Unlock()
 	if len(held) == 0 {
 		return nil
+	}
+	if rebind {
+		return a.regenerateAndRestart()
 	}
 	if a.ssmOn() && a.ssmChange(userID, &cur, nil) {
 		return nil
@@ -534,7 +570,11 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 	}
 	a.mu.Lock()
 	if cur, ok := a.inbounds[id]; ok && cur == newInbound {
+		retry := a.started && a.cfg.BinaryPath != "" && a.proc == nil && !a.scopeDropped
 		a.mu.Unlock()
+		if retry {
+			return a.regenerateAndRestart()
+		}
 		a.logger.Info("singbox ApplyInbound: config unchanged, skipping")
 		return nil
 	}
@@ -639,7 +679,22 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 		}
 		return a.Idle(context.Background())
 	}
-	return a.regenerateAndRestart()
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	if err := a.regenerateLocked(); err != nil {
+		// A failed check may have left the old listener serving. Do not
+		// restore revoked bindings. Keep survivors for the next retry.
+		a.mu.Lock()
+		a.scopeDropped = true
+		proc := a.proc
+		a.proc = nil
+		a.mu.Unlock()
+		if proc != nil {
+			return errors.Join(err, proc.Stop(context.Background()))
+		}
+		return err
+	}
+	return nil
 }
 
 // parseInbound reads one pushed inbound for this adapter's protocol.
@@ -719,7 +774,11 @@ func (a *Adapter) render(certPath, keyPath, statsListen string, inbound InboundC
 func (a *Adapter) regenerateAndRestart() error {
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	return a.regenerateLocked()
+}
 
+// regenerateLocked swaps the process under restartMu.
+func (a *Adapter) regenerateLocked() error {
 	a.mu.Lock()
 	// This render carries every user change so far: a batch still waiting
 	// would only restart again for nothing.
@@ -785,6 +844,9 @@ func (a *Adapter) regenerateAndRestart() error {
 		RestartBackoff: subprocess.DefaultRestartBackoff,
 	})
 	if err := proc.Start(ctx); err != nil {
+		a.mu.Lock()
+		a.proc = nil
+		a.mu.Unlock()
 		return fmt.Errorf("singbox: start subprocess: %w", err)
 	}
 
@@ -926,6 +988,8 @@ func (w xrayFamilyWire) toInboundConfig(port int) (InboundConfig, error) {
 // engine renders. All fields are optional; there are no unsupported-feature
 // guards (unlike the xray family) because obfs/masquerade/bandwidth all map 1:1.
 type hy2FamilyWire struct {
+	TLSCertPEM     string `json:"tlsCertPem"`
+	TLSKeyPEM      string `json:"tlsKeyPem"`
 	ObfsPassword   string `json:"obfsPassword"`
 	MasqueradeURL  string `json:"masqueradeUrl"`
 	BrutalUpMbps   int    `json:"brutalUpMbps"`
@@ -941,6 +1005,8 @@ func (w hy2FamilyWire) toInboundConfig(port int) InboundConfig {
 		ServerName:     w.ServerName,
 		ObfsPassword:   w.ObfsPassword,
 		MasqueradeURL:  w.MasqueradeURL,
+		TLSCertPEM:     w.TLSCertPEM,
+		TLSKeyPEM:      w.TLSKeyPEM,
 		BrutalUpMbps:   w.BrutalUpMbps,
 		BrutalDownMbps: w.BrutalDownMbps,
 	}

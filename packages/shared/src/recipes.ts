@@ -149,7 +149,7 @@ export const RECIPE_SOURCE_MINE = 'mine';
 
 /**
  * The pinned snapshot the panel ships (packages/shared/src/recipes.snapshot.json),
- * written by `pnpm --filter @iceslab/panel-backend sync:recipes` from
+ * written by `pnpm --filter @iceslab/shared sync:recipes` from
  * RECIPES_REGISTRY and never by hand.
  */
 export interface RecipeSnapshot {

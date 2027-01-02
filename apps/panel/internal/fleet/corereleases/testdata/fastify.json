@@ -1,0 +1,997 @@
+{
+  "?lang=ru": [
+    {
+      "id": "xray",
+      "name": "Xray",
+      "purpose": "VLESS, VMess, Trojan, Shadowsocks, SOCKS и HTTP.",
+      "delivery": "Архив ZIP",
+      "versions": [
+        "26.3.27"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "XTLS/Xray-core"
+      ],
+      "adapter": "xray",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "hysteria",
+      "name": "Hysteria 2",
+      "purpose": "Прокси поверх QUIC для клиентов Hysteria 2.",
+      "delivery": "Бинарный файл",
+      "versions": [
+        "hy-fixture"
+      ],
+      "arches": [
+        "arm64"
+      ],
+      "sources": [
+        "Своя сборка"
+      ],
+      "adapter": "hysteria",
+      "source": "builtin",
+      "nodeCount": 1,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": true
+      }
+    },
+    {
+      "id": "singbox",
+      "name": "sing-box",
+      "purpose": "Мультипротокольное ядро для профилей и межнодовых соединений.",
+      "delivery": "Архив tar.gz",
+      "versions": [
+        "1.13.14"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "icecompany-tech/core-builds"
+      ],
+      "adapter": "singbox",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "amneziawg",
+      "name": "AmneziaWG",
+      "purpose": "VPN с модулем ядра Linux и утилитами awg и awg-quick.",
+      "delivery": "Сборка из исходников",
+      "versions": [
+        "Модуль · 3.1.20260906",
+        "Утилиты · 3.1.20260812"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "amnezia-vpn/amneziawg-linux-kernel-module",
+        "amnezia-vpn/amneziawg-tools"
+      ],
+      "adapter": "amneziawg",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "naive",
+      "name": "NaiveProxy",
+      "purpose": "HTTPS-прокси на Caddy с модулем forwardproxy.",
+      "delivery": "Сборка на ноде через xcaddy",
+      "versions": [
+        "Caddy v2.11.7"
+      ],
+      "arches": [
+        "amd64",
+        "arm64"
+      ],
+      "sources": [
+        "caddyserver/caddy",
+        "caddyserver/xcaddy",
+        "klzgrad/forwardproxy"
+      ],
+      "adapter": "naive",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "mieru",
+      "name": "Mieru",
+      "purpose": "Сервер mita для подключений клиентов Mieru.",
+      "delivery": "Пакет DEB",
+      "versions": [
+        "3.37.0"
+      ],
+      "arches": [
+        "amd64",
+        "arm64"
+      ],
+      "sources": [
+        "enfein/mieru"
+      ],
+      "adapter": "mieru",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "mtproto",
+      "name": "MTProto (mtg)",
+      "purpose": "Прокси для приложений Telegram.",
+      "delivery": "Архив tar.gz",
+      "versions": [
+        "2.2.8"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "9seconds/mtg"
+      ],
+      "adapter": "mtproto",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "tproxy-server",
+      "name": "Telegram WEB",
+      "purpose": "WebSocket для Telegram Web через Caddy, tproxy-server и MTProxy.",
+      "delivery": "Установка комплекта из исходников",
+      "versions": [
+        "acc252ece3a25c29e9b83f608499a5567a33ab2a"
+      ],
+      "arches": [
+        "amd64"
+      ],
+      "sources": [
+        "telegramdesktop/tproxy-server"
+      ],
+      "adapter": "tproxy-server",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "ca145111-0000-4000-8000-000000000007",
+      "name": "Fixture Xray",
+      "purpose": "VLESS, VMess, Trojan, Shadowsocks, SOCKS и HTTP.",
+      "delivery": "Архив ZIP",
+      "versions": [
+        "26.2.2"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [],
+      "adapter": "xray",
+      "source": "custom",
+      "nodeCount": 1,
+      "capabilities": {
+        "versions": true,
+        "github": false,
+        "upload": true
+      }
+    }
+  ],
+  "?lang=en": [
+    {
+      "id": "xray",
+      "name": "Xray",
+      "purpose": "VLESS, VMess, Trojan, Shadowsocks, SOCKS and HTTP.",
+      "delivery": "ZIP archive",
+      "versions": [
+        "26.3.27"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "XTLS/Xray-core"
+      ],
+      "adapter": "xray",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "hysteria",
+      "name": "Hysteria 2",
+      "purpose": "QUIC proxy for Hysteria 2 clients.",
+      "delivery": "Standalone binary",
+      "versions": [
+        "hy-fixture"
+      ],
+      "arches": [
+        "arm64"
+      ],
+      "sources": [
+        "Custom build"
+      ],
+      "adapter": "hysteria",
+      "source": "builtin",
+      "nodeCount": 1,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": true
+      }
+    },
+    {
+      "id": "singbox",
+      "name": "sing-box",
+      "purpose": "Multi-protocol core for profiles and links between nodes.",
+      "delivery": "tar.gz archive",
+      "versions": [
+        "1.13.14"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "icecompany-tech/core-builds"
+      ],
+      "adapter": "singbox",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "amneziawg",
+      "name": "AmneziaWG",
+      "purpose": "VPN using a Linux kernel module and the awg and awg-quick tools.",
+      "delivery": "Built from source",
+      "versions": [
+        "Module · 3.1.20260906",
+        "Tools · 3.1.20260812"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "amnezia-vpn/amneziawg-linux-kernel-module",
+        "amnezia-vpn/amneziawg-tools"
+      ],
+      "adapter": "amneziawg",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "naive",
+      "name": "NaiveProxy",
+      "purpose": "HTTPS proxy using Caddy with the forwardproxy module.",
+      "delivery": "Built on the node with xcaddy",
+      "versions": [
+        "Caddy v2.11.7"
+      ],
+      "arches": [
+        "amd64",
+        "arm64"
+      ],
+      "sources": [
+        "caddyserver/caddy",
+        "caddyserver/xcaddy",
+        "klzgrad/forwardproxy"
+      ],
+      "adapter": "naive",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "mieru",
+      "name": "Mieru",
+      "purpose": "The mita server for Mieru clients.",
+      "delivery": "DEB package",
+      "versions": [
+        "3.37.0"
+      ],
+      "arches": [
+        "amd64",
+        "arm64"
+      ],
+      "sources": [
+        "enfein/mieru"
+      ],
+      "adapter": "mieru",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "mtproto",
+      "name": "MTProto (mtg)",
+      "purpose": "Proxy for Telegram apps.",
+      "delivery": "tar.gz archive",
+      "versions": [
+        "2.2.8"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [
+        "9seconds/mtg"
+      ],
+      "adapter": "mtproto",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": true,
+        "github": true,
+        "upload": false
+      }
+    },
+    {
+      "id": "tproxy-server",
+      "name": "Telegram WEB",
+      "purpose": "WebSocket access for Telegram Web through Caddy, tproxy-server and MTProxy.",
+      "delivery": "Install the service kit from source",
+      "versions": [
+        "acc252ece3a25c29e9b83f608499a5567a33ab2a"
+      ],
+      "arches": [
+        "amd64"
+      ],
+      "sources": [
+        "telegramdesktop/tproxy-server"
+      ],
+      "adapter": "tproxy-server",
+      "source": "builtin",
+      "nodeCount": 0,
+      "capabilities": {
+        "versions": false,
+        "github": false,
+        "upload": false,
+        "recipe": true
+      }
+    },
+    {
+      "id": "ca145111-0000-4000-8000-000000000007",
+      "name": "Fixture Xray",
+      "purpose": "VLESS, VMess, Trojan, Shadowsocks, SOCKS and HTTP.",
+      "delivery": "ZIP archive",
+      "versions": [
+        "26.2.2"
+      ],
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ],
+      "sources": [],
+      "adapter": "xray",
+      "source": "custom",
+      "nodeCount": 1,
+      "capabilities": {
+        "versions": true,
+        "github": false,
+        "upload": true
+      }
+    }
+  ],
+  "/amneziawg/recipe": {
+    "engine": "amneziawg",
+    "default": {
+      "engine": "amneziawg",
+      "moduleTag": "v3.1.20260906",
+      "moduleCommit": "4569c4c67f3a57414969260cafbbd04694fbaae0",
+      "toolsTag": "v3.1.20260812",
+      "toolsCommit": "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843"
+    },
+    "sources": [
+      {
+        "component": "module",
+        "repository": "amnezia-vpn/amneziawg-linux-kernel-module"
+      },
+      {
+        "component": "tools",
+        "repository": "amnezia-vpn/amneziawg-tools"
+      }
+    ]
+  },
+  "/naive/recipe": {
+    "engine": "naive",
+    "default": {
+      "engine": "naive",
+      "caddy": "v2.11.7",
+      "xcaddy": "v0.4.7",
+      "forwardproxy": "v0.0.0-20261006113151-c096d6a00cb2"
+    },
+    "sources": [
+      {
+        "component": "caddy",
+        "repository": "caddyserver/caddy"
+      },
+      {
+        "component": "xcaddy",
+        "repository": "caddyserver/xcaddy"
+      },
+      {
+        "component": "forwardproxy",
+        "repository": "klzgrad/forwardproxy"
+      }
+    ]
+  },
+  "/tproxy-server/recipe": {
+    "engine": "tproxy-server",
+    "default": {
+      "engine": "tproxy-server",
+      "commit": "acc252ece3a25c29e9b83f608499a5567a33ab2a"
+    },
+    "sources": [
+      {
+        "component": "server",
+        "repository": "telegramdesktop/tproxy-server"
+      },
+      {
+        "component": "Caddy",
+        "repository": "caddyserver/caddy",
+        "version": "2.11.4"
+      },
+      {
+        "component": "MTProxy",
+        "repository": "TelegramMessenger/MTProxy",
+        "version": "f36d8af769ffaeac36978d38c2c0f6d1104c2137"
+      }
+    ]
+  },
+  "/hysteria": {
+    "settings": {
+      "repository": "apernet/hysteria",
+      "enabled": false,
+      "prereleases": false,
+      "autoPublish": false,
+      "intervalHours": 6
+    },
+    "checkedAt": null,
+    "lastError": null,
+    "recommended": "hy-fixture",
+    "releases": [
+      {
+        "id": "ca145111-0000-4000-8000-000000000008",
+        "label": "hy-fixture",
+        "version": "2.3.2",
+        "origin": "custom",
+        "tag": null,
+        "repository": null,
+        "published": true,
+        "issue": null,
+        "revision": 2,
+        "assets": [
+          {
+            "arch": "arm64",
+            "file": "hy",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "verified": true,
+            "url": "https://github.com/example/testing/releases/download/v2/hy"
+          }
+        ]
+      },
+      {
+        "id": "ca145111-0000-4000-8000-000000000009",
+        "label": "old-file",
+        "version": "2.3.1",
+        "origin": "custom",
+        "tag": null,
+        "repository": null,
+        "requiresRelink": true,
+        "published": false,
+        "issue": "ARTIFACT_URL_REQUIRED",
+        "revision": 1,
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "hy",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "verified": false
+          }
+        ]
+      },
+      {
+        "id": "builtin-2.12.3",
+        "label": "2.12.3",
+        "version": "2.12.3",
+        "origin": "builtin",
+        "tag": "app/v2.12.3",
+        "repository": "apernet/hysteria",
+        "published": true,
+        "issue": null,
+        "revision": 0,
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "hysteria-linux-amd64",
+            "sha256": "8c7a68a906998b747a0db87586e364f995fbfddb95693ae6e2fdb68a6e920d3e",
+            "verified": true
+          },
+          {
+            "arch": "arm64",
+            "file": "hysteria-linux-arm64",
+            "sha256": "c8dc653c3ba0a28d29a26b8fa52d2086f27c0927afddce95c09965e7174e78b0",
+            "verified": true
+          },
+          {
+            "arch": "armv7",
+            "file": "hysteria-linux-arm",
+            "sha256": "cc4bc596c2db473dd7ec1bbcc3cd10e0cb60302759facd95e0be73bc8751e110",
+            "verified": true
+          }
+        ]
+      }
+    ]
+  },
+  "/hysteria/choices": {
+    "recommended": "hy-fixture",
+    "releases": [
+      {
+        "label": "hy-fixture",
+        "version": "2.3.2"
+      }
+    ]
+  },
+  "/xray": {
+    "settings": {
+      "repository": "XTLS/Xray-core",
+      "enabled": false,
+      "prereleases": false,
+      "intervalHours": 6,
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ]
+    },
+    "versionCeiling": "26.7.28",
+    "recommended": "26.3.27",
+    "checkedAt": null,
+    "lastRun": null,
+    "nextCheckAt": null,
+    "lastError": null,
+    "releases": [
+      {
+        "version": "26.3.27",
+        "tag": "v26.3.27",
+        "repository": "XTLS/Xray-core",
+        "origin": "builtin",
+        "visibility": "always",
+        "compatible": true,
+        "visibleArches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ],
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "Xray-linux-64.zip",
+            "sha256": "23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "arm64",
+            "file": "Xray-linux-arm64-v8a.zip",
+            "sha256": "4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "armv7",
+            "file": "Xray-linux-arm32-v7a.zip",
+            "sha256": "c7265ae13c63ca0241a037df4ef960ad37938c8a67d984cc08834b2cfdf5654b",
+            "verified": true,
+            "issue": null
+          }
+        ]
+      }
+    ]
+  },
+  "/xray/choices": {
+    "recommended": "26.3.27",
+    "releases": [
+      {
+        "label": "26.3.27",
+        "version": "26.3.27",
+        "arches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ]
+      }
+    ]
+  },
+  "/singbox": {
+    "settings": {
+      "repository": "icecompany-tech/core-builds",
+      "enabled": false,
+      "prereleases": false,
+      "intervalHours": 6,
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ]
+    },
+    "versionCeiling": null,
+    "recommended": "1.13.14",
+    "checkedAt": null,
+    "lastRun": null,
+    "nextCheckAt": null,
+    "lastError": null,
+    "releases": [
+      {
+        "version": "1.13.14",
+        "tag": "core-singbox-v1.13.14",
+        "repository": "icecompany-tech/core-builds",
+        "origin": "builtin",
+        "visibility": "always",
+        "compatible": true,
+        "visibleArches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ],
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "sing-box-1.13.14-iceslab-linux-amd64.tar.gz",
+            "sha256": "8c982dfa05d5d2bf508a3e282fa3cceb22b0d6e7993b845f4e82df32660ae19e",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "arm64",
+            "file": "sing-box-1.13.14-iceslab-linux-arm64.tar.gz",
+            "sha256": "fe2d649ed6e8f6caad76fbfb88dad6c776a4ada0a50f24d72fc2c849dd56585d",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "armv7",
+            "file": "sing-box-1.13.14-iceslab-linux-armv7.tar.gz",
+            "sha256": "8df14db0c67735b76e49da9e614d4973e9ea9a4eeb3610de38e05ab8e01c3d11",
+            "verified": true,
+            "issue": null
+          }
+        ]
+      }
+    ]
+  },
+  "/singbox/choices": {
+    "recommended": "1.13.14",
+    "releases": [
+      {
+        "label": "1.13.14",
+        "version": "1.13.14",
+        "arches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ]
+      }
+    ]
+  },
+  "/mtproto": {
+    "settings": {
+      "repository": "9seconds/mtg",
+      "enabled": false,
+      "prereleases": false,
+      "intervalHours": 6,
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ]
+    },
+    "versionCeiling": null,
+    "recommended": "2.2.8",
+    "checkedAt": null,
+    "lastRun": null,
+    "nextCheckAt": null,
+    "lastError": null,
+    "releases": [
+      {
+        "version": "2.2.8",
+        "tag": "v2.2.8",
+        "repository": "9seconds/mtg",
+        "origin": "builtin",
+        "visibility": "always",
+        "compatible": true,
+        "visibleArches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ],
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "mtg-2.2.8-linux-amd64.tar.gz",
+            "sha256": "7ef19d079d85f4e00d4f8334ec1f3f3c8718e3d0ed1f3109ea9a8673138a2102",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "arm64",
+            "file": "mtg-2.2.8-linux-arm64.tar.gz",
+            "sha256": "562a94dd4cafcb8f179b76cfeafb76da12747c8e230bc76235bf8746cc189644",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "armv7",
+            "file": "mtg-2.2.8-linux-armv7.tar.gz",
+            "sha256": "494ee3794ed00201e5333b478236ce2f434b33f2d3445f227debe9fc386bbef0",
+            "verified": true,
+            "issue": null
+          }
+        ]
+      }
+    ]
+  },
+  "/mtproto/choices": {
+    "recommended": "2.2.8",
+    "releases": [
+      {
+        "label": "2.2.8",
+        "version": "2.2.8",
+        "arches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ]
+      }
+    ]
+  },
+  "/mieru": {
+    "settings": {
+      "repository": "enfein/mieru",
+      "enabled": false,
+      "prereleases": false,
+      "intervalHours": 6,
+      "arches": [
+        "amd64",
+        "arm64"
+      ]
+    },
+    "versionCeiling": null,
+    "recommended": "3.37.0",
+    "checkedAt": null,
+    "lastRun": null,
+    "nextCheckAt": null,
+    "lastError": null,
+    "releases": [
+      {
+        "version": "3.37.0",
+        "tag": "v3.37.0",
+        "repository": "enfein/mieru",
+        "origin": "builtin",
+        "visibility": "always",
+        "compatible": true,
+        "visibleArches": [
+          "amd64",
+          "arm64"
+        ],
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "mita_3.37.0_amd64.deb",
+            "sha256": "22248dc1568280a8b1bdaf55051a59b3d64ac1edb4ec4918e3925088f78a35de",
+            "verified": true,
+            "issue": null
+          },
+          {
+            "arch": "arm64",
+            "file": "mita_3.37.0_arm64.deb",
+            "sha256": "d82a7d3c76e8dad42c2736955c5c08ad7ad8f99cafefe2ef4cd1f497ec8d3caa",
+            "verified": true,
+            "issue": null
+          }
+        ]
+      }
+    ]
+  },
+  "/mieru/choices": {
+    "recommended": "3.37.0",
+    "releases": [
+      {
+        "label": "3.37.0",
+        "version": "3.37.0",
+        "arches": [
+          "amd64",
+          "arm64"
+        ]
+      }
+    ]
+  },
+  "/ca145111-0000-4000-8000-000000000007": {
+    "settings": {
+      "repository": null,
+      "enabled": false,
+      "prereleases": false,
+      "intervalHours": 6,
+      "arches": [
+        "amd64",
+        "arm64",
+        "armv7"
+      ]
+    },
+    "versionCeiling": "26.7.28",
+    "recommended": "26.2.2",
+    "checkedAt": null,
+    "lastRun": null,
+    "nextCheckAt": null,
+    "lastError": null,
+    "releases": [
+      {
+        "version": "26.2.2",
+        "tag": "v26.2.2",
+        "repository": null,
+        "origin": "custom",
+        "visibility": "always",
+        "compatible": true,
+        "visibleArches": [
+          "amd64"
+        ],
+        "assets": [
+          {
+            "arch": "amd64",
+            "file": "a.zip",
+            "url": "https://github.com/example/testing/releases/download/v26.2.2/a.zip",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "verified": true,
+            "issue": null
+          }
+        ]
+      }
+    ]
+  },
+  "/ca145111-0000-4000-8000-000000000007/choices": {
+    "recommended": "26.2.2",
+    "releases": [
+      {
+        "label": "ca145111-0000-4000-8000-000000000007@26.2.2",
+        "version": "26.2.2",
+        "arches": [
+          "amd64"
+        ]
+      }
+    ]
+  },
+  "/xray/choices?includeSources=true&arch=amd64": {
+    "sources": [
+      {
+        "id": "xray",
+        "name": "Xray"
+      },
+      {
+        "id": "ca145111-0000-4000-8000-000000000007",
+        "name": "Fixture Xray"
+      }
+    ],
+    "releases": [
+      {
+        "label": "26.3.27",
+        "version": "26.3.27",
+        "arches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ]
+      },
+      {
+        "label": "ca145111-0000-4000-8000-000000000007@26.2.2",
+        "version": "26.2.2",
+        "arches": [
+          "amd64"
+        ]
+      }
+    ],
+    "recommended": "26.3.27"
+  },
+  "/xray/choices?includeSources=true&arch=armv7": {
+    "sources": [
+      {
+        "id": "xray",
+        "name": "Xray"
+      },
+      {
+        "id": "ca145111-0000-4000-8000-000000000007",
+        "name": "Fixture Xray"
+      }
+    ],
+    "releases": [
+      {
+        "label": "26.3.27",
+        "version": "26.3.27",
+        "arches": [
+          "amd64",
+          "arm64",
+          "armv7"
+        ]
+      }
+    ],
+    "recommended": "26.3.27"
+  }
+}

@@ -42,7 +42,7 @@ func TestRender_EmitsServerPSK(t *testing.T) {
 	// Slice 24d (fix 2026-05-07): xray-core SS2022 multi-user requires
 	// `settings.password` (server PSK) at the inbound level alongside
 	// per-user `clients[].password`. Anti-regression test.
-	m := renderToMap(t, validInbound(), nil)
+	m := renderToMap(t, validInbound(), []ssClient{{Password: "test-id", Email: "sample"}})
 	for _, raw := range m["inbounds"].([]any) {
 		inb := raw.(map[string]any)
 		if inb["protocol"] != "shadowsocks" {
@@ -52,6 +52,19 @@ func TestRender_EmitsServerPSK(t *testing.T) {
 		if settings["password"] != "BASE64-FAKE-32-BYTE-SERVER-PSK==" {
 			t.Errorf("settings.password (server PSK) missing/wrong: %v", settings["password"])
 		}
+	}
+}
+
+func TestEmptySS2022KeepsOnlyLoopbackManagement(t *testing.T) {
+	cfg := validInbound()
+	doc := renderToMap(t, cfg, nil)
+	ins := doc["inbounds"].([]any)
+	if len(ins) != 1 {
+		t.Fatalf("got %d listeners", len(ins))
+	}
+	api := ins[0].(map[string]any)
+	if api["tag"] != "api-in" || api["listen"] != "127.0.0.1" {
+		t.Fatal("loopback API missing")
 	}
 }
 

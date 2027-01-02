@@ -13,26 +13,32 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/atomicfile"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/certstore"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/connlog"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/firewall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/hopguard"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/metrics"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/nativegre"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/payload"
 )
 
@@ -90,6 +96,19 @@ type Config struct {
 	// AddUser / RemoveUser out to all of them and merges Stats. May be empty
 	// (callback-only mode).
 	Adapters []core.CoreAdapter
+	// AWGAbsent proves the absence of both managed devices and their persisted
+	// files in the node namespace when no AWG verifier was registered.
+	AWGAbsent func() bool
+	// AWGDevices admits one or two explicit profile and binding pairs. Nil keeps its route absent.
+	AWGDevices *AWGDevicesConfig
+	// AWGPortCleanup only reads a completed, locally verified installation.
+	AWGPortCleanup  PortCleanupReader
+	AWGPortPermit   PortPermitReader
+	AWGPortWithdraw PortWithdrawer
+	portInstaller   PortInstaller
+	portPrepared    preparedReader
+	portController  *nativegre.Control
+	portLocal       portLocalAuthority
 	// InboundsStorePath is where /applyInbounds persists the latest pushed
 	// state to disk so it survives node-agent restarts. Default
 	// `/etc/iceslab-node/inbounds.json`. Empty means in-memory only
@@ -100,6 +119,18 @@ type Config struct {
 	// refused out loud rather than dropped: the panel would otherwise believe
 	// a chain is up that nothing is running.
 	Chain *chain.Manager
+	// GRE supplies the authenticated controller and slot-state directory for
+	// the guarded GRE control plane. A nil configuration leaves it closed.
+	GRE *GREStartup
+	// NativeGRE is independently configured after its kernel and journal
+	// are verified. Nil keeps native GRE requests unavailable.
+	NativeGRE *nativegre.Control
+	// NativeGREInventory reads a local snapshot independently of control requests.
+	NativeGREInventory NativeGREInventorySource
+	// AddressInventory supplies cached diagnostics for the authenticated panel.
+	AddressInventory interface {
+		Snapshot() (dto.AddressSnapshot, bool)
+	}
 	// Geo is the geo directory (phase 9). Nil means this agent keeps none:
 	// /assets answers 404 and a push carrying geo is refused.
 	Geo *geo.Store
@@ -125,10 +156,18 @@ type Config struct {
 }
 
 type Server struct {
-	cfg       Config
-	logger    *slog.Logger
-	startedAt time.Time
-	collector *metrics.Collector
+	profileWatch    *profileResponse // guarded by pushMu
+	profileLifetime context.Context  // agent lifetime, set before serving
+	awgDevices      http.HandlerFunc
+	awgDeviceLease  http.HandlerFunc
+	greControl      http.Handler
+	greAuthorize    greDrawingAuthorizer
+	greRetired      func([]dto.ChainGRETunnel) bool
+	stats           statsDelivery
+	cfg             Config
+	logger          *slog.Logger
+	startedAt       time.Time
+	collector       *metrics.Collector
 
 	// idle holds the cores the last APPLIED push did not name (keyed by
 	// adapter). /healthz reports them running:false with core.IdleReason and
@@ -139,8 +178,9 @@ type Server struct {
 
 	// geoVersion is the geo version of the last applied push that carried
 	// one, for /healthz. Nil until then.
-	geoMu      sync.Mutex
-	geoVersion *string
+	geoMu             sync.Mutex
+	geoVersion        *string
+	geoRestorePending bool
 
 	// chainFwMu covers the chain's link-port rules (A-111): what was opened
 	// for the block in force, kept beside the stored push so a later push, or
@@ -156,7 +196,7 @@ type Server struct {
 	// on a request after 30 s and sends it again a second later, while the
 	// first is still going through the cores; two pushes interleaved could
 	// both stop the old chain process and both start one.
-	pushMu sync.Mutex
+	pushMu sync.RWMutex
 
 	// certsMu guards building cfg.Certs from the payload once.
 	certsMu sync.Mutex
@@ -165,6 +205,12 @@ type Server struct {
 	// the panel's inbound id. Nil until a push (or the restore) lands.
 	ownersMu sync.Mutex
 	owners   map[string]core.CoreAdapter
+
+	// accepted excludes inbounds refused by the most recent push (under pushMu).
+	confirmed      atomic.Pointer[confirmedRoster]
+	accepted       map[string]core.CoreAdapter
+	revisions      *userRevisionStore
+	personalSource personalSourceRegistry
 }
 
 // inboundsByAdapter groups the inbound ids an addUser names by the adapter
@@ -189,17 +235,45 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Payload == nil {
 		return nil, errors.New("payload is required")
 	}
-	return &Server{
+	s := &Server{
 		cfg:       cfg,
+		revisions: newUserRevisionStore(cfg.InboundsStorePath),
 		logger:    cfg.Logger,
 		collector: metrics.New("/"),
-	}, nil
+	}
+	if cfg.portController != nil && (cfg.NativeGRE != cfg.portController || cfg.AWGPortCleanup == nil || cfg.AWGPortPermit == nil || cfg.AWGPortWithdraw == nil || cfg.portInstaller == nil || cfg.portPrepared == nil) {
+		return nil, errors.New("port installation requires its original GRE controller and cleanup authority")
+	}
+	if cfg.AWGPortCleanup != nil || cfg.AWGPortPermit != nil || cfg.AWGPortWithdraw != nil || cfg.portInstaller != nil {
+		payload := *cfg.Payload
+		if node, err := uuid.Parse(payload.NodeID); err != nil || node == uuid.Nil || node.String() != payload.NodeID || !validCleanupPin(payload.PanelClientFingerprint) {
+			return nil, errors.New("port cleanup requires a node identity and panel pin")
+		}
+		s.cfg.Payload = &payload
+	}
+	if cfg.AWGDevices != nil {
+		payload := *cfg.Payload
+		s.cfg.Payload = &payload
+		s.cfg.Adapters = slices.Clone(cfg.Adapters)
+		if err := s.configureAWGDevices(*cfg.AWGDevices); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.GRE != nil {
+		if err := s.configureGREStartup(*cfg.GRE); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 // Run starts the HTTPS server and blocks until ctx is cancelled or it errors.
 // On cancellation it gracefully shuts down with a 5s deadline.
 func (s *Server) Run(ctx context.Context) error {
 	s.startedAt = time.Now()
+	lifetime, stopRepairs := context.WithCancel(ctx)
+	defer stopRepairs()
+	s.profileLifetime = lifetime
 
 	// Self-heal the firewall on boot: re-open UFW for every persisted inbound
 	// port. Covers restarts and the case where a push-time `ufw allow` failed
@@ -408,11 +482,82 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
-	mux.HandleFunc("/addUser", s.handleAddUser)
-	mux.HandleFunc("/addUsers", s.handleAddUsers)
-	mux.HandleFunc("/removeUser", s.handleRemoveUser)
+	if s.cfg.AddressInventory != nil {
+		mux.HandleFunc(dto.AddressInventoryPath, s.handleAddressInventory)
+	}
+	mux.HandleFunc("/core-installations/", func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.Payload == nil {
+			writeError(w, 503, "INSTALLER_UNAVAILABLE", "missing enrollment")
+			return
+		}
+		coreinstall.Relay(w, r, s.cfg.Payload.NodeID)
+	})
+	mux.HandleFunc("/addUser", s.legacyUsers(s.handleAddUser))
+	mux.HandleFunc("/addUsers", s.legacyUsers(s.handleAddUsers))
+	mux.HandleFunc("/v2/addConfirmedUsers", s.handleConfirmedUsers)
+	mux.HandleFunc("/reconcileUser", s.handleReconcileUser)
+	mux.HandleFunc("/v2/reconcileUser", s.handleReconcileUser)
+	if s.awgDevices != nil {
+		mux.HandleFunc(awgDevicesReconcilePath, s.awgDevices)
+	}
+	if s.awgDeviceLease != nil {
+		mux.HandleFunc(awgDeviceLeasePath, s.awgDeviceLease)
+		mux.HandleFunc(awgDeviceLeaseCheckPath, s.awgDeviceLease)
+	}
+	mux.HandleFunc(dto.PersonalSourcePath, s.handleReconcilePersonalSource)
+	mux.HandleFunc("/entryDrawingState", s.handleEntryState)
+	mux.HandleFunc("/entryRosterEpoch", s.handleEntryRosterEpoch)
+	mux.HandleFunc("/reconcileEntryUser", s.handleEntryUser)
+	mux.HandleFunc("/v2/reconcileEntryUser", s.handleEntryUser)
+	// Scoped denials must never be partially applied by pre-support agents.
+	mux.HandleFunc("/reconcileEntryUserScoped", s.handleEntryUser)
+	mux.HandleFunc("/v2/reconcileEntryUserScoped", s.handleEntryUser)
+	mux.HandleFunc("/releaseEntryDrawing", s.handleReleaseEntry)
+	mux.HandleFunc("/removeUser", s.legacyUsers(s.handleRemoveUser))
 	mux.HandleFunc("/applyInbounds", s.handleApplyInbounds)
+	mux.HandleFunc("/applyInboundsScoped", s.handleApplyInbounds)
+	// Gated endpoints additionally enforce VLESS route values before
+	// evaluating the node policy, including full geometry replacements.
+	mux.HandleFunc("/applyInboundsGated", s.handleApplyInbounds)
+	mux.HandleFunc("/reconcileEntryUserGated", s.handleEntryUser)
+	mux.HandleFunc("/v2/reconcileEntryUserGated", s.handleEntryUser)
+	// Distinguish the profile-preserving renderer from the older Gated
+	// routes. The marker identifies support only; the normal ACK is required.
+	profiled := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-IceSlab-Chain-Profile", "1")
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("/applyInboundsProfiled", profiled(s.handleApplyInbounds))
+	mux.HandleFunc("/reconcileEntryUserProfiled", profiled(s.handleEntryUser))
+	mux.HandleFunc("/reconcileEntryUserWatchedProfiled", profiled(s.handleWatchedProfile))
+	mux.HandleFunc("/v2/reconcileEntryUserWatchedProfiled", profiled(s.handleWatchedProfile))
+	mux.HandleFunc("/v2/reconcileEntryUserProfiled", profiled(s.handleEntryUser))
+	if s.greControl != nil {
+		mux.Handle("/gre/", s.greControl)
+	}
+	s.registerNativeGRE(mux)
+	if s.cfg.AWGPortCleanup != nil {
+		mux.HandleFunc(portCleanupPath, s.portCleanupReceipt)
+	}
+	if s.cfg.AWGPortPermit != nil {
+		mux.HandleFunc(portPermitPath, s.portPermit)
+	}
+	if s.cfg.portInstaller != nil {
+		mux.HandleFunc(portPreparePath, s.portInstall)
+		mux.HandleFunc(portArmPath, s.portInstall)
+		mux.HandleFunc(portCommitPath, s.portInstall)
+		mux.HandleFunc(portOpenPath, s.portInstall)
+	}
+	if s.cfg.AWGPortWithdraw != nil {
+		mux.HandleFunc(portWithdrawalPath, s.portWithdraw)
+	}
+	mux.HandleFunc(nativegre.NativeGREInventoryPath, s.handleNativeGREInventory)
 	mux.HandleFunc("/stats", s.handleStats)
+	mux.HandleFunc("/sessions", s.handleSessions)
+	mux.HandleFunc("/sessions/restart", s.handleSessions)
+	mux.HandleFunc("/torrent-observations", s.handleTorrentObservations)
 	mux.HandleFunc("/metrics", s.handleMetrics)
 	mux.HandleFunc("/ufwPorts", s.handleUfwPorts)
 	mux.HandleFunc("/assets", s.handleAssetsList)
@@ -548,6 +693,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// serial probing stacked the per-core timeouts into one slow healthcheck.
 	// Fixed-index slots avoid a shared-write race and preserve adapter order.
 	cores := make([]dto.CoreStatus, len(s.cfg.Adapters))
+	var sharedSourceV1 atomic.Bool
 	var wg sync.WaitGroup
 	// The host's resolver, asked beside the cores rather than after them, so a
 	// dead one costs the healthcheck its 2 s once and not on top of the rest.
@@ -573,6 +719,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 				Running: adapter.Healthy(),
 				Engine:  adapter.Engine(),
 			}
+			if x, ok := adapter.(interface {
+				leasedPersonalSourceAdapter
+				SharedSourceReady() bool
+			}); ok && cs.Name == "xray" && cs.Engine == "xray" && cs.Running && s.revisions != nil && s.revisions.dir != "" &&
+				x.Installed() && x.SharedSourceReady() {
+				sharedSourceV1.Store(true)
+			}
 			idle := s.isIdle(adapter)
 			// Whether its per-user numbers are bytes or presence.
 			if uc, ok := adapter.(core.UserCounter); ok {
@@ -593,6 +746,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			_, rendersDns := adapter.(core.DnsReceiver)
 			cs.RendersPolicy = &rendersPolicy
 			cs.RendersDns = &rendersDns
+			// Unlike the two above, silent unless the core says yes: the fields
+			// belong to xray alone, so no other core has an answer to give.
+			if r, ok := adapter.(core.SockoptRenderer); ok {
+				rendersSockopt := r.RendersSockopt()
+				cs.RendersSockopt = &rendersSockopt
+			}
 			// Whether this core is configured at all. Same optional-interface
 			// pattern; adapters that don't report count as configured.
 			if p, ok := adapter.(core.Provisionable); ok {
@@ -765,21 +924,56 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 		reason = dto.ResolverDownReason
 	}
-	writeJSON(w, http.StatusOK, dto.HealthcheckResponse{
-		Status: status,
-		Cores:  cores,
-		Chain:  chainStatus,
-		Arch:   core.MachineArch(),
-		Geo:    s.geoStatus(),
-		Reason: reason,
-		// The cores the env declares, read now: a bootstrap run or a --remove
-		// since the agent started shows on the next healthcheck (E42).
-		DeclaredEngines: declaredEngines(s.cfg.EnvFile),
-		ChainEngine:     s.chainEngine(),
-		CertNotAfter:    s.certNotAfter(),
-		AgentVersion:    s.cfg.AgentVersion,
-		Policy:          s.policyDrawn(),
+	var installations *dto.CoreInstallations
+	if s.cfg.Payload != nil {
+		installations = coreinstall.Capability(r.Context(), s.cfg.Payload.NodeID)
+	}
+	greReady := s.cfg.GRE != nil && s.cfg.GRE.compatible && s.greControl != nil && s.greAuthorize != nil
+	writeJSON(w, http.StatusOK, healthcheckResponse{
+		HealthcheckResponse: dto.HealthcheckResponse{
+			GRETunnelV1:        greReady,
+			GREApplyV1:         greReady,
+			GRERenewalV1:       greReady,
+			GREMultiProtocolV1: greReady && s.cfg.GRE.multiProtocol,
+			CoreInstallations:  installations,
+			Status:             status,
+			Cores:              cores,
+			Chain:              chainStatus,
+			Arch:               core.MachineArch(),
+			Geo:                s.geoStatus(),
+			GeoRestorePending:  s.geoRestorePendingStatus(),
+			Reason:             reason,
+			// The cores the env declares, read now: a bootstrap run or a --remove
+			// since the agent started shows on the next healthcheck (E42).
+			DeclaredEngines: declaredEngines(s.cfg.EnvFile),
+			ChainEngine:     s.chainEngine(),
+			CertNotAfter:    s.certNotAfter(),
+			AgentVersion:    s.cfg.AgentVersion,
+			Policy:          s.policyDrawn(),
+		},
+		PersonalSourceV1: personalSourceSupported(s.cfg.Adapters),
+		SharedSourceV1:   sharedSourceV1.Load(),
 	})
+}
+
+// healthcheckResponse is kept local to the server package so this health-only
+// capability does not widen the node DTO surface or affect non-health routes.
+type healthcheckResponse struct {
+	dto.HealthcheckResponse
+	PersonalSourceV1 bool `json:"personalSourceV1,omitempty"`
+	SharedSourceV1   bool `json:"sharedSourceV1,omitempty"`
+}
+
+func personalSourceSupported(adapters []core.CoreAdapter) bool {
+	for _, adapter := range adapters {
+		if adapter.Name() == "xray" {
+			_, ok := adapter.(personalSourceAdapter)
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // policyDrawnReporter is the core that renders the node policy into its own
@@ -867,6 +1061,18 @@ func (s *Server) geoStatus() *dto.GeoStatusDto {
 	return &dto.GeoStatusDto{Version: v, Files: files}
 }
 
+func (s *Server) geoRestorePendingStatus() bool {
+	s.geoMu.Lock()
+	defer s.geoMu.Unlock()
+	return s.geoRestorePending
+}
+
+func (s *Server) setGeoRestorePending(pending bool) {
+	s.geoMu.Lock()
+	s.geoRestorePending = pending
+	s.geoMu.Unlock()
+}
+
 // handleUfwPorts (G4 probe-exposure) reports the ufw-allowed inbound ports so
 // the panel can flag anything open beyond the expected set (binding ports +
 // SSH + the mTLS agent port). Read-only; inherits the server's mTLS gate like
@@ -898,9 +1104,8 @@ func (s *Server) handleAddUser(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		return
 	}
-	if healthyFailed := s.addUser(req); len(healthyFailed) > 0 {
-		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
-			fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", ")))
+	if err := s.applyRosterUser(req, false); err != nil {
+		replyRosterWriteError(w, err)
 		return
 	}
 	// Debug and without the username (A-265): a line per user per push in the
@@ -927,9 +1132,9 @@ func (s *Server) handleAddUsers(w http.ResponseWriter, r *http.Request) {
 	failed := 0
 	for _, u := range req.Users {
 		res := dto.AddUsersResult{UserID: u.UserID, OK: true}
-		if healthyFailed := s.addUser(u); len(healthyFailed) > 0 {
+		if err := s.applyRosterUser(u, true); err != nil {
 			res.OK = false
-			res.Error = fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", "))
+			res.Error = err.Error()
 			failed++
 		}
 		results = append(results, res)
@@ -938,10 +1143,8 @@ func (s *Server) handleAddUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.AddUsersResponse{Results: results})
 }
 
-// addUser puts one user onto the cores, and returns the names of the healthy
-// ones that refused (none: done).
-func (s *Server) addUser(req dto.AddUserRequest) []string {
-	coreUser := core.User{
+func asCoreUser(req dto.AddUserRequest) core.User {
+	return core.User{
 		UserID:              req.UserID,
 		ShortID:             req.ShortID,
 		Username:            req.Username,
@@ -956,6 +1159,12 @@ func (s *Server) addUser(req dto.AddUserRequest) []string {
 		AnytlsPassword:      req.Credentials.AnytlsPassword,
 		ShadowtlsPassword:   req.Credentials.ShadowtlsPassword,
 	}
+}
+
+// addUser puts one user onto the cores, and returns the names of the healthy
+// ones that refused (none: done).
+func (s *Server) addUser(req dto.AddUserRequest) []string {
+	coreUser := asCoreUser(req)
 
 	// Best-effort fanout. A failure on a dormant adapter (no ApplyInbound
 	// received yet, not Healthy()) is logged at WARN and ignored, adapters
@@ -1009,21 +1218,28 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Same best-effort semantics as handleAddUser, see comment there.
-	var healthyFailed []string
-	for _, adapter := range s.cfg.Adapters {
-		isHealthy := adapter.Healthy()
-		if err := adapter.RemoveUser(req.UserID); err != nil {
-			if isHealthy {
-				s.logger.Error("adapter removeUser failed", "core", adapter.Name(), "err", err)
-				healthyFailed = append(healthyFailed, adapter.Name())
-			} else {
-				s.logger.Warn("adapter removeUser failed (dormant, ignored)", "core", adapter.Name(), "err", err)
+	if err := s.withRosterRevision(req.UserID, func(id string, current userRevision) error {
+		if current.Revision != 0 {
+			return errMembershipRevisionRequired
+		}
+		var failed []string
+		for _, adapter := range s.cfg.Adapters {
+			isHealthy := adapter.Healthy()
+			if err := adapter.RemoveUser(id); err != nil {
+				if isHealthy {
+					s.logger.Error("adapter removeUser failed", "core", adapter.Name(), "err", err)
+					failed = append(failed, adapter.Name())
+				} else {
+					s.logger.Warn("adapter removeUser failed (dormant, ignored)", "core", adapter.Name(), "err", err)
+				}
 			}
 		}
-	}
-	if len(healthyFailed) > 0 {
-		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
-			fmt.Sprintf("active adapters failed: %s", strings.Join(healthyFailed, ", ")))
+		if len(failed) != 0 {
+			return fmt.Errorf("active adapters failed: %s", strings.Join(failed, ", "))
+		}
+		return nil
+	}); err != nil {
+		replyRosterWriteError(w, err)
 		return
 	}
 
@@ -1048,7 +1264,30 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req dto.ApplyInboundsRequest
-	if err := decodeJSONBody(w, r, &req); err != nil {
+	if s.greAuthorize != nil {
+		var err error
+		r, err = decodeGREApplyBody(w, r, &req)
+		if err != nil {
+			return
+		}
+	} else if err := decodeJSONBody(w, r, &req); err != nil {
+		return
+	}
+
+	if unguardedProfilePush(req) {
+		entryConflict(w)
+		return
+	}
+	profiled := r.URL.Path == "/applyInboundsProfiled"
+	if profiled && (req.Chain == nil || req.Chain.UserCore == nil || req.Chain.UserCore.Engine != "xray") {
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "expected Xray handover")
+		return
+	}
+
+	// A GRE plan must not reach the transitional Cascade fallback. Admit it
+	// only once the GRE manager and fail-closed dataplane are wired together.
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 && s.greAuthorize == nil {
+		writeError(w, http.StatusConflict, "GRE_UNSUPPORTED", "this agent cannot activate GRE links")
 		return
 	}
 
@@ -1096,7 +1335,24 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info(fmt.Sprintf("applyInbounds done in %d ms", time.Since(started).Milliseconds()),
 			"waitedMs", waited.Milliseconds(), "cores", pushedCores(req), "chain", req.Chain != nil)
 	}()
-	o := s.applyPushOutcome(ctx, req)
+	s.confirmed.Store(nil)
+	owned, ok := s.allowEntryPush(w, req)
+	if !ok {
+		return
+	}
+	o := s.applyPushKept(ctx, req, &keptBlocks{entryOwned: owned, profiled: profiled, stageWithdrawals: s.cfg.InboundsStorePath != ""})
+	if o.greRefused {
+		writeError(w, http.StatusConflict, "GRE_UNVERIFIED", "no current GRE drawing admission")
+		return
+	}
+	if o.stageFailed {
+		writeError(w, http.StatusInternalServerError, "PERSIST_FAILED", "unable to persist pending inbound withdrawals")
+		return
+	}
+	if o.entryRefused || profiled && (o.rosterUnconfirmed || o.chainRefused || o.userCoreRefused) {
+		entryUnavailable(w)
+		return
+	}
 	applied, failed, reasons := o.applied, o.failed, o.reasons
 
 	if s.cfg.InboundsStorePath != "" {
@@ -1109,7 +1365,7 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		// 22.10: it was written before, so a push the cores refused (and kept
 		// running the previous config through) became what the next agent
 		// restart came up on, with nothing left to fall back to.
-		before, after, err := s.persistAccepted(req, o)
+		before, after, err := s.persistAccepted(req, &o)
 		if err == nil {
 			s.closeDroppedPorts(ctx, before, after)
 		} else {
@@ -1125,17 +1381,62 @@ func (s *Server) handleApplyInbounds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if o.awgRetirementPending {
+		s.replyAWGRetirement(w, req, !owned && failed == 0 && !o.rosterUnconfirmed)
+		return
+	}
+	if o.adapterRetirementPending {
+		writeError(w, http.StatusServiceUnavailable, "ADAPTER_FAILED", "inbound retirement is not confirmed")
+		return
+	}
 	if failed > 0 {
 		writeError(w, http.StatusInternalServerError, "ADAPTER_FAILED",
 			fmt.Sprintf("%d/%d inbounds failed to apply: %s",
 				failed, len(req.Inbounds), strings.Join(reasons, "; ")))
 		return
 	}
+	if owned {
+		if _, err := s.entryView(); err != nil {
+			entryUnavailable(w)
+			return
+		}
+	}
+	if applied == len(req.Inbounds) && !o.rosterUnconfirmed {
+		s.setGeoRestorePending(false)
+	}
+	// This attests renderer support for a fully applied push. Kernel socket
+	// settings are outside the scope of this receipt.
+	if o.xraySockoptConfirmed && applied == len(req.Inbounds) && !o.rosterUnconfirmed {
+		w.Header().Set("X-IceSlab-Xray-Sockopt", "v1")
+	}
+	// Old agents could return 200 even with a failed daemon stop. Only
+	// attest an explicit, durable retirement of the whole ordinary set.
+	if !owned && req.Inbounds != nil && len(req.Inbounds) == 0 && applied == 0 &&
+		s.cfg.InboundsStorePath != "" && !o.rosterUnconfirmed && !o.chainRefused && !o.userCoreRefused && s.daemonRetirementConfirmed(ctx) {
+		w.Header().Set("X-Iceslab-Retired", "v1")
+		if inventory, ok := s.cfg.AddressInventory.(interface{ RetirementGeneration() string }); ok {
+			generation := inventory.RetirementGeneration()
+			if id, err := uuid.Parse(generation); err == nil && id != uuid.Nil && id.String() == generation {
+				w.Header().Set("X-Iceslab-Retired-Generation", generation)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, dto.ApplyInboundsResponse{
 		OK:      true,
 		Applied: applied,
 		Skipped: len(req.Inbounds) - applied,
 	})
+}
+
+// Some daemons can outlive the agent. They must attest their own
+// restart configuration before the panel may use this ACK for a sale.
+func (s *Server) daemonRetirementConfirmed(ctx context.Context) bool {
+	for _, a := range s.cfg.Adapters {
+		if verifier, ok := a.(interface{ RetirementConfirmed(context.Context) bool }); ok && !verifier.RetirementConfirmed(ctx) {
+			return false
+		}
+	}
+	return true
 }
 
 // pushedCores names the cores a push hands inbounds to, "protocol/engine"
@@ -1178,8 +1479,15 @@ func (s *Server) applyPush(
 // pushOutcome is applyPush with the parts the cores refused named, which is
 // what persistAccepted needs to store only what they took.
 type pushOutcome struct {
-	applied, failed int
-	reasons         []string
+	greRefused               bool
+	rosterUnconfirmed        bool
+	stageFailed              bool
+	awgRetirementPending     bool
+	adapterRetirementPending bool
+	entryRefused             bool // protected handover was unavailable before any inbound was applied
+	xraySockoptConfirmed     bool
+	applied, failed          int
+	reasons                  []string
 	// refused holds indexes into req.Inbounds whose adapter returned an error.
 	refused map[int]bool
 	// chainRefused: the chain block did not apply (or this agent runs no
@@ -1201,7 +1509,10 @@ type pushOutcome struct {
 // keptBlocks: on a restore, the policy and resolver of each core that kept an
 // older one (storeFile). Nil on a push from the panel.
 type keptBlocks struct {
-	policy, dns map[string]json.RawMessage
+	stageWithdrawals bool
+	entryOwned       bool
+	profiled         bool // first profile push may not have an entry owner yet
+	policy, dns      map[string]json.RawMessage
 }
 
 func (s *Server) applyPushOutcome(
@@ -1216,6 +1527,35 @@ func (s *Server) applyPushKept(
 	req dto.ApplyInboundsRequest,
 	kept *keptBlocks,
 ) (o pushOutcome) {
+	gre := req.Chain != nil && len(req.Chain.GRETunnels) != 0
+	if gre {
+		// Admit and start the GRE drawing before touching adapters. A failed
+		// start cannot fall through to the legacy Cascade fragments.
+		if s.greAuthorize == nil || s.cfg.Chain == nil {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE drawing unavailable"}}
+		}
+		lease, err := s.greAuthorize(ctx, req)
+		if err == nil {
+			err = s.cfg.Chain.ApplyGRE(ctx, req.Chain, lease.until, lease.verify)
+		}
+		if err != nil {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE drawing refused"}}
+		}
+	} else if s.cfg.Chain != nil || s.cfg.InboundsStorePath != "" {
+		var previous *dto.NodeChain
+		if s.cfg.Chain != nil {
+			previous = s.cfg.Chain.Accepted()
+		}
+		if previous == nil && s.cfg.InboundsStorePath != "" {
+			saved, err := readPushStore(s.cfg.InboundsStorePath)
+			if err == nil {
+				previous = saved.Chain
+			}
+		}
+		if previous != nil && len(previous.GRETunnels) != 0 && (s.greRetired == nil || !s.greRetired(previous.GRETunnels)) {
+			return pushOutcome{greRefused: true, failed: 1, reasons: []string{"GRE withdrawal unconfirmed"}}
+		}
+	}
 	o.policyRefusedBy = make(map[string]bool)
 	o.dnsRefusedBy = make(map[string]bool)
 	if kept == nil {
@@ -1224,6 +1564,23 @@ func (s *Server) applyPushKept(
 	o.refused = make(map[int]bool)
 	var applied, failed int
 	var reasons []string
+
+	// A protected handover may carry an obsolete legacy Cascade copy. Admit
+	// its chain before even ApplyPolicy or ApplyDns can restart the old
+	// drawing with new rules. This also covers restore after handback.
+	protectedHandover := req.Chain != nil && (kept.entryOwned || kept.profiled || servesVLESS(req) && len(entryTagsForPush(req)) != 0)
+	chainRunning := func() bool {
+		if s.cfg.Chain == nil {
+			return false
+		}
+		status := s.cfg.Chain.Status()
+		return status != nil && status.Running
+	}
+	if protectedHandover {
+		if s.cfg.Chain == nil || (!gre && s.cfg.Chain.Apply(ctx, req.Chain) != nil) || !chainRunning() {
+			return pushOutcome{entryRefused: true, chainRefused: true, failed: 1, reasons: []string{"protected entry chain unavailable"}}
+		}
+	}
 
 	// The geo files this push stands on, noted before anything renders, so a
 	// restart the push causes anyway picks them up and FlushGeo below has
@@ -1263,6 +1620,13 @@ func (s *Server) applyPushKept(
 		} else {
 			o.policyTaken = true
 		}
+	}
+
+	if (kept.entryOwned || kept.profiled) && o.policyRefusedBy["xray@xray"] {
+		o.entryRefused = true
+		o.failed = 1
+		o.reasons = []string{"protected entry policy refused"}
+		return o
 	}
 
 	// The resolver, same timing and the same reasoning as the policy above: a
@@ -1307,7 +1671,11 @@ func (s *Server) applyPushKept(
 	// unless the chain refused it while an earlier one still runs.
 	handoffBlock := req.Chain
 	if s.cfg.Chain != nil {
-		if err := s.cfg.Chain.Apply(ctx, req.Chain); err != nil {
+		var applyErr error
+		if !gre && !protectedHandover {
+			applyErr = s.cfg.Chain.Apply(ctx, req.Chain)
+		}
+		if err := applyErr; err != nil {
 			// Not fatal to the push: the inbounds below are what keeps users
 			// connected, and a chain that will not start is a reason to report,
 			// not a reason to take the node dark. It travels back as a failure
@@ -1342,6 +1710,14 @@ func (s *Server) applyPushKept(
 		reasons = append(reasons, "chain: this agent cannot run a chain process")
 	}
 
+	// Recheck before delivery. Never fall through to a legacy copy if
+	// the running process was lost while other adapters were configured.
+	if protectedHandover && (!chainInForce || !chainRunning()) {
+		o.entryRefused = true
+		o.failed = 1
+		o.reasons = []string{"protected entry chain unavailable"}
+		return o
+	}
 	var cascadeFragments json.RawMessage
 	router := ""
 	// Set when the userCore block is malformed. Then NO adapter is told about a
@@ -1409,6 +1785,13 @@ func (s *Server) applyPushKept(
 			}
 		}
 		if err := cr.ApplyCascade(mine); err != nil {
+			o.rosterUnconfirmed = true
+			if (kept.entryOwned || kept.profiled) && adapter.Name() == "xray" && adapter.Engine() == "xray" {
+				o.entryRefused = true
+				o.failed = 1
+				o.reasons = []string{"protected entry fragments refused"}
+				return o
+			}
 			s.logger.Error("adapter ApplyCascade failed", "core", adapter.Name(), "err", err)
 		}
 	}
@@ -1420,12 +1803,31 @@ func (s *Server) applyPushKept(
 	// has none at all: there the cores are meant to receive nil, and shouting
 	// about it would teach an operator to ignore the one line that matters.
 	if router != "" && !deliveredCascade {
+		o.rosterUnconfirmed = true
+		if kept.profiled {
+			o.entryRefused = true
+			return o
+		}
 		s.logger.Error("applyInbounds: no core on this node draws the cascade, the chain is NOT applied",
 			"engine", router)
 	}
 
 	// Which core each inbound goes to, settled before any of them is applied,
 	// so the cores this push does not name are known up front.
+	if kept.stageWithdrawals {
+		if err := s.stageAWGWithdrawals(req.Inbounds); err != nil {
+			s.logger.Error("persist pending inbound withdrawals", "err", err)
+			o.stageFailed = true
+			return o
+		}
+	}
+	previousOwners, previousAccepted := s.owners, s.accepted
+	defer func() {
+		if s.revisions != nil && (!maps.Equal(previousOwners, s.owners) || !maps.Equal(previousAccepted, s.accepted)) {
+			s.revisions.resetEpoch()
+		}
+	}()
+	s.accepted = make(map[string]core.CoreAdapter, len(req.Inbounds))
 	matchedBy := make([]core.CoreAdapter, len(req.Inbounds))
 	owners := make(map[string]core.CoreAdapter, len(req.Inbounds))
 	for i, ib := range req.Inbounds {
@@ -1455,7 +1857,7 @@ func (s *Server) applyPushKept(
 	// named, so a failure cannot idle it. Nor does a refused policy or
 	// resolver: they say nothing about which cores should run.
 	if !o.chainRefused && !o.userCoreRefused {
-		s.idleUnnamed(ctx, named)
+		s.idleUnnamed(ctx, s.cfg.Adapters, named, &o)
 	}
 
 	// Dispatch each inbound to the matching adapter by protocol name. Adapters
@@ -1484,6 +1886,7 @@ func (s *Server) applyPushKept(
 			ps.ScopePush(keepByProtocol[adapter.Name()+"|"+adapter.Engine()])
 		}
 	}
+	var xrayApplied, sockoptApplied int
 	for i, ib := range req.Inbounds {
 		s.logger.Info("applyInbounds received",
 			"id", ib.ID, "name", ib.Name, "protocol", ib.Protocol, "port", ib.Port)
@@ -1512,6 +1915,14 @@ func (s *Server) applyPushKept(
 			}
 			continue
 		}
+		if matched.Engine() == string(dto.EngineXray) &&
+			!(ib.Protocol == dto.ProtocolShadowsocks && matched.Name() == string(dto.ProtocolShadowsocks) && shadowSocksWithoutSockopt(ib.Config)) {
+			xrayApplied++
+			if renderer, ok := matched.(core.SockoptRenderer); ok && renderer.RendersSockopt() {
+				sockoptApplied++
+			}
+		}
+		s.accepted[ib.ID] = matched
 		// Open UFW for the inbound's port. Extracted into ensureInboundFirewall
 		// so the exact same logic also runs on boot (ensureFirewallFromStore),
 		// not only when a push lands.
@@ -1522,6 +1933,8 @@ func (s *Server) applyPushKept(
 		s.ensureACMEFirewall(ctx, matched)
 		applied++
 	}
+
+	o.xraySockoptConfirmed = xrayApplied > 0 && sockoptApplied == xrayApplied
 
 	// Reconcile: the push above is per-inbound, so an adapter holding several
 	// has no way to notice a DELETION. Hand each one the full set that just
@@ -1535,15 +1948,23 @@ func (s *Server) applyPushKept(
 		}
 		key := adapter.Name() + "|" + adapter.Engine()
 		if err := rec.RetainInbounds(keepByProtocol[key]); err != nil {
-			// Not fatal for the request: the inbounds that DID apply are live,
-			// and reporting this as a total failure would make the panel retry
-			// a push that already half-landed.
+			o.retirementFailed(adapter)
+			s.idleMu.Lock()
+			delete(s.idle, adapter)
+			s.idleMu.Unlock()
+			for id, owner := range s.accepted {
+				if owner == adapter {
+					delete(s.accepted, id)
+				}
+			}
 			s.logger.Error("adapter RetainInbounds failed", "core", adapter.Name(), "err", err)
 		}
 	}
 
 	if req.Geo != nil {
-		s.settleGeo(ctx, req.Geo, failed == 0)
+		if !s.settleGeo(ctx, req.Geo, failed == 0 && !o.awgRetirementPending) {
+			o.rosterUnconfirmed = true
+		}
 	}
 
 	// E49: whatever this push listens on over UDP stays off a hopping
@@ -1561,16 +1982,18 @@ func (s *Server) applyPushKept(
 // the push replaced restarts, and, when the push applied whole, the files it
 // did not name leave the directory (a push refused in part is not a fact
 // about what this node needs).
-func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) {
+func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) bool {
+	flushed := true
 	for _, adapter := range s.cfg.Adapters {
 		if gr, ok := adapter.(core.GeoReceiver); ok {
 			if err := gr.FlushGeo(ctx); err != nil {
+				flushed = false
 				s.logger.Error("adapter FlushGeo failed", "core", adapter.Name(), "err", err)
 			}
 		}
 	}
 	if !whole || s.cfg.Geo == nil {
-		return
+		return flushed
 	}
 	names := make([]string, 0, len(g.Files))
 	for _, f := range g.Files {
@@ -1583,6 +2006,7 @@ func (s *Server) settleGeo(ctx context.Context, g *dto.NodeGeo, whole bool) {
 	s.geoMu.Lock()
 	s.geoVersion = &v
 	s.geoMu.Unlock()
+	return flushed
 }
 
 // adapterFor is the core an inbound goes to, nil when this node has none.
@@ -1607,18 +2031,47 @@ func (s *Server) adapterFor(ib dto.InboundDto) core.CoreAdapter {
 	return nil
 }
 
+// Native Shadowsocks counts toward the Sockopt receipt only when its inbound
+// asks for options. A malformed config cannot waive that requirement.
+func shadowSocksWithoutSockopt(raw json.RawMessage) bool {
+	var config *struct {
+		Network              string
+		TCPUserTimeout       *json.RawMessage
+		TCPKeepAliveIdle     *json.RawMessage
+		TCPKeepAliveInterval *json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &config); err != nil || config == nil {
+		return false
+	}
+	return config.TCPUserTimeout == nil && config.TCPKeepAliveIdle == nil && config.TCPKeepAliveInterval == nil &&
+		!strings.EqualFold(config.Network, "xhttp") && !strings.EqualFold(config.Network, "splithttp")
+}
+
+// An empty push has no roster to verify. A failed stop must refuse the
+// push itself, or the panel could record a still-serving node as drained.
+func (o *pushOutcome) retirementFailed(adapter core.CoreAdapter) {
+	if adapter.Name() == "amneziawg" {
+		o.awgRetirementPending = true
+		return
+	}
+	o.adapterRetirementPending = true
+	o.rosterUnconfirmed = true
+}
+
 // idleUnnamed stops every registered core the applied push did not name and
 // remembers which, for /healthz. A stand-in for a core that is not installed
 // is skipped: it runs nothing and reports its own state.
-func (s *Server) idleUnnamed(ctx context.Context, named map[core.CoreAdapter]bool) {
-	idle := make(map[core.CoreAdapter]bool, len(s.cfg.Adapters))
-	for _, adapter := range s.cfg.Adapters {
+func (s *Server) idleUnnamed(ctx context.Context, adapters []core.CoreAdapter, named map[core.CoreAdapter]bool, o *pushOutcome) {
+	idle := make(map[core.CoreAdapter]bool, len(adapters))
+	for _, adapter := range adapters {
 		if named[adapter] || core.IsAbsent(adapter) {
 			continue
 		}
 		idle[adapter] = true
 		if id, ok := adapter.(core.Idler); ok {
 			if err := id.Idle(ctx); err != nil {
+				o.retirementFailed(adapter)
+				delete(idle, adapter)
 				s.logger.Error("adapter Idle failed", "core", adapter.Name(), "engine", adapter.Engine(), "err", err)
 			}
 		}
@@ -1628,7 +2081,7 @@ func (s *Server) idleUnnamed(ctx context.Context, named map[core.CoreAdapter]boo
 	s.idleMu.Unlock()
 }
 
-// isIdle: the last applied push did not name this core.
+// isIdle reports an unnamed core with no pending stop failure.
 func (s *Server) isIdle(adapter core.CoreAdapter) bool {
 	s.idleMu.Lock()
 	defer s.idleMu.Unlock()
@@ -1762,6 +2215,11 @@ func (s *Server) ensureFirewallFromStore(ctx context.Context) {
 		}
 		return // no persisted inbounds yet
 	}
+	// Boot cannot regain a GRE lease from the saved push. Reopening its
+	// chain or transitional ingress here would precede the restore refusal.
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 {
+		return
+	}
 	inbounds := req.Inbounds
 	for _, ib := range inbounds {
 		s.ensureInboundFirewall(ctx, ib)
@@ -1802,7 +2260,17 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 		return
 	}
 	st, err := readStored(s.cfg.InboundsStorePath)
-	req := st.ApplyInboundsRequest
+	if err == nil && st.Entry != nil && st.Entry.Watched {
+		st, _, err = detachProfiles(st)
+		if err == nil {
+			err = writeStored(s.cfg.InboundsStorePath, st)
+		}
+	}
+	req := st.bootPush()
+	if err == nil && unguardedProfilePush(req) {
+		s.logger.Error("restore: unguarded profile requires a new base push")
+		return
+	}
 	if err != nil {
 		if !os.IsNotExist(err) {
 			s.logger.Warn("restore from disk: cannot read the last push",
@@ -1810,23 +2278,89 @@ func (s *Server) restoreFromStore(ctx context.Context) {
 		}
 		return
 	}
-	if len(req.Inbounds) == 0 {
+	if req.Chain != nil && len(req.Chain.GRETunnels) != 0 && s.greAuthorize == nil {
+		s.logger.Error("restore from disk: GRE activation unavailable")
 		return
 	}
-	// The files were checked when this push landed; a file gone since is said
-	// out loud and the push still restored, because the alternative is a node
-	// that stays dark until the panel speaks.
-	if req.Geo != nil && s.cfg.Geo != nil {
-		if missing, err := s.cfg.Geo.Missing(req.Geo.Files); err == nil && len(missing) > 0 {
-			s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
+	if len(req.Inbounds) == 0 && !st.AWGRetirementPending && (req.Chain == nil || len(req.Chain.GRETunnels) == 0) {
+		// An explicitly persisted [] is the request to retire all managed
+		// listeners. System services can outlive the agent. Replay their stop
+		// even if the previous attempt failed. No store or null is no intent.
+		if st.RetireDaemons && req.Inbounds != nil && (st.Entry == nil || st.Entry.Phase == "released") {
+			// Only these external daemons can predate this agent process.
+			// WireGuard has its own journal and must not replay a settled stop.
+			var daemons []core.CoreAdapter
+			for _, a := range s.cfg.Adapters {
+				if a.Name() == a.Engine() && (a.Name() == "hysteria" || a.Name() == "mieru") {
+					daemons = append(daemons, a)
+				}
+			}
+			s.pushMu.Lock()
+			var outcome pushOutcome
+			s.idleUnnamed(ctx, daemons, nil, &outcome)
+			s.pushMu.Unlock()
+			if outcome.adapterRetirementPending {
+				s.logger.Warn("restored empty push still has unconfirmed stops")
+			}
 		}
+		return
+	}
+	// Recheck saved dependencies before any adapter sees this push. Keep the
+	// stored request intact so a health-triggered delivery can repair it.
+	if req.Geo != nil && len(req.Geo.Files) > 0 {
+		if s.cfg.Geo == nil {
+			s.logger.Error("restore from disk: geo store unavailable")
+			s.setGeoRestorePending(true)
+			return
+		}
+		missing, err := s.cfg.Geo.Missing(req.Geo.Files)
+		if err != nil {
+			s.logger.Error("restore from disk: cannot inspect geo files", "err", err)
+			s.setGeoRestorePending(true)
+			return
+		}
+		if len(missing) > 0 {
+			s.logger.Error("restore from disk: geo files of the last push are gone or changed", "files", missing)
+			s.setGeoRestorePending(true)
+			return
+		}
+		s.setGeoRestorePending(false)
 	}
 
 	// Each core back on the policy and resolver it ran, which for a core that
 	// refused the last push's is an older one (A-185).
 	s.pushMu.Lock()
-	o := s.applyPushKept(ctx, req, &keptBlocks{policy: st.PolicyByCore, dns: st.DnsByCore})
+	o := s.applyPushKept(ctx, req, &keptBlocks{policy: st.PolicyByCore, dns: st.DnsByCore, entryOwned: st.Entry != nil && st.Entry.Phase != "released"})
+	// A failed last-binding removal can leave an empty desired list. Replay
+	// it across restarts and clear its marker only after a confirmed stop.
+	if st.AWGRetirementPending && !o.greRefused {
+		s.checkAWGRetirement(&o)
+		if !o.awgRetirementPending {
+			// Boot replays the accepted state with its per-core exceptions.
+			// Clear just the marker, keeping every other stored field.
+			s.storeMu.Lock()
+			previous := st.Inbounds
+			st.ApplyInboundsRequest = req
+			st.AWGRetiringBindings = nil
+			st.AWGRetirementPending = false
+			err = writeStored(s.cfg.InboundsStorePath, st)
+			s.storeMu.Unlock()
+			if err != nil {
+				s.logger.Error("persist restored retirement status", "err", err)
+			} else {
+				s.closeDroppedPorts(ctx, previous, req.Inbounds)
+			}
+		}
+	}
 	s.pushMu.Unlock()
+	if o.awgRetirementPending {
+		s.logger.Warn("restored WireGuard retirement remains pending")
+		return
+	}
+	if o.adapterRetirementPending {
+		s.logger.Warn("restored inbound retirement remains pending")
+		return
+	}
 	applied, failed, reasons := o.applied, o.failed, o.reasons
 	if failed > 0 {
 		s.logger.Error("restored from disk with failures",
@@ -1896,10 +2430,18 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.confirmStats(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "GET only")
 		return
 	}
+	s.serveStats(w, r)
+}
+
+func (s *Server) collectStats() dto.GetStatsResponse {
 	// N8 - poll adapters concurrently. Each GetStats forks a CLI/binary (xray
 	// statsquery, awg show dump); serial polling stacked the per-adapter
 	// timeouts into one long request. Per-index slots avoid a shared-write race.
@@ -2009,7 +2551,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	uptime := int64(time.Since(s.startedAt).Seconds())
-	writeJSON(w, http.StatusOK, dto.GetStatsResponse{
+	return dto.GetStatsResponse{
 		Users:         allUsers,
 		Uptime:        uptime,
 		TotalBytesIn:  totalIn,
@@ -2017,7 +2559,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		Cumulative:    cumulative,
 		Cores:         cores,
 		Lingering:     lingering,
-	})
+	}
 }
 
 // ───── Helpers ─────

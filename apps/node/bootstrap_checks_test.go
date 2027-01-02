@@ -92,6 +92,30 @@ echo http.handlers.file_server; ` + big + "\n",
 	}
 }
 
+// A matching binary version alone cannot identify the archive selected for a node.
+func TestXrayMatchesBothArchiveAndInstalledBytes(t *testing.T) {
+	f := shellFunc(t, "bootstrap-xray.sh", "matches_install_receipt")
+	dir := t.TempDir()
+	prog := f + "\n" + `set -eu
+INSTALL_PATH="$1/xray"
+RECEIPT="$1/receipt"
+WANT_SHA=$(printf official-archive | sha256sum | awk '{print $1}')
+printf executable > "$INSTALL_PATH"
+if matches_install_receipt; then exit 1; fi
+printf '%s %s\n' "$WANT_SHA" "$(sha256sum "$INSTALL_PATH" | awk '{print $1}')" > "$RECEIPT"
+matches_install_receipt
+saved="$WANT_SHA"
+WANT_SHA=$(printf other-archive | sha256sum | awk '{print $1}')
+if matches_install_receipt; then exit 1; fi
+WANT_SHA="$saved"
+printf changed-executable > "$INSTALL_PATH"
+if matches_install_receipt; then exit 1; fi
+`
+	if out, err := exec.Command(needBash(t), "-c", prog, "check-receipt", dir).CombinedOutput(); err != nil {
+		t.Fatalf("Xray install receipt: %v: %s", err, out)
+	}
+}
+
 // No shell script of the project pipes into `grep -q` any more: the race of
 // E33 in any of them. Every script here runs under `set -o pipefail`, so the
 // rule is the tree, not a list: the bootstraps of this agent and, since A-104

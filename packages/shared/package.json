@@ -11,6 +11,17 @@
       "default": "./src/index.ts"
     },
     "./recipes.snapshot.json": "./src/recipes.snapshot.json",
-    "./recipe.schema.json": "./recipe.schema.json"
+    "./recipe.schema.json": "./recipe.schema.json",
+    "./templates.defaults": "./src/templates.defaults.ts",
+    "./core-versions.catalog": "./src/core-versions.catalog.json",
+    "./subpage/*": "./src/subpage/*.ts"
+  },
+  "scripts": {
+    "sync:recipes": "tsx scripts/sync-recipes.ts",
+    "test:sync:recipes": "tsx --test scripts/sync-recipes.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "zod": "4.4.3"
   }
 }

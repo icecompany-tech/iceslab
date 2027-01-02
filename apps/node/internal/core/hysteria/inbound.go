@@ -391,6 +391,21 @@ func renderConfig(adapterCfg Config, inbound InboundConfig, handoff *ChainHandof
 // have no connection, which is loud, instead of leaving through the entry,
 // which is silent. The same fail-closed rule as the xray entry (К4).
 func writeChainOutbound(b *bytes.Buffer, h *ChainHandoff) error {
+	if err := h.Validate(); err != nil {
+		return err
+	}
+	b.WriteString("\noutbounds:\n")
+	b.WriteString("  - name: chain\n")
+	b.WriteString("    type: socks5\n")
+	b.WriteString("    socks5:\n")
+	fmt.Fprintf(b, "      addr: 127.0.0.1:%d\n", h.Port)
+	fmt.Fprintf(b, "      username: %s\n", h.Username)
+	fmt.Fprintf(b, "      password: %s\n", h.Password)
+	return nil
+}
+
+// Validate checks the SOCKS handoff before rendering or changing a cascade.
+func (h ChainHandoff) Validate() error {
 	if h.Port < 1 || h.Port > 65535 {
 		return fmt.Errorf("hysteria chain hand-off: port %d is not a port", h.Port)
 	}
@@ -404,17 +419,7 @@ func writeChainOutbound(b *bytes.Buffer, h *ChainHandoff) error {
 	if err := validateInboundYAMLSafe("chain username", h.Username); err != nil {
 		return err
 	}
-	if err := validateInboundYAMLSafe("chain password", h.Password); err != nil {
-		return err
-	}
-	b.WriteString("\noutbounds:\n")
-	b.WriteString("  - name: chain\n")
-	b.WriteString("    type: socks5\n")
-	b.WriteString("    socks5:\n")
-	fmt.Fprintf(b, "      addr: 127.0.0.1:%d\n", h.Port)
-	fmt.Fprintf(b, "      username: %s\n", h.Username)
-	fmt.Fprintf(b, "      password: %s\n", h.Password)
-	return nil
+	return validateInboundYAMLSafe("chain password", h.Password)
 }
 
 // writeConfig atomically writes the rendered YAML via the shared

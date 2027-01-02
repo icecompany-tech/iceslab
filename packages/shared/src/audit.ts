@@ -36,12 +36,14 @@ export const ADMIN_AUDIT_ACTIONS = [
   'admin.2fa.enable',
   'admin.2fa.disable',
   'apiToken.create',
+  'apiToken.update',
   'apiToken.revoke',
   'settings.update',
   'users.bulk',
   'user.delete',
   'user.credentials.reissue',
   'node.connLog.clear',
+  'node.sessions.restart',
   'node.cert.rotate',
   'cascade.create',
   'cascade.update',
@@ -83,6 +85,7 @@ export interface AdminAuditDetails {
   'admin.2fa.disable': null;
   /** ['*'] for a full token. */
   'apiToken.create': { scopes: string[] };
+  'apiToken.update': { changed: Array<'name' | 'scopes' | 'operations'> };
   'apiToken.revoke': { scopes: string[] };
   /** The setting names whose value changed, never the values. */
   'settings.update': { changed: string[] };
@@ -100,6 +103,7 @@ export interface AdminAuditDetails {
   /** A-053: nothing beyond the fact; what is issued is the same every time. */
   'user.credentials.reissue': null;
   'node.connLog.clear': { outcome: { source: 'journal' | 'syslog'; state: 'cleared' | 'absent' | 'failed' }[] };
+  'node.sessions.restart': null;
   'node.cert.rotate': { notAfter: string };
   /** The cascade after the action; for delete, before it. */
   'cascade.create': { directions: number; nodes: number };

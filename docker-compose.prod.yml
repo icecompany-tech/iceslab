@@ -1,3 +1,4 @@
+# Legacy inventory descriptor. Build or deploy from the pinned legacy checkout.
 # Production compose for the Iceslab control-plane (panel + DB + Redis).
 # Node-agents live on remote VPS hosts and are NOT part of this file,
 # provision them per the install instructions in README.md.
@@ -73,10 +74,8 @@ services:
   # Run explicitly via `docker compose run --rm migrate` before starting
   # the backend for the first time and after every deploy.
   migrate:
-    build:
-      context: .
-      dockerfile: apps/panel-backend/Dockerfile
     image: iceslab-backend:latest
+    pull_policy: never
     container_name: iceslab-prod-migrate
     logging: *default-logging
     mem_limit: 384m
@@ -93,10 +92,8 @@ services:
     restart: "no"
 
   backend:
-    build:
-      context: .
-      dockerfile: apps/panel-backend/Dockerfile
     image: iceslab-backend:latest
+    pull_policy: never
     container_name: iceslab-prod-backend
     logging: *default-logging
     # Heap is already capped at 512m via NODE_OPTIONS below; this leaves headroom
@@ -192,14 +189,8 @@ services:
       start_period: 30s
 
   frontend:
-    build:
-      context: .
-      dockerfile: apps/panel-frontend/Dockerfile
-      args:
-        # Empty → Vite issues same-origin requests, which the frontend's
-        # own nginx layer reverse-proxies to the backend service.
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     image: iceslab-frontend:latest
+    pull_policy: never
     container_name: iceslab-prod-frontend
     logging: *default-logging
     mem_limit: 96m
@@ -207,6 +198,7 @@ services:
       # The same value the backend gets: nginx proxies subscriptions at this
       # prefix and serves the SPA everywhere else (A-137).
       SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      SUBSCRIPTION_GO_HOST: ${SUBSCRIPTION_GO_HOST:-}
     depends_on:
       backend:
         condition: service_healthy

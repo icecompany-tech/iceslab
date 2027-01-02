@@ -1,0 +1,164 @@
+[
+  {
+    "method": "GET",
+    "route": "/api/auth/me",
+    "auth": "anonymous",
+    "status": 401,
+    "error": "UNAUTHORIZED",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/profiles",
+    "auth": "anonymous",
+    "status": 401,
+    "error": "UNAUTHORIZED",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/profiles",
+    "auth": "profiles:read",
+    "status": 403,
+    "error": "FORBIDDEN",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/profiles",
+    "auth": "profiles:write",
+    "status": 400,
+    "error": "VALIDATION_ERROR",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/profiles",
+    "auth": "profiles:write",
+    "status": 201,
+    "error": "",
+    "effect": "profile+revision",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/profiles",
+    "auth": "profiles:write",
+    "status": 409,
+    "error": "CONFLICT",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "GET",
+    "route": "/api/profiles/:id",
+    "auth": "profiles:read",
+    "status": 404,
+    "error": "NOT_FOUND",
+    "effect": "none",
+    "verification": "TestNativeP1ProfileContract"
+  },
+  {
+    "method": "POST",
+    "route": "/api/bindings",
+    "auth": "bindings:write",
+    "status": 201,
+    "error": "",
+    "effect": "revision+River job",
+    "verification": "TestNativeBindingWrites"
+  },
+  {
+    "method": "PUT",
+    "route": "/api/bindings/:id",
+    "auth": "bindings:write",
+    "status": 500,
+    "error": "INTERNAL_ERROR",
+    "effect": "rollback/no job",
+    "verification": "TestNativeBindingUpdateRollsBackWhenRiverInsertFails"
+  },
+  {
+    "method": "POST",
+    "route": "/api/bindings",
+    "auth": "bindings:write",
+    "status": 500,
+    "error": "INTERNAL_ERROR",
+    "effect": "rollback/no binding",
+    "verification": "TestNativeBindingCreateRollsBackWhenRiverInsertFails"
+  },
+  {
+    "method": "GET",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "anonymous",
+    "status": 401,
+    "error": "UNAUTHORIZED",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "POST",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "anonymous",
+    "status": 401,
+    "error": "UNAUTHORIZED",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "GET",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "settings:read",
+    "status": 200,
+    "error": "",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "POST",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "settings:read",
+    "status": 403,
+    "error": "FORBIDDEN",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "GET",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "settings:write",
+    "status": 403,
+    "error": "FORBIDDEN",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "POST",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "settings:write",
+    "status": 200,
+    "error": "",
+    "effect": "preview token",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "GET",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "monitor:read",
+    "status": 403,
+    "error": "FORBIDDEN",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  },
+  {
+    "method": "GET",
+    "route": "/api/settings/subscription/preview-url",
+    "auth": "* operation=GET /api/settings/subscription/preview-url",
+    "status": 403,
+    "error": "FORBIDDEN",
+    "effect": "none",
+    "verification": "TestNativeSubscriptionPreviewScopes"
+  }
+]

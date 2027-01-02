@@ -1,0 +1,141 @@
+[
+  {
+    "body": "1: a\n01: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "010: a\n10: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "0o10: a\n8: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "0xff: a\n255: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "1.0: a\n1e0: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "0: a\n-0: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "9007199254740992: a\n9007199254740993: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "1: a\n\"1\": b",
+    "ok": true
+  },
+  {
+    "body": "true: a\nTrue: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": "~: a\nNULL: b",
+    "ok": false,
+    "message": "line 2: not valid YAML: Map keys must be unique at line 2, column 1:",
+    "line": 2,
+    "column": 1
+  },
+  {
+    "body": ".NaN: a\n.nan: b",
+    "ok": true
+  },
+  {
+    "body": "0b10: a\n2: b",
+    "ok": true
+  },
+  {
+    "body": "value: *missing",
+    "ok": true
+  },
+  {
+    "body": "--- {value: *missing}",
+    "ok": true
+  },
+  {
+    "body": "value: *forward\nlater: &forward hello",
+    "ok": true
+  },
+  {
+    "body": "proxies: [*unknown]\niceslab:\n  routing: wrong",
+    "ok": false,
+    "message": "line 3: iceslab.routing takes one value, \"preset\" (the routing preset in force)",
+    "line": 3,
+    "column": 3
+  },
+  {
+    "body": "iceslab: *missing",
+    "ok": false,
+    "message": "line 1: iceslab: takes keys (routing, includeHiddenHosts)",
+    "line": 1
+  },
+  {
+    "body": "value: *missing\n1: a\n01: b",
+    "ok": false,
+    "message": "line 3: not valid YAML: Map keys must be unique at line 3, column 1:",
+    "line": 3,
+    "column": 1
+  },
+  {
+    "body": "# header\n---\nvalue: *missing\n1: a\n01: b",
+    "ok": false,
+    "message": "line 5: not valid YAML: Map keys must be unique at line 5, column 1:",
+    "line": 5,
+    "column": 1
+  },
+  {
+    "body": "--- {value: *missing, 1: a, 01: b}",
+    "ok": false,
+    "message": "line 1: not valid YAML: Map keys must be unique at line 1, column 29:",
+    "line": 1,
+    "column": 29
+  },
+  {
+    "body": "value: |\n  *missing\nalias: *unknown",
+    "ok": true
+  },
+  {
+    "body": "v: *missing\niceslab: {includeHiddenHosts: true}",
+    "ok": true
+  },
+  {
+    "body": "*missing",
+    "ok": false,
+    "message": "line 1: the template is a config object at the top",
+    "line": 1
+  },
+  {
+    "body": "root: [*first, *second, *first]",
+    "ok": true
+  }
+]

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,14 +14,17 @@ import (
 // carries it. Mirrors CoreRelease in packages/shared/src/core-versions.ts
 // (BootstrapCoreVersions is a map of these by component).
 type CoreRelease struct {
+	Catalog bool                 `json:"catalog,omitempty"`
 	Version string               `json:"version"`
 	Tag     string               `json:"tag"`
 	Assets  map[string]CoreAsset `json:"assets,omitempty"`
 	Commit  string               `json:"commit,omitempty"`
+	Repo    string               `json:"repo,omitempty"`
 }
 
 // CoreAsset is one release file and the sha256 upstream published for it.
 type CoreAsset struct {
+	URL    string `json:"url,omitempty"`
 	File   string `json:"file"`
 	Sha256 string `json:"sha256"`
 }
@@ -81,7 +85,8 @@ func DecodeCoreVersions(b64url string) (map[string]CoreRelease, error) {
 // Anything it cannot turn into a safe pair (a component this agent does not
 // know, a release with no file for this arch, a value of the wrong shape) is a
 // warning and no line: the script then installs its own pin, which is the
-// right failure for a node whose checkout is older than the panel.
+// right failure for an older static manifest. Catalogue selections instead
+// report CATALOG_UNAVAILABLE so a requested archive never falls back to a pin.
 func CoreEnv(versions map[string]CoreRelease, arch string) (lines, warnings []string) {
 	components := make([]string, 0, len(versions))
 	for c := range versions {
@@ -95,6 +100,24 @@ func CoreEnv(versions map[string]CoreRelease, arch string) (lines, warnings []st
 		if !known {
 			warnings = append(warnings, fmt.Sprintf("%s: not a component this agent knows; its script keeps its own pin", c))
 			continue
+		}
+		if r.Catalog {
+			asset, ok := r.Assets[arch]
+			file, validURL := GitHubReleaseFile(asset.URL)
+			supported := c == "hysteria" || c == "xray" || c == "singbox"
+			if c == "mita" {
+				supported = (arch == "amd64" || arch == "arm64") && strings.HasSuffix(strings.ToLower(file), ".deb")
+			}
+			if c == "mtg" {
+				supported = (arch == "amd64" || arch == "arm64" || arch == "armv7") && strings.HasSuffix(strings.ToLower(file), ".tar.gz")
+			}
+			if !supported || r.Commit != "" || !ok ||
+				!versionShape.MatchString(r.Version) || !sha256Shape.MatchString(asset.Sha256) ||
+				!validURL || file != asset.File {
+				lines = append(lines, prefix+"_CATALOG_UNAVAILABLE=1")
+				continue
+			}
+			lines = append(lines, prefix+"_CATALOG_URL="+asset.URL)
 		}
 		switch {
 		case r.Commit != "":
@@ -123,4 +146,31 @@ func CoreEnv(versions map[string]CoreRelease, arch string) (lines, warnings []st
 		}
 	}
 	return lines, warnings
+}
+
+var (
+	githubRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	githubTag        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*(/[A-Za-z0-9][A-Za-z0-9._+-]*)*$`)
+	githubFile       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
+)
+
+// GitHubReleaseFile accepts a release asset, including tags such as app%2Fv2.
+// A custom release may select a different repository or tag per architecture.
+func GitHubReleaseFile(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" ||
+		u.User != nil || strings.ContainsAny(raw, "?#\\") || len(raw) > 2048 {
+		return "", false
+	}
+	parts := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	if len(parts) < 6 || len(parts[0])+len(parts[1])+1 > 165 || !githubRepository.MatchString(parts[0]+"/"+parts[1]) ||
+		parts[2] != "releases" || parts[3] != "download" {
+		return "", false
+	}
+	tag, err := url.PathUnescape(strings.Join(parts[4:len(parts)-1], "/"))
+	if err != nil || len(tag) > 255 || !githubTag.MatchString(tag) {
+		return "", false
+	}
+	file, err := url.PathUnescape(parts[len(parts)-1])
+	return file, err == nil && githubFile.MatchString(file)
 }

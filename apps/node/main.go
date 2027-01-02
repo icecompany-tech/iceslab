@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/icecompany-tech/iceslab/apps/node/internal/addressinventory"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/certstore"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/chain"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/connlog"
@@ -22,6 +23,7 @@ import (
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/shadowsocks"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/singbox"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/core/xray"
+	"github.com/icecompany-tech/iceslab/apps/node/internal/coreinstall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/firewall"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/geo"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/heartbeat"
@@ -54,8 +56,33 @@ const (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "core-installer" || os.Args[1] == "core-installer-enroll") {
+		var err error
+		if os.Args[1] == "core-installer-enroll" {
+			err = coreinstall.Enroll(os.Stdin)
+		} else {
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+			err = coreinstall.Run(ctx)
+		}
+		if err == coreinstall.ErrLegacyEnrollment {
+			os.Exit(3)
+		}
+		if err != nil {
+			slog.Error("local core installer", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	// `iceslab-node core-env`: the installer's question, answered before the
 	// agent runs as a service. See runCoreEnv.
+	if len(os.Args) > 1 && os.Args[1] == "core-file" {
+		if err := coreFile(os.Args[2:]); err != nil {
+			slog.Error("core-file", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "core-env" {
 		os.Exit(runCoreEnv(os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -86,21 +113,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	adapters := buildAdapters(logger)
+	awg, err := newStartupAWG(logger, pld.PanelClientFingerprint)
+	if err != nil {
+		logger.Error("invalid AWG startup configuration")
+		os.Exit(1)
+	}
+	adapters := buildAdapters(logger, awg.adapter)
+	shutdown := func() {
+		stopAdapters(adapters, logger)
+		awg.close()
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Start every adapter before the HTTPS server, we want auth callbacks
-	// listening before any addUser request can arrive.
-	for _, a := range adapters {
-		if err := a.Start(ctx); err != nil {
-			logger.Error("start adapter", "name", a.Name(), "err", err)
-			stopAdapters(adapters, logger)
-			os.Exit(1)
-		}
-	}
-
+	inboundsStorePath := getenv("NODE_INBOUNDS_STORE", defaultInboundsStorePath)
 	// The chain as its own process (phase 4). Registered whenever a sing-box
 	// binary is around, which is the only thing it needs: unlike a core adapter
 	// it serves no protocol, holds no users and is not chosen per inbound. A
@@ -136,17 +163,28 @@ func main() {
 	})
 	if err != nil {
 		logger.Error("load node certificate", "err", err)
-		stopAdapters(adapters, logger)
+		awg.close()
 		os.Exit(1)
 	}
 
-	srv, err := server.New(server.Config{
+	gre, greErr := server.DetectGREStartup(ctx, os.Getenv("NODE_GRE_STATE_DIR"), os.Getenv("SINGBOX_BINARY"))
+	if greErr != nil {
+		logger.Warn("GRE startup unavailable", "err", greErr)
+	}
+	inventory, inventoryErr := addressinventory.New(pld.NodeID, os.Getenv("NODE_ADDRESS_REFLECTORS"))
+	if inventoryErr != nil {
+		logger.Warn("address inventory configuration rejected", "err", inventoryErr)
+	}
+	serverCfg := server.Config{
+		GRE:               gre,
 		Host:              getenv("NODE_HOST", defaultHost),
 		Port:              getenv("NODE_PORT", defaultPort),
 		Payload:           pld,
 		Logger:            logger,
 		Adapters:          adapters,
-		InboundsStorePath: getenv("NODE_INBOUNDS_STORE", defaultInboundsStorePath),
+		AWGDevices:        awg.devices,
+		AWGAbsent:         func() bool { return amneziawg.ManagedInterfacesAbsent(getenv("AMNEZIAWG_INTERFACE", "awg0")) },
+		InboundsStorePath: inboundsStorePath,
 		Chain:             chainMgr,
 		Geo:               geo.NewStore(geoDir),
 		ResolverProbe:     server.SystemResolverProbe,
@@ -158,11 +196,54 @@ func main() {
 			Units: connlog.Units(os.Getenv("HYSTERIA_SERVICE_UNIT")),
 			Tags:  []string{"iceslab-node", "hysteria"},
 		}),
-	})
+	}
+	if inventory != nil {
+		serverCfg.AddressInventory = inventory
+	}
+	if os.Getenv("NODE_NATIVE_GRE_INVENTORY") == "1" {
+		source, err := diagnosticGREInventory(pld.NodeID)
+		if err != nil {
+			logger.Warn("native GRE diagnostic inventory unavailable")
+		} else {
+			serverCfg.NativeGREInventory = source
+		}
+	}
+	if err := server.ConfigurePortCleanup(&serverCfg, os.LookupEnv); err != nil {
+		logger.Error("invalid AWG port receipt configuration")
+		awg.close()
+		os.Exit(1)
+	}
+	srv, err := server.New(serverCfg)
+	if err != nil && serverCfg.GRE != nil {
+		logger.Warn("GRE control unavailable", "err", err)
+		serverCfg.GRE = nil
+		srv, err = server.New(serverCfg)
+	}
 	if err != nil {
 		logger.Error("build server", "err", err)
-		stopAdapters(adapters, logger)
+		awg.close()
 		os.Exit(1)
+	}
+	// Validate the pin, certificates and route registration before any
+	// adapter restores peers. A malformed opt-in must not start legacy AWG.
+	if awg.adapter != nil {
+		if err := awg.adapter.PrepareDeviceStartup(awg.profiles); err != nil {
+			logger.Error("AWG device state requires verification")
+			awg.close()
+			os.Exit(1)
+		}
+	}
+	// Start all callbacks before serving the first panel request.
+	for _, a := range adapters {
+		if err := server.StartStoredAdapter(ctx, a, inboundsStorePath, logger); err != nil {
+			logger.Error("start adapter", "name", a.Name(), "err", err)
+			shutdown()
+			os.Exit(1)
+		}
+	}
+
+	if inventory != nil {
+		go inventory.Run(ctx, logger)
 	}
 
 	// Slice 38: heartbeat self-destruct. Runs in the background, polls
@@ -198,7 +279,7 @@ func main() {
 		logger.Error("server exited with error", "err", err)
 	}
 
-	stopAdapters(adapters, logger)
+	shutdown()
 
 	if selfDestruct {
 		logger.Warn("self-destruct complete, exiting with code 42 (systemd will not restart)")
@@ -206,7 +287,33 @@ func main() {
 	}
 }
 
-func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
+// Keep the original auto-detection only for a node without either setting.
+// Partial configuration must never silently start a legacy or config-only core.
+func newStartupAWG(logger *slog.Logger, panelPin string) (*startupAWG, error) {
+	return startupAWGAt(logger, panelPin, "")
+}
+
+func startupAWGAt(logger *slog.Logger, panelPin, configPath string) (*startupAWG, error) {
+	awgBinPath := getenv("AMNEZIAWG_BIN", "/usr/bin/awg")
+	awgQuickBinPath := getenv("AMNEZIAWG_QUICK_BIN", "/usr/bin/awg-quick")
+	awgCfg := amneziawg.Config{
+		ConfigPath:   configPath,
+		AwgBin:       awgBinPath,
+		AwgQuickBin:  awgQuickBinPath,
+		SystemctlBin: getenv("SYSTEMCTL_BIN", "/usr/bin/systemctl"),
+		// Ф7.1: the module the bootstrap built, honoured only while it is
+		// the loaded one (amneziawg CoreVersion).
+		ModuleVersion:    os.Getenv("AMNEZIAWG_MODULE_VERSION"),
+		ModuleSrcVersion: os.Getenv("AMNEZIAWG_MODULE_SRCVERSION"),
+		Inbound: amneziawg.InboundConfig{
+			Interface: getenv("AMNEZIAWG_INTERFACE", "awg0"),
+		},
+	}
+
+	return configureStartupAWG(logger, panelPin, awgCfg)
+}
+
+func buildAdapters(logger *slog.Logger, awg *amneziawg.Adapter) []core.CoreAdapter {
 	adapters := []core.CoreAdapter{
 		hysteria.New(hysteria.Config{
 			AuthCallbackHost:   getenv("HYSTERIA_AUTH_HOST", "127.0.0.1"),
@@ -294,35 +401,8 @@ func buildAdapters(logger *slog.Logger) []core.CoreAdapter {
 		logger.Info("mieru adapter registered")
 	}
 
-	// Slice 19: AmneziaWG (DPI-resistant WireGuard fork). Registered
-	// unconditionally when the `amneziawg` CLI exists on $PATH, that's
-	// our "is this an AWG-capable node" probe. bootstrap-amneziawg.sh
-	// (called by install-iceslab-node.sh when --protocol amneziawg) installs the
-	// kernel module via DKMS and builds awg / awg-quick into /usr/bin.
-	// On non-AWG nodes the binary is absent and we skip registration
-	// (config-only mode would be useless without the CLI).
-	//
-	// Caught live cycle #6 reality-check 2026-05-12: adapter code shipped
-	// with slice 19 but was never wired into the registry, so applyInbound
-	// for amneziawg landed with `no adapter for protocol, config persisted
-	// but not applied live`. Hence the explicit registration here.
-	awgBinPath := getenv("AMNEZIAWG_BIN", "/usr/bin/awg")
-	awgQuickBinPath := getenv("AMNEZIAWG_QUICK_BIN", "/usr/bin/awg-quick")
-	if _, err := os.Stat(awgBinPath); err == nil {
-		awgCfg := amneziawg.Config{
-			AwgBin:       awgBinPath,
-			AwgQuickBin:  awgQuickBinPath,
-			SystemctlBin: getenv("SYSTEMCTL_BIN", "/usr/bin/systemctl"),
-			// Ф7.1: the module the bootstrap built, honoured only while it is
-			// the loaded one (amneziawg CoreVersion).
-			ModuleVersion:    os.Getenv("AMNEZIAWG_MODULE_VERSION"),
-			ModuleSrcVersion: os.Getenv("AMNEZIAWG_MODULE_SRCVERSION"),
-			Inbound: amneziawg.InboundConfig{
-				Interface: getenv("AMNEZIAWG_INTERFACE", "awg0"),
-			},
-		}
-		adapters = append(adapters, amneziawg.New(awgCfg, logger))
-		logger.Info("amneziawg adapter registered", "bin", awgBinPath)
+	if awg != nil {
+		adapters = append(adapters, awg)
 	}
 
 	// Slice 20: NaiveProxy via Caddy + klzgrad/forwardproxy@naive plugin.

@@ -1,0 +1,309 @@
+/*
+ * Design tokens. The only file with literal colours and sizes (codex F6).
+ *
+ * First block: the tokens of the Paper file Iceslab-BlackHole, as get_tokens returns
+ * them, except the two font stacks (below).
+ * Second block: values the frames use and Paper has no token for, taken from
+ * get_jsx of the frames. Each needs a token in Paper or a decision.
+ */
+:root {
+  --color-text: #F2F3EE;
+  --color-amber: #F2C14E;
+  --color-danger: #FF5D4F;
+  --color-unknown: var(--color-text-muted);
+  --color-accent: #A8E6FF;
+  --color-accent-text: #E4F7FF;
+  --color-accent-soft: rgb(168 230 255 / 12%);
+  --color-accent-edge: rgb(200 240 255 / 40%);
+  --color-bg: #05070A;
+  --color-surface: #0B0F13;
+  --color-surface-raised: #121820;
+  --color-border: #1C2430;
+  --color-text-muted: #8893A0;
+  --color-text-dim: #6B7582;
+  --color-text-secondary: #B4BDC8;
+  --color-text-hint: #A3ADB8;
+  --color-border-strong: #2A3442;
+  --color-diagram-line: #3A4656;
+  --color-hover: #FFFFFF0D;
+  --color-selected: #FFFFFF0A;
+  --color-segment-on: #FFFFFF14;
+  --color-check-well: #00000033;
+  --color-check-edge: #8893A0A6;
+  --color-check-ink: var(--color-bg);
+  --color-scroll-thumb: #A8E6FF33;
+  --color-row-hover: #FFFFFF08;
+  --color-inset: #FFFFFF05;
+  --color-backdrop: #05070AD9;
+
+  /* Paper holds "Segoe UI" and "Cascadia Mono", the faces the frames are drawn in.
+     The panel ships system stacks and no web fonts: DECISIONS 2026-11-01. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-display: 40px;
+  --text-md: 15px;
+  --text-title: 18px;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --tracking-tight: -0.02em;
+  --tracking-caps: 0.08em;
+  --leading-tight: 16px;
+  --leading-base: 18px;
+  --leading-lg: 20px;
+  --leading-xl: 24px;
+  --spacing-1: 4px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-6: 24px;
+  --spacing-8: 32px;
+  --spacing-12: 48px;
+  --border-hairline: 1px;
+  --border-check: 1.5px;
+  --spacing-half: 2px;
+  --scrollbar-inset: 5px;
+  --spacing-1-5: 6px;
+  --spacing-2-5: 10px;
+  --size-icon-sm: 12px;
+  --size-icon-md: 14px;
+  --spacing-3-5: 14px;
+  --scrollbar-gutter: 14px;
+  --size-icon-lg: 16px;
+  --size-check: 16px;
+  --size-check-lg: 18px;
+  --spacing-5: 20px;
+  --size-tag: 24px;
+  --size-row: 32px;
+  --size-field: 36px;
+  --size-bar: 38px;
+  --size-field-md: 40px;
+  --size-field-lg: 44px;
+  --size-calendar: 280px;
+  --size-popover-list: 288px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+  --radius-check: 5px;
+}
+
+:root {
+  /* Code only: Paper has no token type for it. */
+  --stroke-icon: 2;
+
+  /* Frames with no token yet. */
+  --font-weight-medium: 500;
+  --leading-card: 26px;
+  --leading-stat: 34px;
+  --leading-metric: 28px;
+  --leading-hero: 48px;
+  --leading-2xs: 14px;
+  --leading-brand: 22px;
+  --size-icon-star: 13px;
+  --text-2xs: 11px;
+  --text-metric: 22px;
+  --text-stat: 28px;
+  --text-hero: 44px;
+  --tracking-hero: -0.03em;
+  --tracking-secret: 0.14em;
+  --size-icon-xl: 18px;
+  --size-icon-brand: 22px;
+  --size-topbar: 60px;
+  --size-topbar-control: 34px;
+  --size-topbar-version: 69px;
+  --size-topbar-support: 118px;
+  --size-sidebar: 232px;
+  --size-rail: 56px;
+  --size-panel: 340px;
+  --size-center: 1088px;
+  --size-host-details: 372px;
+  --size-host-card: 352px;
+  --size-node-search: 148px;
+  --size-node-port: 130px;
+  --size-core-picker-list: 236px;
+  --size-core-picker-height: 502px;
+  --size-core-picker-row: 50px;
+  --size-cascade-table-row: 56px;
+  --size-cascade-name: 140px;
+  --size-cascade-hops: 76px;
+  --size-cascade-reach: 104px;
+  --size-cascade-today: 70px;
+  --size-cascade-push: 190px;
+  --size-cascade-flow-base: 240px;
+  --size-cascade-flow-exit-max: 688px;
+  --size-cascade-flow-exit-transit-max: 640px;
+  --size-cascade-flow-transit-link: 160px;
+  --size-cascade-flow-dense-hop-min: 144px;
+  --size-cascade-flow-dense-hop-max: 176px;
+  --size-cascade-flow-dense-link: 116px;
+  --size-cascade-flow-dense-exit: 430px;
+  --size-cascade-flow-empty-link: 476px;
+  --size-node-table: 1050px;
+  --size-node-col: 72px;
+  --size-node-cascade: 128px;
+  --size-node-address: 112px;
+  --size-node-wide-col: 154px;
+  --size-node-small-col: 48px;
+  --size-node-row: 46px;
+  --size-host-search: 220px;
+  --size-catalog-search: 260px;
+  --size-host-cta: 99px;
+  --size-host-name-min: 156px;
+  --size-host-address: 198px;
+  --size-host-profile: 92px;
+  --size-host-node: 80px;
+  --size-host-count: 58px;
+  --size-host-state: 118px;
+  --size-host-table-min: 954px;
+  --size-host-card-heading: 22px;
+  --size-host-bulk-profile: 150px;
+  --size-host-bulk-node: 180px;
+  --size-host-bulk-port: 120px;
+  --size-host-bulk-remark: 140px;
+  --size-squad-card: 352px;
+  --size-squad-users: 100px;
+  --size-squad-flags: 150px;
+  --size-squad-stat: 120px;
+  --size-squad-search: 220px;
+  --size-register: 1856px;
+  /* The center's own height inside the window: below the bar, inside the center's padding. */
+  --size-main-height: calc(100dvh - var(--size-topbar) - 2 * var(--spacing-7));
+  --size-auth-card: 400px;
+  --size-code-cell: 52px;
+  --size-chip: 30px;
+  --size-rail-button: 30px;
+  --size-table-row: 54px;
+  --size-footer-row: 40px;
+  --size-dot: 8px;
+  --size-dot-sm: 7px;
+  --size-dot-xs: 6px;
+  --size-meter: 4px;
+  --size-meter-table: 5px;
+  --size-divider: 18px;
+  --size-caret: 22px;
+  --spacing-7: 28px;
+  --spacing-10: 40px;
+  --spacing-11: 44px;
+  --spacing-px-7: 7px;
+  --spacing-px-11: 11px;
+  --spacing-px-17: 17px;
+  --radius-xs: 2px;
+  --color-telegram: #2AABEE;
+  --color-discord: #5865F2;
+  --color-topbar-divider: #FFFFFF24;
+  --color-flag-edge: #FFFFFF1F;
+  --color-notice-warn: color-mix(in srgb, var(--color-amber) 8%, transparent);
+  --color-notice-warn-edge: color-mix(in srgb, var(--color-amber) 30%, transparent);
+  --color-danger-edge: color-mix(in srgb, var(--color-danger) 60%, transparent);
+  --color-row-danger: linear-gradient(90deg, #FF5D4F14 0%, #FF5D4F00 40%);
+  --size-chart-periods: 221px;
+  --size-chart-key: 3px;
+  --color-chart-tick: var(--color-diagram-line);
+  --color-chart-night: #5C6876;
+  --chart-previous-tip: repeating-linear-gradient(90deg, var(--color-amber) 0 3px, transparent 3px 5px);
+  --chart-previous-key: repeating-linear-gradient(90deg, var(--color-amber) 0 4px, transparent 4px 6px);
+  --color-weekend: #A8E6FF08;
+  --color-area-top: #A8E6FF33;
+  --color-area-bottom: #A8E6FF00;
+  --color-pill-accent: #A8E6FF29;
+  --color-pill-accent-edge: #C8F0FF33;
+  --color-pill-amber-ink: #0B0F06;
+  --shadow-popover: 0 8px 24px #00000073;
+  --shadow-panel: -10px 0 28px #00000099;
+  /* The open right panel, Paper ZGN-0 shell/Rail/open: a cold glow from its top right corner. */
+  --panel-glow: radial-gradient(ellipse 100% 40% at 100% 0% in oklab, #8CAAFF24 0%, #8CAAFF00 70%);
+  --spacing-px-13: 13px;
+  --page-glow: radial-gradient(ellipse 46% 44% at 0% 0%, #8CD7FF33 0%, #8CD7FF15 35%, #8CD7FF06 65%, #8CD7FF00 100%);
+  /* The top bar blends in oklab, as Paper draws it (AS2-0). */
+  --topbar-fill: linear-gradient(in oklab 90deg, #0B0F1300 0%, #0B0F1300 30%, #0B0F13 100%);
+  --topbar-edge: linear-gradient(in oklab 90deg, #1C243000 0%, #1C243000 12%, #1C2430 38%);
+  /* The menu blends in oklab too (AS2-0). */
+  --sidebar-fill: linear-gradient(in oklab 180deg, #0B0F1300 0%, #0B0F1300 18%, #0B0F13 46%);
+  --sidebar-edge: linear-gradient(in oklab 180deg, #1C243000 0%, #1C243000 18%, #1C2430 46%);
+}
+:root {
+  --size-empty: 280px;
+  --size-state-description: 460px;
+  --size-col-engines: 210px;
+  --size-col-users: 64px;
+  --size-col-traffic: 156px;
+  --size-col-traffic-value: 46px;
+  --size-col-cert: 100px;
+  --size-chart: 268px;
+  --size-request-chart-card: 237px;
+  --size-chart-tip: 214px;
+  --size-review-http-plot: 96px;
+  --text-profile-heading: 24px;
+  --leading-profile-heading: 30px;
+  --size-profile-protocol-column: 190px;
+  --size-profile-engine-column: 100px;
+  --size-profile-count-column: 90px;
+  --size-profile-revision: 58px;
+  --size-profile-log: 65px;
+  --size-profile-section-head: 82px;
+  --size-metric-card: 82px;
+  --color-profile-string: #A5D8BD;
+  --size-flag-height: 13px;
+  --text-flag: 8px;
+  --leading-flag: 11px;
+  --opacity-closed: 0.45;
+  --opacity-chevron: 0.7;
+  --size-dialog: 480px;
+  --size-catalog-dialog: 600px;
+  --size-catalog-import: 572px;
+  --size-catalog-visibility: 342px;
+  --size-window: 920px;
+  --size-new-user-top: 130px;
+  --size-new-user-height: 598px;
+  --size-user-estimate: 356px;
+  --size-estimate-list: 212px;
+  --size-estimate-protocol: 72px;
+  --size-estimate-port: 74px;
+  --size-term-part: 96px;
+  --size-menu: 244px;
+  --size-switch: 26px;
+  --size-switch-height: 14px;
+  --size-switch-knob: 10px;
+  --size-toolbar-row: 40px;
+  --size-filter-row: 64px;
+  --size-filter-field-min: 152px;
+  --size-filters: 248px;
+  --size-columns: 380px;
+  --size-col-select: 38px;
+  --size-col-actions: 78px;
+  --size-col-filter: 26px;
+  --size-user-row: 46px;
+  --size-columns-height: 600px;
+  --size-view-button: 28px;
+  --size-unit-label: 170px;
+  --opacity-dim: 0.6;
+  --opacity-half: 0.5;
+  --spacing-px-5: 5px;
+  --size-configs: 560px;
+  --size-devices: 216px;
+  --size-unit: 76px;
+  --color-scrim: #000000B3;
+  --color-row-amber: linear-gradient(90deg, #F2C14E0F 0%, #F2C14E00 40%);
+  /* The users rows, Paper Row/истёк and Row/лимит: blended in oklab, 0 to 40% of the row. */
+  --row-tint-danger: linear-gradient(in oklab 90deg, #FF5D4F14 0%, #FF5D4F00 40%);
+  --row-tint-amber: linear-gradient(in oklab 90deg, #F2C14E14 0%, #F2C14E00 40%);
+  --shadow-toast: 0 12px 32px #00000099;
+  --image-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 13l5 5L19 7' fill='none' stroke='%2305070A' stroke-width='3'/%3E%3C/svg%3E");
+  --image-check-mixed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12H18' fill='none' stroke='%2305070A' stroke-width='3'/%3E%3C/svg%3E");
+}
+
+/* Subscription parameters: distribute the extra room after the 1440 Paper layout. */
+@media (min-width: 96em) {
+  :root {
+    --params-form-track: 3fr;
+    --params-preview-track: 2fr;
+    --params-field-max: 80ch;
+  }
+}

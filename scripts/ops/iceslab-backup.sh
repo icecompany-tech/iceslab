@@ -112,16 +112,35 @@ step_done
 
 # ───── Step 2: redis BGSAVE + copy ─────
 step 2 "redis BGSAVE → ${STAGE}/redis.rdb"
-docker exec "$REDIS_CONTAINER" redis-cli BGSAVE >/dev/null
-# BGSAVE is async; wait for LASTSAVE to advance. This loop used to give up
-# after 30s and copy whatever rdb was on disk, shipping a stale snapshot.
-# Now it fails loudly instead.
-prev_lastsave="$(docker exec "$REDIS_CONTAINER" redis-cli LASTSAVE)"
+# LASTSAVE has whole-second resolution. Sample it before requesting the
+# snapshot and let the Redis clock cross the boundary if needed.
+prev_lastsave="$(docker exec "$REDIS_CONTAINER" redis-cli --raw LASTSAVE)"
+server_time="$(docker exec "$REDIS_CONTAINER" redis-cli --raw TIME)"
+seconds="${server_time%%$'\n'*}"
+if [[ ! "$prev_lastsave" =~ ^[0-9]+$ || ! "$seconds" =~ ^[0-9]+$ ]]; then
+    log_err "cannot read Redis snapshot time"
+    exit 1
+fi
+if (( seconds <= prev_lastsave )); then
+    sleep 1
+fi
+reply="$(docker exec "$REDIS_CONTAINER" redis-cli --raw BGSAVE)"
+if [[ "$reply" != "Background saving started" ]]; then
+    log_err "Redis did not accept BGSAVE"
+    exit 1
+fi
 bgsave_ok=0
 for _ in $(seq 1 30); do
     sleep 1
-    cur="$(docker exec "$REDIS_CONTAINER" redis-cli LASTSAVE)"
-    if [[ "$cur" != "$prev_lastsave" ]]; then
+    info="$(docker exec "$REDIS_CONTAINER" redis-cli --raw INFO persistence)"
+    info="${info//$'\r'/}"
+    grep -qx 'rdb_bgsave_in_progress:0' <<<"$info" || continue
+    if ! grep -qx 'rdb_last_bgsave_status:ok' <<<"$info"; then
+        log_err "Redis did not confirm successful RDB persistence"
+        exit 1
+    fi
+    cur="$(docker exec "$REDIS_CONTAINER" redis-cli --raw LASTSAVE)"
+    if [[ "$cur" =~ ^[0-9]+$ ]] && (( cur > prev_lastsave )); then
         bgsave_ok=1
         break
     fi

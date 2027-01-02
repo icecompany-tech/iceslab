@@ -14,7 +14,7 @@ import (
 func TestTheRenderReportsTheDrawingAndTheRulesItLeftOut(t *testing.T) {
 	var report *dto.PolicyDrawn
 	policy := []dto.NodePolicyRule{cascadeRule("cascade-link-out-chain-d1"), cascadeRule("cascade-link-out-chain-d7")}
-	if _, err := renderMultiConfigInto([]InboundConfig{validInbound()}, nil, entryFragments(), 10085, policy, nil, &report); err != nil {
+	if _, err := renderMultiConfigInto([]InboundConfig{validInbound()}, nil, entryFragments(), 10085, policy, nil, "", &report); err != nil {
 		t.Fatal(err)
 	}
 	if report == nil || report.Drawing != dto.PolicyDrawingLegacy {
@@ -26,7 +26,7 @@ func TestTheRenderReportsTheDrawingAndTheRulesItLeftOut(t *testing.T) {
 	}
 
 	report = nil
-	if _, err := renderMultiConfigInto([]InboundConfig{validInbound()}, nil, handoverFragments(), 10085, nil, nil, &report); err != nil {
+	if _, err := renderMultiConfigInto([]InboundConfig{validInbound()}, nil, handoverFragments(), 10085, nil, nil, "", &report); err != nil {
 		t.Fatal(err)
 	}
 	if report.Drawing != dto.PolicyDrawingHandover || report.NotDrawn == nil || len(report.NotDrawn) != 0 {

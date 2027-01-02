@@ -447,3 +447,11 @@ func (a *Adapter) ReservedPorts() []core.ReservedPort { return nil }
 func (a *Adapter) CoreVersion() string {
 	return a.versions.Version(a.cfg.CaddyBin, []string{"version"}, nil)
 }
+
+// SyncUserState reapplies the roster after a revision whose outcome was uncertain.
+func (a *Adapter) SyncUserState(_ string) error {
+	if !a.Provisioned() {
+		return nil
+	}
+	return a.regenerateAndReload(context.Background())
+}

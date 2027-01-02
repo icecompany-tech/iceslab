@@ -37,7 +37,7 @@ ARG AGENT_VERSION=dev
 # Static binary, stripped, no symbols/DWARF.
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    CGO_ENABLED=0 GOOS=linux go build \
+    GOWORK=off CGO_ENABLED=0 GOOS=linux go build \
         -trimpath \
         -ldflags="-s -w -X main.version=${AGENT_VERSION}" \
         -o /out/iceslab-node \

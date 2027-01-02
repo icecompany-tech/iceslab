@@ -126,6 +126,9 @@ type Peer struct {
 	PublicKey string
 	// AllowedIP is the peer's IP in CIDR /32 form, e.g. "10.0.0.2/32".
 	AllowedIP string
+	PSKSHA256 string `json:"pskSha256,omitempty"`
+	// Set from the versioned roster, including when no PSK is configured.
+	device bool
 }
 
 func (c *InboundConfig) withDefaults() InboundConfig {
@@ -321,6 +324,10 @@ func (c *InboundConfig) validate() error {
 // `awg-quick` consume. Peers are written in the order received, caller is
 // expected to sort by IP if it wants stable diffs.
 func renderConfig(inbound InboundConfig, peers []Peer) (string, error) {
+	return renderConfigWithPSK(inbound, peers, nil)
+}
+
+func renderConfigWithPSK(inbound InboundConfig, peers []Peer, resolvePSK func(Peer) (string, error)) (string, error) {
 	if err := inbound.validate(); err != nil {
 		return "", err
 	}
@@ -345,7 +352,7 @@ func renderConfig(inbound InboundConfig, peers []Peer) (string, error) {
 	} else {
 		renderObfuscation1(&b, cfg)
 	}
-	return renderHooksAndPeers(&b, cfg, peers)
+	return renderHooksAndPeers(&b, cfg, peers, resolvePSK)
 }
 
 // renderObfuscation1 is the 1.x block, unchanged since before phase 7.
@@ -371,7 +378,7 @@ func renderObfuscation1(b *strings.Builder, cfg InboundConfig) {
 }
 
 // renderHooksAndPeers is the rest of the file, the same for both generations.
-func renderHooksAndPeers(b *strings.Builder, cfg InboundConfig, peers []Peer) (string, error) {
+func renderHooksAndPeers(b *strings.Builder, cfg InboundConfig, peers []Peer, resolvePSK func(Peer) (string, error)) (string, error) {
 	// awg-quick evaluates PostUp/PostDown as a shell command, so anything
 	// we render here runs as root on every interface bounce. PostUp/Down
 	// are NOT accepted on the panel→node wire (see adapter.go ApplyInbound),
@@ -417,6 +424,17 @@ func renderHooksAndPeers(b *strings.Builder, cfg InboundConfig, peers []Peer) (s
 		fmt.Fprintln(b)
 		fmt.Fprintln(b, "[Peer]")
 		fmt.Fprintf(b, "PublicKey = %s\n", p.PublicKey)
+		if resolvePSK != nil && (p.device || p.PSKSHA256 != "") {
+			key, err := resolvePSK(p)
+			if err != nil {
+				return "", err
+			}
+			if key != "" {
+				fmt.Fprintf(b, "PresharedKey = %s\n", key)
+			}
+		} else if p.PSKSHA256 != "" {
+			return "", ErrDevicePSK
+		}
 		fmt.Fprintf(b, "AllowedIPs = %s\n", p.AllowedIP)
 	}
 

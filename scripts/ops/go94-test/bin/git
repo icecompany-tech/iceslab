@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'git %s\n' "$*" >>"${GO94_LOG:?}"
+case ${1:-} in
+    rev-parse) printf 'aaaaaaaa\n' ;;
+    symbolic-ref) printf 'main\n' ;;
+esac
+exit 0

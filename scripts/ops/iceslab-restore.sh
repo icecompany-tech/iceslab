@@ -198,34 +198,53 @@ rebuild_redis_aof() {
     # A run cut short before can leave the throwaway container behind, and its
     # name would then be taken.
     docker rm -f "$name" >/dev/null 2>&1 || true
-    image="$(docker inspect --format '{{.Config.Image}}' "$REDIS_CONTAINER")"
-    docker run --rm --volumes-from "$REDIS_CONTAINER" "$image" rm -rf /data/appendonlydir
+    image="$(docker inspect --format '{{.Config.Image}}' "$REDIS_CONTAINER")" || return 1
+    docker run --rm --volumes-from "$REDIS_CONTAINER" "$image" rm -rf /data/appendonlydir || return 1
     docker run -d --rm --name "$name" --volumes-from "$REDIS_CONTAINER" "$image" \
-        redis-server --dir /data --dbfilename dump.rdb --appendonly no >/dev/null
+        redis-server --dir /data --dbfilename dump.rdb --appendonly no >/dev/null || return 1
     # PONG, not just an answer: while a large dump loads, ping answers LOADING.
     for i in $(seq 1 30); do
         [[ "$(docker exec "$name" redis-cli ping 2>/dev/null)" == PONG ]] && break
         (( i == 30 )) && { docker rm -f "$name" >/dev/null 2>&1; log_err "the snapshot did not load in a throwaway redis; redis is left stopped"; return 1; }
         sleep 1
     done
-    docker exec "$name" redis-cli CONFIG SET appendonly yes >/dev/null
+    local reply info names
+    if ! reply="$(docker exec "$name" redis-cli --raw CONFIG SET appendonly yes)" || [[ "$reply" != OK ]]; then
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        log_err "could not enable AOF; redis is left stopped"
+        return 1
+    fi
+    # The temporary server starts with AOF off and an empty appendonlydir.
+    # Idle flags alone also occur before the first rewrite and after a failure.
     for i in $(seq 1 60); do
-        local info
-        info="$(docker exec "$name" redis-cli INFO persistence)"
-        if grep -q '^aof_rewrite_in_progress:0' <<<"$info" &&
-           grep -q '^aof_rewrite_scheduled:0' <<<"$info" &&
-           grep -q '^aof_enabled:1' <<<"$info"; then
-            break
+        if info="$(docker exec "$name" redis-cli --raw INFO persistence)"; then
+            info="${info//$'\r'/}"
+            if grep -qx 'aof_rewrite_in_progress:0' <<<"$info" &&
+               grep -qx 'aof_rewrite_scheduled:0' <<<"$info" &&
+               grep -qx 'aof_enabled:1' <<<"$info" &&
+               grep -qx 'aof_last_bgrewrite_status:ok' <<<"$info" &&
+               grep -qx 'aof_last_write_status:ok' <<<"$info" &&
+               grep -Eqx 'aof_base_size:[1-9][0-9]*' <<<"$info"; then
+                break
+            fi
         fi
-        (( i == 60 )) && { docker rm -f "$name" >/dev/null 2>&1; log_err "the AOF was not rebuilt from the snapshot; redis is left stopped"; return 1; }
+        if (( i == 60 )); then
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            log_err "the AOF was not rebuilt from the snapshot; redis is left stopped"
+            return 1
+        fi
         sleep 1
     done
     docker exec "$name" redis-cli SHUTDOWN >/dev/null 2>&1 || true
     for i in $(seq 1 30); do
-        docker inspect "$name" >/dev/null 2>&1 || return 0
+        if names="$(docker ps -a --format '{{.Names}}')" && ! grep -Fxq "$name" <<<"$names"; then
+            return 0
+        fi
         sleep 1
     done
-    docker rm -f "$name" >/dev/null 2>&1
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    log_err "temporary Redis failed to stop cleanly; redis is left stopped"
+    return 1
 }
 rebuild_redis_aof || exit 1
 "${DC[@]}" start redis

@@ -9,7 +9,7 @@ If you've found a vulnerability in Iceslab, please don't open a public issue. In
 
 Include:
 
-- The component affected (panel-backend, node-agent, install scripts, etc.)
+- The component affected (panel, panel-web, node-agent, install scripts, etc.)
 - A minimal reproduction
 - The impact you observed
 - Your suggested fix if you have one
@@ -24,7 +24,7 @@ Expect an initial reply within a few days.
 - Remote code execution on the node-agent via the panel→node API
 - Subscription token leakage or guessability
 - SSRF, command injection, path traversal in either component
-- Vulnerabilities in `install-iceslab.sh` or `install-iceslab-node.sh` that could lead to root compromise
+- Vulnerabilities in `install-go.sh`, `install-iceslab.sh` or `install-iceslab-node.sh` that could lead to root compromise
 
 ## What's out of scope
 

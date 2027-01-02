@@ -191,6 +191,9 @@ const (
 	PolicyActionBlock   = "block"
 	PolicyActionWarp    = "warp"
 	PolicyActionCascade = "cascade"
+	// Internal denial for a known audience when its requested route
+	// cannot be drawn. Older cores must refuse this unknown action.
+	PolicyActionBlockUsers = "block-users"
 )
 
 // NodePolicyAction is the TypeScript discriminated union flattened: `kind`
@@ -205,7 +208,8 @@ type NodePolicyAction struct {
 	// fails the core's own validation, which is louder than a rule that never
 	// fires.
 	Exit string `json:"exit,omitempty"`
-	// Cascade only (A-277): at an xray entry, the users the door of that
+	// Block-users requires a nonempty list of canonical user IDs and no exit.
+	// Cascade (A-277): at an xray entry, the users the door of that
 	// direction lets through, by the panel's entry gate; drawn as the rule's
 	// `user`. Absent: everybody, as before. Never drawn empty: an empty `user`
 	// in xray matches everyone, so such a rule is left out (NotDrawn).
@@ -362,11 +366,25 @@ type NodeChain struct {
 	// ends of each leg. Mirrors NodeChain.tunnels. Shipped in the contract ahead
 	// of the agent's half (Ф8.2); until then no panel sends it.
 	Tunnels []ChainTunnel `json:"tunnels,omitempty"`
+	// GRETunnels carries GRE legs separately from AWG tunnels.
+	GRETunnels []ChainGRETunnel `json:"greTunnels,omitempty"`
 	// LinkIngress (A-111) is every port the chain receives legs on over the
 	// internet, with the previous hops that dial it. Mirrors
 	// NodeChain.linkIngress: the agent opens these in the firewall on every
 	// push and at start from the stored push.
 	LinkIngress []ChainLinkIngress `json:"linkIngress,omitempty"`
+}
+
+// ChainGRETunnel is the requested GRE link revision for this end of the leg.
+type ChainGRETunnel struct {
+	LinkID         string `json:"linkId"`
+	Revision       string `json:"revision"`
+	Iface          string `json:"iface"`
+	LocalOuter     string `json:"localOuter"`
+	RemoteOuter    string `json:"remoteOuter"`
+	LocalInnerCIDR string `json:"localInnerCidr"`
+	RemoteInner    string `json:"remoteInner"`
+	MTU            int    `json:"mtu"`
 }
 
 // ChainLinkIngress mirrors ChainLinkIngress in shared/transport.ts.
@@ -546,13 +564,14 @@ type UserStats struct {
 	BytesOut int64  `json:"bytesOut"`
 	// Cumulative=true means THIS user's counters are cumulative-since-core-start
 	// (the producing adapter does a non-destructive read: xray / sing-box); false
-	// or omitted means they are already per-poll deltas (awg / hysteria / ss /
+	// means they are already per-poll deltas (awg / hysteria / ss /
 	// mtproto). Set per-user so a node running BOTH a cumulative and a delta core
 	// reports each user correctly. Previously only the response-level Cumulative
 	// below existed, so a mixed node OR'd to true and the panel snapshot-deltaed
 	// the delta-core users down to ~zero (traffic under-count). Older panels
 	// ignore this field and fall back to the response-level flag.
-	Cumulative bool `json:"cumulative,omitempty"`
+	// Send false explicitly even when no cumulative adapter has users.
+	Cumulative bool `json:"cumulative"`
 	// Protocol is the Name() of the adapter that reported this entry, i.e. the
 	// protocol of the inbound the user came through (25.09), read per entry
 	// rather than off the node's label. The panel reads online from bytes alone
@@ -694,6 +713,10 @@ type CoreStatus struct {
 	// must say "unknown", never "does not render it".
 	RendersPolicy *bool `json:"rendersPolicy,omitempty"`
 	RendersDns    *bool `json:"rendersDns,omitempty"`
+	// RendersSockopt: this core draws an inbound's tcpUserTimeout and TCP keepalive
+	// options. Only xray reports it. Absent means the agent predates the field or
+	// the core has nothing to say, which is NOT false: "unknown" on the screen.
+	RendersSockopt *bool `json:"rendersSockopt,omitempty"`
 	// Restarts is present only for cores that supervise a real process. See
 	// CoreRestartsDto: absent means "this agent/core doesn't report", which is
 	// NOT the same as zero.
@@ -810,9 +833,19 @@ type ChainStatusDto struct {
 	ReservedPorts []ReservedPortDto `json:"reservedPorts"`
 }
 
+type CoreInstallations struct {
+	Version    int    `json:"version"`
+	WebVersion string `json:"webVersion,omitempty"`
+}
+
 type HealthcheckResponse struct {
-	Status string       `json:"status"`
-	Cores  []CoreStatus `json:"cores"`
+	GRETunnelV1        bool               `json:"greTunnelV1,omitempty"`
+	GREApplyV1         bool               `json:"greApplyV1,omitempty"`
+	GRERenewalV1       bool               `json:"greRenewalV1,omitempty"`
+	GREMultiProtocolV1 bool               `json:"greMultiProtocolV1,omitempty"`
+	CoreInstallations  *CoreInstallations `json:"coreInstallations,omitempty"`
+	Status             string             `json:"status"`
+	Cores              []CoreStatus       `json:"cores"`
 	// The chain process, absent when this node has none. A pointer so absence
 	// is a state: nil means "no chain here", which is every node until the
 	// panel starts sending the chain block, and stays true afterwards for
@@ -828,7 +861,8 @@ type HealthcheckResponse struct {
 	Arch string `json:"arch,omitempty"`
 	// The geo directory. Absent only from an agent older than the field (or
 	// one built without a geo directory); an agent that has one always says.
-	Geo *GeoStatusDto `json:"geo,omitempty"`
+	Geo               *GeoStatusDto `json:"geo,omitempty"`
+	GeoRestorePending bool          `json:"geoRestorePending,omitempty"`
 	// Why the NODE is degraded when the cause is the machine and not a core or
 	// the chain: today only ResolverDownReason (E37). Empty otherwise.
 	Reason string `json:"reason,omitempty"`

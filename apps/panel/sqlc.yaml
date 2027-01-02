@@ -1,0 +1,610 @@
+# db/public.sql is generated from the Go-migrated PostgreSQL 16 schema
+# by scripts/ops/go-public-schema.py. CI checks it and the sqlc outputs for drift.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/access/auth/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/access/auth/sqlcgen
+        sql_package: pgx/v5
+  # The reads of C2 take uuid and time as Go types and NULL as a nil pointer, which
+  # is what the answers need; auth keeps pgtype as it was written.
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/routepolicies/queries.sql
+    gen:
+      go: &reads
+        package: sqlcgen
+        out: internal/routing/routepolicies/sqlcgen
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: time
+              type: Time
+              pointer: true
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/srr/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/srr/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/routingpresets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/routingpresets/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/namedoutbounds/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/namedoutbounds/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/topology/nodepolicies/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/nodepolicies/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/topology/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/squads/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/squads/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/fleet/contract/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/topology/00001_gre_links.sql
+      - internal/platform/schema/migrations/topology/00002_gre_attempts.sql
+    queries: internal/topology/cascades/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/topology/cascades/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/bindings/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/catalog/bindings/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/catalog/contract/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
+      - internal/platform/schema/migrations/provisioning/00011_awg_device_psk.sql
+    queries: internal/subscribers/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/touches.sql
+    gen:
+      go:
+        <<: *reads
+        package: touchgen
+        omit_unused_structs: true
+        out: internal/subscribers/contract/touch/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/delivery/00001_journal_streams.sql
+      - internal/platform/schema/migrations/delivery/00002_journal_gaps.sql
+    queries: internal/delivery/journal/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/delivery/journal/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/delivery/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/users/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/users/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/metering/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/routing/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/platform/appsettings/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/platform/appsettings/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/memberships/00001_entry_roster_epochs.sql
+      - internal/platform/schema/migrations/memberships/00002_inbound_retirements.sql
+    queries: internal/provisioning/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/provisioning/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/snapshot/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/delivery/snapshot/sqlcgen
+        sql_package: pgx/v5
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/devices/queries.sql
+    gen:
+      go:
+        <<: *reads
+        out: internal/subscribers/devices/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/journal/contract/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/journal/contract/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/journal/audit/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/journal/audit/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/overview/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/contract/overview/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/contract/insights/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/contract/insights/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/subscribers/contract/insights/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/contract/insights/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/metering/contract/observations/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/observations/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/platform/appsettings/policy/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/platform/appsettings/policy/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/access/tokens/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/access/tokens/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/nodecreate/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/nodecreate/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/nodeticket/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/nodeticket/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/nodematerial/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/nodematerial/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/delivery/templates/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/delivery/templates/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/profilecreate/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/profilecreate/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/hostcreate/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/hostcreate/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/metering/00001_node_counter_snapshots.sql
+    queries: internal/metering/contract/statspoll/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/metering/contract/statspoll/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/profilehistory/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/profilehistory/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/subscribers/00001_traffic_reset_windows.sql
+      - internal/platform/schema/migrations/subscribers/00003_traffic_calendar_reset_times.sql
+    queries: internal/subscribers/users/resetwindow/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/users/resetwindow/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/catalog/recipes/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/catalog/recipes/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/corereleases/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/corereleases/sqlcgen
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/rulesets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/routing/rulesets/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/routing/geosets/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/routing/geosets/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/subscribers/00002_orphan_reconcile_receipts.sql
+      - internal/platform/schema/migrations/subscribers/00004_cutover_reconcile_receipts.sql
+    queries: internal/subscribers/users/orphan/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/users/orphan/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/heartbeat/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/heartbeat/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/views/queues/river_schema.sql
+    queries: internal/views/queues/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/views/queues/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/memberships/00001_entry_roster_epochs.sql
+      - internal/platform/schema/migrations/memberships/00003_near_limits_receipts.sql
+    queries: internal/alerts/webhooks/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/alerts/webhooks/sqlcgen
+
+  - engine: postgresql
+    schema: db/public.sql
+    queries: internal/fleet/coreinstall/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/coreinstall/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/fleet/00001_address_inventory.sql
+    queries: internal/fleet/contract/addressinventory/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/fleet/contract/addressinventory/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00001_exit_leases.sql
+      - internal/platform/schema/migrations/provisioning/00002_shared_exit_pools.sql
+      - internal/platform/schema/migrations/provisioning/00014_exit_lease_pairs.sql
+      - internal/platform/schema/migrations/provisioning/00015_awg_peer_grants.sql
+      - internal/platform/schema/migrations/provisioning/00018_dedicated_cascades.sql
+      - internal/platform/schema/migrations/provisioning/00020_dedicated_preview.sql
+      - internal/platform/schema/migrations/provisioning/00021_exit_node_key.sql
+      - internal/platform/schema/migrations/provisioning/00022_dedicated_addresses.sql
+      - internal/platform/schema/migrations/provisioning/00028_region_exit_claims.sql
+    queries: internal/provisioning/exitrights/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/exitrights/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/subscribers/00005_product_access.sql
+      - internal/platform/schema/migrations/subscribers/00006_product_access_personal_receipts.sql
+      - internal/platform/schema/migrations/provisioning/00001_exit_leases.sql
+      - internal/platform/schema/migrations/provisioning/00002_shared_exit_pools.sql
+    queries: internal/subscribers/contract/productaccess/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/subscribers/contract/productaccess/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00004_ip_checks.sql
+      - internal/platform/schema/migrations/provisioning/00005_ip_check_expectations.sql
+    queries: internal/provisioning/ipchecks/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/ipchecks/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00003_native_gre_journal.sql
+      - internal/platform/schema/migrations/provisioning/00013_native_gre_awg.sql
+      - internal/platform/schema/migrations/provisioning/00016_native_gre_pairs.sql
+    queries: internal/provisioning/nativegre/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/nativegre/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
+      - internal/platform/schema/migrations/provisioning/00007_awg_deliveries.sql
+      - internal/platform/schema/migrations/provisioning/00008_awg_delivery_checks.sql
+      - internal/platform/schema/migrations/provisioning/00009_awg_owner_issues.sql
+      - internal/platform/schema/migrations/provisioning/00010_awg_pending_revoke.sql
+      - internal/platform/schema/migrations/provisioning/00011_awg_device_psk.sql
+      - internal/platform/schema/migrations/provisioning/00012_awg_owner_version.sql
+      - internal/platform/schema/migrations/provisioning/00026_awg_device_leases.sql
+      - internal/platform/schema/migrations/provisioning/00027_awg_binding_protocols.sql
+    queries: internal/provisioning/awgdevices/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/awgdevices/sqlcgen
+
+  - engine: postgresql
+    schema:
+      - db/public.sql
+      - internal/platform/schema/migrations/provisioning/00001_exit_leases.sql
+      - internal/platform/schema/migrations/provisioning/00003_native_gre_journal.sql
+      - internal/platform/schema/migrations/provisioning/00006_awg_devices.sql
+      - internal/platform/schema/migrations/provisioning/00007_awg_deliveries.sql
+      - internal/platform/schema/migrations/provisioning/00013_native_gre_awg.sql
+      - internal/platform/schema/migrations/provisioning/00015_awg_peer_grants.sql
+      - internal/platform/schema/migrations/provisioning/00016_native_gre_pairs.sql
+      - internal/platform/schema/migrations/provisioning/00017_awg_port_reservations.sql
+      - internal/platform/schema/migrations/provisioning/00029_awg_port_cleanup.sql
+      - internal/platform/schema/migrations/provisioning/00030_awg_port_activation.sql
+      - internal/platform/schema/migrations/provisioning/00031_awg_port_cleanup_queue.sql
+    queries: internal/provisioning/awgports/queries.sql
+    gen:
+      go:
+        <<: *reads
+        omit_unused_structs: true
+        out: internal/provisioning/awgports/sqlcgen

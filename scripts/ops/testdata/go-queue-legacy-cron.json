@@ -1,0 +1,25 @@
+{
+  "source": "c036f810:apps/panel-backend/src/modules/scheduler/cron-jobs.ts",
+  "schedules": {
+    "reset-traffic-daily": "5 0 * * *",
+    "reset-traffic-monthly-rolling": "10 0 * * *",
+    "reset-traffic-weekly": "15 0 * * 1",
+    "reset-traffic-monthly": "20 0 1 * *",
+    "review-find-expired": "*/30 * * * * *",
+    "review-find-exceeded-traffic": "*/45 * * * * *",
+    "node-healthcheck-poll": "*/30 * * * * *",
+    "node-metrics-poll": "*/15 * * * * *",
+    "torrent-observations": "15,45 * * * * *",
+    "node-stats-poll": "*/30 * * * * *",
+    "reconcile-orphan-users": "*/10 * * * *",
+    "prune-node-minute-traffic": "5 * * * *",
+    "prune-history": "30 3 * * *",
+    "alert-near-expiry": "0 9 * * *",
+    "xray-release-import": "*/10 * * * *",
+    "reconcile-core-installations": "* * * * *",
+    "core-release-import": "*/10 * * * *",
+    "geo-url-refresh": "*/10 * * * *",
+    "node-cert-renew": "20 * * * *",
+    "node-drawing-check": "40 * * * *"
+  }
+}

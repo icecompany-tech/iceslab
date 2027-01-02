@@ -1,0 +1,21 @@
+.line, .actions, .chips { display:flex; align-items:center; gap:var(--spacing-2); flex-wrap:wrap; }
+.line { justify-content:space-between; }
+.line h1, .card h2 { margin:0; }
+.line h1 { font-size:var(--text-profile-heading); }
+.card h2 { font-size:var(--text-title); }
+.columns { display:grid; grid-template-columns:minmax(0, 1fr) minmax(var(--size-popover-list), var(--size-host-details)); align-items:start; gap:var(--spacing-5); margin-top:var(--text-title); }
+.fields { display:grid; gap:var(--spacing-5); min-inline-size:0; margin:0; border:0; padding:0; }
+.card { min-width:0; padding:var(--spacing-5); background:var(--color-surface); border:var(--border-hairline) solid var(--color-border); border-radius:var(--radius-lg); display:grid; gap:var(--spacing-3); }
+.note { margin:0; font-size:var(--text-sm); color:var(--color-text-muted); }
+.unsaved { color:var(--color-amber); }
+.appearance { display:grid; grid-template-columns:minmax(0, 2fr) minmax(var(--size-node-search), 1fr); gap:var(--spacing-3); }
+.card textarea { width:100%; resize:vertical; border-radius:var(--spacing-2); border:var(--border-hairline) solid var(--color-border); padding:var(--spacing-2-5); background:var(--color-bg); color:inherit; font-family:inherit; font-size:inherit; }
+.apps label { display:grid; grid-template-columns:auto minmax(calc(var(--spacing-6) * 4), 1fr) 2fr; gap:var(--spacing-2-5); align-items:center; padding:var(--spacing-2) 0; border-top:var(--border-hairline) solid var(--color-border); }
+.apps input { margin:0; }
+.apps small { color:var(--color-text-muted); overflow-wrap:anywhere; }
+.frame { height:calc(var(--spacing-10) * 16); overflow:hidden; border:var(--border-hairline) solid var(--color-border); border-radius:var(--radius-lg); display:grid; align-items:center; min-width:0; }
+.frame iframe { height:100%; width:100%; border:0; display:block; }
+.open { display:block; text-align:center; padding:var(--spacing-2); border-radius:var(--radius-md); border:var(--border-hairline) solid var(--color-border); color:inherit; text-decoration:none; }
+.open:hover { text-decoration:underline; }
+@container (max-width: 800px) { .columns { grid-template-columns:minmax(0, 1fr); } }
+@container (max-width: 430px) { .appearance { grid-template-columns:minmax(0, 1fr); } .card { padding:var(--radius-lg); } }

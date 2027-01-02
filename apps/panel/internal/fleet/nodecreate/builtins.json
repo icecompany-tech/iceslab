@@ -1,0 +1,178 @@
+{
+  "xray": {
+    "pinned": "26.3.27",
+    "ceiling": "26.7.28",
+    "knownBad": [
+      {
+        "from": "26.9.8"
+      }
+    ],
+    "releases": [
+      {
+        "version": "26.3.27",
+        "tag": "v26.3.27",
+        "assets": {
+          "amd64": {
+            "file": "Xray-linux-64.zip",
+            "sha256": "23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae"
+          },
+          "arm64": {
+            "file": "Xray-linux-arm64-v8a.zip",
+            "sha256": "4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c"
+          },
+          "armv7": {
+            "file": "Xray-linux-arm32-v7a.zip",
+            "sha256": "c7265ae13c63ca0241a037df4ef960ad37938c8a67d984cc08834b2cfdf5654b"
+          }
+        }
+      }
+    ]
+  },
+  "singbox": {
+    "pinned": "1.13.14",
+    "ceiling": null,
+    "knownBad": [],
+    "releases": [
+      {
+        "version": "1.13.14",
+        "tag": "core-singbox-v1.13.14",
+        "repo": "icecompany-tech/core-builds",
+        "assets": {
+          "amd64": {
+            "file": "sing-box-1.13.14-iceslab-linux-amd64.tar.gz",
+            "sha256": "8c982dfa05d5d2bf508a3e282fa3cceb22b0d6e7993b845f4e82df32660ae19e"
+          },
+          "arm64": {
+            "file": "sing-box-1.13.14-iceslab-linux-arm64.tar.gz",
+            "sha256": "fe2d649ed6e8f6caad76fbfb88dad6c776a4ada0a50f24d72fc2c849dd56585d"
+          },
+          "armv7": {
+            "file": "sing-box-1.13.14-iceslab-linux-armv7.tar.gz",
+            "sha256": "8df14db0c67735b76e49da9e614d4973e9ea9a4eeb3610de38e05ab8e01c3d11"
+          }
+        }
+      }
+    ]
+  },
+  "hysteria": {
+    "pinned": "2.12.3",
+    "ceiling": null,
+    "knownBad": [],
+    "releases": [
+      {
+        "version": "2.12.3",
+        "tag": "app/v2.12.3",
+        "assets": {
+          "amd64": {
+            "file": "hysteria-linux-amd64",
+            "sha256": "8c7a68a906998b747a0db87586e364f995fbfddb95693ae6e2fdb68a6e920d3e"
+          },
+          "arm64": {
+            "file": "hysteria-linux-arm64",
+            "sha256": "c8dc653c3ba0a28d29a26b8fa52d2086f27c0927afddce95c09965e7174e78b0"
+          },
+          "armv7": {
+            "file": "hysteria-linux-arm",
+            "sha256": "cc4bc596c2db473dd7ec1bbcc3cd10e0cb60302759facd95e0be73bc8751e110"
+          }
+        }
+      }
+    ]
+  },
+  "amneziawg-module": {
+    "pinned": "3.1.20260906",
+    "ceiling": null,
+    "knownBad": [
+      {
+        "from": "2",
+        "before": "3"
+      }
+    ],
+    "releases": [
+      {
+        "version": "3.1.20260906",
+        "tag": "v3.1.20260906",
+        "commit": "4569c4c67f3a57414969260cafbbd04694fbaae0"
+      },
+      {
+        "version": "1.0.20260611",
+        "tag": "v1.0.20260611",
+        "commit": "2a6e1a02ac024f54a23e18f894a279b7f870b8fb"
+      }
+    ]
+  },
+  "amneziawg-tools": {
+    "pinned": "3.1.20260812",
+    "ceiling": null,
+    "knownBad": [
+      {
+        "from": "2",
+        "before": "3"
+      }
+    ],
+    "releases": [
+      {
+        "version": "3.1.20260812",
+        "tag": "v3.1.20260812",
+        "commit": "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843"
+      },
+      {
+        "version": "1.0.20260618-2",
+        "tag": "v1.0.20260618-2",
+        "commit": "61e741780e8465a67a7d7fb6cffe14a8a15d624a"
+      }
+    ]
+  },
+  "mtg": {
+    "pinned": "2.2.8",
+    "ceiling": null,
+    "knownBad": [],
+    "releases": [
+      {
+        "version": "2.2.8",
+        "tag": "v2.2.8",
+        "assets": {
+          "amd64": {
+            "file": "mtg-2.2.8-linux-amd64.tar.gz",
+            "sha256": "7ef19d079d85f4e00d4f8334ec1f3f3c8718e3d0ed1f3109ea9a8673138a2102"
+          },
+          "arm64": {
+            "file": "mtg-2.2.8-linux-arm64.tar.gz",
+            "sha256": "562a94dd4cafcb8f179b76cfeafb76da12747c8e230bc76235bf8746cc189644"
+          },
+          "armv7": {
+            "file": "mtg-2.2.8-linux-armv7.tar.gz",
+            "sha256": "494ee3794ed00201e5333b478236ce2f434b33f2d3445f227debe9fc386bbef0"
+          }
+        }
+      }
+    ]
+  },
+  "mita": {
+    "pinned": "3.37.0",
+    "ceiling": null,
+    "knownBad": [],
+    "releases": [
+      {
+        "version": "3.37.0",
+        "tag": "v3.37.0",
+        "assets": {
+          "amd64": {
+            "file": "mita_3.37.0_amd64.deb",
+            "sha256": "22248dc1568280a8b1bdaf55051a59b3d64ac1edb4ec4918e3925088f78a35de"
+          },
+          "arm64": {
+            "file": "mita_3.37.0_arm64.deb",
+            "sha256": "d82a7d3c76e8dad42c2736955c5c08ad7ad8f99cafefe2ef4cd1f497ec8d3caa"
+          }
+        }
+      }
+    ]
+  },
+  "caddy-naive": {
+    "pinned": null,
+    "ceiling": null,
+    "knownBad": [],
+    "releases": []
+  }
+}

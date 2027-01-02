@@ -24,7 +24,7 @@ func TestAnAgentWithNothingConfiguredReportsSevenEnginesAllAbsent(t *testing.T) 
 	t.Setenv("AMNEZIAWG_BIN", filepath.Join(nowhere, "awg"))
 	t.Setenv("CADDY_NAIVE_BIN", filepath.Join(nowhere, "caddy-naive"))
 
-	adapters := buildAdapters(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	adapters := buildAdapters(slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 
 	var engines []string
 	for _, a := range adapters {
@@ -59,7 +59,7 @@ func TestEveryRealCoreAnswersItsVersion(t *testing.T) {
 	t.Setenv("SINGBOX_BINARY", "/nonexistent/sing-box")
 	t.Setenv("MTG_BINARY", "/nonexistent/mtg")
 	t.Setenv("MITA_BINARY", "/nonexistent/mita")
-	for _, a := range buildAdapters(logger) {
+	for _, a := range buildAdapters(logger, nil) {
 		_, versioned := a.(core.Versioner)
 		if core.IsAbsent(a) {
 			if versioned {

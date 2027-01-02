@@ -56,7 +56,7 @@ func tagSuffix(id string) string {
 // renderAll draws every held inbound into one config.
 func (a *Adapter) renderAll(certPath, keyPath, statsListen string, held []heldInbound, users map[string]userEntry) ([]byte, error) {
 	var base map[string]any
-	var inbounds []any
+	inbounds := make([]any, 0)
 	statsUsers := map[string]bool{}
 	ssmServers := map[string]any{}
 	var ssmService map[string]any

@@ -48,20 +48,18 @@ const restartResetWindow = 60 * time.Second
 // "users complain while the panel stays green".
 const defaultMemoryCheckInterval = 30 * time.Second
 
-// var, not const, purely so tests can shrink the windows; production code never
-// assigns to these.
-var (
-	// memoryBreachesToRestart: consecutive over-limit samples before we act.
+const (
+	// Consecutive over-limit samples before restarting.
 	// One sample can catch a transient spike (a burst of connections being
 	// set up); two spaced by the check interval means it actually settled
 	// above the line.
-	memoryBreachesToRestart = 2
-	// memoryMinUptime: a process younger than this is never memory-killed.
+	defaultMemoryBreachesToRestart = 2
+	// A process younger than this is never memory-killed.
 	// Guards the one way this can go badly wrong - a limit set below the
 	// core's normal footprint would otherwise produce an endless
 	// kill/respawn storm. With this, the worst case is one restart per
-	// memoryMinUptime, and the log says the limit is too low.
-	memoryMinUptime = 5 * time.Minute
+	// this interval, and the log says the limit is too low.
+	defaultMemoryMinUptime = 5 * time.Minute
 )
 
 // RestartReason labels why the supervisor respawned the core. Reported to the
@@ -113,7 +111,7 @@ type Config struct {
 	RestartBackoff time.Duration
 
 	// MemoryLimitBytes arms the memory watchdog when > 0: the process is
-	// restarted once its RSS stays above this for memoryBreachesToRestart
+	// restarted once its RSS stays above this for the configured number of
 	// consecutive samples. Callers derive it as a PERCENTAGE of host RAM
 	// rather than an absolute number, so the same agent build behaves
 	// sensibly on a 1 GB and a 32 GB box.
@@ -132,7 +130,12 @@ type Config struct {
 	// platform default (/proc/<pid>/statm on Linux). Tests inject a fake to
 	// drive the watchdog without a real memory hog.
 	ReadRSS func(pid int) (uint64, error)
-	// OnRestart is called just before each respawn (and never for a Stop).
+	// BeforeSpawn can reject a start, including a supervisor retry after
+	// backoff. It runs under the subprocess lock immediately before exec.
+	// It must not call methods on this Subprocess or wait for its owner.
+	BeforeSpawn func(context.Context) error
+	// OnRestart is called before the backoff of a scheduled respawn (and
+	// never for a Stop).
 	// Optional. Must not block: it runs on the watcher goroutine.
 	OnRestart func(RestartEvent)
 }
@@ -150,6 +153,10 @@ type Config struct {
 //     final time for `exited` so we never leak the watcher.
 type Subprocess struct {
 	cfg Config
+
+	// Set before the first Start and kept unchanged across respawns.
+	memoryBreachesToRestart int
+	memoryMinUptime         time.Duration
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
@@ -174,7 +181,11 @@ type Subprocess struct {
 
 // New builds a Subprocess; nothing is spawned until Start is called.
 func New(cfg Config) *Subprocess {
-	return &Subprocess{cfg: cfg}
+	return &Subprocess{
+		cfg:                     cfg,
+		memoryBreachesToRestart: defaultMemoryBreachesToRestart,
+		memoryMinUptime:         defaultMemoryMinUptime,
+	}
 }
 
 // Start spawns the process. Stdout/stderr are streamed line-by-line into the
@@ -219,6 +230,11 @@ func (s *Subprocess) spawnLocked(ctx context.Context) error {
 	// (and any restartMu held across it). WaitDelay forces the pipes closed +
 	// kills leftovers after the grace period so Wait always returns.
 	cmd.WaitDelay = StopGracePeriod
+	if check := s.cfg.BeforeSpawn; check != nil {
+		if err := check(ctx); err != nil {
+			return fmt.Errorf("check %s before spawn: %w", s.cfg.Name, err)
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("spawn %s: %w", s.cfg.Name, err)
 	}
@@ -419,13 +435,13 @@ func (s *Subprocess) watchMemory(cmd *exec.Cmd, exited chan struct{}, ctx contex
 			continue
 		}
 		breaches++
-		if breaches < memoryBreachesToRestart {
+		if breaches < s.memoryBreachesToRestart {
 			s.cfg.Logger.Warn(s.cfg.Name+" memory above ceiling",
 				"rssBytes", rss, "limitBytes", limit,
-				"breach", breaches, "needed", memoryBreachesToRestart)
+				"breach", breaches, "needed", s.memoryBreachesToRestart)
 			continue
 		}
-		if uptime := time.Since(spawnedAt); uptime < memoryMinUptime {
+		if uptime := time.Since(spawnedAt); uptime < s.memoryMinUptime {
 			// Over the ceiling this soon after a start means the ceiling is
 			// below the core's normal footprint. Restarting would just storm.
 			s.cfg.Logger.Error(s.cfg.Name+" memory above ceiling right after start, NOT restarting "+
@@ -516,6 +532,16 @@ func (s *Subprocess) Stop(_ context.Context) error {
 		<-exited
 		return fmt.Errorf("%s did not stop within %s, killed", s.cfg.Name, StopGracePeriod)
 	}
+}
+
+// PID identifies the currently spawned child for a process-scoped operator confirmation.
+func (s *Subprocess) PID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cmd == nil || s.cmd.Process == nil {
+		return 0
+	}
+	return s.cmd.Process.Pid
 }
 
 // Running reports whether the process has been started and has not exited.

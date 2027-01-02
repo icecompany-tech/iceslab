@@ -1,0 +1,39 @@
+# GHCR-only override for docker-compose.go.yml.
+# Use backend, frontend and sub digests verified against the same commit.
+# The node image belongs on a separate host. The base file supports local builds.
+x-ghcr-backend: &ghcr-backend "${GO_PANEL_IMAGE:?run go-images.sh first}"
+x-ghcr-web: &ghcr-web "${GO_WEB_IMAGE:?run go-images.sh first}"
+x-ghcr-sub: &ghcr-sub "${GO_SUB_IMAGE:?run go-images.sh first}"
+
+services:
+  postgres:
+    pull_policy: never
+  redis:
+    pull_policy: never
+  migrate:
+    image: *ghcr-backend
+    build: !reset null
+    pull_policy: never
+  api:
+    image: *ghcr-backend
+    pull_policy: never
+  sub:
+    image: *ghcr-sub
+    build: !reset null
+    pull_policy: never
+  frontend:
+    image: *ghcr-web
+    build: !reset null
+    pull_policy: never
+  memberships:
+    image: *ghcr-backend
+    pull_policy: never
+  scheduler:
+    image: *ghcr-backend
+    pull_policy: never
+  geo:
+    image: *ghcr-backend
+    pull_policy: never
+  notifications:
+    image: *ghcr-backend
+    pull_policy: never

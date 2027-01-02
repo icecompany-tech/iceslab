@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,11 +151,48 @@ test('9b. блок бинарей агента: четыре файла тега
   assert.match(b, /openssl pkeyutl -verify -pubin -inkey primary\.pub -rawin/);
 });
 
-test('10. имена образов те же, что публикует job docker в ci.yml', () => {
+test('10. будущие образы имеют четыре имени, исторический rc.1 не переписывается', () => {
   const ci = readFileSync(join(here, '..', 'workflows', 'ci.yml'), 'utf8');
   const matrix = ci.slice(ci.indexOf('  docker:'), ci.indexOf('    steps:', ci.indexOf('  docker:')));
-  const names = [...matrix.matchAll(/- name: (iceslab-[a-z]+)/g)].map((m) => m[1]);
-  assert.deepEqual(names, IMAGES);
+  const names = [...matrix.matchAll(/- name: (iceslab-[a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual(names, ['iceslab-backend', 'iceslab-frontend', 'iceslab-node', 'iceslab-sub']);
+  assert.deepEqual(IMAGES, ['iceslab-backend', 'iceslab-frontend', 'iceslab-node', 'iceslab-sub']);
+  const rc = imageBlock('v0.4.0-rc.1', 'abcdef1234567', 'icecompany-tech');
+  assert.match(rc, /iceslab-panel:0\.4\.0-rc\.1\n/);
+  assert.doesNotMatch(rc, /iceslab-(backend|frontend):/);
+  assert.match(rc, /not moved/);
+  const future = imageBlock('v0.4.0', 'abcdef1234567', 'icecompany-tech');
+  for (const name of IMAGES) assert.match(future, new RegExp(`${name}:0\\.4\\.0\\n`));
+  assert.doesNotMatch(future, /iceslab-(panel|panel-web):/);
+});
+
+test('curated RC publishes both languages and leaves the stable channel alone', () => {
+  const { dir, g, commit } = repo();
+  const tag = 'v0.4.0-rc.1';
+  const notes = join(dir, '.github', 'release-notes');
+  mkdirSync(notes, { recursive: true });
+  const file = tag + '.md';
+  writeFileSync(join(notes, file), readFileSync(join(here, '..', 'release-notes', file)));
+  commit();
+  g('tag', 'v0.3.1');
+  commit();
+  g('tag', tag);
+  const out = join(dir, 'notes.md');
+  const flags = execFileSync(process.execPath, [join(here, 'release-notes.mjs'), tag, out], {
+    cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: '' },
+  });
+  assert.match(flags, /prerelease=true/);
+  assert.match(flags, /latest=false/);
+  const body = readFileSync(out, 'utf8');
+  assert.match(body, /Что изменилось/);
+  assert.match(body, /What changed/);
+  assert.match(body, /iceslab-panel:0\.4\.0-rc\.1/);
+  assert.doesNotMatch(body, /<!-- curated -->|[\u2013\u2014]/);
+  assert.match(body, /<details>\s*<summary>На русском<\/summary>[\s\S]*<\/details>/);
+  assert.deepEqual(body.match(/^## .+$/gm), [
+    '## What changed', '## Fixed', '## Upgrading', '## Known limitations',
+    '## Changes since v0.3.1', '## Container images', '## Node agent binaries',
+  ]);
 });
 
 test('11. скрипт целиком: мусорный тег отказывает до git и до сети', () => {

@@ -63,7 +63,7 @@ func buildPolicyRules(rules []dto.NodePolicyRule) ([]any, error) {
 		// panel's entry gate); the rest go on down the list. Above the doors
 		// with no user, the rule took a squad the cascade was switched off
 		// for into it. Empty never reaches here (fitCascadeExits).
-		if r.Action.Kind == dto.PolicyActionCascade && len(r.Action.Users) > 0 {
+		if (r.Action.Kind == dto.PolicyActionCascade || r.Action.Kind == dto.PolicyActionBlockUsers) && len(r.Action.Users) > 0 {
 			rule["user"] = r.Action.Users
 		}
 		out = append(out, rule)
@@ -146,6 +146,16 @@ func policyOutboundTag(a dto.NodePolicyAction) (string, error) {
 	case dto.PolicyActionDirect:
 		return "direct", nil
 	case dto.PolicyActionBlock:
+		return "blocked", nil
+	case dto.PolicyActionBlockUsers:
+		if a.Exit != "" || len(a.Users) == 0 {
+			return "", errors.New("scoped denial needs users and no exit")
+		}
+		for _, user := range a.Users {
+			if !canonicalSourceUUID(user) {
+				return "", errors.New("scoped denial has invalid user")
+			}
+		}
 		return "blocked", nil
 	case dto.PolicyActionWarp:
 		return "warp", nil
@@ -279,6 +289,15 @@ type InboundConfig struct {
 	// connection. false (default) keeps the single-stream behaviour.
 	GrpcMultiMode bool
 
+	// Bk-170: the listening socket's options, on any transport (streamSettings.
+	// sockopt, read off Xray-core v26.3.27, transport/internet/system_listener.go
+	// and sockopt_linux.go). Zero leaves the core defaults on transports
+	// other than XHTTP, whose server sockets require fixed values.
+	// TCPUserTimeout is in milliseconds, the two keepalive values in seconds.
+	TCPUserTimeout       int
+	TCPKeepAliveIdle     int
+	TCPKeepAliveInterval int
+
 	// Warp is the optional Cloudflare WARP egress (per-node egress v1). When
 	// non-nil, renderConfig adds a `wireguard` outbound to WARP and routes this
 	// inbound's user traffic through it instead of `direct`. nil = direct egress
@@ -324,6 +343,21 @@ func (c *InboundConfig) withDefaults() InboundConfig {
 	// xray rejected clients with "client flow is empty" because the server
 	// account had Vision flow set while the client (xhttp transport)
 	// connected without it. Trust the panel-side value as-is.
+
+	// Existing profiles may omit all or some socket options. Keep explicit
+	// values so the final check can refuse conflicts instead of hiding them.
+	if isXHTTP(out.Network) {
+		out.Network = "xhttp"
+		if out.TCPUserTimeout == 0 {
+			out.TCPUserTimeout = xhttpUserTimeout
+		}
+		if out.TCPKeepAliveIdle == 0 {
+			out.TCPKeepAliveIdle = xhttpKeepAliveIdle
+		}
+		if out.TCPKeepAliveInterval == 0 {
+			out.TCPKeepAliveInterval = xhttpKeepAliveInterval
+		}
+	}
 	if out.ApiPort == 0 {
 		out.ApiPort = 8080
 	}
@@ -486,6 +520,8 @@ type xrayClient struct {
 	// comma-joined, so the struct stays comparable. Empty is every inbound,
 	// what a panel that names none means (A-022).
 	Inbounds string `json:"-"`
+	// SourceIPv4 is an explicitly configured local egress IP for one binding.
+	SourceIPv4 string `json:"-"`
 }
 
 // servesOn: the user belongs on this inbound.
@@ -575,9 +611,9 @@ var (
 // the legacy drawing, and the rule would point at an outbound the config does
 // not have: `xray -test` then refuses the whole push, the users' inbounds with
 // it. So the name the panel sent is kept when it is drawn, swapped for the
-// same direction's other name when that one is, and the rule is dropped when
-// neither is, as the panel drops a rule into a direction the node does not
-// dial. The other actions pass untouched.
+// same direction's other name when that one is. If neither is drawn,
+// keep an explicit user scope closed at this position in the rule list.
+// Legacy rules without a user list retain the original omission behaviour.
 //
 // It returns the rules it left out too (A-232): the render logs them and hands
 // them to the node's report from this one call, so the journal, the report and
@@ -614,6 +650,13 @@ func fitCascadeExits(rules []dto.NodePolicyRule, cascade *CascadeFragments) ([]d
 		if other == "" || !drawn[other] {
 			n, _ := strconv.Atoi(direction)
 			dropped = append(dropped, dto.PolicyNotDrawn{Exit: r.Action.Exit, Direction: n})
+			if len(r.Action.Users) > 0 {
+				// Retain the match and user gate. Changing the action kind to
+				// block would lose its user condition in buildPolicyRules.
+				// This local copy is for the current render only.
+				r.Action.Exit = "blocked"
+				out = append(out, r)
+			}
 			continue
 		}
 		r.Action.Exit = other
@@ -628,7 +671,7 @@ func logDroppedCascadeRules(dropped []dto.PolicyNotDrawn) {
 		// render knows the rule did not make it into the config. The render is
 		// pure and has no logger of its own; the default one lands in the
 		// agent's journal. The node's report carries the same list.
-		slog.Default().Warn("xray: node policy rule into a cascade way out this config does not draw is left out",
+		slog.Default().Warn("xray: requested cascade exit is missing from the current drawing",
 			"exit", d.Exit, "direction", d.Direction)
 	}
 }
@@ -790,7 +833,7 @@ func renderMultiConfig(
 	policy []dto.NodePolicyRule,
 	dns *dto.DnsCfg,
 ) ([]byte, error) {
-	return renderMultiConfigInto(inboundCfgs, users, cascade, apiPort, policy, dns, nil)
+	return renderMultiConfigInto(inboundCfgs, users, cascade, apiPort, policy, dns, "", nil)
 }
 
 // renderMultiConfigInto is renderMultiConfig that also hands back, through
@@ -804,8 +847,13 @@ func renderMultiConfigInto(
 	apiPort int,
 	policy []dto.NodePolicyRule,
 	dns *dto.DnsCfg,
+	torrentWebhook string,
 	report **dto.PolicyDrawn,
 ) ([]byte, error) {
+	source, err := drawSourceEgress(inboundCfgs, users, cascade, policy)
+	if err != nil {
+		return nil, err
+	}
 	inbounds := make([]any, 0, len(inboundCfgs)+1)
 	seenTags := make(map[string]struct{}, len(inboundCfgs))
 	seenPorts := make(map[int]struct{}, len(inboundCfgs))
@@ -891,7 +939,12 @@ func renderMultiConfigInto(
 		map[string]any{"protocol": "dns", "tag": "dns-out"},
 		map[string]any{"protocol": "blackhole", "tag": "blocked"},
 	}
+	outbounds = append(outbounds, source.outbounds...)
 
+	torrentRule := map[string]any{"type": "field", "protocol": []string{"bittorrent"}, "outboundTag": "blocked"}
+	if torrentWebhook != "" {
+		torrentRule["webhook"] = map[string]any{"url": torrentWebhook}
+	}
 	rules := []any{
 		// Loopback management: api inbound traffic only ever talks
 		// to the api outbound (the StatsService).
@@ -900,6 +953,9 @@ func renderMultiConfigInto(
 			"inboundTag":  []string{"api-in"},
 			"outboundTag": "api",
 		},
+	}
+	rules = append(rules, source.dnsBlocks...)
+	rules = append(rules, []any{
 		// DNS hijack protection, route all DNS-protocol traffic to
 		// the dns-out outbound so the upstream resolver can't see the
 		// client's real IP.
@@ -913,17 +969,13 @@ func renderMultiConfigInto(
 		//     subscriber's torrenting can get the whole node nuked.
 		//   - SMTP (port 25): outbound mail abuse / spam, providers
 		//     blacklist the IP within hours.
-		map[string]any{
-			"type":        "field",
-			"protocol":    []string{"bittorrent"},
-			"outboundTag": "blocked",
-		},
+		torrentRule,
 		map[string]any{
 			"type":        "field",
 			"port":        "25",
 			"outboundTag": "blocked",
 		},
-	}
+	}...)
 
 	// The cascade fragments are two widths of rule in one list, and the policy
 	// goes between them. See cutCascadeRulesAtTheFirstDoor: the narrow ones (the
@@ -959,7 +1011,20 @@ func renderMultiConfigInto(
 	if err != nil {
 		return nil, err
 	}
+	// Only VLESS carries route values. SOCKS-only configurations may
+	// include dormant copies of legacy cascade rules.
+	for _, in := range inboundCfgs {
+		if userInboundProtocol(in) != "vless" {
+			continue
+		}
+		policyRules, cascadeDoors, err = gateEntryPolicy(policyRules, narrowCascadeRules, cascadeDoors, drawnOutboundTags(cascade))
+		if err != nil {
+			return nil, err
+		}
+		break
+	}
 	rules = append(rules, policyRules...)
+	rules = append(rules, source.routes...)
 
 	// C3: append cascade fragments. Order matters: cascade rules come AFTER the
 	// base block/dns rules so a cascade entry's catch-all (user traffic ->
@@ -1099,7 +1164,14 @@ func renderMultiConfigInto(
 	if cascade != nil && len(cascade.Observatory) > 0 {
 		doc["observatory"] = cascade.Observatory
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	blob, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := validateXHTTPSockopt(blob); err != nil {
+		return nil, err
+	}
+	return blob, nil
 }
 
 // userInboundEntry is one user-facing inbound as the full config carries it.
@@ -1319,6 +1391,10 @@ func buildStreamSettings(cfg InboundConfig) map[string]any {
 		}
 		stream["tlsSettings"] = tls
 	}
+	// XHTTP defaults have already been applied by withDefaults.
+	if sockopt := buildInboundSockopt(cfg); sockopt != nil {
+		stream["sockopt"] = sockopt
+	}
 
 	switch network {
 	case "raw", "":
@@ -1373,10 +1449,31 @@ func buildStreamSettings(cfg InboundConfig) map[string]any {
 			"congestion":       false,
 			"readBufferSize":   2,
 			"writeBufferSize":  2,
-			"header":           map[string]any{"type": "none"},
+			// Xray 26 rejects the obsolete header field even for type "none".
 		}
 	}
 	return stream
+}
+
+// buildInboundSockopt is the inbound's streamSettings.sockopt, or nil when none
+// of its values is set. Only a positive value is drawn: 0 means "as the core
+// does", and a negative keepalive means something else to xray (keepalive off),
+// which the panel does not offer and this does not pass on.
+func buildInboundSockopt(cfg InboundConfig) map[string]any {
+	sockopt := map[string]any{}
+	if cfg.TCPUserTimeout > 0 {
+		sockopt["tcpUserTimeout"] = cfg.TCPUserTimeout
+	}
+	if cfg.TCPKeepAliveIdle > 0 {
+		sockopt["tcpKeepAliveIdle"] = cfg.TCPKeepAliveIdle
+	}
+	if cfg.TCPKeepAliveInterval > 0 {
+		sockopt["tcpKeepAliveInterval"] = cfg.TCPKeepAliveInterval
+	}
+	if len(sockopt) == 0 {
+		return nil
+	}
+	return sockopt
 }
 
 // buildWarpOutbound renders the Cloudflare WARP wireguard outbound (tag "warp").

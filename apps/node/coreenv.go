@@ -29,7 +29,14 @@ func runCoreEnv(stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "core-env: %v\n", err)
 		return 1
 	}
-	lines, warnings := payload.CoreEnv(versions, core.MachineArch())
+	arch := core.MachineArch()
+	recipeLines, err := payload.DecodeRecipeEnv(strings.TrimSpace(string(raw)), arch)
+	if err != nil {
+		fmt.Fprintf(stderr, "core-env: %v\n", err)
+		return 1
+	}
+	lines, warnings := payload.CoreEnv(versions, arch)
+	lines = append(lines, recipeLines...)
 	for _, w := range warnings {
 		fmt.Fprintf(stderr, "core-env: %s\n", w)
 	}

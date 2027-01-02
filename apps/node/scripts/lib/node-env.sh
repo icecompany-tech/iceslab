@@ -193,3 +193,33 @@ node_env_done() {
     printf '[node-env] %s is %s; the agent sees it after: systemctl restart iceslab-node\n' "$name" "$what"
   fi
 }
+
+# A catalogue assignment names exact GitHub release bytes. A stale panel URL
+# or a missing architecture must never turn into an installation of the pin.
+node_catalog_file() {
+  env -u NODE_PAYLOAD /usr/local/bin/iceslab-node core-file "$@"
+}
+
+node_catalog_selection() {
+  local prefix="$1" receipt="$2" url_key="${1}_CATALOG_URL" sha_key="${1}_SHA256"
+  local version_key="${1}_VERSION" missing_key="${1}_CATALOG_UNAVAILABLE"
+  local saved_payload managed
+  local repin="get fresh installation data from the node page using a current node checkout"
+  [[ -z "${!missing_key:-}" ]] || fail "unavailable $prefix catalogue file; $repin"
+  if [[ -n "${!url_key:-}" ]]; then
+    [[ "${!sha_key:-}" =~ ^[a-f0-9]{64}$ && -n "${!version_key:-}" ]] || fail "missing $prefix version or SHA-256; $repin"
+    node_catalog_file check-url "${!url_key}" || fail "invalid GitHub release URL or outdated node; $repin"
+    return
+  fi
+  [[ -z "${!version_key:-}${!sha_key:-}" ]] || return 0
+  if [[ -f "$receipt" && "$(<"$receipt")" == catalog\ * ]]; then fail "$repin"; fi
+  saved_payload="$(node_env_value NODE_PAYLOAD)"
+  if [[ -n "$saved_payload" && -x /usr/local/bin/iceslab-node ]]; then
+    # The old URL can predate a reassignment. Read only the catalogue flag.
+    managed=$(printf '%s' "$saved_payload" |
+      env -u NODE_PAYLOAD timeout -k 2s 10s /usr/local/bin/iceslab-node core-env |
+      awk -F= -v prefix="$prefix" '$1==prefix "_CATALOG_URL" || $1==prefix "_CATALOG_UNAVAILABLE" { print "managed" }') ||
+      fail "could not read installed core choices; $repin"
+    [[ -z "$managed" ]] || fail "$repin"
+  fi
+}

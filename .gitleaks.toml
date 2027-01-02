@@ -31,6 +31,23 @@ paths = [
 ]
 
 regexes = [
+  # Public SHA-256 of the Xray 26.3.27 Linux amd64 ZIP in core-versions.catalog.json.
+  # Gitleaks interprets EXPECTED_XRAY_ZIP_SHA in the rehearsal as a JFrog token.
+  '''^23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae$''',
+  # Synthetic subscription-token fixtures used only to exercise stale-read rejection.
+  '''^synthetic_123$''',
+  '''^rotated_12345$''',
+  # Synthetic QR/subscription-card fixture identifier; it is not an access credential.
+  '''^fixture_123456789$''',
+  # Public SHA-256 of the pinned Xray 26.3.27 binary, not a secret.
+  '''^8255dd939c34cf966cc91517b6324dd3c8d0bcf49ffac8beca049a38c46845ed$''',
+  # Empty process IDs in test-go-stand-workers.sh (cb12f4ec). The generic
+  # API rule spans the newline after API_PID='' and captures the next name.
+  '''^SCHEDULER_PID=$''',
+
+  # SQL identifier in the historical poll lease UPSERT and its sqlc output.
+  # PostgreSQL EXCLUDED refers to the proposed row; no credential is stored here.
+  '''^lease_until=EXCLUDED\.lease_until$''',
   # CI placeholders. They are deliberately long enough to satisfy the config
   # validator's minimum length, which is exactly what makes them look like keys.
   '''ci-jwt-secret-must-be-at-least-32-chars-long''',

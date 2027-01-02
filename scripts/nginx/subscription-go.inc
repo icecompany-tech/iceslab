@@ -1,0 +1,10 @@
+proxy_pass https://$subscription_go;
+proxy_ssl_server_name on;
+proxy_ssl_verify on;
+proxy_ssl_verify_depth 5;
+proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+proxy_set_header Host $proxy_host;
+proxy_set_header Cookie "";
+proxy_set_header Authorization "";
+proxy_set_header Proxy-Authorization "";
+proxy_set_header Referer "";

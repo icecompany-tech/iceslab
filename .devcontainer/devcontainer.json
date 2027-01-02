@@ -1,8 +1,6 @@
 {
-  // Iceslab dev container. Pins the whole panel toolchain (Node 22, pnpm
-  // 10.33.2, Prisma, Go 1.22) inside one Linux image so `pnpm`, `prisma
-  // generate`, `tsc` and tests behave identically here, in CI and for every
-  // contributor - no Windows/WSL boundary, no POSIX-vs-CMD shim mismatch.
+  // Iceslab dev container. Pins the panel-web toolchain (Node 22, pnpm
+  // 10.33.2, Go 1.22) inside one Linux image so web and Go checks match CI.
   "name": "iceslab",
 
   // Reuse the existing dev stack (postgres / redis / postgres-test) and add an
@@ -12,12 +10,12 @@
   "service": "app",
   "workspaceFolder": "/workspaces/iceslab",
 
-  // Go is needed for the node-agent (apps/node). 1.22 matches CI.
+  // Go is needed for the native panel and node-agent. 1.22 matches CI.
   "features": {
     "ghcr.io/devcontainers/features/go:1": { "version": "1.22" }
   },
 
-  // Backend (APP_PORT) and Vite dev server.
+  // Native backend (APP_PORT) and Vite dev server.
   "forwardPorts": [3000, 5173],
 
   "postCreateCommand": "bash .devcontainer/post-create.sh",
@@ -26,7 +24,6 @@
   "customizations": {
     "vscode": {
       "extensions": [
-        "Prisma.prisma",
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
         "golang.go"

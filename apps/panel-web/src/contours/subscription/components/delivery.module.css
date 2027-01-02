@@ -1,0 +1,534 @@
+.page {
+  gap: var(--spacing-5);
+}
+
+.tools {
+  margin-inline-start: auto;
+}
+
+.filter,
+.ruleName,
+.delete {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-height: calc(var(--size-row) - var(--spacing-half) * 2);
+  padding-inline: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--size-row);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.filter[aria-pressed="true"] {
+  border-color: var(--color-accent-edge);
+  background: var(--color-accent-soft);
+}
+
+.filter span {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+}
+
+.filter i,
+.winner::before {
+  flex: none;
+  width: var(--spacing-1-5);
+  height: var(--spacing-1-5);
+  border: var(--border-hairline) solid currentcolor;
+  border-radius: var(--size-tag);
+  color: var(--color-text-muted);
+}
+
+.filter i[data-enabled="true"],
+.winner::before {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.search {
+  position: relative;
+  display: grid;
+}
+
+.search > svg {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--spacing-3);
+  margin-block: auto;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.search > input {
+  height: var(--size-row);
+  padding-inline-start: var(--size-row);
+}
+
+.table {
+  min-width: calc(var(--size-dialog) + var(--size-filters) + var(--size-row));
+  table-layout: fixed;
+}
+
+.table caption {
+  padding: var(--spacing-3) var(--spacing-4);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  text-align: start;
+}
+
+.table :is(caption strong, td code) {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.table :is(th, td) {
+  min-width: 0;
+  padding-inline: var(--spacing-4);
+  overflow-wrap: anywhere;
+}
+
+.table th {
+  height: var(--size-row);
+  padding-block: 0;
+  white-space: nowrap;
+}
+
+.table td {
+  height: calc(var(--size-field-lg) + 2 * var(--border-hairline));
+  padding-block: var(--spacing-half);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table [data-enabled="false"] :is(td, td code) {
+  color: var(--color-text-muted);
+}
+
+.priority { width: calc(var(--size-row) + var(--size-tag) + var(--spacing-half)); }
+.name { width: calc(var(--size-col-cert) + 2 * var(--spacing-10)); }
+.formatColumn { width: calc(var(--size-col-cert) + var(--size-topbar)); }
+.template { width: calc(var(--size-col-cert) + var(--spacing-10)); }
+.enabledColumn { width: calc(var(--size-row) + var(--spacing-11) + var(--spacing-2-5)); }
+.actions { width: calc(var(--size-row) + var(--spacing-3)); }
+
+.table td:last-child {
+  padding-inline: var(--spacing-1);
+}
+
+.ruleName,
+.delete {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.ruleName {
+  font-weight: var(--font-weight-semibold);
+  text-align: start;
+}
+
+.ruleName:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.delete {
+  display: grid;
+  width: var(--size-row);
+  height: var(--size-row);
+  place-items: center;
+  color: var(--color-text-muted);
+}
+
+.delete:hover {
+  color: var(--color-danger);
+}
+
+.catchAll {
+  margin-inline-start: var(--spacing-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+}
+
+.table tr[data-previewing] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.moving {
+  outline: var(--border-hairline) solid var(--color-accent-edge);
+  outline-offset: calc(-1 * var(--border-hairline));
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.previewSwitch {
+  display: block;
+  width: var(--spacing-7);
+  padding: var(--spacing-half);
+  border-radius: var(--spacing-4);
+  background: var(--color-selected);
+}
+
+.previewSwitch::before {
+  display: block;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  border-radius: var(--size-tag);
+  background: var(--color-text-muted);
+  content: '';
+}
+
+.previewSwitch[data-checked="true"] {
+  background: var(--color-accent);
+}
+
+.previewSwitch[data-checked="true"]::before {
+  margin-inline-start: auto;
+  background: var(--color-bg);
+}
+
+.state {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--spacing-3);
+  min-height: var(--size-main-height);
+  padding: var(--spacing-6);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.state p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.state > span {
+  display: grid;
+  width: var(--spacing-12);
+  min-height: var(--size-field-lg);
+  place-items: center;
+  color: var(--color-accent);
+}
+
+.state[role="alert"] > span {
+  height: var(--spacing-12);
+  border: var(--border-hairline) solid var(--color-danger-edge);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  color: var(--color-danger);
+}
+.state h2 { margin: 0; font-size: var(--text-xl); line-height: var(--leading-card); }
+.state p { max-width: calc(var(--size-dialog) - var(--spacing-5)); line-height: var(--leading-lg); }
+.state > button { margin-block-start: var(--spacing-1); }
+.state[role="alert"] > button { min-width: calc(var(--spacing-12) * 2); }
+.state:not([role="alert"]) > span { min-height:var(--spacing-12); border:var(--border-hairline) solid var(--color-accent-edge); border-radius:var(--radius-lg); background:var(--color-accent-soft); }
+.deleteHost dialog > header { padding-block-end:calc(var(--spacing-5) + var(--spacing-3-5)); }
+
+.columns section {
+  gap: var(--spacing-3);
+  padding: calc(var(--spacing-6) + var(--spacing-1)) var(--spacing-6) var(--spacing-6);
+}
+
+.columns {
+  row-gap: var(--spacing-5);
+}
+
+.columns h2,
+.ruleHost h2,
+.deleteHost h2 {
+  font-size: var(--text-title);
+}
+
+.columns > div:first-child section > h2 + p {
+  margin-block-start: calc(-1 * var(--spacing-2));
+}
+
+.columns section > p {
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+}
+
+.columns section :is(input, button) {
+  min-height: var(--size-field-lg);
+}
+
+.columns section > div:not(.verdict) {
+  margin-block: var(--spacing-3);
+}
+
+.columns section label + div {
+  gap: var(--spacing-3);
+}
+
+.columns section label + div > button {
+  padding-inline: var(--spacing-4);
+}
+
+.columns > div:nth-child(2) {
+  gap: var(--spacing-5);
+}
+
+.verdict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--spacing-2) var(--spacing-3);
+  padding: var(--spacing-3);
+}
+
+.verdict p,
+.verdict dl,
+.verdict dd {
+  margin: 0;
+}
+
+.winner {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.winner::before {
+  content: '';
+}
+
+.verdict[data-fallback] .winner::before {
+  border-color: var(--color-amber);
+  background: var(--color-amber);
+}
+
+.verdict[data-fallback] > p {
+  grid-column: 1 / -1;
+}
+
+.verdict dl {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2) var(--spacing-7);
+  font-size: var(--text-xs);
+}
+
+.verdict dt {
+  color: var(--color-text-muted);
+}
+
+.formats ul {
+  gap: 0;
+  margin: 0 calc(-1 * var(--spacing-6)) calc(-1 * var(--spacing-6));
+}
+
+.formats > section > h2 + p {
+  margin-block-start: calc(-1 * var(--spacing-2));
+}
+
+.formats li {
+  grid-template-columns: minmax(0, calc(var(--size-col-cert) + var(--spacing-6))) minmax(0, 1fr);
+  min-height: var(--size-field);
+  align-items: center;
+  padding: var(--spacing-2) var(--spacing-6);
+  border-top: var(--border-hairline) solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.ruleHost dialog {
+  --rule-inset: min(10.67dvh, calc(2 * var(--spacing-12)));
+
+  container-type: inline-size;
+  width: calc(var(--size-dialog) + 2 * var(--size-field-md));
+  margin-block-start: var(--rule-inset);
+  max-height: calc(100dvh - var(--rule-inset) - var(--spacing-4));
+}
+
+.ruleHost dialog:has(.templateError) {
+  --rule-inset: min(9.34dvh, calc(2 * var(--spacing-12) - var(--spacing-3)));
+}
+
+.ruleHost dialog > header {
+  padding: var(--spacing-6) var(--spacing-6) var(--spacing-1);
+}
+
+.ruleHost dialog > div {
+  padding-inline: var(--spacing-6);
+  padding-block-end: var(--spacing-7);
+}
+
+.ruleHost dialog > footer {
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0 var(--spacing-6) var(--spacing-6);
+}
+
+.ruleBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-5);
+}
+
+.ruleIntro {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-half);
+}
+
+.ruleIntro > p {
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+}
+
+.ruleIntro details {
+  flex: none;
+}
+
+.ruleIntro details[open] {
+  flex: 0 0 40%;
+}
+
+.ruleBody :is(input:not([type="checkbox"]), select, .formatButton) {
+  min-height: var(--size-field-lg);
+}
+
+.ruleBody label,
+.columns section label {
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+}
+
+.ruleBody label {
+  margin-block-end: var(--spacing-half);
+}
+
+.deleteHost p {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+}
+
+.ruleFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--leading-base) var(--spacing-3);
+}
+
+.templateError {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-base);
+  overflow-wrap: anywhere;
+}
+
+.enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-inline-end: auto;
+  font-size: var(--text-sm);
+}
+
+.format > span {
+  display: flex;
+}
+
+.format > span > div {
+  width: min(calc(var(--size-dialog) + var(--spacing-7) + var(--spacing-half)), calc(100dvw - var(--spacing-8)));
+}
+
+.formatButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  width: 100%;
+  padding-inline: var(--spacing-3);
+  border: var(--border-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.formatOptions {
+  display: grid;
+  gap: var(--spacing-half);
+  max-height: calc(var(--size-row) * 10 - var(--spacing-1-5));
+  padding: var(--spacing-1);
+  overflow-y: auto;
+}
+
+.formatOptions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-height: var(--size-field);
+  padding: var(--spacing-1) var(--spacing-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.formatOptions button:is(:hover, :focus-visible, [aria-selected="true"]) {
+  background: var(--color-selected);
+}
+
+.formatOptions button > span {
+  display: grid;
+  grid-template-columns: calc(var(--size-col-cert) + var(--spacing-4)) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--spacing-2);
+}
+
+.formatOptions small {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.format :is(button:focus-visible, button[aria-expanded="true"]) {
+  outline: var(--border-hairline) solid var(--color-accent-edge);
+}
+
+@container (max-width: 700px) {
+  .tools { margin-inline-start: 0; }
+  .verdict { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 1200px) {
+  .columns > div:nth-child(2) { display: contents; }
+  .formats { grid-column: 1; }
+  .formats[data-secondary-hidden] { visibility: hidden; }
+}
+
+@container (max-width: 450px) {
+  .ruleFields { grid-template-columns: minmax(0, 1fr); }
+  .formatOptions button > span { grid-template-columns: minmax(0, 1fr); }
+}

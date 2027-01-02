@@ -1,0 +1,13 @@
+{
+  "name": "@iceslab/operator-types",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../../apps/panel/api/operator-openapi.json -o ../../apps/panel-web/src/lib/net/operator.d.ts",
+    "check": "openapi-typescript ../../apps/panel/api/operator-openapi.json -o ../../apps/panel-web/src/lib/net/operator.d.ts --check"
+  }
+}

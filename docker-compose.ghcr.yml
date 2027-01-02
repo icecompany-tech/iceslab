@@ -1,3 +1,4 @@
+# Legacy inventory descriptor. Build or deploy from the pinned legacy checkout.
 # GHCR-pull runtime for the Iceslab control-plane.
 #
 # Same topology as docker-compose.prod.yml, but the backend/frontend run
@@ -25,7 +26,13 @@
 #   ICESLAB_IMAGE_TAG=develop docker compose -f docker-compose.ghcr.yml \
 #     --env-file .env.production run --rm migrate
 #   ICESLAB_IMAGE_TAG=develop docker compose -f docker-compose.ghcr.yml \
+#     --env-file .env.production up -d backend
+#   bash scripts/iceslab.sh first-admin --compose docker-compose.ghcr.yml
+#   ICESLAB_IMAGE_TAG=develop docker compose -f docker-compose.ghcr.yml \
 #     --env-file .env.production up -d
+#
+# The first admin before the frontend: that port is the only published one, and
+# a panel with no admin must not be reachable. The script refuses a repeat.
 
 # A-267: every container's log capped, 10 MB x 3. The reasons are written out
 # on the same block in docker-compose.prod.yml; keep the two the same.
@@ -73,6 +80,7 @@ services:
   # One-shot: applies pending Prisma migrations from the pulled image, exits.
   migrate:
     image: ghcr.io/icecompany-tech/iceslab-backend:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-migrate
     logging: *default-logging
     mem_limit: 384m
@@ -89,6 +97,7 @@ services:
 
   backend:
     image: ghcr.io/icecompany-tech/iceslab-backend:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-backend
     logging: *default-logging
     mem_limit: 768m
@@ -141,6 +150,7 @@ services:
 
   frontend:
     image: ghcr.io/icecompany-tech/iceslab-frontend:${ICESLAB_IMAGE_TAG:-main}
+    pull_policy: never
     container_name: iceslab-prod-frontend
     logging: *default-logging
     mem_limit: 96m
@@ -148,6 +158,7 @@ services:
       # The same value the backend gets: nginx proxies subscriptions at this
       # prefix and serves the SPA everywhere else (A-137).
       SUBSCRIPTION_PATH_PREFIX: ${SUBSCRIPTION_PATH_PREFIX:-/sub}
+      SUBSCRIPTION_GO_HOST: ${SUBSCRIPTION_GO_HOST:-}
     depends_on:
       backend:
         condition: service_healthy

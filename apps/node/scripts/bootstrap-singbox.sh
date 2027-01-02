@@ -5,7 +5,7 @@
 # inbound. Wired into install-iceslab-node.sh when --protocol tuic (singbox-S1).
 #
 #   - downloads our sing-box build for the host arch (A-212: upstream source
-#     with v2ray_api, released in icecompany-tech/iceslab) into
+#     with v2ray_api, released in icecompany-tech/core-builds) into
 #     /usr/local/bin/sing-box
 #   - generates a self-signed cert+key at /etc/sing-box/{cert.pem,key.pem}.
 #     TUIC mandates TLS; for the alpha the client connects with allow_insecure
@@ -23,14 +23,16 @@
 #   SINGBOX_VERSION  release to install instead of the pin, e.g. 1.13.14, and
 #   SINGBOX_SHA256   sha256 of its sing-box-<version>-iceslab-linux-<arch>.tar.gz: both
 #                    or neither, a version nobody checked has no checksum
+#   SINGBOX_CATALOG_URL  GitHub release URL of the selected archive (requires the version and digest)
 #   SINGBOX_DEST     binary path     (default /usr/local/bin/sing-box)
-#   SINGBOX_DIR      cert/config dir (default /etc/sing-box)
+#   SINGBOX_DIR      cert directory  (default /etc/sing-box)
 #   SINGBOX_SNI      cert CN / SNI   (default www.bing.com)
 set -euo pipefail
 
 SINGBOX_DEST="${SINGBOX_DEST:-/usr/local/bin/sing-box}"
 SINGBOX_DIR="${SINGBOX_DIR:-/etc/sing-box}"
 SINGBOX_SNI="${SINGBOX_SNI:-www.bing.com}"
+RECEIPT="${SINGBOX_DEST}.iceslab-sha256"
 # ───── pinned version ─────
 #
 # The version a node gets is a decision, not whatever GitHub answered the
@@ -68,7 +70,10 @@ fail() { printf '[bootstrap-singbox] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # shellcheck source=lib/node-env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/node-env.sh"
-node_env_flags "$@" || fail "usage: $0 [--restart-agent]"
+node_env_flags "$@" || fail "usage: $0 [--restart-agent] [--remove]"
+[[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
+exec 9>/run/lock/iceslab-bootstrap-singbox.lock
+flock -x 9
 
 wire_env() {
   node_env_block singbox \
@@ -108,7 +113,7 @@ agent_may_write_configs() {
 # which lives with the agent (/etc/iceslab-node/chain).
 remove_core() {
   node_env_refuse_if_running sing-box "$(node_env_pids sing-box)"
-  rm -f "$SINGBOX_DEST"
+  rm -f "$SINGBOX_DEST" "$RECEIPT"
   rm -f "$SINGBOX_DIR"/config.json "$SINGBOX_DIR"/anytls.json "$SINGBOX_DIR"/shadowtls.json \
     "$SINGBOX_DIR"/xray.json "$SINGBOX_DIR"/hy2.json "$SINGBOX_DIR"/ss.json
   unwire_env
@@ -116,11 +121,12 @@ remove_core() {
 }
 
 if [[ "$NODE_ENV_REMOVE" == 1 ]]; then
-  [[ $EUID -eq 0 ]] || fail "Must be run as root (sudo bash $0)"
   remove_core
   node_env_done singbox
   exit 0
 fi
+
+node_catalog_selection SINGBOX "$RECEIPT"
 
 if [[ -n "${SINGBOX_VERSION:-}" && -z "${SINGBOX_SHA256:-}" ]] || [[ -z "${SINGBOX_VERSION:-}" && -n "${SINGBOX_SHA256:-}" ]]; then
   fail "SINGBOX_VERSION and SINGBOX_SHA256 go together: a version without its checksum is not installed"
@@ -150,22 +156,75 @@ TARBALL="${TARBALL//"$SINGBOX_PINNED_VERSION"/$SINGBOX_VERSION}"
 TAG="${SINGBOX_PINNED_TAG//"$SINGBOX_PINNED_VERSION"/$SINGBOX_VERSION}"
 log "installing sing-box ${SINGBOX_VERSION} (${ARCH})"
 
-# ───── download, check, install binary ─────
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-# Our build since A-212, from the repository the pin names; the tag and the
-# file carry the version, so an override fetches our build of that version.
+# The archive digest identifies a build even when two binaries report the
+# same version. Stage everything beside the destination for an atomic rename.
+[[ "$SINGBOX_VERSION" =~ ^[0-9][0-9A-Za-z.+-]{0,63}$ && "$WANT_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "invalid version or SHA-256"
+origin=release
 URL="https://github.com/${SINGBOX_PINNED_REPO}/releases/download/${TAG}/${TARBALL}"
-log "downloading ${URL}"
-curl -fsSL "$URL" -o "$TMP/sb.tar.gz" || fail "download failed: $URL"
-GOT_SHA=$(sha256sum "$TMP/sb.tar.gz" | awk '{print $1}')
-[[ "$GOT_SHA" == "$WANT_SHA" ]] || fail "checksum mismatch for $TARBALL: got $GOT_SHA, expected $WANT_SHA"
-log "checksum OK ($GOT_SHA)"
-tar -xzf "$TMP/sb.tar.gz" -C "$TMP"
-BIN="$(find "$TMP" -type f -name sing-box | head -n1)"
-[[ -n "$BIN" ]] || fail "sing-box binary not found in tarball"
-install -m 0755 -o root -g root "$BIN" "$SINGBOX_DEST"
-log "installed binary -> $SINGBOX_DEST"
+if [[ -n "${SINGBOX_CATALOG_URL:-}" ]]; then
+  origin=catalog
+fi
+TMP=$(mktemp -d -- "$(dirname -- "$SINGBOX_DEST")/.iceslab-singbox.XXXXXXXX")
+trap 'rm -rf -- "$TMP"' EXIT
+
+# The chain and six adapters can share this binary. Ask the staged version
+# about each existing config before replacing the executable used on restart.
+check_config() {
+  local config
+  config="$(node_env_keep "$1" "$2")"
+  if [[ -e "$config" ]]; then
+    timeout -k 5s 30s "$TMP/sing-box" check -c "$config" >/dev/null 2>&1 ||
+      fail "the selected sing-box rejected the saved $1 configuration"
+  fi
+}
+
+binary_sha() { sha256sum <"$1" | awk '{print $1}'; }
+
+if [[ -x "$SINGBOX_DEST" && -f "$RECEIPT" && "$(<"$RECEIPT")" == "$origin $SINGBOX_VERSION $WANT_SHA $(binary_sha "$SINGBOX_DEST")" ]]; then
+  if [[ -n "${SINGBOX_CATALOG_URL:-}" ]]; then
+    node_catalog_file check-elf "$SINGBOX_DEST" || fail "installed singbox is incompatible with this architecture"
+  fi
+  node_env_own_by_root "$SINGBOX_DEST"
+  log "verified sing-box $SINGBOX_VERSION already installed"
+else
+  log "downloading $TARBALL"
+  BIN="$TMP/member"
+  if [[ "$origin" == catalog ]]; then
+    node_catalog_file fetch singbox "$SINGBOX_CATALOG_URL" "$WANT_SHA" "$TMP" || fail "could not verify the selected sing-box release"
+  else
+    curl -q --proto '=https' --proto-redir '=https' -fsSL "$URL" -o "$TMP/archive.tar.gz" || fail "download failed: $TARBALL"
+    [[ "$(binary_sha "$TMP/archive.tar.gz")" == "$WANT_SHA" ]] || fail "checksum mismatch for $TARBALL"
+
+    # Read the one sing-box member to stdout. No archive path is extracted onto
+    # the host. Both the release's top-level directory and flat custom packs work.
+    member=$(tar --list --gzip --quoting-style=escape --file="$TMP/archive.tar.gz" | awk '
+      { path=$0; sub(/^\.\//, "", path); n=split(path, parts, "/")
+        if ((n==1 || (n==2 && parts[1]!="" && parts[1]!="." && parts[1]!="..")) && parts[n]=="sing-box") { count++; name=$0 } }
+      END { if (count!=1) exit 1; print name }') || fail "archive must contain one sing-box executable"
+    (ulimit -f 262144; tar -xzOf "$TMP/archive.tar.gz" -- "$member" >"$BIN") || fail "could not read the sing-box executable"
+    header=$(od -An -tx1 -N6 "$BIN" | tr -d ' \n')
+    machine=$(od -An -tx1 -j18 -N2 "$BIN" | tr -d ' \n')
+    case "$ARCH:$header:$machine" in
+      amd64:7f454c460201:3e00|arm64:7f454c460201:b700|armv7:7f454c460101:2800) ;;
+      *) fail "archive does not contain a Linux executable for $ARCH" ;;
+    esac
+  fi
+  install -m 0755 -o root -g root "$BIN" "$TMP/sing-box"
+  version_info=$(timeout -k 5s 15s "$TMP/sing-box" version 2>/dev/null) || fail "could not read the selected sing-box version"
+  [[ "$(awk '$1=="sing-box" && $2=="version" { print $3 }' <<<"$version_info")" == "$SINGBOX_VERSION" ]] ||
+    fail "archive does not report sing-box $SINGBOX_VERSION"
+  awk -F '[,[:space:]]+' '/^Tags:/ { for (i=2; i<=NF; i++) if ($i=="with_v2ray_api") found=1 } END { exit !found }' <<<"$version_info" ||
+    fail "this build lacks with_v2ray_api, required for traffic counters"
+  check_config SINGBOX_CONFIG /etc/sing-box/config.json
+  check_config SINGBOX_ANYTLS_CONFIG /etc/sing-box/anytls.json
+  check_config SINGBOX_XRAY_CONFIG /etc/sing-box/xray.json
+  check_config SINGBOX_HY2_CONFIG /etc/sing-box/hy2.json
+  check_config SINGBOX_SS_CONFIG /etc/sing-box/ss.json
+  check_config SINGBOX_SHADOWTLS_CONFIG /etc/sing-box/shadowtls.json
+  check_config CHAIN_CONFIG /etc/iceslab-node/chain/config.json
+  printf '%s %s %s %s\n' "$origin" "$SINGBOX_VERSION" "$WANT_SHA" "$(binary_sha "$TMP/sing-box")" >"$TMP/receipt"
+  chmod 0644 "$TMP/receipt"
+fi
 
 # ───── self-signed TLS cert (TUIC requires TLS) ─────
 mkdir -p "$SINGBOX_DIR"
@@ -183,5 +242,18 @@ fi
 
 agent_may_write_configs
 wire_env
-node_env_done singbox
-log "done."
+if [[ -f "$TMP/sing-box" ]]; then
+  if [[ $NODE_ENV_RESTART_AGENT == 1 && -f "$SINGBOX_DEST" ]]; then
+    ln -L -- "$SINGBOX_DEST" "$TMP/previous"
+  fi
+  mv -fT -- "$TMP/sing-box" "$SINGBOX_DEST"
+fi
+if ! node_env_done singbox; then
+  if [[ -f "$TMP/previous" ]]; then
+    mv -fT -- "$TMP/previous" "$SINGBOX_DEST"
+    systemctl restart iceslab-node || fail "restored the previous binary; the node service still needs attention"
+  fi
+  fail "could not restart the node service with the selected sing-box"
+fi
+if [[ -f "$TMP/receipt" ]]; then mv -fT -- "$TMP/receipt" "$RECEIPT"; fi
+log "sing-box $SINGBOX_VERSION ready at $SINGBOX_DEST"

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "current": [],
+  "desired": [
+    {
+      "externalId": "fixture-a",
+      "plan": "base",
+      "status": "active",
+      "paidUntil": "2030-02-01T00:00:00Z",
+      "remainingBytes": 1073741824,
+      "resetAt": "2030-01-15T00:00:00Z",
+      "deviceLimit": 3,
+      "rights": ["standard", "video"],
+      "denied": ["personal-socks"],
+      "leases": [{
+        "id": "lease-a",
+        "kind": "ip",
+        "nodeId": "exit-a",
+        "until": "2030-01-31T00:00:00Z",
+        "status": "active",
+        "addresses": [{
+          "sourceIp": "192.0.2.5",
+          "publicIp": "192.0.2.5",
+          "keepIp": true,
+          "replacementApproved": false
+        }]
+      }]
+    }
+  ]
+}

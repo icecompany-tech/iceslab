@@ -1,0 +1,914 @@
+{
+  "protocolNames": [
+    "hysteria",
+    "xray",
+    "amneziawg",
+    "naive",
+    "shadowsocks",
+    "mtproto",
+    "mieru",
+    "tuic",
+    "anytls",
+    "shadowtls"
+  ],
+  "doors": [
+    "vless",
+    "vmess",
+    "trojan",
+    "socks",
+    "http",
+    "hysteria",
+    "shadowsocks",
+    "tuic",
+    "anytls",
+    "shadowtls",
+    "mieru",
+    "naive",
+    "mtproto",
+    "amneziawg"
+  ],
+  "xraySubprotocols": [
+    "vless",
+    "trojan",
+    "vmess",
+    "socks",
+    "http"
+  ],
+  "formatDoors": {
+    "plain": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "no-uri-standard"
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": true
+      },
+      "mtproto": {
+        "carried": true
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "no-uri-standard"
+      }
+    },
+    "raw": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "no-uri-standard"
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": true
+      },
+      "mtproto": {
+        "carried": true
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "no-uri-standard"
+      }
+    },
+    "json": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": true
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": true
+      },
+      "mtproto": {
+        "carried": true
+      },
+      "amneziawg": {
+        "carried": true
+      }
+    },
+    "clash": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": true
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "not-yet"
+      }
+    },
+    "mihomo": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": true
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "not-yet"
+      }
+    },
+    "stash": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": true
+      },
+      "mieru": {
+        "carried": true
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "clash-legacy": {
+      "vless": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "vmess": {
+        "carried": true,
+        "exceptReality": true
+      },
+      "trojan": {
+        "carried": true,
+        "exceptReality": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowsocks": {
+        "carried": true,
+        "exceptSs2022": true
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "singbox": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": true
+      },
+      "anytls": {
+        "carried": true
+      },
+      "shadowtls": {
+        "carried": true
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "wgconf": {
+      "vless": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "vmess": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "trojan": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "socks": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "http": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowsocks": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": true
+      }
+    },
+    "amneziavpn": {
+      "vless": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "vmess": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "trojan": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "socks": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "http": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowsocks": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": true
+      }
+    },
+    "xrayjson": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "shadowsocks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "xrayjson-array": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "xkeen": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": true
+      },
+      "http": {
+        "carried": true
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "shadowsocks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "outline": {
+      "vless": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "vmess": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "trojan": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "socks": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "http": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowsocks": {
+        "carried": true,
+        "exceptSs2022": true
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "surge": {
+      "vless": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "vmess": {
+        "carried": true,
+        "exceptReality": true
+      },
+      "trojan": {
+        "carried": true,
+        "exceptReality": true
+      },
+      "socks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "http": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "hysteria": {
+        "carried": true
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "quantumultx": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "http": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "hysteria": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    },
+    "loon": {
+      "vless": {
+        "carried": true
+      },
+      "vmess": {
+        "carried": true
+      },
+      "trojan": {
+        "carried": true
+      },
+      "socks": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "http": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "hysteria": {
+        "carried": true,
+        "notYet": "port hopping: Loon takes server-ports and hop-interval (nsloon.app/en/docs/Node/), loon.ts does not write them"
+      },
+      "shadowsocks": {
+        "carried": true
+      },
+      "tuic": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "anytls": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "shadowtls": {
+        "carried": false,
+        "why": "not-yet"
+      },
+      "mieru": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "naive": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "mtproto": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      },
+      "amneziawg": {
+        "carried": false,
+        "why": "client-lacks-protocol"
+      }
+    }
+  }
+}
