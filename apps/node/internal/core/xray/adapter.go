@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"reflect"
@@ -173,8 +174,13 @@ type Adapter struct {
 
 	// restartMu serializes regenerateAndRestart so concurrent config changes
 	// can't race the subprocess swap. Never held together with mu across IO.
-	restartMu       sync.Mutex
-	configPublished bool // restartMu: the last full drawing completed without a publication error
+	restartMu        sync.Mutex
+	configPublished  bool // restartMu: the last full drawing completed without a publication error
+	publishedTCP     *xrayTCPCheck
+	tcpBatchKeep     map[string]struct{}
+	tcpBatchWitness  *xrayTCPWitness
+	tcpBatchRetiring bool
+	tcpBatchDeferred bool
 
 	// An interrupted entry can stop without restartMu. Serialize every child
 	// stop through Wait and every launch through publication under entryLaunchMu
@@ -425,6 +431,38 @@ func policyEqual(a, b []dto.NodePolicyRule) bool {
 	return string(ja) == string(jb)
 }
 
+// ScopePush lets the inbounds in this push share a single socket-table scan.
+// Each unchanged binding rechecks its descriptor and Retain confirms all of
+// the listeners again before the server can acknowledge the push.
+func (a *Adapter) ScopePush(keep []string) {
+	keepSet := make(map[string]struct{}, len(keep))
+	for _, id := range keep {
+		keepSet[id] = struct{}{}
+	}
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	a.tcpBatchKeep = keepSet
+	a.tcpBatchWitness = nil
+	a.tcpBatchRetiring = false
+	a.tcpBatchDeferred = false
+	// Provisional success is only safe for an already confirmed drawing.
+	if len(keepSet) == 0 || !a.configPublished || a.publishedTCP == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	retiring := a.retirementPending
+	keepsTCP := false
+	for id, in := range a.inbounds {
+		if _, kept := keepSet[id]; !kept {
+			retiring = true
+		} else if a.publishedTCP.requires(in.withDefaults().Tag) {
+			keepsTCP = true
+		}
+	}
+	a.tcpBatchRetiring = retiring && keepsTCP
+}
+
 // RetainInbounds implements core.InboundReconciler: forget every inbound the
 // panel no longer sends, then re-render if anything was dropped.
 //
@@ -443,6 +481,15 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 
 	a.restartMu.Lock()
 	defer a.restartMu.Unlock()
+	defer func() {
+		a.tcpBatchKeep = nil
+		a.tcpBatchWitness = nil
+		a.tcpBatchRetiring = false
+		a.tcpBatchDeferred = false
+	}()
+	if a.tcpBatchDeferred && !maps.Equal(a.tcpBatchKeep, keepSet) {
+		return errors.New("Xray inbound retention scope changed during deferred recovery")
+	}
 	a.mu.Lock()
 	dropped := make(map[string]struct{})
 	for id := range a.inbounds {
@@ -499,12 +546,18 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 	a.mu.Unlock()
 
 	if !retiring && !clearCascade {
+		if len(a.tcpBatchKeep) > 0 && a.publishedTCP != nil &&
+			(!a.configPublished || !a.publishedTCPReady(context.Background(), "", false)) {
+			a.configPublished = false
+			return errXrayTCPReady
+		}
 		return nil
 	}
 	a.logger.Info("xray: inbounds removed by the panel, regenerating",
 		"dropped", len(dropped), "remaining", remaining, "cascadeRemoved", clearCascade,
 		"fallingBackToInstallTime", legacyOnly, "servesNobody", servesNobody)
 	ctx := context.Background()
+	a.tcpBatchDeferred = false // Only the retained inbounds and credentials are left now.
 	err := a.regenerateLocked(ctx)
 	if err == nil && retiring {
 		a.mu.Lock()
@@ -1093,6 +1146,10 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 		}
 		blob = candidate
 	}
+	nextTCP, err := xrayTCPLaunchCheck(blob)
+	if err != nil {
+		return false
+	}
 
 	// The api port is install-time identity and identical across inbounds; the
 	// renderer emits one management inbound for the whole core.
@@ -1169,7 +1226,11 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 	// the node dark (A-130, 22.10). Written after, it is what the core already
 	// runs. A failed write falls back to the restart, which validates and writes.
 	if sourceGates != nil {
-		return generationCurrent() && sourceGates.publishSourceRoster(cfgPath, blob, lifetime, proof, priorPublication) == nil && generationCurrent()
+		if !generationCurrent() || sourceGates.publishSourceRoster(cfgPath, blob, lifetime, proof, priorPublication) != nil || !generationCurrent() {
+			return false
+		}
+		a.publishedTCP, a.tcpBatchWitness = nextTCP, nil
+		return true
 	}
 	if cfgPath != "" {
 		if err := writeConfig(cfgPath, blob); err != nil {
@@ -1180,6 +1241,7 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 	a.entryLaunchMu.Lock()
 	a.bindProfilePaths()
 	a.entryLaunchMu.Unlock()
+	a.publishedTCP, a.tcpBatchWitness = nextTCP, nil
 	return true
 }
 
@@ -1773,10 +1835,30 @@ func (a *Adapter) ApplyIdentifiedInbound(id string, port int, rawCfg json.RawMes
 	} else {
 		unchanged = unchanged && had && inboundEqual(prev, newInbound)
 	}
-	if unchanged && a.configPublished && cascadeEqual(a.appliedEntry, a.cascade) {
+	unchanged = unchanged && cascadeEqual(a.appliedEntry, a.cascade)
+	_, kept := a.tcpBatchKeep[key]
+	deferRecovery := key != "" && kept && a.tcpBatchRetiring && a.publishedTCP != nil
+	if unchanged && (a.configPublished || deferRecovery) {
 		a.mu.Unlock()
-		a.logger.Info("xray ApplyInbound: config unchanged, skipping restart")
-		return nil
+		ctx := context.Background()
+		if a.configPublished && a.publishedTCPReady(ctx, newInbound.withDefaults().Tag, true) {
+			a.logger.Info("xray ApplyInbound: config unchanged, skipping restart")
+			return nil
+		}
+		// The candidate is already stored. Recover the current drawing
+		// without copying an older cascade or taking the live routing path.
+		a.configPublished = false
+		if deferRecovery {
+			// Retain removes the excluded listeners and credentials before
+			// the recovery launch. Quiesce the old supervisor once so that
+			// its backoff retry cannot reopen the excluded listeners.
+			if !a.tcpBatchDeferred {
+				a.tcpBatchDeferred = true
+				return a.Stop(ctx)
+			}
+			return nil
+		}
+		return a.regenerateLocked(ctx)
 	}
 	if key == "" {
 		a.cfg.Inbound = newInbound
@@ -1938,6 +2020,82 @@ func isRefused(err error) bool {
 	return errors.As(err, &r)
 }
 
+var errXrayTCPReady = errors.New("Xray child did not confirm its TCP listeners")
+
+type xrayTCPCheck struct {
+	requires func(tag string) bool
+	observe  func(ctx context.Context, proc *subprocess.Subprocess, wait bool) *xrayTCPWitness
+}
+
+type xrayTCPWitness struct {
+	proc   *subprocess.Subprocess
+	pid    int
+	ownsFD func(tag string) bool
+}
+
+func (w *xrayTCPWitness) current(proc *subprocess.Subprocess, tag string) bool {
+	return w != nil && proc != nil && w.proc == proc && proc.PID() == w.pid && w.ownsFD(tag) &&
+		proc.Running() && proc.PID() == w.pid
+}
+
+// Caller holds restartMu. entryLaunchMu makes the observation and the no-op
+// decision indivisible with respect to a concurrent Adapter.Stop.
+func (a *Adapter) publishedTCPReady(ctx context.Context, tag string, reuse bool) bool {
+	if a.publishedTCP == nil {
+		return true
+	}
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	a.mu.Lock()
+	proc, lifetime := a.proc, a.procLifetime
+	a.mu.Unlock()
+	if a.entryHalted || proc == nil || lifetime == nil || lifetime.Err() != nil {
+		return false
+	}
+	if reuse && len(a.tcpBatchKeep) > 0 && a.tcpBatchWitness.current(proc, tag) && a.tcpSourceCurrent(lifetime) && lifetime.Err() == nil {
+		return true
+	}
+	witness := a.publishedTCP.observe(ctx, proc, false)
+	if reuse && len(a.tcpBatchKeep) > 0 {
+		a.tcpBatchWitness = witness
+	}
+	return witness.current(proc, tag) && a.tcpSourceCurrent(lifetime) && lifetime.Err() == nil
+}
+
+func (a *Adapter) tcpSourceCurrent(lifetime context.Context) bool {
+	gates := a.sourceGates
+	return gates == nil || gates.generation.current(gates.supervisor, lifetime)
+}
+
+func (a *Adapter) applyRoutingWithTCPCheck(ctx context.Context, blob []byte, apiPort int, geo string, old, next profilePaths, nextTCP *xrayTCPCheck) (bool, error) {
+	if a.publishedTCP == nil && nextTCP == nil {
+		return a.applyRoutingLive(ctx, blob, apiPort, geo, old, next)
+	}
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	a.mu.Lock()
+	proc, lifetime := a.proc, a.procLifetime
+	a.mu.Unlock()
+	if a.entryHalted || proc == nil || lifetime == nil || lifetime.Err() != nil {
+		a.configPublished = false
+		return false, nil
+	}
+	pid := proc.PID()
+	if pid == 0 || a.publishedTCP != nil && a.publishedTCP.observe(ctx, proc, false) == nil || proc.PID() != pid {
+		a.configPublished = false
+		return false, nil
+	}
+	live, err := a.applyRoutingLive(ctx, blob, apiPort, geo, old, next)
+	if err != nil || !live {
+		return live, err
+	}
+	if nextTCP != nil && nextTCP.observe(ctx, proc, false) == nil || !proc.Running() || proc.PID() != pid || lifetime.Err() != nil {
+		a.configPublished = false
+		return false, nil
+	}
+	return true, nil
+}
+
 // regenerateAndRestart renders the current users-map to ConfigPath and
 // (re)starts the xray subprocess. Bug #1: it must NOT be called with a.mu
 // held. restartMu serializes restarts; a.mu is taken only for the fast
@@ -1950,6 +2108,9 @@ func (a *Adapter) regenerateAndRestart(ctx context.Context) (retErr error) {
 }
 
 func (a *Adapter) regenerateLocked(ctx context.Context) error {
+	if a.tcpBatchDeferred {
+		return &refusedError{errors.New("Xray recovery is waiting for inbound retention")}
+	}
 	for {
 		err := a.regenerateSourceSnapshot(ctx)
 		if !isRefused(err) {
@@ -1971,12 +2132,17 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	var appliedPolicy []dto.NodePolicyRule
 	var router [32]byte
 	var deadline time.Time
+	var checkLaunch *xrayTCPCheck
 	defer func() {
 		if !deadline.IsZero() && !time.Now().Before(deadline) {
 			retErr = errExpiredSourceDrawing
 			return
 		}
-		if retErr != nil || report == nil {
+		if retErr != nil {
+			return
+		}
+		a.publishedTCP, a.tcpBatchWitness = checkLaunch, nil
+		if report == nil {
 			return
 		}
 		report.RenderedAt = time.Now().UTC().Format(time.RFC3339)
@@ -2120,6 +2286,12 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 			return err
 		}
 	}
+	if binPath != "" && (len(pushed) > 0 || cascade != nil) {
+		checkLaunch, err = xrayTCPLaunchCheck(blob)
+		if err != nil {
+			return &refusedError{err}
+		}
+	}
 
 	// Only the routing changed (a policy rule, a cascade's entry rules): handed
 	// to the running core, no restart, open connections keep going (A-134).
@@ -2128,7 +2300,7 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// After an uncertain publication the file may already contain the new
 	// listeners while the live core still runs the old drawing.
 	if !sourceGrants && priorSources == nil && a.configPublished {
-		if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo, prior, paths); err != nil {
+		if live, err := a.applyRoutingWithTCPCheck(ctx, blob, inbound.withDefaults().ApiPort, geo, prior, paths, checkLaunch); err != nil {
 			return err
 		} else if live {
 			a.mu.Lock()
@@ -2232,6 +2404,18 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	} else {
 		proc = subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
 		err = proc.Start(ctx)
+	}
+	if err == nil && checkLaunch != nil {
+		if checkLaunch.observe(ctx, proc, true) == nil {
+			err = errXrayTCPReady
+		} else if sourceGates != nil && !sourceGates.generation.current(sourceGates.supervisor, ctx) {
+			err = errSourceGate
+		}
+		if err != nil {
+			// The new supervisor is still private. Reap it before releasing
+			// any of the listener reservations or allowing another launch.
+			return errors.Join(err, proc.Stop(ctx), a.stopLocked(ctx))
+		}
 	}
 	if err != nil {
 		a.mu.Lock()
