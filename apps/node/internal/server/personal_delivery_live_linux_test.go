@@ -58,7 +58,7 @@ func (d personalBridgeDir) wait(t *testing.T, name string, timeout time.Duration
 			}
 			// The writer creates the URI file before its first write. Unlike
 			// the empty lifecycle markers, it must contain a profile.
-			if name != "client.uri" || fi.Size() != 0 {
+			if (name != "client.uri" && name != "team-b.uri") || fi.Size() != 0 {
 				return
 			}
 		} else if !os.IsNotExist(err) {
@@ -101,7 +101,7 @@ func (d personalBridgeDir) read(t *testing.T, name string) []byte {
 	}()
 	info, err := f.Stat()
 	if err != nil || !os.SameFile(before, info) || info.Size() != before.Size() ||
-		((name == "client.uri" || name == "pause.uri" || name == "server.key" || name == "control.uri" || name == "control.add" || name == "control.id" || name == "migration.owner" || name == "migration.foreign") && info.Mode() != 0600) {
+		((name == "client.uri" || name == "team-b.uri" || name == "pause.uri" || name == "server.key" || name == "control.uri" || name == "control.add" || name == "control.id" || name == "migration.owner" || name == "migration.foreign") && info.Mode() != 0600) {
 		t.Fatal("unexpected bridge file identity or permissions")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -263,13 +263,19 @@ func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, st
 			last.Store(&cmd)
 		}
 	})
-	listener, err := net.Listen("unix", filepath.Join(string(d), "agent.sock"))
-	if err != nil {
-		t.Fatal("cannot start local agent socket")
-	}
 	var endpoint http.Handler = handler
 	if gre != nil {
 		endpoint = gre.handler(handler)
+	}
+	d.serveAgent(t, config, endpoint)
+	return &last
+}
+
+func (d personalBridgeDir) serveAgent(t *testing.T, config *tls.Config, endpoint http.Handler) {
+	t.Helper()
+	listener, err := net.Listen("unix", filepath.Join(string(d), "agent.sock"))
+	if err != nil {
+		t.Fatal("cannot start local agent socket")
 	}
 	srv := &http.Server{Handler: endpoint, TLSConfig: config, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
@@ -283,7 +289,6 @@ func (d personalBridgeDir) serve(t *testing.T, s *Server, config *tls.Config, st
 			t.Error("bridge server failed")
 		}
 	})
-	return &last
 }
 
 func TestLivePersonalDeliveryBridge(t *testing.T) {
@@ -298,7 +303,7 @@ func TestLivePersonalDeliveryBridge(t *testing.T) {
 	if migration && (os.Getenv("ICESLAB_E4_DEDICATED_RECOVERY") == "1" || os.Getenv("ICESLAB_E4_AWG_AB") == "1") {
 		t.Fatal("migration identity requires the standalone personal delivery bridge")
 	}
-	runPersonalDeliveryBridge(t, dir, directProductCore(t), migration)
+	runPersonalDeliveryBridge(t, dir, directProductCore(t), migration, false)
 }
 
 func TestLivePairedSourceBridge(t *testing.T) {
@@ -333,10 +338,10 @@ func TestLivePairedSourceBridge(t *testing.T) {
 			}
 		}
 	}
-	runPersonalDeliveryBridge(t, dir, isolatedProductCore(t, links), false)
+	runPersonalDeliveryBridge(t, dir, isolatedProductCore(t, links), false, false)
 }
 
-func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary string, migration bool) {
+func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary string, migration, team bool) {
 	t.Helper()
 	recordFirewall(t)
 	path := string(dir)
@@ -369,6 +374,9 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 
 	dir.wait(t, "setup", 50*time.Second)
 	signals := []string{"ready", "client.uri", "connected", "revoked", "done", "agent.sock"}
+	if team {
+		signals = append(signals, "team-b.uri")
+	}
 	if migration {
 		signals = append(signals, "migration.identity.checked", "migration.aborted", "migration.abort.checked")
 	}
@@ -415,7 +423,11 @@ func runPersonalDeliveryBridge(t *testing.T, dir personalBridgeDir, binary strin
 	if out.Code != http.StatusOK || s.accepted[binding] != a || !a.Healthy() {
 		t.Fatal("VLESS binding not accepted by live Xray")
 	}
-	checkBridgePersonalTraffic(t, dir, s, config, a, binary, binding, recovery, migrationOwner, migrationForeign)
+	if team {
+		checkSharedTeamBridge(t, dir, s, config, a, binary, binding)
+	} else {
+		checkBridgePersonalTraffic(t, dir, s, config, a, binary, binding, recovery, migrationOwner, migrationForeign)
+	}
 	dir.signal(t, "done")
 }
 
@@ -598,7 +610,7 @@ func checkBridgePersonalTraffic(t *testing.T, dir personalBridgeDir, s *Server, 
 			}
 		}
 		requireOriginalGrant()
-		held.CheckContinuity(t)
+		held.CheckContinuity(t, "the aborted migration")
 		allow(client, bridgePersonalIP, "fresh personal connection after aborted migration")
 		allow(ordinary, ordinaryIP, "ordinary after aborted migration")
 		requireOriginalGrant()

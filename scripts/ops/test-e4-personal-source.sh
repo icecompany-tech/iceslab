@@ -29,7 +29,7 @@ fail_test() {
   exit "$code"
 }
 
-unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY ICESLAB_E4_MIGRATION_LEASES ICESLAB_E4_MIGRATION_OWNER ICESLAB_E4_MIGRATION_REGISTRY
+unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR ICESLAB_E4_SHARED_TEAM ICESLAB_E4_HANDOFF_FILE ICESLAB_E4_DEDICATED_RECOVERY ICESLAB_E4_MIGRATION_LEASES ICESLAB_E4_MIGRATION_OWNER ICESLAB_E4_MIGRATION_REGISTRY
 if (( $# == 0 )); then
   mode=handoff
   panel_test=TestE4SubscriptionSourcePostgres
@@ -42,6 +42,11 @@ elif (( $# == 1 )) && [[ "$1" = --bridge || "$1" = --shared-bridge ]]; then
     panel_test=TestE4SharedDeliveryPostgres
   fi
   node_test=TestLivePersonalDeliveryBridge
+  test_timeout=180s
+elif (( $# == 1 )) && [[ "$1" = --shared-team ]]; then
+  mode=shared-team
+  panel_test=TestE4SharedTeamPostgres
+  node_test=TestLiveSharedTeamBridge
   test_timeout=180s
 elif (( $# == 1 )) && [[ "$1" = --dedicated-recovery ]]; then
   mode=dedicated-recovery
@@ -173,7 +178,12 @@ export ICESLAB_PRODUCT_ACCESS_TEST_DATABASE_URL="$product_dsn"
 if [[ "$mode" != handoff ]]; then
   bridge=$tmp/bridge
   mkdir -m 0700 -- "$bridge" || die 'bridge-directory'
-  export ICESLAB_E4_BRIDGE_DIR="$bridge"
+  if [[ "$mode" = shared-team ]]; then
+    export ICESLAB_E4_SHARED_BRIDGE_DIR="$bridge" ICESLAB_E4_SHARED_TEAM=1
+    unset ICESLAB_E4_BRIDGE_DIR
+  else
+    export ICESLAB_E4_BRIDGE_DIR="$bridge"
+  fi
   if [[ "$panel_test" = TestE4SharedDeliveryPostgres ]]; then
     export ICESLAB_E4_SHARED_BRIDGE_DIR="$bridge"
   fi
@@ -277,12 +287,19 @@ test -n "$parent_user" -a -n "$parent_net" || die 'parent-ns-read'
 cd apps/node/internal/server
 
 node_status=0
-unshare -Urn --pid --fork --kill-child \
-  bash -eu -s -- "$parent_user" "$parent_net" "$tmp/node.test" "$node_test" "$tmp/xray" "$zip_binary_sha" "$test_timeout" "$mode" \
+unshare -Urn --mount --propagation private --pid --fork --kill-child --mount-proc \
+  bash -eu -s -- "$parent_user" "$parent_net" "$tmp/node.test" "$node_test" "$tmp/xray" "$zip_binary_sha" "$test_timeout" "$mode" "${bridge-}" \
   >"$tmp/node.log" 2>&1 <<'INNER' &
-parent_user=$1 parent_net=$2 test_bin=$3 node_test=$4 xray_bin=$5 xray_sha=$6 test_timeout=$7 mode=$8
+parent_user=$1 parent_net=$2 test_bin=$3 node_test=$4 xray_bin=$5 xray_sha=$6 test_timeout=$7 mode=$8 bridge_dir=$9
 active_user=$(readlink /proc/self/ns/user)
 active_net=$(readlink /proc/self/ns/net)
+proc_self_pid=''
+while IFS= read -r line; do
+  case "$line" in
+    Pid:*) proc_self_pid=${line#Pid:}; proc_self_pid=${proc_self_pid//[[:space:]]/}; break ;;
+  esac
+done </proc/self/status
+test "$proc_self_pid" = "$$"
 test "$active_user" != "$parent_user" -a "$active_net" != "$parent_net"
 test "$(id -u)" = 0
 set -- $(cat /proc/self/uid_map)
@@ -294,6 +311,10 @@ ip link set lo up
 unset ICESLAB_E4_MIGRATION_LEASES ICESLAB_E4_MIGRATION_REGISTRY ICESLAB_E4_MIGRATION_OWNER
 if [[ "$mode" = migration-registry ]]; then
   export ICESLAB_E4_MIGRATION_OWNER=1
+fi
+if [[ "$mode" = shared-team ]]; then
+  unset ICESLAB_E4_SHARED_BRIDGE_DIR
+  export ICESLAB_E4_BRIDGE_DIR="$bridge_dir" ICESLAB_E4_SHARED_TEAM=1
 fi
 ip addr add 10.77.0.11/32 dev lo
 if [[ "$mode" = dedicated-recovery ]]; then
@@ -312,8 +333,9 @@ export ICESLAB_DIRECT_PRODUCT_PARENT_NET_NS="$parent_net"
 export XRAY_BIN="$xray_bin"
 export ICESLAB_DIRECT_PRODUCT_XRAY_SHA256="$xray_sha"
 "$test_bin" -test.v -test.run "^${node_test}$" -test.timeout="$test_timeout"
-if [[ "$node_test" = TestLivePersonalDeliveryBridge ]]; then
+if [[ "$node_test" = TestLivePersonalDeliveryBridge || "$node_test" = TestLiveSharedTeamBridge ]]; then
   unset ICESLAB_E4_BRIDGE_DIR ICESLAB_E4_SHARED_BRIDGE_DIR
+  unset ICESLAB_E4_SHARED_TEAM
   if [[ "$mode" = dedicated-recovery ]]; then
     # The bridge is finished. Use a fresh node store and ordinary client
     # to prove that an empty push stops the last listener across restart.
@@ -362,6 +384,15 @@ if [[ "$mode" != handoff ]]; then
     test -f "$bridge/migration.foreign" || fail_test 'migration-foreign-file' 1 "$node_test" "$tmp/node.log"
     test "$(stat -c '%a' "$bridge/migration.foreign")" = 600 || fail_test 'migration-foreign-mode' 1 "$node_test" "$tmp/node.log"
     test "$(stat -c '%s' "$bridge/migration.foreign")" = 36 || fail_test 'migration-foreign-size' 1 "$node_test" "$tmp/node.log"
+  elif [[ "$mode" = shared-team ]]; then
+    for marker in ready client.uri team-b.uri connected revoked done; do
+      test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"
+    done
+    for uri in client.uri team-b.uri; do
+      test ! -L "$bridge/$uri" || fail_test "shared-team-uri-symlink-$uri" 1 "$node_test" "$tmp/node.log"
+      test -f "$bridge/$uri" || fail_test "shared-team-uri-file-$uri" 1 "$node_test" "$tmp/node.log"
+      test "$(stat -c '%a' "$bridge/$uri")" = 600 || fail_test "shared-team-uri-mode-$uri" 1 "$node_test" "$tmp/node.log"
+    done
   else
     for marker in ready client.uri connected revoked done; do
       test -f "$bridge/$marker" || fail_test "bridge-marker-$marker" 1 "$node_test" "$tmp/node.log"

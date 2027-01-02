@@ -163,14 +163,14 @@ func (b *bridgeStream) waitPulse(want byte) bool {
 }
 
 // CheckContinuity exercises an earlier pulse without recording a withdrawal witness.
-func (b *bridgeStream) CheckContinuity(t *testing.T) {
+func (b *bridgeStream) CheckContinuity(t *testing.T, phase string) {
 	t.Helper()
 	if b == nil || b.probing.Load() {
 		t.Fatal("missing bridge stream or withdrawal already started")
 	}
 	b.probe <- 'r'
 	if !b.waitPulse('r') {
-		t.Fatal("bridge stream did not survive the aborted migration")
+		t.Fatalf("bridge stream did not survive %s", phase)
 	}
 	select {
 	case <-b.upstreamClosed:
@@ -181,7 +181,7 @@ func (b *bridgeStream) CheckContinuity(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("bridge stream closed or withdrawal started during migration continuity check")
+	t.Fatalf("bridge stream closed or withdrawal started during %s continuity check", phase)
 }
 
 // BeforeWithdrawal challenges the same response from the HTTP handler just
