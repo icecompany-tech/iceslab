@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +78,8 @@ type Adapter struct {
 	retirementPending bool                   // retry removing listeners after a failed render
 	sourceOnly        map[string]bool        // withdrawn source users cannot reenter ordinary Direct
 	sourceLeases      map[string]sourceLease // keyed by user ID, under mu and restartMu
+	sourceRevoked     map[string]int64       // highest retired source revision, under mu
+	sourceRetiredKeys map[string]string      // credential to owner, under mu
 	procLifetime      context.Context        // shared by this drawing and its restarts
 	sourceClock       *sourceProcessClock    // only mutated under restartMu and mu
 
@@ -173,11 +176,14 @@ type Adapter struct {
 	restartMu       sync.Mutex
 	configPublished bool // restartMu: the last full drawing completed without a publication error
 
-	// An interrupted entry can be stopped without waiting for restartMu.
-	// Serialize the last launch check through publication of the child.
+	// An interrupted entry can stop without restartMu. Serialize every child
+	// stop through Wait and every launch through publication under entryLaunchMu
+	// so a concurrent stop cannot free relay ports while the old child can dial.
 	entryLaunchMu         sync.Mutex
 	entryHalted           bool
 	profilePaths          profilePaths
+	sourceGates           *sourceGateDrawing    // entryLaunchMu; reserve closed ports until the process stops
+	sourceRemovalPending  map[string]bool       // restartMu; an uncertain withdrawal still needs publication
 	profileHops           map[string]profileHop // restartMu
 	profileEpoch          uint64
 	profileRemovalPending map[string]bool // restartMu, until successful retry
@@ -460,8 +466,11 @@ func (a *Adapter) RetainInbounds(keep []string) error {
 				}
 			}
 			if len(kept) == 0 {
-				delete(a.users, id)
-				delete(a.sourceLeases, id)
+				if user.SourceIPv4 != "" {
+					a.dropSourceGrantLocked(id)
+				} else {
+					delete(a.users, id)
+				}
 			} else {
 				user.Inbounds = strings.Join(kept, ",")
 				a.users[id] = user
@@ -659,6 +668,8 @@ func (a *Adapter) stopLocked(ctx context.Context) error {
 	a.profileEpoch++
 	defer a.profilePaths.retireExcept(nil)
 	a.profilePaths = nil
+	defer a.sourceGates.close()
+	a.sourceGates = nil
 	a.mu.Lock()
 	a.started = false
 	proc := a.proc
@@ -822,7 +833,7 @@ func (a *Adapter) RemoveUser(userID string) error {
 	removed, ok := a.users[userID]
 	if !ok {
 		a.mu.Unlock()
-		if !a.profileRemovalPending[userID] {
+		if !a.profileRemovalPending[userID] && !a.sourceRemovalPending[userID] {
 			return nil
 		}
 		// The old process was stopped, but the replacement config still
@@ -831,6 +842,7 @@ func (a *Adapter) RemoveUser(userID string) error {
 			return err
 		}
 		delete(a.profileRemovalPending, userID)
+		delete(a.sourceRemovalPending, userID)
 		return nil
 	}
 	if removed.SourceIPv4 != "" {
@@ -1016,10 +1028,13 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 	cascade := a.cascade
 	policy := a.policy
 	dns := a.dns
-	cfgPath := a.cfg.ConfigPath
-	binPath := a.cfg.BinaryPath
-	run := a.cfg.RunCmd
-	proc := a.proc
+	config := a.cfg
+	cfgPath, binPath, run := config.ConfigPath, config.BinaryPath, config.RunCmd
+	proc, lifetime := a.proc, a.procLifetime
+	var sourceDeadline time.Time
+	if a.sourceClock != nil {
+		sourceDeadline = a.sourceClock.deadline
+	}
 	var torrentWebhook string
 	if a.torrentRecorder != nil && a.torrentProcess == proc && proc != nil {
 		torrentWebhook = a.torrentRecorder.url
@@ -1044,8 +1059,24 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 	}
 
 	a.entryLaunchMu.Lock()
-	paths := a.profilePaths
-	a.entryLaunchMu.Unlock()
+	paths, sourceGates := a.profilePaths, a.sourceGates
+	var proof sourceGeneration
+	if sourceGates != nil {
+		defer a.entryLaunchMu.Unlock()
+		if a.entryHalted || !a.configPublished {
+			return false
+		}
+		proof, err = sourceGates.confirmSourceGeneration(ctx, proc, lifetime, sourceDeadline, config)
+		if err != nil {
+			return false
+		}
+		blob, err = sourceGates.withPublicRoster(blob, change)
+		if err != nil {
+			return false
+		}
+	} else {
+		a.entryLaunchMu.Unlock()
+	}
 	if len(paths) > 0 || cascadeDrawingOf(cascade) == dto.PolicyDrawingHandover {
 		candidate, next, e := a.profileTCPConfig(blob, paths)
 		if e != nil {
@@ -1103,10 +1134,20 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 			join = append(join, in)
 		}
 	}
-	if len(leave) > 0 && !a.liveManaged(cctx, run, binPath, server, liveRemove, leave, *prev) {
+	var priorPublication *sourcePublication
+	if sourceGates != nil {
+		priorPublication = sourceGates.supervisor.publication.Swap(nil)
+		if !priorPublication.matches(cfgPath) {
+			return false
+		}
+	}
+	generationCurrent := func() bool {
+		return sourceGates == nil || time.Now().Before(sourceDeadline) && proof.current(sourceGates.supervisor, lifetime)
+	}
+	if len(leave) > 0 && (!generationCurrent() || !a.liveManaged(cctx, run, binPath, server, liveRemove, leave, *prev)) {
 		return false
 	}
-	if len(join) > 0 && !a.liveManaged(cctx, run, binPath, server, liveAdd, join, *next) {
+	if len(join) > 0 && (!generationCurrent() || !a.liveManaged(cctx, run, binPath, server, liveAdd, join, *next)) {
 		return false
 	}
 	// socks/http, each replaced whole only when its own accounts changed.
@@ -1117,7 +1158,7 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 		if sameAccounts(was, is) {
 			continue
 		}
-		if !a.refreshPlainInbounds(cctx, run, binPath, server, []InboundConfig{in}, usersFor(in, clients), len(was) > 0, len(is) > 0) {
+		if !generationCurrent() || !a.refreshPlainInbounds(cctx, run, binPath, server, []InboundConfig{in}, usersFor(in, clients), len(was) > 0, len(is) > 0) {
 			return false
 		}
 	}
@@ -1127,6 +1168,9 @@ func (a *Adapter) liveUpdateUserLocked(ctx context.Context, change userChange) b
 	// crash, the memory watchdog) loaded it, and a config the core refuses took
 	// the node dark (A-130, 22.10). Written after, it is what the core already
 	// runs. A failed write falls back to the restart, which validates and writes.
+	if sourceGates != nil {
+		return generationCurrent() && sourceGates.publishSourceRoster(cfgPath, blob, lifetime, proof, priorPublication) == nil && generationCurrent()
+	}
 	if cfgPath != "" {
 		if err := writeConfig(cfgPath, blob); err != nil {
 			a.logger.Warn("xray: user changed live, config write failed; falling back to restart", "err", err)
@@ -1947,6 +1991,10 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	a.pruneExpiredSourcesLocked(time.Now())
 	clients := sortedClients(a.users)
 	sourceGrants := len(a.sourceLeases) != 0
+	gateSources := len(a.sourceLeases) > 1
+	for _, lease := range a.sourceLeases {
+		gateSources = gateSources && lease.revision > 0
+	}
 	deadline = a.firstSourceDeadlineLocked()
 	if a.chainHolds && sourceGrants {
 		a.mu.Unlock()
@@ -2012,8 +2060,21 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	}
 
 	a.entryLaunchMu.Lock()
-	prior, epoch := a.profilePaths, a.profileEpoch
+	prior, priorSources, epoch := a.profilePaths, a.sourceGates, a.profileEpoch
 	a.entryLaunchMu.Unlock()
+	var sourceGates *sourceGateDrawing
+	if gateSources && binPath != "" && cfgPath != "" && runtime.GOOS == "linux" && a.CoreVersion() == "26.3.27" {
+		sourceGates, err = renderSourceGates(blob, pushed, clients)
+		if err != nil {
+			return &refusedError{err}
+		}
+		blob = sourceGates.published
+		defer func() {
+			if !launched {
+				sourceGates.close()
+			}
+		}()
+	}
 	var paths profilePaths
 	if binPath != "" && cascadeDrawingOf(cascade) == dto.PolicyDrawingHandover {
 		blob, paths, err = a.profileTCPConfig(blob, prior)
@@ -2044,6 +2105,9 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// here instead leaves the running core untouched and hands the reason back
 	// to the panel, which is the only place an operator will see it.
 	if err := validateConfig(ctx, run, binPath, blob); err != nil {
+		if sourceGates != nil {
+			return &refusedError{errSourceGate}
+		}
 		a.logger.Error("xray refused the new config, keeping the running one",
 			"err", err, "inbounds", len(pushed), "users", len(clients))
 		return &refusedError{fmt.Errorf("validate xray config: %w", err)}
@@ -2063,7 +2127,7 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// client could take the default Direct route if the replacement failed.
 	// After an uncertain publication the file may already contain the new
 	// listeners while the live core still runs the old drawing.
-	if !sourceGrants && a.configPublished {
+	if !sourceGrants && priorSources == nil && a.configPublished {
 		if live, err := a.applyRoutingLive(ctx, blob, inbound.withDefaults().ApiPort, geo, prior, paths); err != nil {
 			return err
 		} else if live {
@@ -2074,24 +2138,21 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 		}
 	}
 	var previous *subprocess.Subprocess
-	if !deadline.IsZero() && binPath != "" {
+	if (!deadline.IsZero() || priorSources != nil) && binPath != "" {
 		// Stop even a backing-off ordinary supervisor before publishing a
 		// personal config. It would otherwise reload this path without a cap.
-		a.mu.Lock()
-		previous = a.proc
-		a.mu.Unlock()
-		if previous != nil {
-			if err := previous.Stop(ctx); err != nil {
-				a.logger.Warn("xray stop failed during personal source restart", "err", err)
-			}
+		previous, err = a.stopBeforeSourcePublish(ctx, epoch, len(pushed) > 0 || cascade != nil)
+		if err != nil {
+			return err
 		}
-		if !time.Now().Before(deadline) {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
 			return errExpiredSourceDrawing
 		}
 	}
 
 	if cfgPath != "" {
 		if err := writeConfig(cfgPath, blob); err != nil {
+			a.retireStoppedSourceGates(previous, priorSources, epoch)
 			return err
 		}
 	}
@@ -2113,6 +2174,8 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// refused for a core that had nothing to do. The next inbound or cascade
 	// brings it back through this same function.
 	if len(pushed) == 0 && cascade == nil {
+		a.entryLaunchMu.Lock()
+		defer a.entryLaunchMu.Unlock()
 		a.mu.Lock()
 		old, ss := a.proc, a.selfSteal
 		clock := a.sourceClock
@@ -2126,10 +2189,14 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 				a.logger.Warn("xray self-steal stop failed", "err", err)
 			}
 		}
-		if old != nil {
+		if old != nil && old != previous {
 			if err := old.Stop(ctx); err != nil {
 				a.logger.Warn("xray stop failed", "err", err)
 			}
+		}
+		a.sourceGates.close()
+		a.sourceGates = nil
+		if old != nil {
 			a.logger.Info("xray: nothing to serve (no inbound, no cascade), stopped")
 		}
 		return nil
@@ -2141,9 +2208,13 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	// set just rendered, not the install-time inbound (A-129).
 	a.reconcileSelfSteal(ctx, pushed)
 
-	// Stop the existing subprocess (keep the field pointing at it so Healthy
-	// reflects "down" during the swap; xray binds a fixed port so old must
-	// stop before new can bind).
+	// Keep ownership of the old relay ports until Stop has reaped the child.
+	// Do not hold mu while waiting: the subprocess observer takes it.
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	if a.entryHalted || epoch != a.profileEpoch {
+		return errors.New("interrupted entry cannot launch")
+	}
 	a.mu.Lock()
 	old := a.proc
 	oldClock := a.sourceClock
@@ -2155,18 +2226,22 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	}
 	oldClock.stop()
 
-	a.entryLaunchMu.Lock()
-	defer a.entryLaunchMu.Unlock()
-	if a.entryHalted || epoch != a.profileEpoch {
-		return errors.New("interrupted entry cannot launch")
+	var proc *subprocess.Subprocess
+	if sourceGates != nil {
+		proc, err = a.startSourceSupervisor(sourceGates, Config{BinaryPath: binPath, ConfigPath: cfgPath, MemoryLimitBytes: memLimit}, ctx, deadline)
+	} else {
+		proc = subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
+		err = proc.Start(ctx)
 	}
-	proc := subprocess.New(a.processConfig(binPath, cfgPath, memLimit))
-	if err := proc.Start(ctx); err != nil {
+	if err != nil {
 		a.mu.Lock()
-		a.proc = nil
-		a.procLifetime = nil
-		a.sourceClock = nil
+		a.proc, a.procLifetime, a.sourceClock, a.started = nil, nil, nil, false
 		a.mu.Unlock()
+		// The old supervisor has finished Stop, and failed Start left no new
+		// child. These old relay ports are no longer referenced by a process.
+		a.sourceGates, a.profilePaths = nil, nil
+		priorSources.close()
+		prior.retireExcept(nil)
 		return fmt.Errorf("start xray: %w", err)
 	}
 	launched = true
@@ -2178,8 +2253,57 @@ func (a *Adapter) regenerateSourceSnapshot(ctx context.Context) (retErr error) {
 	a.started = true
 	a.geoRunning = geo
 	a.mu.Unlock()
+	a.sourceGates = sourceGates
+	if sourceGates != nil {
+		for _, gate := range sourceGates.gates {
+			gate.bind(gate.client)
+		}
+	}
+	priorSources.close()
 	a.logger.Info("xray (re)started", "users", len(clients))
 	return nil
+}
+
+// stopBeforeSourcePublish keeps the current relay reservations until the
+// previous core has exited, including a supervisor waiting to respawn.
+func (a *Adapter) stopBeforeSourcePublish(ctx context.Context, epoch uint64, serving bool) (*subprocess.Subprocess, error) {
+	a.entryLaunchMu.Lock()
+	if serving && (a.entryHalted || epoch != a.profileEpoch) {
+		a.entryLaunchMu.Unlock()
+		return nil, errors.New("interrupted entry cannot launch")
+	}
+	a.mu.Lock()
+	previous := a.proc
+	a.mu.Unlock()
+	var stopErr error
+	if previous != nil {
+		stopErr = previous.Stop(ctx)
+	}
+	a.entryLaunchMu.Unlock()
+	if stopErr != nil {
+		a.logger.Warn("xray stop failed during personal source restart", "err", stopErr)
+	}
+	return previous, nil
+}
+
+// Called after stopBeforeSourcePublish has waited for previous to exit.
+// A competing Stop may already have cleared that drawing and its ports.
+func (a *Adapter) retireStoppedSourceGates(previous *subprocess.Subprocess, drawing *sourceGateDrawing, epoch uint64) {
+	if previous == nil || drawing == nil {
+		return
+	}
+	a.entryLaunchMu.Lock()
+	defer a.entryLaunchMu.Unlock()
+	if a.profileEpoch != epoch || a.sourceGates != drawing {
+		return
+	}
+	a.mu.Lock()
+	owned := a.proc == previous
+	a.mu.Unlock()
+	if owned && !previous.Running() {
+		a.sourceGates = nil
+		drawing.close()
+	}
 }
 
 // reconcileSelfSteal (K9-B) starts/stops/restarts the local TLS fallback so it

@@ -168,6 +168,14 @@ func (a *Adapter) WithdrawPersonalSource(user core.User) error {
 		a.mu.Unlock()
 		return errSourceIdentity
 	}
+	if previous.SourceIPv4 != "" {
+		a.mu.Unlock()
+		return a.withdrawSourceUserLocked(context.Background(), user.UserID)
+	}
+	if a.sourceRemovalPending[user.UserID] {
+		a.mu.Unlock()
+		return a.finishSourceWithdrawalLocked(context.Background(), user.UserID)
+	}
 	a.dropSourceGrantLocked(user.UserID)
 	a.mu.Unlock()
 	if !enrolled {
@@ -195,6 +203,10 @@ func (a *Adapter) addUserOnSourceWithLease(user core.User, inboundID, localIP st
 	if enrolled && !strings.EqualFold(previous.ID, user.XrayUUID) {
 		a.mu.Unlock()
 		return errSourceIdentity
+	}
+	if revision := a.sourceRevoked[user.UserID]; revision != 0 && lease.revision <= revision {
+		a.mu.Unlock()
+		return errSourceLease
 	}
 	current, hasSource := a.sourceLeases[user.UserID]
 	if hasSource {
@@ -225,6 +237,10 @@ func (a *Adapter) addUserOnSourceWithLease(user core.User, inboundID, localIP st
 	if err := a.checkSourceGrantLocked(desired, previous, enrolled, validIP); err != nil {
 		// This attempt identified the current grant. Remove it and install the
 		// replay fence atomically, before another roster call can change it.
+		if previous.SourceIPv4 != "" {
+			a.mu.Unlock()
+			return errors.Join(err, a.withdrawSourceUserLocked(ctx, user.UserID))
+		}
 		if enrolled {
 			a.dropSourceGrantLocked(user.UserID)
 		}
@@ -288,17 +304,55 @@ func (a *Adapter) checkSourceGrantLocked(desired, previous xrayClient, enrolled,
 // from losing its dedicated routing rule while continuing through Direct.
 func (a *Adapter) withdrawSourceUserLocked(ctx context.Context, userID string) error {
 	a.mu.Lock()
-	if a.users[userID].SourceIPv4 == "" {
+	user := a.users[userID]
+	if user.SourceIPv4 == "" {
 		a.mu.Unlock()
 		return nil
 	}
+	before := a.firstSourceDeadlineLocked()
 	a.dropSourceGrantLocked(userID)
+	after := a.firstSourceDeadlineLocked()
 	a.mu.Unlock()
-	return a.applySourceWithdrawalLocked(ctx)
+	if handled, err := a.revokeGatedSourceLocked(ctx, user, before, after); handled {
+		if err != nil {
+			a.markSourceWithdrawalPending(userID)
+			a.configPublished = false
+			return errors.Join(err, a.Stop(ctx))
+		}
+		delete(a.sourceRemovalPending, userID)
+		return nil
+	}
+	return a.finishSourceWithdrawalLocked(ctx, userID)
+}
+
+func (a *Adapter) markSourceWithdrawalPending(userID string) {
+	if a.sourceRemovalPending == nil {
+		a.sourceRemovalPending = make(map[string]bool)
+	}
+	a.sourceRemovalPending[userID] = true
+}
+
+func (a *Adapter) finishSourceWithdrawalLocked(ctx context.Context, userID string) error {
+	if err := a.applySourceWithdrawalLocked(ctx); err != nil {
+		a.markSourceWithdrawalPending(userID)
+		return err
+	}
+	delete(a.sourceRemovalPending, userID)
+	return nil
 }
 
 // Caller holds a.mu. The user being withdrawn may still have ordinary Direct.
 func (a *Adapter) dropSourceGrantLocked(userID string) {
+	if lease := a.sourceLeases[userID]; lease.revision > 0 {
+		if a.sourceRevoked == nil {
+			a.sourceRevoked = make(map[string]int64)
+			a.sourceRetiredKeys = make(map[string]string)
+		}
+		a.sourceRevoked[userID] = max(a.sourceRevoked[userID], lease.revision)
+		if user := a.users[userID]; user.ID != "" {
+			a.sourceRetiredKeys[strings.ToLower(user.ID)] = userID
+		}
+	}
 	delete(a.users, userID)
 	delete(a.sourceLeases, userID)
 	a.fenceSourceReplayLocked(userID)
@@ -322,6 +376,9 @@ func (a *Adapter) applySourceWithdrawalLocked(ctx context.Context) error {
 // Called under a.mu. A credential for a personal source must not identify
 // another user on any listener, even if that user's rules are ordinary Direct.
 func (a *Adapter) sourceCredentialConflictLocked(candidate xrayClient) bool {
+	if owner := a.sourceRetiredKeys[strings.ToLower(candidate.ID)]; owner != "" && owner != candidate.Email {
+		return true
+	}
 	for id, user := range a.users {
 		if id != candidate.Email && (candidate.SourceIPv4 != "" || user.SourceIPv4 != "") && strings.EqualFold(user.ID, candidate.ID) {
 			return true

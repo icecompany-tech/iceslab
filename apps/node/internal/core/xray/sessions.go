@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/icecompany-tech/iceslab/apps/node/internal/core/subprocess"
 	"github.com/icecompany-tech/iceslab/apps/node/internal/dto"
 )
 
@@ -111,6 +112,10 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 	defer a.restartMu.Unlock()
 	a.mu.Lock()
 	proc, ticket, lifetime := a.proc, a.sessionTicket, a.procLifetime
+	var sourceDeadline time.Time
+	if a.sourceClock != nil {
+		sourceDeadline = a.sourceClock.deadline
+	}
 	a.mu.Unlock()
 	if req.Scope != "all-xray-connections" || req.Engine != "xray" || proc == nil || lifetime == nil || !proc.Running() ||
 		ticket.value == "" || req.Ticket != ticket.value || ticket.pid != proc.PID() || !time.Now().Before(ticket.until) {
@@ -134,17 +139,48 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 	if err := context.Cause(lifetime); err != nil {
 		return false, err
 	}
-	if proc.PID() != ticket.pid || !proc.Running() {
+	// Keep the drawing and its relay ports reserved across Stop and Start.
+	// Stop itself waits for Wait; mu must remain available to its observer.
+	a.entryLaunchMu.Lock()
+	a.mu.Lock()
+	current := a.proc == proc
+	a.mu.Unlock()
+	if a.entryHalted || !current || proc.PID() != ticket.pid || !proc.Running() {
+		a.entryLaunchMu.Unlock()
 		return false, nil
+	}
+	gates := a.sourceGates
+	var supervisor *sourceSupervisor
+	var generation sourceGeneration
+	if gates != nil {
+		generation, err = gates.confirmSourceGeneration(ctx, proc, lifetime, sourceDeadline, cfg)
+		if err != nil || generation.pid != ticket.pid {
+			a.entryLaunchMu.Unlock()
+			return false, errSourceGate
+		}
 	}
 	stopErr := proc.Stop(ctx)
-	a.mu.Lock()
-	if a.proc != proc {
-		a.mu.Unlock()
-		return false, nil
+	if gates == nil {
+		err = proc.Start(lifetime)
+	} else {
+		// Give the explicit start a fresh supervisor identity so a late
+		// callback from the stopped supervisor cannot attest the new child.
+		var replacement *subprocess.Subprocess
+		gates.supervisor.cancel()
+		replacement, err = a.startSourceSupervisor(gates, cfg, lifetime, sourceDeadline)
+		if err == nil {
+			a.mu.Lock()
+			if a.torrentProcess == proc {
+				a.torrentProcess = replacement
+			}
+			a.proc = replacement
+			a.mu.Unlock()
+			proc, supervisor, generation = replacement, gates.supervisor, gates.generation
+		} else {
+			err = errors.Join(err, a.stopLocked(ctx))
+		}
 	}
-	err = proc.Start(lifetime)
-	a.mu.Unlock()
+	a.entryLaunchMu.Unlock()
 	if err != nil {
 		if ended := context.Cause(lifetime); ended != nil {
 			return false, ended
@@ -160,9 +196,17 @@ func (a *Adapter) RestartSessions(ctx context.Context, req dto.RestartSessions) 
 		if err := context.Cause(lifetime); err != nil {
 			return false, err
 		}
-		if _, err := queryOnlineEmails(probe, cfg.RunCmd, cfg.BinaryPath, cfg.Inbound.withDefaults().ApiPort); err == nil &&
-			lifetime.Err() == nil && proc.Running() {
-			return true, nil
+		apiPort := cfg.Inbound.withDefaults().ApiPort
+		if supervisor != nil && (!time.Now().Before(sourceDeadline) || !generation.current(supervisor, lifetime)) {
+			return false, fmt.Errorf("Xray process changed before readiness confirmation")
+		}
+		if supervisor == nil || ownsSourceAPISocket(generation.pid, apiPort) {
+			if _, err := queryOnlineEmails(probe, cfg.RunCmd, cfg.BinaryPath, apiPort); err == nil &&
+				lifetime.Err() == nil && proc.Running() &&
+				(supervisor == nil || time.Now().Before(sourceDeadline) && generation.current(supervisor, lifetime) &&
+					supervisor.publication.Load().matches(cfg.ConfigPath) && ownsSourceAPISocket(generation.pid, apiPort)) {
+				return true, nil
+			}
 		}
 		select {
 		case <-probe.Done():
