@@ -24,10 +24,25 @@ func TestApplyInboundsXraySockoptReceipt(t *testing.T) {
 	xray.Config = json.RawMessage(`{"network":"xhttp"}`)
 	secondXray := inboundFor("vless", "xray")
 	hysteria := inboundFor("hysteria", "")
+	shadowsocks := inboundFor("shadowsocks", "xray")
+	shadowsocksEmpty := shadowsocks
+	shadowsocks.Config = json.RawMessage(`{"method":"aes-128-gcm"}`)
+	shadowsocksTCPTimeout := shadowsocks
+	shadowsocksTCPTimeout.Config = json.RawMessage(`{"method":"aes-128-gcm","tcpUserTimeout":3000}`)
+	shadowsocksTCPIdle := shadowsocks
+	shadowsocksTCPIdle.Config = json.RawMessage(`{"method":"aes-128-gcm","tcpKeepAliveIdle":2}`)
+	shadowsocksTCPInterval := shadowsocks
+	shadowsocksTCPInterval.Config = json.RawMessage(`{"method":"aes-128-gcm","tcpKeepAliveInterval":1}`)
+	shadowsocksXHTTP := shadowsocks
+	shadowsocksXHTTP.Config = json.RawMessage(`{"method":"aes-128-gcm","network":"SplitHTTP"}`)
 	// Synthetic pushes must not touch firewall rules.
 	xray.Port, secondXray.Port, hysteria.Port = 0, 0, 0
+	shadowsocks.Port, shadowsocksEmpty.Port, shadowsocksTCPTimeout.Port = 0, 0, 0
+	shadowsocksTCPIdle.Port = 0
+	shadowsocksTCPInterval.Port, shadowsocksXHTTP.Port = 0, 0
 	renderer := &sockoptTestAdapter{fakeAdapter: fakeAdapter{name: "xray", engine: "xray"}, renders: true}
 	hys := &fakeAdapter{name: "hysteria", engine: "hysteria"}
+	ss := &fakeAdapter{name: "shadowsocks", engine: "xray"}
 	for _, tc := range []struct {
 		name     string
 		inbounds []dto.InboundDto
@@ -37,6 +52,13 @@ func TestApplyInboundsXraySockoptReceipt(t *testing.T) {
 		receipt  []string
 	}{
 		{"complete", []dto.InboundDto{xray, hysteria}, []core.CoreAdapter{renderer, hys}, http.StatusOK, 0, []string{"v1"}},
+		{"complete with native Shadowsocks", []dto.InboundDto{xray, shadowsocks, hysteria}, []core.CoreAdapter{renderer, ss, hys}, http.StatusOK, 0, []string{"v1"}},
+		{"native Shadowsocks method only", []dto.InboundDto{shadowsocks}, []core.CoreAdapter{ss}, http.StatusOK, 0, nil},
+		{"native Shadowsocks without settings", []dto.InboundDto{shadowsocksEmpty}, []core.CoreAdapter{ss}, http.StatusOK, 0, nil},
+		{"native Shadowsocks tcpUserTimeout participates", []dto.InboundDto{xray, shadowsocksTCPTimeout}, []core.CoreAdapter{renderer, ss}, http.StatusOK, 0, nil},
+		{"native Shadowsocks tcpKeepAliveIdle participates", []dto.InboundDto{xray, shadowsocksTCPIdle}, []core.CoreAdapter{renderer, ss}, http.StatusOK, 0, nil},
+		{"native Shadowsocks tcpKeepAliveInterval participates", []dto.InboundDto{xray, shadowsocksTCPInterval}, []core.CoreAdapter{renderer, ss}, http.StatusOK, 0, nil},
+		{"native Shadowsocks XHTTP participates", []dto.InboundDto{xray, shadowsocksXHTTP}, []core.CoreAdapter{renderer, ss}, http.StatusOK, 0, nil},
 		{"no-Xray", []dto.InboundDto{hysteria}, []core.CoreAdapter{renderer, hys}, http.StatusOK, 0, nil},
 		{"no-inbounds", []dto.InboundDto{}, []core.CoreAdapter{renderer}, http.StatusOK, 0, nil},
 		{"legacy-Xray", []dto.InboundDto{xray}, []core.CoreAdapter{&fakeAdapter{name: "xray", engine: "xray"}}, http.StatusOK, 0, nil},

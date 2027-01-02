@@ -467,7 +467,7 @@ def runtime(root, binaries, migrations, version, children):
     if sys.argv[4] != 'synthetic':
         helper = runpy.run_path(str(Path(__file__).with_name('test-go-first-xray.py')))
         live = helper['Live'](root, binaries, base, start, alive, until, require,
-                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl', 'addon', 'ten'), os.environ['initial_net'])
+                              sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl', 'addon', 'ten'), os.environ['initial_net'])
     try:
         exercise(root, binaries, base, start, json.loads(data)['token'], live, operator)
     finally:

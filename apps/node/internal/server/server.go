@@ -1915,7 +1915,8 @@ func (s *Server) applyPushKept(
 			}
 			continue
 		}
-		if matched.Engine() == string(dto.EngineXray) {
+		if matched.Engine() == string(dto.EngineXray) &&
+			!(ib.Protocol == dto.ProtocolShadowsocks && matched.Name() == string(dto.ProtocolShadowsocks) && shadowSocksWithoutSockopt(ib.Config)) {
 			xrayApplied++
 			if renderer, ok := matched.(core.SockoptRenderer); ok && renderer.RendersSockopt() {
 				sockoptApplied++
@@ -2028,6 +2029,22 @@ func (s *Server) adapterFor(ib dto.InboundDto) core.CoreAdapter {
 		}
 	}
 	return nil
+}
+
+// Native Shadowsocks counts toward the Sockopt receipt only when its inbound
+// asks for options. A malformed config cannot waive that requirement.
+func shadowSocksWithoutSockopt(raw json.RawMessage) bool {
+	var config *struct {
+		Network              string
+		TCPUserTimeout       *json.RawMessage
+		TCPKeepAliveIdle     *json.RawMessage
+		TCPKeepAliveInterval *json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &config); err != nil || config == nil {
+		return false
+	}
+	return config.TCPUserTimeout == nil && config.TCPKeepAliveIdle == nil && config.TCPKeepAliveInterval == nil &&
+		!strings.EqualFold(config.Network, "xhttp") && !strings.EqualFold(config.Network, "splithttp")
 }
 
 // An empty push has no roster to verify. A failed stop must refuse the

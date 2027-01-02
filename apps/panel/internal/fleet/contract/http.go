@@ -737,6 +737,30 @@ func scopedPolicyPath(path string, raw json.RawMessage, entry, handover bool) (s
 	return path, nil
 }
 
+func inboundUsesXray(in wire.InboundDto) bool {
+	if in.Engine != "" {
+		return in.Engine == wire.EngineXray
+	}
+	return effectiveHostEngine(string(in.Protocol), nil) == string(wire.EngineXray)
+}
+
+func requiresXraySockoptReceipt(in wire.InboundDto) bool {
+	if !inboundUsesXray(in) || len(in.Config) == 0 {
+		return false
+	}
+	var cfg struct {
+		Network              string `json:"network"`
+		TCPUserTimeout       *int   `json:"tcpUserTimeout"`
+		TCPKeepAliveIdle     *int   `json:"tcpKeepAliveIdle"`
+		TCPKeepAliveInterval *int   `json:"tcpKeepAliveInterval"`
+	}
+	if json.Unmarshal(in.Config, &cfg) != nil {
+		return true
+	}
+	return strings.EqualFold(cfg.Network, "xhttp") || strings.EqualFold(cfg.Network, "splithttp") ||
+		cfg.TCPUserTimeout != nil || cfg.TCPKeepAliveIdle != nil || cfg.TCPKeepAliveInterval != nil
+}
+
 func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req wire.ApplyInboundsRequest) (InboundACK, error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
@@ -747,6 +771,13 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 	path, err := scopedPolicyPath("/applyInbounds", req.Policy, entry, handover)
 	if err != nil {
 		return InboundACK{}, err
+	}
+	// All guarded adapters resolve to Xray, so protocol identifies each pair.
+	sockoptAdapters := make(map[wire.ProtocolName]bool)
+	for _, in := range req.Inbounds {
+		if requiresXraySockoptReceipt(in) {
+			sockoptAdapters[in.Protocol] = true
+		}
 	}
 	resp, err := t.requestAgent(ctx, node, http.MethodPost, path, req)
 	if err != nil {
@@ -767,6 +798,12 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 		skipped, e2 := strconv.Atoi(string(fields["skipped"]))
 		if ok && string(fields["ok"]) == "true" && e1 == nil && e2 == nil && applied >= 0 && skipped >= 0 &&
 			applied <= len(req.Inbounds) && skipped == len(req.Inbounds)-applied {
+			if len(sockoptAdapters) != 0 {
+				values := resp.Header.Values("X-IceSlab-Xray-Sockopt")
+				if skipped != 0 || len(values) != 1 || values[0] != "v1" {
+					return InboundACK{}, ErrAgentUnconfirmed
+				}
+			}
 			retired := resp.Header.Values("X-Iceslab-Retired")
 			ack := InboundACK{
 				Applied: applied, Skipped: skipped,
@@ -788,7 +825,7 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 				return InboundACK{}, ErrInboundAdapterFailed
 			case "AWG_RETIREMENT_PENDING":
 				if resp.StatusCode == http.StatusServiceUnavailable && profileReceipt(path, resp.Header) {
-					return InboundACK{RetirementPending: true, Confirmed: confirmedFromAgent(body, req.Inbounds)}, nil
+					return InboundACK{RetirementPending: true, Confirmed: confirmedFromAgent(body, req.Inbounds, sockoptAdapters)}, nil
 				}
 			}
 		}
@@ -806,7 +843,7 @@ func (t *UserTransport) ApplyInbounds(ctx context.Context, node uuid.UUID, req w
 	return InboundACK{}, ErrAgentUnconfirmed
 }
 
-func confirmedFromAgent(body []byte, inbounds []wire.InboundDto) *InboundReceipt {
+func confirmedFromAgent(body []byte, inbounds []wire.InboundDto, sockoptAdapters map[wire.ProtocolName]bool) *InboundReceipt {
 	fields, ok := agentFields(body, false, "rosterReceipt", "confirmedInboundIds")
 	token := agentString(fields["rosterReceipt"])
 	var ids []string
@@ -817,7 +854,11 @@ func confirmedFromAgent(body []byte, inbounds []wire.InboundDto) *InboundReceipt
 	requested := make(map[string]bool, len(inbounds))
 	for _, in := range inbounds {
 		if in.Protocol != "amneziawg" {
-			requested[in.ID] = true
+			// The token binds the full scope. If it includes an adapter
+			// requiring N3 proof, discard it rather than narrowing the IDs.
+			guarded := sockoptAdapters[in.Protocol] && inboundUsesXray(in)
+			allowed, exists := requested[in.ID]
+			requested[in.ID] = !guarded && (!exists || allowed)
 		}
 	}
 	for _, id := range ids {
