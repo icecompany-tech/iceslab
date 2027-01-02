@@ -16,15 +16,12 @@ var errRSSUnreadableForTest = errors.New("test: RSS unreadable")
 // decision logic directly. Like the rest of this package they assume a unix
 // box with /bin/sleep.
 
-// shrinkMemoryWindows makes the production thresholds test-sized and restores
-// them afterwards.
-func shrinkMemoryWindows(t *testing.T, breaches int, minUptime time.Duration) {
-	t.Helper()
-	oldBreaches, oldUptime := memoryBreachesToRestart, memoryMinUptime
-	memoryBreachesToRestart, memoryMinUptime = breaches, minUptime
-	t.Cleanup(func() {
-		memoryBreachesToRestart, memoryMinUptime = oldBreaches, oldUptime
-	})
+// newMemoryWatchdogForTest sets thresholds before any watchdog can start.
+func newMemoryWatchdogForTest(breaches int, minUptime time.Duration, cfg Config) *Subprocess {
+	proc := New(cfg)
+	proc.memoryBreachesToRestart = breaches
+	proc.memoryMinUptime = minUptime
+	return proc
 }
 
 // restartRecorder collects OnRestart events, which is what the adapter (and
@@ -62,9 +59,8 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) bool {
 // enough consecutive samples restarts the core, and the event is labelled
 // "memory" (not "crash") with the numbers that caused it.
 func TestMemoryWatchdogRestartsOverCeiling(t *testing.T) {
-	shrinkMemoryWindows(t, 2, 0)
 	rec := &restartRecorder{}
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(2, 0, Config{
 		Name:                "mem-hog",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -101,11 +97,10 @@ func TestMemoryWatchdogRestartsOverCeiling(t *testing.T) {
 // normal one must NOT restart. The whole point of requiring consecutive
 // breaches is that a momentary spike doesn't cost every user their connection.
 func TestMemoryWatchdogIgnoresSpike(t *testing.T) {
-	shrinkMemoryWindows(t, 2, 0)
 	rec := &restartRecorder{}
 	var calls int
 	var mu sync.Mutex
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(2, 0, Config{
 		Name:                "mem-spike",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -143,9 +138,8 @@ func TestMemoryWatchdogIgnoresSpike(t *testing.T) {
 // start means the ceiling is set below the core's normal footprint. Restarting
 // then would just storm, so the watchdog must refuse and leave the process up.
 func TestMemoryWatchdogHoldsFireWhileYoung(t *testing.T) {
-	shrinkMemoryWindows(t, 1, time.Hour) // nothing is ever old enough
 	rec := &restartRecorder{}
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(1, time.Hour, Config{
 		Name:                "mem-young",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -175,8 +169,7 @@ func TestMemoryWatchdogHoldsFireWhileYoung(t *testing.T) {
 // not a crash. If it consumed the crash budget, a core that legitimately hits
 // the ceiling a handful of times over days would eventually be left down.
 func TestMemoryRestartDoesNotSpendCrashBudget(t *testing.T) {
-	shrinkMemoryWindows(t, 1, 0)
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(1, 0, Config{
 		Name:                "mem-budget",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -210,8 +203,7 @@ func TestMemoryRestartDoesNotSpendCrashBudget(t *testing.T) {
 // bring the core back is strictly worse than the OOM we're pre-empting, so the
 // watchdog must not arm at all.
 func TestMemoryWatchdogRefusesWithoutRestartPolicy(t *testing.T) {
-	shrinkMemoryWindows(t, 1, 0)
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(1, 0, Config{
 		Name:                "mem-no-policy",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -236,9 +228,8 @@ func TestMemoryWatchdogRefusesWithoutRestartPolicy(t *testing.T) {
 // read the ceiling is simply not enforced. It must not kill anything and must
 // not spin the process down.
 func TestMemoryWatchdogSurvivesUnreadableRSS(t *testing.T) {
-	shrinkMemoryWindows(t, 1, 0)
 	rec := &restartRecorder{}
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(1, 0, Config{
 		Name:                "mem-unreadable",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
@@ -269,8 +260,7 @@ func TestMemoryWatchdogSurvivesUnreadableRSS(t *testing.T) {
 // TestRSSBytesReportsLastSample: the panel shows this next to the ceiling, so
 // it has to reflect real samples rather than staying zero.
 func TestRSSBytesReportsLastSample(t *testing.T) {
-	shrinkMemoryWindows(t, 100, time.Hour) // never restart during this test
-	proc := New(Config{
+	proc := newMemoryWatchdogForTest(100, time.Hour, Config{
 		Name:                "mem-report",
 		Binary:              "/bin/sleep",
 		Args:                []string{"30"},
