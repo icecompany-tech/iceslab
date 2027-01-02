@@ -334,8 +334,15 @@ func TestCascadePolicyAutoAndLegacyChain(t *testing.T) {
 	s.CascadeRecords[0].Shape = "chain"
 	s.CascadeRecords = append(s.CascadeRecords[:2], s.CascadeRecords[3:]...)
 	tags("0001,0201")
+	held, err := m.Prepare(testToken, mirror.ClientRequest{Format: "raw"})
+	if err != nil {
+		t.Fatal("prepare chain")
+	}
 	s.CascadeRecords = s.CascadeRecords[:len(s.CascadeRecords)-1]
 	tags("4000") // an ordinary legacy chain without policies uses its unmodified entry
+	if _, err := m.RefreshSubscription(held, at); err == nil {
+		t.Fatal("refresh exposed an untagged chain credential")
+	}
 	s.DirectHosts[0].Kind = "cascade-trojan"
 	s.CascadeRecords[0].Shape = "directions"
 	tags("4000") // never rewrite the Trojan password

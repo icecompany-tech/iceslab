@@ -131,6 +131,14 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 		subscriptionUnavailable(w)
 		return
 	}
+	if q.HWID != "" {
+		release := h.held.WatchSubscriptionDevice(&p, contract.HWIDDeviceHash(id, q.HWID))
+		if release == nil {
+			subscriptionUnavailable(w)
+			return
+		}
+		defer release()
+	}
 	check, err := h.checkDevice(r.Context(), id, p, q)
 	if errors.Is(err, users.ErrHWIDUnauthorized) {
 		if pageRequest {
@@ -173,6 +181,11 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 		writeSubscriptionError(w, accessErr, p.Format, q.Template)
 		return
 	}
+	p, err = h.held.RefreshSubscription(p, now)
+	if err != nil {
+		writeSubscriptionError(w, err, p.Format, q.Template)
+		return
+	}
 	if pageRequest {
 		h.subscriberPage(w, r, q, p, token, "active", pageAPI, now)
 		return
@@ -186,13 +199,38 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 	if _, ok := r.Header["User-Agent"]; ok {
 		agent = &q.UserAgent
 	}
-	body, err := p.RenderFile(now, func() {
-		// Preserve legacy render accounting, including HEAD, in RAM-only mode.
-		if h.history == nil {
-			h.queue.Record(id, p.Format, ip, agent)
-			setSubscriptionMetadata(w.Header(), meta, p.User, now)
+	generated := false
+	record := func() { generated = true }
+	body, err := p.RenderFile(now, record)
+	// A publication may race either the render or durable staging. Use
+	// at most one new snapshot across both points. Keep the same transfer.
+	ready := func() bool {
+		if h.held.CanPublish(p, now) {
+			return true
 		}
-	})
+		now = h.clock.Now()
+		next, refreshErr := h.held.RefreshSubscription(p, now)
+		if refreshErr != nil {
+			return false
+		}
+		p = next
+		meta = p.PublicSettings()
+		if meta == nil {
+			return false
+		}
+		generated = false
+		body, err = p.RenderFile(now, record)
+		return h.held.CanPublish(p, now)
+	}
+	if !ready() {
+		subscriptionUnavailable(w)
+		return
+	}
+	// Preserve legacy render accounting, including HEAD, in RAM-only mode.
+	if generated && h.history == nil {
+		h.queue.Record(id, p.Format, ip, agent)
+		setSubscriptionMetadata(w.Header(), meta, p.User, now)
+	}
 	if err != nil {
 		var empty *mirror.ProtocolEmpty
 		if errors.As(err, &empty) {
@@ -219,6 +257,11 @@ func (h subscriptionHTTP) serve(w http.ResponseWriter, r *http.Request, path str
 				return
 			}
 			defer transfer.Abort()
+			if !ready() || err != nil {
+				transfer.CancelBeforeWrite()
+				subscriptionUnavailable(w)
+				return
+			}
 		}
 		setSubscriptionMetadata(w.Header(), meta, p.User, now)
 	}

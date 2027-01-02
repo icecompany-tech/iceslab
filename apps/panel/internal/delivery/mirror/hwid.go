@@ -10,6 +10,7 @@ import (
 // pendingHWID tracks one confirmed addition and the checks currently in flight
 // for the same token and user. All fields are protected by Mirror.mu.
 type pendingHWID struct {
+	publishing   int
 	userID       string
 	hash         string
 	inFlight     int
@@ -105,7 +106,7 @@ func (m *Mirror) trackHWIDCheck(tokenHash, userID, hash string, knownInPrepared 
 }
 
 func (d *heldData) forgetIdleHWIDCheck(tokenHash string, pending *pendingHWID) {
-	if pending.hash == "" && pending.inFlight == 0 {
+	if pending.hash == "" && pending.inFlight == 0 && pending.publishing == 0 {
 		delete(d.hwidChecks, tokenHash)
 		if len(d.hwidChecks) == 0 {
 			d.hwidChecks = nil

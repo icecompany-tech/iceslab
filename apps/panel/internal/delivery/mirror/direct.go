@@ -49,6 +49,9 @@ func (m *Mirror) RequestBody(token string, req ClientRequest) (string, error) {
 
 // Prepared pins selection, template and membership to one revision during device authorization.
 type Prepared struct {
+	device             *deviceProof
+	checked, refreshed bool
+	publishUntil       time.Time
 	Subscriber
 	Format  string
 	request ClientRequest
@@ -67,6 +70,10 @@ func (m *Mirror) Prepare(token string, req ClientRequest) (Prepared, error) {
 	if token == "" {
 		return Prepared{}, fmt.Errorf("prepare direct subscription: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
 	}
+	return s.prepare(req)
+}
+
+func (s Subscriber) prepare(req ClientRequest) (Prepared, error) {
 	format, ruleTemplate, err := s.selectFormat(req)
 	if err != nil {
 		return Prepared{}, err
@@ -343,6 +350,10 @@ func (h *indexedHost) uri(user contract.UserRecord, name string) string {
 }
 
 func (s Subscriber) eligibleHosts(now time.Time) []*indexedHost {
+	return s.selectHosts(now, s.productAllowsHost)
+}
+
+func (s Subscriber) selectHosts(now time.Time, allows func(*indexedHost, []string, time.Time) bool) []*indexedHost {
 	cutoff := now.Truncate(time.Millisecond).Add(-90 * time.Second)
 	var hosts []*indexedHost
 	seenProfiles := make(map[string]bool)
@@ -363,7 +374,7 @@ func (s Subscriber) eligibleHosts(now time.Time) []*indexedHost {
 				if h.UnreachableSince != nil && !h.UnreachableSince.After(cutoff) {
 					continue
 				}
-				if groups := s.reachingSquads(h); len(groups) > 0 && s.productAllowsHost(h, groups, now) {
+				if groups := s.reachingSquads(h); len(groups) > 0 && allows(h, groups, now) {
 					hosts = append(hosts, h)
 				}
 			}

@@ -166,12 +166,20 @@ func (h subscriptionHTTP) subscriberPage(w http.ResponseWriter, r *http.Request,
 	}
 	v.Endpoints = endpoints
 	if api {
+		if !h.held.CanPublish(p, now) {
+			subscriptionUnavailable(w)
+			return
+		}
 		setSubscriptionMetadata(w.Header(), meta, p.User, v.Now)
 		writePageJSON(w, r, http.StatusOK, v)
 		return
 	}
 	body, err := subpage.Active(v)
 	if err != nil {
+		subscriptionUnavailable(w)
+		return
+	}
+	if !h.held.CanPublish(p, now) {
 		subscriptionUnavailable(w)
 		return
 	}

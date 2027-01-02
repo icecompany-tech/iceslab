@@ -219,6 +219,7 @@ func indexSnapshot(s snapshot.Snapshot) (heldData, error) {
 
 // Subscriber pairs a user with the immutable squad grants of the same snapshot.
 type Subscriber struct {
+	installed        <-chan struct{}
 	managedSeen      *atomic.Bool
 	productCurrent   *atomic.Bool
 	productCheckedAt time.Time
@@ -272,7 +273,7 @@ func (m *Mirror) lookup(tokenSHA256 string) (Subscriber, error) {
 	if !ok || tokenSHA256 == "" {
 		return Subscriber{}, fmt.Errorf("look up subscriber: %w", kernel.Refuse("NOT_FOUND", "Subscription not found"))
 	}
-	return Subscriber{managedSeen: &m.requireProductAccess, productCurrent: m.productCurrent, productCheckedAt: m.checkedAt, productAccess: m.productAccess, policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers, deviceOnlyAWG: m.deviceOnlyAWG}, nil
+	return Subscriber{installed: m.installed, managedSeen: &m.requireProductAccess, productCurrent: m.productCurrent, productCheckedAt: m.checkedAt, productAccess: m.productAccess, policy: m.policy, User: cloneUser(u), squadPresets: m.squadPresets, memberships: u.SquadIDs, grants: m.grants, hosts: m.hosts, settings: m.settings, routes: m.routes, awgPeers: m.awgPeers, deviceOnlyAWG: m.deviceOnlyAWG}, nil
 }
 
 // ByToken finds a user by the sha256 of a subscription token.

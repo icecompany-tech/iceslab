@@ -13,6 +13,16 @@ import (
 const productAccessFreshness = 2 * time.Minute
 
 func (s Subscriber) productAllowsHost(h *indexedHost, granting []string, now time.Time) bool {
+	return s.bindingAllowed(h, granting, now, true)
+}
+
+// Only the prior snapshot comparison may use immutable rules without the
+// live generation check. It can veto a selection, never authorize a render.
+func (s Subscriber) priorAllowsHost(h *indexedHost, granting []string, now time.Time) bool {
+	return s.bindingAllowed(h, granting, now, false)
+}
+
+func (s Subscriber) bindingAllowed(h *indexedHost, granting []string, now time.Time, requireCurrent bool) bool {
 	if s.productAccess == nil {
 		// A request prepared on v1 before the first managed build has no
 		// binding policy with which to make a current authorization decision.
@@ -27,7 +37,7 @@ func (s Subscriber) productAllowsHost(h *indexedHost, granting []string, now tim
 	if !s.productAccess.Managed(binding) {
 		return true
 	}
-	if s.productCurrent == nil || !s.productCurrent.Load() ||
+	if requireCurrent && (s.productCurrent == nil || !s.productCurrent.Load()) ||
 		now.Before(s.productCheckedAt) || !now.Before(s.productCheckedAt.Add(productAccessFreshness)) {
 		return false
 	}
