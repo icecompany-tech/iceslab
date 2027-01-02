@@ -107,7 +107,8 @@ class Live:
         self.until(lambda: self.alive() and listening(LOCAL, 20000), 'mTLS node', 8)
 
     def client(self, label, raw, port, *, expected_port=24443):
-        self.require(expected_port in (24443, 24445), 'RAW expected port')
+        self.require(expected_port in (24443, 24445) or expected_port in range(24450, 24460),
+                     'RAW expected port')
         link = urlsplit(raw.decode().strip())
         params = parse_qs(link.query, strict_parsing=True, keep_blank_values=True)
         self.require(set(params) == {'type', 'security', 'encryption', 'flow', 'sni', 'pbk', 'sid', 'fp'}

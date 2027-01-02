@@ -13,7 +13,8 @@ case "$#:${1-}" in
     1:--xray-migration-usage) mode=usage ;;
     1:--xray-acl) mode=acl ;;
     1:--xray-addon) mode=addon ;;
-    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration|--xray-migration-usage|--xray-acl|--xray-addon]" >&2; exit 2 ;;
+    1:--xray-ten) mode=ten ;;
+    *) echo "usage: $0 [--xray|--xray-sockopt|--xray-unconfirmed|--xray-overlap|--xray-migration|--xray-migration-usage|--xray-acl|--xray-addon|--xray-ten]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../.."
 export GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS='' GOVCS='*:off'
@@ -65,7 +66,7 @@ Path(argv[2]).write_bytes(core)
 PY
     chmod 700 "$tmp/xray"
 fi
-if [[ $mode == xray || $mode == sockopt || $mode == migration || $mode == usage || $mode == acl || $mode == addon ]]; then
+if [[ $mode == xray || $mode == sockopt || $mode == migration || $mode == usage || $mode == acl || $mode == addon || $mode == ten ]]; then
     GOWORK=off go -C apps/node test -c -buildvcs=false -mod=readonly -o "$tmp/agent" ./cmd/synth-agent
 else
     GOWORK=off go -C apps/node build -buildvcs=false -mod=readonly -o "$tmp/agent" "$target"

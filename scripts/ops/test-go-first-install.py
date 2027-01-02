@@ -202,11 +202,29 @@ def exercise(root, binaries, base, start, token, live, operator=None):
         addon_profile = create('profiles', dict(name='qa-xray-addon', protocol='xray', config=addon_config))
         addon_host = create('hosts', dict(profileId=addon_profile['id'], nodeId=str(nid), port=24445,
                                           remark='qa-addon-host'))
+    ten_profiles = []
+    ten_hosts = []
+    if sys.argv[4] == 'ten':
+        for ten_port in range(24450, 24460):
+            ten_keys = create('profiles/generate-keypair?protocol=xray')
+            ten_config = dict(config)
+            ten_config.update(realityPrivateKey=ten_keys['privateKey'],
+                              realityPublicKey=ten_keys['publicKey'],
+                              realityShortIds=[secrets.token_hex(4)])
+            ten_profile = create('profiles', dict(name=f'qa-xray-ten-{ten_port}',
+                                                  protocol='xray', config=ten_config))
+            ten_host = create('hosts', dict(profileId=ten_profile['id'], nodeId=str(nid), port=ten_port,
+                                            remark=f'qa-ten-host-{ten_port}'))
+            ten_profiles.append((ten_port, ten_profile))
+            ten_hosts.append((ten_port, ten_host))
     profile_ids = [profile['id']]
     host_ids = [host['id']]
     if addon_profile is not None and addon_host is not None:
         profile_ids.append(addon_profile['id'])
         host_ids.append(addon_host['id'])
+    ten_profile_ids = [item[1]['id'] for item in sorted(ten_profiles)]
+    host_ids.extend(item[1]['id'] for item in sorted(ten_hosts))
+    profile_ids.extend(ten_profile_ids)
     group = create('squads', dict(name='qa-group', profileIds=profile_ids, hostIds=host_ids))
     def synced():
         status = sql(f"""SELECT status='online',desired_revision,applied_revision,
@@ -275,6 +293,12 @@ def exercise(root, binaries, base, start, token, live, operator=None):
         runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-addon.py')))
         runner['exercise_addon'](live, issue, sql, nid, call, token, group['id'], profile['id'],
                                  addon_profile['id'], until, require, operator)
+        return
+
+    if sys.argv[4] == 'ten':
+        runner = runpy.run_path(str(Path(__file__).with_name('test-go-first-ten.py')))
+        runner['exercise_ten'](live, issue, sql, nid, call, token, group['id'], profile['id'],
+                               ten_profile_ids, until, require, operator)
         return
 
     uid, path, raw, first = issue('owner-one')
@@ -406,7 +430,7 @@ def runtime(root, binaries, migrations, version, children):
             require(result.returncode > 0 and b'registration refused (HTTP 403)' in result.stdout + result.stderr,
                     'second admin not refused')
     require(sql('SELECT username FROM admin_users') == 'qa-admin', 'owner count')
-    if sys.argv[4] in ('acl', 'addon'):
+    if sys.argv[4] in ('acl', 'addon', 'ten'):
         code, data, set_cookie = call(3181, '/api/auth/login',
                                       dict(username='qa-admin', password=password), 'POST',
                                       return_set_cookie=True)
@@ -415,7 +439,7 @@ def runtime(root, binaries, migrations, version, children):
     require(code == 200, 'login ' + str(code))
     print('PASS I1 single owner, second registration refused, authenticated login')
     operator = None
-    if sys.argv[4] in ('acl', 'addon'):
+    if sys.argv[4] in ('acl', 'addon', 'ten'):
         cookies = SimpleCookie()
         try:
             cookies.load(set_cookie or '')
@@ -443,7 +467,7 @@ def runtime(root, binaries, migrations, version, children):
     if sys.argv[4] != 'synthetic':
         helper = runpy.run_path(str(Path(__file__).with_name('test-go-first-xray.py')))
         live = helper['Live'](root, binaries, base, start, alive, until, require,
-                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl', 'addon'), os.environ['initial_net'])
+                              sys.argv[4] in ('xray', 'migration', 'usage', 'acl', 'addon', 'ten'), os.environ['initial_net'])
     try:
         exercise(root, binaries, base, start, json.loads(data)['token'], live, operator)
     finally:
@@ -453,7 +477,7 @@ def runtime(root, binaries, migrations, version, children):
 
 
 def main():
-    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage', 'acl', 'addon'), 'mode')
+    require(len(sys.argv) == 5 and sys.argv[4] in ('synthetic', 'xray', 'sockopt', 'unconfirmed', 'overlap', 'migration', 'usage', 'acl', 'addon', 'ten'), 'mode')
     require(os.geteuid() != 0 and os.environ['PGHOST'] == LOCAL and os.environ['PGPORT'].isdigit()
             and os.readlink('/proc/self/ns/net') != os.environ['initial_net']
             and [n for _, n in socket.if_nameindex()] == ['lo'], 'namespace')
@@ -464,6 +488,9 @@ def main():
         ports.append(24445)
     if sys.argv[4] == 'sockopt':
         ports.extend(range(25110, 25116))
+    if sys.argv[4] == 'ten':
+        ports.extend(range(24450, 24460))
+        ports.extend(range(25200, 25220))
     require(all(closed(port) for port in ports), 'ports occupied')
     subprocess.run(['createdb', DB], check=True, capture_output=True, timeout=10)
     require(sql("SELECT current_setting('server_version_num')::int/10000=16 AND "
@@ -480,7 +507,7 @@ def main():
             require(children['memberships'].returncode == 0 and log.count(b'=== RUN   TestMembershipOverlapWorker') == 1
                     and sum(line.startswith(b'--- PASS: TestMembershipOverlapWorker ') for line in log) == 1
                     and log[-1:] == [b'PASS'], 'overlap worker exit')
-        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl', 'addon'):
+        if sys.argv[4] in ('xray', 'sockopt', 'migration', 'usage', 'acl', 'addon', 'ten'):
             log = (Path(folder) / 'node.log').read_bytes().splitlines()
             require(children['node'].returncode == 0 and log.count(b'=== RUN   TestFirstInstallXrayAgent') == 1
                     and sum(line.startswith(b'--- PASS: TestFirstInstallXrayAgent ') for line in log) == 1
