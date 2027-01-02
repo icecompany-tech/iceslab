@@ -23,6 +23,7 @@ import (
 type History struct {
 	// Keep the directory lock until concurrent storage operations have finished.
 	storage            sync.RWMutex
+	confirmMu          sync.Mutex // Serialize retirement of acknowledged prefixes.
 	completing         []event
 	q                  *Queue
 	root               *os.Root
@@ -202,24 +203,68 @@ func (h *History) Stats() (pending int, refused uint64, failed bool) {
 }
 
 func (h *History) confirm(seq int64) error {
+	return h.confirmWithSync(seq, h.lock.Sync)
+}
+
+func (h *History) confirmWithSync(seq int64, syncDir func() error) error {
+	h.confirmMu.Lock()
+	defer h.confirmMu.Unlock()
+	h.storage.RLock()
+	defer h.storage.RUnlock()
+
 	q := h.q
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	for i := 0; i < q.count; i++ {
+	if h.failed || seq <= 0 || seq > q.next || syncDir == nil {
+		q.mu.Unlock()
+		return errHistory
+	}
+	first := q.ring[q.first].Sequence
+	if q.count == 0 || seq < first {
+		q.mu.Unlock()
+		return nil // The acknowledged prefix has already been retired.
+	}
+	offset := seq - first
+	if offset >= int64(q.count) {
+		q.mu.Unlock()
+		return errHistory
+	}
+	names := make([]string, int(offset)+1)
+	for i := range names {
 		e := q.ring[(q.first+i)%len(q.ring)]
-		if e.Sequence > seq {
-			break
-		}
-		if h.root.Remove(h.files[e.Sequence]) != nil {
+		name := h.files[e.Sequence]
+		if e.Sequence != first+int64(i) || name == "" {
 			h.failed = true
+			q.mu.Unlock()
 			return errHistory
 		}
-		delete(h.files, e.Sequence)
+		names[i] = name
 	}
-	if h.lock.Sync() != nil {
+	q.mu.Unlock()
+
+	// The single confirmer owns this prefix. Keep it charged to the ring
+	// while later transfers append or use any remaining capacity.
+	err := h.removeConfirmedFiles(names, syncDir)
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err != nil {
 		h.failed = true
+	}
+	if h.failed {
 		return errHistory
+	}
+	for n := range names {
+		delete(h.files, first+int64(n))
 	}
 	q.confirmLocked(seq)
 	return nil
+}
+
+func (h *History) removeConfirmedFiles(names []string, syncDir func() error) error {
+	for _, name := range names {
+		if err := h.root.Remove(name); err != nil {
+			return errHistory
+		}
+	}
+	return syncDir()
 }
