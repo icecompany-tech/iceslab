@@ -98,13 +98,14 @@ func runSubscriptionDelete(t *testing.T, automatic bool) {
 	if len(old.DirectHosts) != 2 {
 		t.Fatalf("direct hosts=%d", len(old.DirectHosts))
 	}
-	m := mirror.New(kernel.FixedClock(time.Now()))
+	clock := kernel.FixedClock(time.Now())
+	m := mirror.New(clock)
 	var publisher *snapshot.Publisher
 	var puller *mirror.Puller
 	var oldFingerprint string
 	var stopAuto func()
 	if automatic {
-		publisher = snapshot.NewPublisher(read, kernel.FixedClock(time.Now()))
+		publisher = snapshot.NewPublisher(read, clock)
 		if _, err := publisher.Rebuild(ctx); err != nil {
 			t.Fatal("initial snapshot rebuild", err)
 		}
@@ -147,7 +148,7 @@ func runSubscriptionDelete(t *testing.T, automatic bool) {
 	mux := http.NewServeMux()
 	api := humago.New(mux, apiConfig("sub-delete"))
 	registerDeleteNode(authenticatedRoutes(api, nodeDeleteFixtureVerifier{}, httpjson.ParseBody), pool, q)
-	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: &publicRequestLog{}, clock: kernel.FixedClock(time.Now()), check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
+	h := subscriptionHTTP{devices: newDevicePatterns(), held: m, queue: &publicRequestLog{}, clock: clock, check: func(context.Context, devicePayload) (contract.HWIDCheck, error) {
 		return contract.HWIDCheck{Status: "allowed", Active: 1}, nil
 	}}
 	get := func() (int, string) {
