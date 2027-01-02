@@ -83,7 +83,49 @@ func TestPeakRosterIsolation(t *testing.T) {
 type peakSample struct {
 	scheduled, started, done time.Time
 	old, valid               bool
+	failure                  peakFailureClass
 	code                     int
+}
+
+type peakFailureClass uint8
+
+const (
+	peakUnknownState peakFailureClass = iota
+	peakTransportRequest
+	peakStatusNon200
+	peakBodyReadOversize
+	peakRosterInvalid
+	peakSkippedSlot
+	peakNoFailure
+	peakFailureClassCount
+)
+
+func classifyPeakSample(s peakSample) peakFailureClass {
+	if s.failure >= peakTransportRequest && s.failure <= peakSkippedSlot {
+		return s.failure
+	}
+	if s.failure != peakUnknownState {
+		return peakUnknownState
+	}
+	if s.valid && s.code == http.StatusOK {
+		return peakNoFailure
+	}
+	switch {
+	case s.code == 0:
+		return peakUnknownState
+	case s.code != http.StatusOK:
+		return peakStatusNon200
+	default:
+		return peakRosterInvalid
+	}
+}
+
+func peakFailureCounts(samples []peakSample) [peakFailureClassCount]int {
+	var counts [peakFailureClassCount]int
+	for _, sample := range samples {
+		counts[classifyPeakSample(sample)]++
+	}
+	return counts
 }
 
 func (r peakReader) fetch(ctx context.Context, client *http.Client, agent string, s *peakSample) {
@@ -91,19 +133,31 @@ func (r peakReader) fetch(ctx context.Context, client *http.Client, agent string
 	defer func() { s.done = time.Now() }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.endpoint, nil)
 	if err != nil {
+		s.failure = peakTransportRequest
 		return
 	}
 	req.Header.Set("User-Agent", agent)
 	req.Header.Set("X-Hwid", "e4-product-access-device")
 	resp, err := client.Do(req)
 	if err != nil {
+		s.failure = peakTransportRequest
 		return
 	}
 	defer resp.Body.Close()
 	s.code = resp.StatusCode
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
-	if err == nil && len(body) <= 65536 && s.code == 200 {
-		s.old, s.valid = r.roster(string(body))
+	if s.code != http.StatusOK {
+		s.failure = peakStatusNon200
+		return
+	}
+	if err != nil || len(body) > 65536 {
+		s.failure = peakBodyReadOversize
+		return
+	}
+	s.old, s.valid = r.roster(string(body))
+	if !s.valid {
+		s.failure = peakRosterInvalid
+		return
 	}
 }
 
@@ -139,32 +193,107 @@ func (p peakStage) count() int { return p.rate * p.seconds }
 // Arrivals are scheduled independently of response time. Missing slots count
 // as failures and latency includes dispatch lag (no coordinated omission).
 func (p peakStage) report(t *testing.T, samples []peakSample) {
+	counts := peakFailureCounts(samples)
+	failed := len(samples) - counts[peakNoFailure]
 	var lag time.Duration
-	var failed, first int
 	latency := make([]time.Duration, len(samples))
 	for i, s := range samples {
-		if !s.valid {
-			if failed == 0 {
-				first = s.code
-			}
-			failed++
-		}
 		lag = max(lag, s.started.Sub(s.scheduled))
 		latency[i] = s.done.Sub(s.scheduled)
 	}
 	slices.Sort(latency)
 	pct := func(p int) time.Duration { return latency[(len(latency)*p+99)/100-1] }
 	fmt.Printf("L1 %s %d %d p50_us=%d p95_us=%d p99_us=%d max_us=%d dispatch_us=%d errors=%d\n", p.name, p.rate, p.count(), pct(50).Microseconds(), pct(95).Microseconds(), pct(99).Microseconds(), pct(100).Microseconds(), lag.Microseconds(), failed)
-	// The isolated runner only forwards source locations. Keep the three
-	// failure conditions on separate lines so each is distinguishable.
 	if failed != 0 {
-		t.Errorf("peak %s errors=%d first=%d", p.name, failed, first)
+		t.Errorf("peak %s errors=%d", p.name, failed)
+	}
+	if counts[peakTransportRequest] != 0 {
+		t.Errorf("peak %s transport_request=%d", p.name, counts[peakTransportRequest])
+	}
+	if counts[peakStatusNon200] != 0 {
+		t.Errorf("peak %s status_non200=%d", p.name, counts[peakStatusNon200])
+	}
+	if counts[peakBodyReadOversize] != 0 {
+		t.Errorf("peak %s body_read_oversize=%d", p.name, counts[peakBodyReadOversize])
+	}
+	if counts[peakRosterInvalid] != 0 {
+		t.Errorf("peak %s roster_invalid=%d", p.name, counts[peakRosterInvalid])
+	}
+	if counts[peakSkippedSlot] != 0 {
+		t.Errorf("peak %s skipped_slot=%d", p.name, counts[peakSkippedSlot])
+	}
+	if counts[peakUnknownState] != 0 {
+		t.Errorf("peak %s unknown_state=%d", p.name, counts[peakUnknownState])
 	}
 	if pct(99) >= time.Second {
 		t.Errorf("peak %s p99_ms=%d", p.name, pct(99).Milliseconds())
 	}
 	if lag >= time.Second {
 		t.Errorf("peak %s dispatch_ms=%d", p.name, lag.Milliseconds())
+	}
+}
+
+type peakRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f peakRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type peakErrorBody struct{}
+
+func (peakErrorBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (peakErrorBody) Close() error             { return nil }
+
+func TestPeakFailureClassification(t *testing.T) {
+	cases := []struct {
+		sample peakSample
+		want   peakFailureClass
+	}{
+		{sample: peakSample{}, want: peakUnknownState},
+		{sample: peakSample{failure: peakTransportRequest}, want: peakTransportRequest},
+		{sample: peakSample{code: http.StatusOK, valid: true}, want: peakNoFailure},
+		{sample: peakSample{code: http.StatusBadGateway}, want: peakStatusNon200},
+		{sample: peakSample{failure: peakBodyReadOversize}, want: peakBodyReadOversize},
+		{sample: peakSample{failure: peakRosterInvalid}, want: peakRosterInvalid},
+		{sample: peakSample{failure: peakSkippedSlot}, want: peakSkippedSlot},
+		{sample: peakSample{failure: peakNoFailure}, want: peakUnknownState},
+		{sample: peakSample{code: http.StatusBadGateway, valid: true}, want: peakStatusNon200},
+	}
+	for i, testCase := range cases {
+		if got := classifyPeakSample(testCase.sample); got != testCase.want {
+			t.Errorf("classification case %d=%d want=%d", i, got, testCase.want)
+		}
+	}
+	var non200ReadError peakSample
+	peakReader{endpoint: "http://unit.invalid"}.fetch(context.Background(), &http.Client{
+		Transport: peakRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: peakErrorBody{}, Request: req}, nil
+		}),
+	}, "unit", &non200ReadError)
+	if non200ReadError.code != http.StatusServiceUnavailable || classifyPeakSample(non200ReadError) != peakStatusNon200 {
+		t.Error("non-200 read error was not classified as status_non200")
+	}
+	mixed := peakFailureCounts([]peakSample{
+		{},
+		{failure: peakTransportRequest},
+		{code: http.StatusOK, valid: true},
+		non200ReadError,
+		{failure: peakBodyReadOversize},
+		{failure: peakRosterInvalid},
+		{failure: peakSkippedSlot},
+		{code: http.StatusServiceUnavailable, valid: true},
+	})
+	want := [peakFailureClassCount]int{
+		peakUnknownState:     1,
+		peakTransportRequest: 1,
+		peakStatusNon200:     2,
+		peakBodyReadOversize: 1,
+		peakRosterInvalid:    1,
+		peakSkippedSlot:      1,
+		peakNoFailure:        1,
+	}
+	if mixed != want {
+		t.Errorf("mixed classification=%v want=%v", mixed, want)
 	}
 }
 
@@ -261,6 +390,7 @@ func checkQueueRecoveryAfterPeak(t *testing.T, f productAccessOperator, x produc
 			default:
 				s.started = time.Now()
 				s.done = s.started
+				s.failure = peakSkippedSlot
 			}
 		}
 	}()
