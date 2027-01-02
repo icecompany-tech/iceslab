@@ -13,7 +13,10 @@ import (
 // subscriptionRows is the ordered result of generateSubscription, including
 // hidden hosts. Individual file formats apply their visibility filters later.
 func (s Subscriber) subscriptionRows(now time.Time, format string, includeHidden, deferAWGPeer bool, topN int, country string) ([]subscriptionLine, error) {
-	hosts := s.eligibleHosts(now)
+	return s.rowsForHosts(s.eligibleHosts(now), format, includeHidden, deferAWGPeer, topN, country)
+}
+
+func (s Subscriber) rowsForHosts(hosts []*indexedHost, format string, includeHidden, deferAWGPeer bool, topN int, country string) ([]subscriptionLine, error) {
 	if len(hosts) > 1 {
 		if s.settings == nil {
 			return nil, ErrDirectUnsupported

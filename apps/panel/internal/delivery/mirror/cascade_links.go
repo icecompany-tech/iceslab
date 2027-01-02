@@ -174,6 +174,17 @@ func (s Subscriber) expandedRows(selected, hosts []*indexedHost, counts map[stri
 }
 
 func (s Subscriber) lineURIs(rows []subscriptionLine, format string, happ bool) ([]string, error) {
+	var uris []string
+	err := s.visitLineURIs(rows, format, happ, func(_ *indexedHost, uri string) { uris = append(uris, uri) })
+	if err != nil {
+		return nil, err
+	}
+	return uris, nil
+}
+
+// visitLineURIs exposes the selected host with each rendered line, after
+// visibility, duplicate-name selection and tagged credential handling.
+func (s Subscriber) visitLineURIs(rows []subscriptionLine, format string, happ bool, emit func(*indexedHost, string)) error {
 	var visible []subscriptionLine
 	byName := make(map[string]int)
 	for _, row := range rows {
@@ -191,7 +202,6 @@ func (s Subscriber) lineURIs(rows []subscriptionLine, format string, happ bool) 
 		}
 		visible = append(visible, row)
 	}
-	var uris []string
 	for _, row := range visible {
 		if !row.host.visible(format) {
 			continue
@@ -203,16 +213,16 @@ func (s Subscriber) lineURIs(rows []subscriptionLine, format string, happ bool) 
 		if uri != "" {
 			if happ && render.LinkSupportsDescription(uri) {
 				if s.policy == nil || row.host.Full == nil || row.host.Full.DescriptionUnavailable {
-					return nil, ErrConfigUnavailable
+					return ErrConfigUnavailable
 				}
 				if d := row.host.Full.ServerDescription; d != "" {
 					uri = render.LinkWithDescription(uri, d)
 				}
 			}
-			uris = append(uris, uri)
+			emit(row.host, uri)
 		}
 	}
-	return uris, nil
+	return nil
 }
 
 // Relative order of the currently supported protocols in Fastify LINE_PREFERENCE.
