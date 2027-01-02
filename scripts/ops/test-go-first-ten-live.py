@@ -4,6 +4,8 @@ import secrets
 import select
 import socket
 import uuid
+from pathlib import Path
+from sys import byteorder
 from urllib.parse import urlsplit
 
 
@@ -13,6 +15,68 @@ TEN = range(24450, 24460)
 PORTS = {BASE, *TEN}
 BASE_A = 25081
 BASE_B = 25082
+
+
+def _proc_address(address, family):
+    packed = socket.inet_pton(family, address)
+    return ''.join(f'{int.from_bytes(packed[i:i + 4], byteorder):08X}'
+                   for i in range(0, len(packed), 4))
+
+
+def _require_xray_listeners(pid, parent_net, require):
+    proc = Path('/proc') / str(pid)
+    self_net = Path('/proc/self/ns/net')
+    proc_net = proc / 'ns/net'
+    # A tcp6 wildcard does not prove IPv4 acceptance. Mapped loopback does.
+    eligible = {
+        'tcp': {_proc_address(LOCAL, socket.AF_INET), '00000000'},
+        'tcp6': {_proc_address(f'::ffff:{LOCAL}', socket.AF_INET6)},
+    }
+
+    def listeners():
+        found = {}
+        for table, accepted in eligible.items():
+            rows = (Path('/proc/net') / table).read_text(encoding='ascii').splitlines()
+            require(bool(rows), 'ten-inbound listener table is empty')
+            for row in rows[1:]:
+                fields = row.split()
+                address, port_text = fields[1].split(':')
+                port = int(port_text, 16)
+                if fields[3] != '0A' or port not in PORTS:
+                    continue
+                inode = fields[9]
+                require(inode.isdecimal() and int(inode) > 0, 'ten-inbound listener has no socket identity')
+                found.setdefault(port, set()).add((table, address in accepted, inode))
+        return found
+
+    def fd_target(fd):
+        try:
+            return str(fd.readlink())
+        except FileNotFoundError:
+            # An unrelated transient descriptor may close during enumeration.
+            # A required listener still needs a matching, rechecked descriptor.
+            return None
+
+    try:
+        namespace = self_net.readlink()
+        require(str(namespace) != parent_net and proc_net.readlink() == namespace,
+                'ten-inbound listeners are outside the private namespace')
+        before = listeners()
+        require(set(before) == PORTS and all(any(row[1] for row in rows) for rows in before.values()),
+                'ten-inbound IPv4 listener missing')
+        needed = {f'socket:[{inode}]' for rows in before.values() for _, _, inode in rows}
+        descriptors = {target: [] for target in needed}
+        for fd in (proc / 'fd').iterdir():
+            target = fd_target(fd)
+            if target in descriptors:
+                descriptors[target].append(fd)
+        require(before == listeners(), 'ten-inbound listener snapshot changed')
+        require(all(any(fd_target(fd) == target for fd in fds) for target, fds in descriptors.items()),
+                'ten-inbound listener is not owned by Xray')
+        require(self_net.readlink() == namespace and proc_net.readlink() == namespace,
+                'ten-inbound listener namespace changed')
+    except (IndexError, OSError, ValueError):
+        raise RuntimeError('ten-inbound listener ownership unavailable') from None
 
 
 def ten_live(live, first, second, require):
@@ -72,6 +136,7 @@ def ten_live(live, first, second, require):
     def check_inbounds(base_ids, ten_ids):
         check_pid()
         require(read_inbounds(base_ids, ten_ids) == initial_inbounds, 'ten-inbound configuration changed')
+        _require_xray_listeners(pid, live.parent, require)
         check_pid()
 
     def exchange(port, *, keep=False):
@@ -152,6 +217,7 @@ def ten_live(live, first, second, require):
             refused(BASE_A)
             for index in range(len(TEN)):
                 refused(25200 + index)
+                refused(25210 + index)
             control(finish=True)
             no_arrival(1)
             check_inbounds([b], [])
