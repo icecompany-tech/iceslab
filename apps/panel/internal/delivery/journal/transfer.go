@@ -77,22 +77,39 @@ func (h *History) Transfers() (writing, uncertain int) {
 // Abort also runs on a handler panic. A completed transfer cannot be reused.
 func (tx *Transfer) Abort() { tx.once.Do(func() { tx.finish(false) }) }
 
+// CancelBeforeWrite discards a staged transfer after an authorization refusal.
+// Call it before WriteFile, while no profile bytes have been sent.
+func (tx *Transfer) CancelBeforeWrite() {
+	tx.once.Do(func() { tx.discard(false) })
+}
+
+func (tx *Transfer) discard(writeFailed bool) {
+	h := tx.history
+	h.storage.RLock()
+	defer h.storage.RUnlock()
+	h.q.mu.Lock()
+	defer h.q.mu.Unlock()
+
+	h.writing--
+	if writeFailed {
+		h.writeErrors.Add(1)
+	}
+	if h.root.Remove(tx.file) != nil || h.lock.Sync() != nil {
+		h.failed = true
+		h.uncertain++
+	}
+}
+
 func (tx *Transfer) finish(complete bool) {
+	if !complete {
+		tx.discard(true)
+		return
+	}
 	h := tx.history
 	h.storage.RLock()
 	defer h.storage.RUnlock()
 	q := h.q
 	q.mu.Lock()
-	if !complete {
-		defer q.mu.Unlock()
-		h.writing--
-		h.writeErrors.Add(1)
-		if h.root.Remove(tx.file) != nil || h.lock.Sync() != nil {
-			h.failed = true
-			h.uncertain++
-		}
-		return
-	}
 	h.writes.Add(1)
 	e := tx.event
 	e.Sequence = q.next + int64(len(h.completing)) + 1
